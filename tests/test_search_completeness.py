@@ -163,7 +163,7 @@ class SearchCompletenessTests(unittest.TestCase):
         for budget in (1000, 1500, 4000, 8500, 40000):
             seen, offset = set(), 0
             while True:
-                page = self.call("vault_search", query="копия", offset=offset, max_chars=budget, limit=12)
+                page = self.call("vault_search", query="копия", offset=offset, max_chars=budget, limit=12, compact=True)
                 for hit in page["items"]:
                     self.assertNotIn(hit["path"], seen)
                     seen.add(hit["path"])

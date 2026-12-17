@@ -270,4 +270,4 @@ def tool_report_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     if action == "weekly_review" and optional_bool(args, "save", False):
         raise ValueError("Saving a weekly review is not allowed in report_read; use report_manage.")
     clean = {**args, "save": False} if action == "weekly_review" else args
-    return tool_report_manage(root, clean, default_compact=True)
+    return tool_report_manage(root, clean)

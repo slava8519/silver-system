@@ -135,7 +135,7 @@ class MCPTaskHistoryTests(MCPServerFixture):
         manual = self.read("task_show", manual=True, history=True, field="forecast")
         self.assertEqual(manual["historyHint"]["arguments"]["field"], "forecast")
         self.assertEqual(manual["dueHistoryTotal"], len(due))
-        small = self.read("task_show", max_chars=1000)
+        small = self.read("task_show", compact=True, max_chars=1000)
         self.assertEqual((small["dueHistoryTotal"], small["scheduleHistoryTotal"]), (len(due), len(forecast)))
 
     def test_old_schedule_reader_keeps_combined_stream_and_source_paths(self):
@@ -247,7 +247,7 @@ class MCPTaskHistoryTests(MCPServerFixture):
                             body=quote, start="2020-04-01", end="2020-04-08", as_of="2020-04-10", sources=[source])
         args = {"action": "project_updates", "id": project["id"]}
         full, = self.call("plan_read", {**args, "compact": False})["events"]
-        compact, = self.call("plan_read", args)["events"]
+        compact, = self.call("plan_read", {**args, "compact": True})["events"]
         self.assertEqual(compact["date"], "2020-04-06")
         self.assertEqual(compact["updated"], full["updated"])
         self.assertNotEqual(compact["date"], compact["updated"])

@@ -243,7 +243,6 @@ def okr_activity_action(
     compact: bool,
     max_chars: int | None = None,
 ) -> dict[str, Any]:
-    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "unpackaged_activity":
         res = direction_analytics.unpackaged_activity(
             root,
@@ -251,12 +250,11 @@ def okr_activity_action(
             end=optional_str(args, "end"),
             direction=optional_str(args, "direction"),
             plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-            limit=None if compact else limit,
-            offset=0 if compact else offset,
+            limit=None,
         )
-        if compact:
-            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget, limit=limit, offset=offset)
-        return res
+        return mcp_plan_budgets.budget_unpackaged_activity(
+            res, max_chars=max_chars, limit=limit, offset=offset, compact=compact,
+        )
     suggestions = direction_analytics.work_suggestions(
         root,
         start=optional_str(args, "start"),
@@ -266,7 +264,7 @@ def okr_activity_action(
         limit=None,
     )
     return mcp_plan_budgets.budget_work_suggestions(
-        suggestions, max_chars=budget if compact else max_chars, limit=limit, offset=offset, compact=compact,
+        suggestions, max_chars=max_chars, limit=limit, offset=offset, compact=compact,
     )
 
 

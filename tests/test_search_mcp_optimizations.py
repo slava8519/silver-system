@@ -61,7 +61,7 @@ class SearchMcpOptimizationTests(unittest.TestCase):
             with self.subTest(query=query):
                 body = prefix + " " + "ﬂ " * 400 + target + " " + "конец " * 120
                 path = storage.create(self.root, "note", prefix, body, direction=direction)
-                hit = self._mcp("vault_search", {"query": query, "path": path.relative_to(self.root).as_posix()})["items"][0]
+                hit = self._mcp("vault_search", {"query": query, "compact": True, "path": path.relative_to(self.root).as_posix()})["items"][0]
                 self.assertIn(target, hit["text"])
                 self.assertLessEqual(len(hit["text"]), 260)
 
@@ -78,7 +78,7 @@ class SearchMcpOptimizationTests(unittest.TestCase):
                 direction=dirs[i % 3],
             )
 
-        page1 = self._mcp("vault_search", {"query": "черный июль", "limit": 30, "match_mode": "all"})
+        page1 = self._mcp("vault_search", {"query": "черный июль", "compact": True, "limit": 30, "match_mode": "all"})
         self.assertEqual(page1["totalMatching"], 28)
         self.assertEqual(page1["offset"], 0)
         self.assertTrue(page1["truncated"])
@@ -94,7 +94,7 @@ class SearchMcpOptimizationTests(unittest.TestCase):
         while cur["truncated"]:
             cur = self._mcp(
                 "vault_search",
-                {"query": "черный июль", "limit": 30, "offset": cur["nextOffset"], "match_mode": "all"},
+                {"query": "черный июль", "compact": True, "limit": 30, "offset": cur["nextOffset"], "match_mode": "all"},
             )
             self.assertLessEqual(mcp_budgets.json_utf8_bytes(cur), mcp_budgets.DEFAULT_SEARCH_MAX_CHARS)
             for it in cur["items"]:
@@ -106,6 +106,7 @@ class SearchMcpOptimizationTests(unittest.TestCase):
 
         # compact=False returns full unclipped text when requested explicitly.
         full = self._mcp("vault_search", {"query": "черный июль", "limit": 2, "compact": False})
+        self.assertEqual(full, self._mcp("vault_search", {"query": "черный июль", "limit": 2}))
         self.assertEqual(len(full["items"]), 2)
         self.assertGreater(len(full["items"][0]["text"]), 400)
 
@@ -458,7 +459,12 @@ class SearchMcpOptimizationTests(unittest.TestCase):
             }
             for i in range(30)
         ]
-        prev = self._mcp("people_manage", {"action": "org_sync", "units": units, "people": ppl, "dry_run": True})
+        sync = {"action": "org_sync", "units": units, "people": ppl, "dry_run": True}
+        full = self._mcp("people_manage", sync)
+        self.assertEqual(len(full["createPeople"]), 30)
+        self.assertFalse(full.get("previewTruncated"))
+        prev = self._mcp("people_manage", dict(sync, compact=True))
+        self.assertEqual(prev["planHash"], full["planHash"])
         self.assertTrue(prev["dryRun"])
         self.assertEqual(prev["summary"]["createPeople"], 30)
         self.assertTrue(prev.get("previewTruncated"))
@@ -473,6 +479,7 @@ class SearchMcpOptimizationTests(unittest.TestCase):
                 "dry_run": False,
                 "plan_hash": prev["planHash"],
                 "request_id": "test-compact-sync-1",
+                "compact": True,
             },
         )
         self.assertFalse(applied["dryRun"])

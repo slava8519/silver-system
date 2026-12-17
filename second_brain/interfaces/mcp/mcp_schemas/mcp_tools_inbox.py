@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ....inbox.api import DEFAULT_WINDOW_SIZE, MAX_INBOX_BUDGET, MIN_INBOX_BUDGET
+from .mcp_tools_common import compact_option
 
 
 def _window_fields() -> dict[str, Any]:
@@ -23,10 +24,10 @@ def _window_fields() -> dict[str, Any]:
             "default": "auto",
             "description": "For 'prepare_chunk': 'auto' reuses D/P/U/K catalog on subsequent windows of the same file (emitting only catalogDelta), true forces full catalog, false omits catalog.",
         },
-        "compact": {"type": "boolean", "description": "Return compact rules summaries (default true on inbox_read when direction is omitted)."},
+        "compact": compact_option("shorten rules when direction is omitted."),
         "max_chars": {
             "type": "integer", "minimum": MIN_INBOX_BUDGET, "maximum": MAX_INBOX_BUDGET,
-            "description": "UTF-8 byte budget for prepare_chunk/read/original/rules (default 8800). "
+            "description": "UTF-8 byte budget for prepare_chunk/read/original (default 8800) and rules (8800 only when compact=true). "
                            "Increase with window_size or limit for larger blocks.",
         },
         "limit": {

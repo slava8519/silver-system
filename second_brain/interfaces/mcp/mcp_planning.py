@@ -9,7 +9,7 @@ from typing import Any
 from . import mcp_budgets, mcp_compact, mcp_plan_budgets, mcp_plan_report
 from ...core import api as core
 from ..cli import project_activity_cli
-from .mcp_okr_tools import plan_gantt_tree, tool_okr_manage as tool_okr_manage
+from .mcp_okr_tools import okr_activity_action, plan_gantt_tree, tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_bool, require_str
 from .mcp_task_tools import tool_task_manage as tool_task_manage
@@ -39,7 +39,6 @@ def plan_gantt_activity(
     compact: bool,
     max_chars: int | None,
 ) -> dict[str, Any]:
-    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     if action == "activity":
         view = optional_str(args, "view") or "projects"
         if view not in ("projects", "plans", "unassigned"):
@@ -58,47 +57,22 @@ def plan_gantt_activity(
             "limit": limit,
             "offset": offset,
         }
-    if action == "unpackaged_activity":
-        res = projects_api.unpackaged_activity(
-            root,
-            start=optional_str(args, "start"),
-            end=optional_str(args, "end"),
-            direction=optional_str(args, "direction"),
-            plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-            limit=None if compact else limit,
-            offset=0 if compact else offset,
-        )
-        if compact:
-            return mcp_plan_budgets.budget_unpackaged_activity(res, max_chars=budget, limit=limit, offset=offset)
-        return res
     if action == "offplan_gantt":
         offplan_res: dict[str, Any] = OffplanGantt(root).view(
             direction=optional_str(args, "direction"),
             include_standalone=optional_bool(args, "include_standalone", False),
             include_completed=optional_bool(args, "include_completed", False),
         )
-        if compact:
-            return mcp_plan_budgets.budget_offplan(
-                offplan_res, limit=limit if "limit" in args else None, offset=offset, max_chars=budget,
-            )
-        return offplan_res
-    suggestions = projects_api.work_suggestions(
-        root,
-        start=optional_str(args, "start"),
-        end=optional_str(args, "end"),
-        direction=optional_str(args, "direction"),
-        plan_id=optional_str(args, "plan_id") or optional_str(args, "id"),
-        limit=None,
-    )
-    return mcp_plan_budgets.budget_work_suggestions(
-        suggestions, max_chars=budget if compact else max_chars, limit=limit, offset=offset, compact=compact,
-    )
+        return mcp_plan_budgets.budget_offplan(
+            offplan_res, limit=limit if "limit" in args else None, offset=offset,
+            compact=compact, max_chars=max_chars,
+        )
+    return okr_activity_action(root, action, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
 
 
 def _plan_view(
     root: Path, args: dict[str, Any], *, limit: int, offset: int, compact: bool, max_chars: int | None,
 ) -> dict[str, Any]:
-    budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     # Measurements have dedicated scope and paging via plan_read(metrics).
     view: dict[str, Any] = Gantt(root).view(resolve_plan_id(root, args, "id", "plan_id"), include_metrics=False)
     selectors = ("direction", "objective_id", "result_id", "project_id", "limit",
@@ -118,7 +92,7 @@ def _plan_view(
             limit=limit if compact or "limit" in args else None,
             offset=offset,
             compact=compact,
-            max_chars=budget if compact else max_chars,
+            max_chars=max_chars,
         )
     size = len(view["items"])
     return {**view, "pageSize": size, "totalMatching": size, "itemsTotal": size}
@@ -163,6 +137,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         maximum=mcp_budgets.MAX_BUDGET_CHARS,
     )
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
+    page_budget = mcp_plan_budgets.page_budget(compact, max_chars)
     if action in ("metrics", "outcomes", "report", "set_metric", "set_outcome", "edit_report", "save_report"):
         return mcp_plan_report.execute(root, args, action, limit=limit, offset=offset, budget=budget, compact=compact)
     if action == "list":
@@ -182,14 +157,13 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         return _plan_view(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "project_gantt":
         proj_view: dict[str, Any] = projects_api.ProjectGantt(root).view(pick_id(args, "id", "project_id"))
-        if compact:
-            compacted_proj: dict[str, Any] = mcp_compact.compact_project_gantt(proj_view)
-            rows = compacted_proj.get("items", [])
-            compacted_proj.update(items=rows[offset:offset+limit], total=len(rows), truncated=offset+limit < len(rows))
-            if compacted_proj["truncated"]:
-                compacted_proj["nextOffset"] = offset+limit
-            return mcp_plan_budgets.budget_paged_list(compacted_proj, offset=offset, max_chars=budget)
-        return proj_view
+        if not compact and max_chars is None and not ("limit" in args or "offset" in args):
+            return proj_view
+        view = mcp_compact.compact_project_gantt(proj_view) if compact else proj_view
+        page = core.page(view["items"], limit, offset)
+        return mcp_plan_budgets.budget_paged_list(
+            {**view, **page}, offset=offset, max_chars=page_budget,
+        )
     if action == "create":
         plan = Planning(root).create_plan(
             require_str(args, "title"),
@@ -230,9 +204,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "feedback":
         feedback_plan_id = optional_str(args, "plan_id") or optional_str(args, "id")
         fb_page = core.page(GanttFeedback(root).pending(feedback_plan_id), limit, offset)
-        if compact or max_chars is not None:
-            return mcp_plan_budgets.budget_paged_list(fb_page, offset=offset, max_chars=budget)
-        return fb_page
+        return mcp_plan_budgets.budget_paged_list(fb_page, offset=offset, max_chars=page_budget)
     if action == "ack_feedback":
         ack_out: dict[str, Any] = GanttFeedback(root).acknowledge(
             require_str(args, "id"),
@@ -241,9 +213,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
         return ack_out
     if action == "tree":
         tree = plan_gantt_tree(root, args, limit=limit, offset=offset)
-        if tree["truncated"]:
-            tree["nextOffset"] = offset + len(tree["items"])
-        return mcp_plan_budgets.budget_paged_list(tree, offset=offset, max_chars=budget) if compact else tree
+        return mcp_plan_budgets.budget_paged_list(tree, offset=offset, max_chars=page_budget)
     if action == "set_parent":
         if "parent_id" not in args:
             raise ValueError("Provide 'parent_id' (task ID or null to clear).")

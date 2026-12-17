@@ -23,6 +23,8 @@ SERVER_INSTRUCTIONS = (
     "Use the second-brain MCP tools directly for vault search, reading lines "
     "(including batch read_lines via items=[...]), cards, inbox, people, plans, "
     "tasks, OKRs, reports, and integrity checks. "
+    "Tools with a compact option return full fields by default. Respect the user's choice. "
+    "Set compact=true for a smaller response on context-limited clients. Page and byte limits still apply. "
     "Prefer read-only tools (vault_overview, vault_search, read_lines, record_get, "
     "inbox_read, people_read, plan_read, okr_read, report_read, vault_inspect) whenever "
     "inspecting or analyzing data; call *_manage, record_write, or record_lifecycle only "
@@ -161,6 +163,11 @@ def optional_str(args: dict[str, Any], key: str) -> str | None:
     if not isinstance(value, str):
         raise ValueError(f"Parameter '{key}' must be a string.")
     return value
+
+
+def compact_option(description: str) -> dict[str, Any]:
+    """Describe the same opt-in format on read and management tools."""
+    return {"type": "boolean", "default": False, "description": "Full by default. Set true to " + description}
 
 
 def optional_bool(args: dict[str, Any], key: str, default: bool = False) -> bool:

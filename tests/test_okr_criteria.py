@@ -96,7 +96,7 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual(server.call_tool("okr_read", by_title)["structuredContent"], combined)
         (self.root / initial["path"]).unlink()
         self.assertFalse(server.call_tool("vault_inspect", check)["structuredContent"]["allVerified"])
-        compact = server.call_tool("okr_read", {"action": "board", "plan_id": pid})["structuredContent"]
+        compact = server.call_tool("okr_read", {"action": "board", "plan_id": pid, "compact": True})["structuredContent"]
         original = compact["objectives"][0]["results"][0]["criteria"][0]
         self.assertEqual(original["baseline"]["value"], "11")
         self.assertNotIn("current", original)

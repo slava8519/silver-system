@@ -225,15 +225,9 @@ def tool_inbox_manage(
         direction = optional_str(args, "direction")
         rows = Routing(root).rules()
         paged = brief.page((r for r in rows if not direction or r["direction"] == direction), limit, offset)
-        if compact or max_chars is not None:
-            return mcp_plan_budgets.budget_inbox_rules(
-                paged,
-                compact=compact,
-                direction_filter=direction,
-                max_chars=budget,
-                offset=offset,
-            )
-        return paged
+        return mcp_plan_budgets.budget_inbox_rules(
+            paged, compact=compact, direction_filter=direction, max_chars=max_chars, offset=offset,
+        )
     raise ValueError(f"Unsupported inbox_manage action '{action}'.")
 
 
@@ -243,4 +237,4 @@ def tool_inbox_read(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
                "history_sources", "history_preview", "history_receipt"}
     if action not in allowed:
         raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
-    return tool_inbox_manage(root, args, lang=lang, default_compact=True)
+    return tool_inbox_manage(root, args, lang=lang)

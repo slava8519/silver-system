@@ -176,7 +176,7 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     history = "exclude" if raw_history is None else raw_history
     match_mode = optional_str(args, "match_mode") or "any"
     with_owner_context = optional_bool(args, "with_owner_context", False)
-    compact = optional_bool(args, "compact", True)
+    compact = optional_bool(args, "compact")
     include_snapshots = optional_bool(args, "include_snapshots", False)
     path_filter = optional_str(args, "path")
     path_prefix = optional_str(args, "path_prefix")

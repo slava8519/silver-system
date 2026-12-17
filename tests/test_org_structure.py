@@ -496,7 +496,12 @@ class OrgStructureWave3Tests(unittest.TestCase):
         # MCP people_read + people_manage mutations + read-only guard.
         srv = mcp_server.SecondBrainMCPServer(self.root)
         try:
-            r_tree = srv.call_tool("people_read", {"action": "org_tree", "depth": 3})
+            query = {"action": "org_tree", "depth": 3}
+            r_tree = srv.call_tool("people_read", query)
+            self.assertEqual(r_tree, srv.call_tool("people_read", dict(query, compact=False)))
+            reduced = srv.call_tool("people_read", dict(query, compact=True))["structuredContent"]
+            self.assertEqual(reduced["totalUnits"], 4)
+            self.assertNotEqual(reduced, r_tree["structuredContent"])
             self.assertFalse(r_tree["isError"], r_tree)
             self.assertEqual(r_tree["structuredContent"]["totalUnits"], 4)
             r_chain = srv.call_tool("people_read", {"action": "org_chain", "id": eng_a1["id"]})

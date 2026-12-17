@@ -134,7 +134,7 @@ def people_org_action(
             return compacted_chain
         return chain
     if action == "org_sync":
-        compact = optional_bool(args, "compact", True)
+        compact = optional_bool(args, "compact", default_compact)
         synced = people_api.org_sync(
             root,
             units=args.get("units"),
@@ -316,4 +316,4 @@ def tool_people_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
     if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
         raise ValueError("Modifying owner context is not allowed in people_read; use people_manage.")
-    return tool_people_manage(root, args, default_compact=True)
+    return tool_people_manage(root, args)

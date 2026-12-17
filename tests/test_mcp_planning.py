@@ -32,7 +32,7 @@ class MCPPlanningTests(MCPServerFixture):
         call("plan_gantt", {**write, "due_quarter": "2027-Q2"}, expect_error=True)
         saved = call("plan_gantt", write)
         self.assertTrue(saved["changed"])
-        current = call("plan_read", {**read, "max_chars": 1600})
+        current = call("plan_read", {**read, "max_chars": 1600, "compact": True})
         self.assertEqual(current["revision"], saved["revision"])
         outcome = current["items"][0]["outcome"]
         self.assertEqual((outcome["dueQuarter"], outcome["actor"]), ("2027-Q1", "ai"))

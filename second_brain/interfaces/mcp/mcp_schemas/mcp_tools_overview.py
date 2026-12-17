@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ....search import api as search
-from .mcp_tools_common import WEB_VIEWS
+from .mcp_tools_common import WEB_VIEWS, compact_option
 
 
 def tool_vault_overview() -> dict[str, Any]:
@@ -159,11 +159,7 @@ def tool_vault_search() -> dict[str, Any]:
                     "default": False,
                     "description": "Include migration/card snapshots in Sources/Originals/ that duplicate live cards (default false so scopes=['original'] returns raw transcripts and extracted attachments).",
                 },
-                "compact": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Return compact hits with adaptive query-centered snippets and a ~8.5 KB byte budget to avoid tool-output spilling (default true; pass false for full raw lines).",
-                },
+                "compact": compact_option("return query-centered snippets instead of full search hits."),
                 "max_chars": {
                     "type": "integer",
                     "minimum": 1000,

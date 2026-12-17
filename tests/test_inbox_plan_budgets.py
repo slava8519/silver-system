@@ -308,7 +308,12 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
             })
 
         # Multi-direction inbox_read(rules) stays compact <= 8800 B with instructionsTruncated
-        rules_compact = self._mcp("inbox_read", {"action": "rules", "limit": 10})
+        rules = {"action": "rules", "limit": 10}
+        full = self._mcp("inbox_read", rules)
+        self.assertEqual(full, self._mcp("inbox_read", dict(rules, compact=False)))
+        self.assertGreater(self._bytes(full), mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS)
+        self.assertTrue(all(len(r["instructions"]) > 1000 for r in full["items"]))
+        rules_compact = self._mcp("inbox_read", dict(rules, compact=True))
         self.assertLessEqual(self._bytes(rules_compact), mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS)
         self.assertEqual(rules_compact["total"], 6)
         self.assertTrue(all(r.get("instructionsTruncated") for r in rules_compact["items"]))
@@ -472,7 +477,7 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
         self.assertEqual(v_dir["itemsTotal"], 5)
 
         # 2. plan_read(task_show) compacts long journal <= 5000 B while keeping manual=True + feedback + ack_feedback intact!
-        ts = self._mcp("plan_read", {"action": "task_show", "id": t0["id"], "limit": 20, "max_chars": 5000})
+        ts = self._mcp("plan_read", {"action": "task_show", "id": t0["id"], "compact": True, "limit": 20, "max_chars": 5000})
         self.assertLessEqual(self._bytes(ts), 5000)
         self.assertTrue(ts.get("compact"))
         self.assertEqual(ts["latestTotal"], 17)
@@ -482,13 +487,21 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
         while ts["truncated"]:
             self.assertEqual(ts["nextOffset"], len(ids))
             ts = self._mcp("plan_read", {
-                "action": "task_show", "id": t0["id"], "limit": 4, "offset": len(ids), "max_chars": 5000,
+                "action": "task_show", "id": t0["id"], "compact": True, "limit": 4, "offset": len(ids), "max_chars": 5000,
             })
             self.assertTrue(ts["latest"])
             self.assertLessEqual(self._bytes(ts), 5000)
             ids.extend(row["id"] for row in ts["latest"])
         self.assertEqual(len(ids), 17)
         self.assertEqual(len(set(ids)), 17)
+
+        # Byte and row limits must not switch a full journal to compact citations.
+        query = {"action": "task_show", "id": t0["id"], "limit": 1, "offset": 1, "max_chars": 40000}
+        full = self._mcp("plan_read", query)
+        self.assertEqual(full, self._mcp("plan_read", dict(query, compact=False)))
+        self.assertFalse(full.get("compact"))
+        self.assertEqual([entry["id"] for entry in full["latest"]], ids[1:2])
+        self.assertEqual(full["nextOffset"], 2)
 
         ts_manual = self._mcp("plan_read", {"action": "task_show", "id": t0["id"], "manual": True, "max_chars": 5000})
         self.assertLessEqual(self._bytes(ts_manual), 5000)
