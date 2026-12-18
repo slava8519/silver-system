@@ -146,7 +146,7 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             costs = {name: profile.rule(name).cost for name in (field.CONTEXT, field.DASHBOARD)}
             brain = config["sources"]["second-brain"]
             brain["server"] = dict(command=sys.executable, cwd=str(ROOT),
-                                   args=["-m", "second_brain.mcp_server", "--vault", str(lab.vault_path())])
+                                   args=["-s", "-m", "second_brain.mcp_server", "--vault", str(lab.vault_path())])
             config["sources"] = {"second-brain": brain}
             config["environments"] = {"delivery-lab": [field.CONTEXT]}
             snapshot = await bundle.pin(config)

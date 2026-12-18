@@ -18,6 +18,7 @@ from second_brain_gateway.cli import changes
 from second_brain_gateway.policy import compact, digest
 
 Json = dict[str, Any]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class Stdio:
@@ -28,8 +29,13 @@ class Stdio:
 
     async def start(self, vault: Path, home: Path, snapshot: Bundle | None = None, mode: str = "daily") -> None:
         args = (changes(home, snapshot, mode, False)["changes"][0]["args"] if snapshot
-                else ["-I", "-m", "second_brain.mcp_server", "--vault", str(vault)])
-        env = {"HOME": str(home.parent), "PATH": os.defpath, "SECOND_BRAIN_GATEWAY_HOME": str(home),
+                else ["-s", "-m", "second_brain.mcp_server", "--vault", str(vault)])
+        if args[:1] == ["-I"]:
+            args = ["-s", *args[1:]]
+        env = {"HOME": str(home.parent), "PATH": os.defpath,
+               "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]),
+               "PYTHONSAFEPATH": "1",
+               "SECOND_BRAIN_GATEWAY_HOME": str(home),
                "SECOND_BRAIN_GATEWAY_NO_BROWSER": "1"}
         self.proc = await asyncio.create_subprocess_exec(
             sys.executable, *args, cwd=vault, env=env, stdin=asyncio.subprocess.PIPE,

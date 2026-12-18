@@ -423,9 +423,10 @@ async def calibrate(name: str, *, local: bool = False) -> Json:
         snapshot.install(home, root, "")
         server = StdioServerParameters(
             command=sys.executable, cwd=str(ROOT),
-            args=["-I", "-m", "second_brain_gateway", "serve", "--home", str(home),
+            args=["-s", "-m", "second_brain_gateway", "serve", "--home", str(home),
                   "--revision", snapshot.revision, "--environment", mode],
-            env={k: os.environ[k] for k in VARIABLES if k in os.environ},
+            env={"PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]), "PYTHONSAFEPATH": "1",
+                 **{k: os.environ[k] for k in VARIABLES if k in os.environ}},
         )
         async with asyncio.timeout(240), stdio_client(server) as streams:
             async with ClientSession(*streams) as proxy:

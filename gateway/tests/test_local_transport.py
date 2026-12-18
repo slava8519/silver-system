@@ -29,14 +29,17 @@ from second_brain_gateway.runtime import Runtime
 
 from daily_harness import Stdio
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def traced_child(params: StdioServerParameters, **kwargs: object) -> object:
     """Track only the synthetic child. Leave both stdio and the installed MCP intact."""
     assert params.command == sys.executable
-    assert params.args[:3] == ["-I", "-m", "second_brain.mcp_server"]
+    assert params.args[:3] in (["-I", "-m", "second_brain.mcp_server"], ["-s", "-m", "second_brain.mcp_server"])
     capture = (
         "import os,sys; from pathlib import Path; "
         "assert 'GATEWAY_TEST_TOKEN' not in os.environ and sys.flags.isolated; "
+        f"sys.path.insert(0, {str(ROOT)!r}); "
         "Path('pid').write_text(str(os.getpid())); "
         "from second_brain.mcp_server import main; "
         "assert main()==0; Path('released').write_text(str(os.getpid()))"
@@ -133,8 +136,8 @@ sys.exit(main())
 """
 
         def launch(params, **kwargs):
-            self.assertEqual(params.args[:3], ["-I", "-m", "second_brain.mcp_server"])
-            params.args[:3] = ["-I", "-c", browser]
+            self.assertIn(params.args[:3], (["-I", "-m", "second_brain.mcp_server"], ["-s", "-m", "second_brain.mcp_server"]))
+            params.args[:3] = ["-I", "-c", f"import sys; sys.path.insert(0, {str(ROOT)!r})\n" + browser]
             return stdio_client(params, **kwargs)
 
         async def serve(tools, invoke, **kwargs):
@@ -162,7 +165,8 @@ sys.exit(main())
     async def test_sdk_roundtrip_daily_extensions_and_pause(self) -> None:
         params = StdioServerParameters(
             command=sys.executable,
-            args=["-I", "-c", _SERVER, str(self.home), str(self.vault), self.session, self.revision],
+            args=["-s", "-c", _SERVER, str(self.home), str(self.vault), self.session, self.revision],
+            env={"PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]), "PYTHONSAFEPATH": "1"},
         )
         async with asyncio.timeout(20), stdio_client(params) as streams, ClientSession(*streams) as client:
             info = await client.initialize()

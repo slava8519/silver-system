@@ -60,7 +60,10 @@ class CalibrationOperatorTests(unittest.TestCase):
         if name == self.failure:
             raise subprocess.CalledProcessError(17, argv, stderr="internal-only")
         if name == "gateway_pressure":
-            self.assertIn("-I", argv)
+            self.assertIn("-s", argv)
+            self.assertNotIn("-I", argv)
+            self.assertNotIn("-E", argv)
+            self.assertIn("PYTHONPATH", kwargs.get("env", {}))
             data = dict(gatewayProcesses=3, deniedPosts=0)
         else:
             self.assertIn("--run", argv)

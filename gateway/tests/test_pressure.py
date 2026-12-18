@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,14 +11,17 @@ from unittest import TestCase
 
 from second_brain_gateway.defaults import group_limits, tool_limits
 
-SCRIPT = Path(__file__).resolve().parents[2] / "lab" / "analyst" / "gateway_pressure.py"
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "lab" / "analyst" / "gateway_pressure.py"
 
 
 class PressureTests(TestCase):
     def test_shared_admission_and_aggregate_report(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
-                [sys.executable, "-I", str(SCRIPT)], cwd=folder, text=True, capture_output=True, timeout=75,
+                [sys.executable, "-s", str(SCRIPT)], cwd=folder, text=True, capture_output=True, timeout=75,
+                env={**os.environ, "PYTHONSAFEPATH": "1",
+                     "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")])},
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(list(Path(folder).iterdir()), [])

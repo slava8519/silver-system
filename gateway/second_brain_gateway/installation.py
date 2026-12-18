@@ -43,6 +43,13 @@ def builds() -> Json:
     }
 
 
+def _core_checkout() -> Path | None:
+    package = Path(second_brain.__file__).resolve().parent.parent
+    purelib = Path(sysconfig.get_path("purelib")).resolve()
+    platlib = Path(sysconfig.get_path("platlib")).resolve()
+    return None if package in (purelib, platlib) else package
+
+
 def doctor(core_python: Path | None = None) -> Json:
     reviewed_catalog()
     scripts = Path(sysconfig.get_path("scripts"))
@@ -60,8 +67,15 @@ def doctor(core_python: Path | None = None) -> Json:
                   "from importlib.metadata import version; "
                   "print(json.dumps([str(Path(second_brain.__file__).parent),version('second-brain'),"
                   "sysconfig.get_path('scripts')]))")
-        peer = subprocess.run([core_python, "-I", "-B", "-c", script], capture_output=True, check=True,
-                              timeout=10, env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ})
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
+        checkout = _core_checkout()
+        if checkout is not None and core_python.resolve() == Path(sys.executable).resolve():
+            peer_args: list[str | Path] = [core_python, "-s", "-B", "-c", script]
+            env["PYTHONPATH"] = str(checkout)
+            env["PYTHONSAFEPATH"] = "1"
+        else:
+            peer_args = [core_python, "-I", "-B", "-c", script]
+        peer = subprocess.run(peer_args, capture_output=True, check=True, timeout=10, env=env)
         folder, version, commands = json.loads(peer.stdout)
         matched = (_tree(Path(folder)) == current["core"] and current["coreVersion"] == version
                    and all(os.access(Path(commands) / (name + suffix), os.X_OK)

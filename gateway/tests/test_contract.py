@@ -1,6 +1,7 @@
 """Contract captured from the pre-migration direct stdio server on synthetic data."""
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from copy import deepcopy
@@ -16,12 +17,18 @@ from second_brain.interfaces.mcp.tool_registry import build_tool_handlers
 from second_brain_gateway.effects import ACTIONS, classify, reviewed_catalog, requires_approval
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
 class ContractTest(unittest.IsolatedAsyncioTestCase):
     async def test_real_catalog_dispatcher_and_review_agree(self) -> None:
         with TemporaryDirectory() as folder:
             vault = core.initialize(Path(folder) / "notes", language="ru")
-            config = StdioServerParameters(command=sys.executable,
-                args=["-I", "-m", "second_brain.mcp_server", "--vault", str(vault)])
+            config = StdioServerParameters(
+                command=sys.executable,
+                args=["-s", "-m", "second_brain.mcp_server", "--vault", str(vault)],
+                env={"PYTHONPATH": str(ROOT), "PYTHONSAFEPATH": "1"},
+            )
             async with stdio_client(config) as streams, ClientSession(*streams) as client:
                 await client.initialize()
                 live = [t.model_dump(mode="json", by_alias=True, exclude_none=True)

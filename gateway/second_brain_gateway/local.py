@@ -11,12 +11,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import sysconfig
 from time import monotonic
 from types import TracebackType
 from typing import Any
 
 from mcp import ClientSession, McpError, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
+import second_brain
 from second_brain.gateway import api
 from second_brain.interfaces.mcp.mcp_schemas import SERVER_NAME, SERVER_VERSION, SUPPORTED_PROTOCOL_VERSIONS
 
@@ -161,7 +163,12 @@ class LocalSession:
                 return
 
     def _parameters(self) -> StdioServerParameters:
-        args = ["-I", "-m", "second_brain.mcp_server", "--vault", str(self.vault), "--web-port", str(self.web_port)]
+        package = Path(second_brain.__file__).resolve().parent.parent
+        purelib = Path(sysconfig.get_path("purelib")).resolve()
+        platlib = Path(sysconfig.get_path("platlib")).resolve()
+        checkout = None if package in (purelib, platlib) else package
+        flag = "-I" if checkout is None else "-s"
+        args = [flag, "-m", "second_brain.mcp_server", "--vault", str(self.vault), "--web-port", str(self.web_port)]
         if self.lang:
             args.extend(["--lang", self.lang])
         # stdio_client adds only its platform allowlist (HOME, PATH, etc.).
@@ -171,6 +178,9 @@ class LocalSession:
             "SECOND_BRAIN_GATEWAY_SESSION": self.session,
             "SECOND_BRAIN_GATEWAY_MODE": "investigation" if self.restricted else "daily",
         }
+        if checkout is not None:
+            env["PYTHONPATH"] = str(checkout)
+            env["PYTHONSAFEPATH"] = "1"
         return StdioServerParameters(command=sys.executable, args=args, cwd=self.home, env=env)
 
     async def _disconnect(self) -> None:

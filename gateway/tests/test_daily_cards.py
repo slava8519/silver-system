@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -161,8 +162,10 @@ class DirectComparison(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             a, b, home = root / "Прямой A", root / "Через шлюз B", root / "home"
-            example = Path(__file__).resolve().parents[2] / "examples/analyst_vault.py"
-            data = json.loads(subprocess.check_output([sys.executable, "-IB", example, a]))
+            root_dir = Path(__file__).resolve().parents[2]
+            example = root_dir / "examples/analyst_vault.py"
+            env = {**os.environ, "PYTHONPATH": str(root_dir), "PYTHONSAFEPATH": "1"}
+            data = json.loads(subprocess.check_output([sys.executable, "-s", "-B", example, a], env=env))
             shutil.copytree(a, b)
             note_id = data["environments"]["shop-lab"]
             lock = prepare(b, pair=[note_id, "metrics-lab"])

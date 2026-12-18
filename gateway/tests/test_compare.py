@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -117,7 +118,8 @@ class ComparisonTests(TestCase):
                 episode.rmdir()
                 packet(episode, [{"source": "secret-source", "tool": "secret-tool", "arguments": {"secret": "value"},
                                   "response": "secret-response"}])
-            result = subprocess.run([sys.executable, "-I", str(SCRIPT), directory], cwd=directory,
+            result = subprocess.run([sys.executable, "-s", str(SCRIPT), directory], cwd=directory,
+                                    env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONSAFEPATH": "1"},
                                     text=True, capture_output=True, timeout=15, check=True)
         for hidden in ("secret", "sample-run", "assembly", "delivery-lab", "0000000000000000", directory):
             self.assertNotIn(hidden, result.stdout + result.stderr)
@@ -142,7 +144,8 @@ class ComparisonTests(TestCase):
             control = root / f"{0:016x}" / "control.json"
             control.unlink()
             control.symlink_to(root / f"{1:016x}" / "control.json")
-            result = subprocess.run([sys.executable, "-I", str(SCRIPT), directory], cwd=directory,
+            result = subprocess.run([sys.executable, "-s", str(SCRIPT), directory], cwd=directory,
+                                    env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONSAFEPATH": "1"},
                                     text=True, capture_output=True, timeout=15)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")

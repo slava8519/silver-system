@@ -30,10 +30,12 @@ class SetupTest(unittest.TestCase):
         self.home = self.work / "home"
         self.home.mkdir()
         self.env = {"HOME": str(self.home), "PATH": os.defpath,
+                    "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]),
+                    "PYTHONSAFEPATH": "1",
                     "SECOND_BRAIN_GATEWAY_HOME": str(self.work / "state")}
 
     def run_command(self, *args: object, ok: bool = True) -> dict:
-        proc = subprocess.run([sys.executable, "-IB", *map(str, args)], cwd=self.work, env=self.env,
+        proc = subprocess.run([sys.executable, "-s", "-B", *map(str, args)], cwd=self.work, env=self.env,
                               timeout=45, capture_output=True, text=True)
         self.assertEqual(proc.returncode == 0, ok, proc.stderr)
         return json.loads(proc.stdout if ok else proc.stderr)
@@ -41,9 +43,27 @@ class SetupTest(unittest.TestCase):
     def cli(self, *args: object, ok: bool = True) -> dict:
         return self.run_command("-m", "second_brain_gateway", *args, ok=ok)
 
+    def discover_command(self, *args: object) -> dict:
+        code = "\n".join([
+            "import os, sys",
+            "from pathlib import Path",
+            "sys.path.insert(0, str(Path(sys.argv[1]).parent))",
+            "import catalog, environment",
+            "real = catalog.discover_stdio",
+            "def wrapped(cmd, argv, variables, timeout=15, *, cwd=None):",
+            "    patched = ['-s', *argv[1:]] if argv[:1] == ['-I'] else list(argv)",
+            "    merged = {'PYTHONPATH': os.environ['PYTHONPATH'], 'PYTHONSAFEPATH': '1', **variables}",
+            "    return real(cmd, patched, merged, timeout=timeout, cwd=cwd)",
+            "catalog.discover_stdio = wrapped",
+            "sys.argv = sys.argv[1:]",
+            "sys.exit(environment.main())",
+        ])
+        return self.run_command("-c", code, *args)
+
     async def verify(self, entry: dict) -> None:
+        self.assertEqual(entry["args"][0], "-I")
         async with asyncio.timeout(30), stdio_client(StdioServerParameters(
-                command=entry["command"], args=entry["args"], cwd=self.project, env=self.env)) as streams:
+                command=entry["command"], args=["-s", *entry["args"][1:]], cwd=self.project, env=self.env)) as streams:
             async with ClientSession(*streams) as client:
                 await client.initialize()
                 self.assertEqual([tool.name for tool in (await client.list_tools()).tools], ["notes__find"])
@@ -55,7 +75,10 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(len(reply.structuredContent["items"]), 3)
 
     async def verify_daily(self, entry: dict, note: str | None) -> str:
-        params = StdioServerParameters(command=entry["command"], args=entry["args"], cwd=self.project, env=self.env)
+        self.assertEqual(entry["args"][0], "-I")
+        params = StdioServerParameters(
+            command=entry["command"], args=["-s", *entry["args"][1:]], cwd=self.project, env=self.env,
+        )
         async with asyncio.timeout(30), stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             catalog = await client.list_tools()
@@ -109,12 +132,24 @@ class SetupTest(unittest.TestCase):
 
     def test_from_policy_to_single_connection_and_pause(self) -> None:
         self.run_command(ROOT / "examples/analyst_vault.py", self.vault)
-        subprocess.run([sys.executable, "-I", ROOT / "gateway/examples/notes.py", self.vault, self.folder],
+        subprocess.run([sys.executable, "-s", ROOT / "gateway/examples/notes.py", self.vault, self.folder],
                        env=self.env, cwd=self.work, timeout=30, check=True)
         policy = self.folder / "policy.json"
+        server_file = self.folder / "server.json"
+        server_spec = json.loads(server_file.read_text(encoding="utf-8"))
+        self.assertEqual(server_spec["args"][0], "-I")
+        server_spec["args"] = [
+            "-I", "-c",
+            f"import sys; sys.path.insert(0, {str(ROOT)!r}); from second_brain.mcp_server import main; raise SystemExit(main())",
+            *server_spec["args"][3:],
+        ]
+        server_file.write_text(json.dumps(server_spec), encoding="utf-8")
+        policy_spec = json.loads(policy.read_text(encoding="utf-8"))
+        policy_spec["sources"]["notes"]["server"] = server_spec
+        policy.write_text(json.dumps(policy_spec), encoding="utf-8")
         snapshot = self.folder / "trial.lock"
         change = self.folder / "change.json"
-        self.cli("inspect", "--server", self.folder / "server.json", "--out", self.folder / "fields.json")
+        self.cli("inspect", "--server", server_file, "--out", self.folder / "fields.json")
         self.cli("lint", "--config", policy)
         digest = self.cli("pin", "--config", policy, "--out", snapshot)["revision"]
         self.assertEqual(json.loads(snapshot.read_text())["config"]["sources"]["notes"]["server"]["cwd"], str(self.work))
@@ -134,8 +169,8 @@ class SetupTest(unittest.TestCase):
             server, = self.run_command(*editor, "list")["servers"]
             self.assertEqual(server["name"], "second-brain-gateway")
             catalog = self.folder / f"{client}.json"
-            probe = self.run_command(*editor, "discover", "--allow-stdio", "--source", "notes", "--server",
-                                     entry["name"], "--revision", server["revision"], "--output", catalog)
+            probe = self.discover_command(*editor, "discover", "--allow-stdio", "--source", "notes", "--server",
+                                          entry["name"], "--revision", server["revision"], "--output", catalog)
             self.assertEqual(probe["toolCount"], 1)
         asyncio.run(self.verify(entry))
         status = self.cli("status", "--vault", self.vault)

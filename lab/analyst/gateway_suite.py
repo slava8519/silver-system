@@ -25,13 +25,15 @@ def probe(script: str, run_id: str | None = None, *, local: bool = False) -> Jso
     """The diagnostic receives the lab name only, never the requested case or the answer key."""
     args = [sys.executable]
     if run_id is None:
-        args.append("-I")
+        args.append("-s")
     args.append(str(runtime.HERE / script))
     if run_id is not None:
         args.extend(("--run", run_id))
     if local:
         args.append("--local-context")
-    result = subprocess.run(args, cwd=runtime.ROOT, check=True, capture_output=True, timeout=360)
+    env = {**os.environ, "PYTHONSAFEPATH": "1",
+           "PYTHONPATH": os.pathsep.join([str(runtime.ROOT), str(runtime.ROOT / "gateway")])}
+    result = subprocess.run(args, cwd=runtime.ROOT, env=env, check=True, capture_output=True, timeout=360)
     data = json.loads(result.stdout)
     if not isinstance(data, dict):
         raise ValueError("Unexpected calibration response")
