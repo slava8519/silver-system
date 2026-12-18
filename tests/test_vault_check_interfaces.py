@@ -6,8 +6,6 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import threading
 import unittest
@@ -17,6 +15,13 @@ from second_brain.core import state_store, storage
 from second_brain.inbox.api import Batch
 from second_brain.vault.api import check_after_intake, check_vault
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+    from .vault_test_helpers import http_json_request
+else:
+    from cli_test_helpers import run_cli_json
+    from vault_test_helpers import http_json_request
 
 
 class VaultCheckInterfaces(unittest.TestCase):
@@ -34,24 +39,10 @@ class VaultCheckInterfaces(unittest.TestCase):
         self.addCleanup(http.shutdown)
 
     def request(self, path, data=None, status=200):
-        conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
-        try:
-            conn.request("POST" if data is not None else "GET", path,
-                         body=json.dumps(data, ensure_ascii=False).encode() if data is not None else None,
-                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.server.server_port}",
-                                  "X-Brain-Vault": self.server.vault_binding})
-            response = conn.getresponse()
-            self.assertEqual(response.status, status)
-            return json.load(response)
-        finally:
-            conn.close()
+        return http_json_request(self.server, path, data, expected_status=status, ensure_ascii=False)
 
     def cli(self, *args, data=None, status=0):
-        result = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                                input=json.dumps(data) if data is not None else None,
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, status, result.stderr + result.stdout)
-        return json.loads(result.stdout)
+        return run_cli_json(self.root, *args, data=data, expected_status=status)
 
     def incoming(self, text):
         (self.root / "Inbox" / "Источник.txt").write_text(text, encoding="utf-8")

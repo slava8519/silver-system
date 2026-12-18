@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..core import state_store, storage
+from ..core.import_files import read_import
 
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
@@ -130,3 +131,8 @@ class Capture:
                             target.unlink()
                         raise
                     return {"path": relative, "size": len(data), "revision": digest}
+
+
+def import_file(root: Path, source: Path, *, allow_inbox: bool = False) -> dict[str, Any]:
+    data = read_import(root, source, MAX_FILE_BYTES, allow_inbox=allow_inbox)
+    return Capture(root).save_file(source.name, data)

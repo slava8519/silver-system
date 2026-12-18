@@ -10,7 +10,7 @@ from typing import Any, Iterable, Iterator, Mapping, Optional
 from urllib.parse import unquote
 
 from ..core import archive_reader, project_layout, storage
-from ..core.card_fields import CYCLE_SEAL, KR_FIELDS, TASK_SCALARS
+from ..core.types import CYCLE_SEAL, KR_FIELDS, TASK_SCALARS
 from ..core.markdown_sections import headings as markdown_headings, prose_lines
 from ..core.source_lines import source_lines
 from ..people.index_api import index_record

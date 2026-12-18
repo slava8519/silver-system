@@ -9,9 +9,13 @@ from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.core import state_store, storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults
-from second_brain.planning import cycle_snapshots
+from second_brain.work import cycle_snapshots
 from second_brain.planning.api import Cycles
 from second_brain.projects.api import ProjectActivity, project_status_group
+if __package__:
+    from .vault_test_helpers import create_card
+else:
+    from vault_test_helpers import create_card
 
 
 class ProjectActivityTests(unittest.TestCase):
@@ -28,7 +32,7 @@ class ProjectActivityTests(unittest.TestCase):
         return run(self.parser.parse_args(["--vault", str(root or self.root), *args]))
 
     def card(self, kind, title, **fields):
-        return storage.read_record(storage.create(self.root, kind, title, **fields))["id"]
+        return create_card(self.root, kind, title, **fields)
 
     def test_distinct_project_links_in_mcp_for_three_directions(self) -> None:
         server = SecondBrainMCPServer(self.root, lang="ru")

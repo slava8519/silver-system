@@ -6,8 +6,6 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -17,6 +15,11 @@ from second_brain.inbox.api import Batch, inbox_activity, record_arrival
 from second_brain.interfaces.web.workspace_web import get_workspace_route
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.vault.api import Workspace
+
+if __package__:
+    from .cli_test_helpers import run_cli, run_cli_json
+else:
+    from cli_test_helpers import run_cli, run_cli_json
 
 
 class ArrivalViewTests(unittest.TestCase):
@@ -231,7 +234,6 @@ class ArrivalViewTests(unittest.TestCase):
         direction = storage.read_record(storage.create(self.root, "direction", "Личное"))["id"]
         project = storage.create(self.root, "project", "Ремонт", direction=direction)
         self.add("Выбор цвета", 3, project=project)
-        cli = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "overview"]
         flags = ["--arrivals", "--materials", "--kind", "meeting", "--arrival-view", "boundary"]
         client = SecondBrainMCPServer(self.root, lang="en")
         self.addCleanup(client.close)
@@ -242,10 +244,10 @@ class ArrivalViewTests(unittest.TestCase):
                                ("project_title", "Ремонт", {"project_id": storage.read_record(project)["id"]})):
             expected = self.read("boundary", **ids)
             flag = "--" + key.replace("_", "-")
-            self.assertEqual(json.loads(subprocess.check_output(cli + flags + [flag, name])), expected)
-            repeated = subprocess.run(cli + flags + [flag, "Другой", flag, name], capture_output=True)
+            self.assertEqual(run_cli_json(self.root, "overview", *flags, flag, name), expected)
+            repeated = run_cli(self.root, "overview", *flags, flag, "Другой", flag, name)
             self.assertNotEqual(repeated.returncode, 0)
-            self.assertNotEqual(subprocess.run(cli + ["--states", flag, name], capture_output=True).returncode, 0)
+            self.assertNotEqual(run_cli(self.root, "overview", "--states", flag, name).returncode, 0)
             query = {**base, key: name}
             params = {**query, "materials": "true"}
             self.assertEqual(get_workspace_route(vault, api, params, language="en"), (200, expected))

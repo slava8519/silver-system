@@ -9,6 +9,7 @@ from typing import Any
 from ..core import storage
 from ..core.import_files import read_import
 from . import people, teams
+from .contracts import ExistingPersonState, ExistingTeamState
 from .org_sync_apply import build_sync_response, prepare_sync_tx, publish_sync_tx
 from .org_sync_plan import plan_org_sync, split_unit_path
 
@@ -78,11 +79,11 @@ def load_payload(
 
 def load_existing_state(
     root: Path,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], set[str]]:
+) -> tuple[dict[str, ExistingPersonState], dict[str, ExistingTeamState], set[str]]:
     """Load existing teams and people directly from disk under the active vault lock."""
     svc = teams.Teams(root)
-    existing_people: dict[str, dict[str, Any]] = {}
-    existing_teams: dict[str, dict[str, Any]] = {}
+    existing_people: dict[str, ExistingPersonState] = {}
+    existing_teams: dict[str, ExistingTeamState] = {}
     reserved_paths: set[str] = set()
 
     for path, raw, record in svc.people.cards():

@@ -5,15 +5,34 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 
 from ..catalog import api as catalog
 from ..core import brief, storage
 from ..core.text_utils import normalize
 from . import people, teams
+from .contracts import (
+    ChildUnitSummary,
+    EntityBrief,
+    EscalationLead,
+    LedUnitSummary,
+    OrgChainPersonResult,
+    OrgChainTeamResult,
+    OrgPathNode,
+    OrgTreeNode,
+    OrgTreeResult,
+    OwnerAnchor,
+    PersonBriefRow,
+    PersonSnapshotRow,
+    PersonUnitBadge,
+    PersonUnitLink,
+    TeamBriefSummary,
+    TeamParentInfo,
+    TeamSnapshotRow,
+)
 
 
-def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]] | None:
+def _load_from_sqlite(root: Path) -> tuple[dict[str, PersonSnapshotRow], dict[str, TeamSnapshotRow]] | None:
     """Read (people_map, teams_map) from warm unified SQLite org_entities table, or None."""
     try:
         with catalog.optional(root) as db:
@@ -22,13 +41,13 @@ def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, 
             rows = catalog.organization_rows(db)
             if rows is None:
                 return None
-            people_map: dict[str, dict[str, Any]] = {}
-            teams_map: dict[str, dict[str, Any]] = {}
+            people_map: dict[str, PersonSnapshotRow] = {}
+            teams_map: dict[str, TeamSnapshotRow] = {}
             for row in rows:
                 etype = row["entity_type"]
                 aliases = json.loads(row["aliases"]) if row["aliases"] else []
                 if etype == "person":
-                    item: dict[str, Any] = {
+                    item: PersonSnapshotRow = {
                         "id": row["id"], "name": row["title"], "path": row["path"],
                         "placement": row["placement"] or "root", "status": row["status"] or "active",
                         "aliases": aliases, "managerId": row["manager_id"],
@@ -45,7 +64,7 @@ def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, 
                 elif etype == "team":
                     if row["id"] in teams_map:
                         return None
-                    item = {
+                    team_item: TeamSnapshotRow = {
                         "id": row["id"], "name": row["title"], "path": row["path"],
                         "status": row["status"] or "active", "aliases": aliases,
                         "parentId": row["parent_id"],
@@ -53,12 +72,12 @@ def _load_from_sqlite(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, 
                         "memberIds": json.loads(row["member_ids"]) if row["member_ids"] else [],
                     }
                     if row["group_kind"]:
-                        item["groupKind"] = row["group_kind"]
+                        team_item["groupKind"] = row["group_kind"]
                     if row["summary"]:
-                        item["summary"] = row["summary"]
+                        team_item["summary"] = row["summary"]
                     if row["external_id"]:
-                        item["externalId"] = row["external_id"]
-                    teams_map[row["id"]] = item
+                        team_item["externalId"] = row["external_id"]
+                    teams_map[row["id"]] = team_item
             return people_map, teams_map
     except (OSError, sqlite3.Error, ValueError, TypeError, IndexError, KeyError):
         return None
@@ -68,7 +87,7 @@ def load_snapshot(
     root: Path,
     *,
     use_cache: bool = True,
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+) -> tuple[dict[str, PersonSnapshotRow], dict[str, TeamSnapshotRow]]:
     """Return (people_map, teams_map) strictly from shared metadata (never ## Личные наблюдения)."""
     resolved = Path(root).expanduser().resolve()
     if use_cache:
@@ -122,7 +141,8 @@ def owner_anchor(root: Path) -> dict[str, Any] | None:
             "owner": owner_row, "team": team_row, "orgPath": org_path,
             "manager": manager, "subTeams": sub_teams, "members": [],
         }
-        return teams.build_owner_anchor(ctx_stub, people_map=people_map, teams_map=teams_map)
+        anchor = teams.build_owner_anchor(ctx_stub, people_map=people_map, teams_map=teams_map)
+        return cast("dict[str, Any] | None", anchor)
     except (OSError, ValueError):
         return None
 
@@ -138,14 +158,19 @@ def build_server_instructions(root: Path, base_instructions: str, *, max_anchor_
     return f"{base_instructions}\n\n{block}"
 
 
-def _person_brief(person: Mapping[str, Any]) -> dict[str, Any]:
-    row: dict[str, Any] = {
+def _person_brief(person: PersonSnapshotRow) -> PersonBriefRow:
+    row: PersonBriefRow = {
         "id": person["id"], "name": person["name"], "path": person["path"],
         "placement": person.get("placement", "root"), "status": person.get("status", "active"),
     }
-    for key in ("role", "focus", "contacts", "externalId"):
-        if key in person and person[key] is not None:
-            row[key] = person[key]
+    if "role" in person:
+        row["role"] = person["role"]
+    if "focus" in person:
+        row["focus"] = person["focus"]
+    if "contacts" in person:
+        row["contacts"] = person["contacts"]
+    if "externalId" in person:
+        row["externalId"] = person["externalId"]
     return row
 
 
@@ -166,10 +191,10 @@ def _descendant_team_ids(root_team_id: str, children_map: Mapping[str, list[str]
 
 
 def _children_index(
-    teams_map: Mapping[str, dict[str, Any]],
+    teams_map: Mapping[str, TeamSnapshotRow],
     *,
     include_inactive: bool = False,
-) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]]]:
+) -> tuple[dict[str, TeamSnapshotRow], dict[str, list[str]]]:
     visible = {
         tid: unit for tid, unit in teams_map.items()
         if include_inactive or unit.get("status", "active") != "archived"
@@ -184,9 +209,9 @@ def _children_index(
 
 def _subtree_people_ids(
     team_id: str,
-    visible_teams: Mapping[str, dict[str, Any]],
+    visible_teams: Mapping[str, TeamSnapshotRow],
     children_map: Mapping[str, list[str]],
-    visible_people: Mapping[str, dict[str, Any]],
+    visible_people: Mapping[str, PersonSnapshotRow],
 ) -> set[str]:
     ids: set[str] = set()
     for tid in _descendant_team_ids(team_id, children_map):
@@ -231,29 +256,30 @@ def org_tree(
             if not unit.get("parentId") or unit["parentId"] not in visible_teams
         ]
 
-    def build_node(tid: str, level: int, ancestry: set[str]) -> dict[str, Any]:
+    def build_node(tid: str, level: int, ancestry: set[str]) -> OrgTreeNode:
         unit = visible_teams[tid]
         direct_members = [mid for mid in unit.get("memberIds", ()) if mid in visible_people]
         subtree_ids = _subtree_people_ids(tid, visible_teams, children_map, visible_people)
         child_ids = [cid for cid in children_map.get(tid, ()) if cid not in ancestry]
-        node: dict[str, Any] = {
+        node: OrgTreeNode = {
             "id": unit["id"], "name": unit["name"], "path": unit["path"],
             "status": unit.get("status", "active"),
-            **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
-            **({"summary": unit["summary"]} if unit.get("summary") else {}),
             "leads": [teams.lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
             "memberCount": len(direct_members),
             "totalSubtreeCount": len(subtree_ids),
             "childCount": len(child_ids),
+            "children": [],
         }
+        if "groupKind" in unit:
+            node["groupKind"] = unit["groupKind"]
+        if "summary" in unit:
+            node["summary"] = unit["summary"]
         if include_members:
             node["members"] = [_person_brief(visible_people[mid]) for mid in direct_members]
         if level < depth:
             node["children"] = [build_node(cid, level + 1, ancestry | {cid}) for cid in child_ids]
-        else:
-            node["children"] = []
-            if child_ids:
-                node["truncatedChildren"] = True
+        elif child_ids:
+            node["truncatedChildren"] = True
         return node
 
     assigned_people: set[str] = set()
@@ -262,40 +288,43 @@ def org_tree(
             if pid in visible_people:
                 assigned_people.add(pid)
 
-    return {
+    tree_result: OrgTreeResult = {
         "roots": [build_node(rid, 1, {rid}) for rid in root_ids],
         "totalUnits": len(visible_teams),
         "totalPeople": len(visible_people),
         "unassignedCount": len(visible_people) - len(assigned_people),
     }
+    return cast("dict[str, Any]", tree_result)
 
 
 def _unit_child_summaries(
     parent_id: str,
-    visible_teams: Mapping[str, dict[str, Any]],
+    visible_teams: Mapping[str, TeamSnapshotRow],
     children_map: Mapping[str, list[str]],
-    active_people: Mapping[str, dict[str, Any]],
-    people_map: Mapping[str, dict[str, Any]],
-) -> list[dict[str, Any]]:
-    child_list: list[dict[str, Any]] = []
+    active_people: Mapping[str, PersonSnapshotRow],
+    people_map: Mapping[str, PersonSnapshotRow],
+) -> list[ChildUnitSummary]:
+    child_list: list[ChildUnitSummary] = []
     for cid in children_map.get(parent_id, ()):
         cu = visible_teams[cid]
-        child_list.append({
+        child: ChildUnitSummary = {
             "id": cid, "name": cu["name"], "path": cu["path"],
-            **({"groupKind": cu["groupKind"]} if cu.get("groupKind") else {}),
             "memberCount": sum(1 for m in cu.get("memberIds", ()) if m in active_people),
             "totalSubtreeCount": len(_subtree_people_ids(cid, visible_teams, children_map, active_people)),
             "leads": [teams.lead_brief(lid, people_map) for lid in cu.get("leadIds", ())],
-        })
+        }
+        if "groupKind" in cu:
+            child["groupKind"] = cu["groupKind"]
+        child_list.append(child)
     return child_list
 
 
 def _person_units_and_led_ids(
     entity_id: str,
-    teams_map: Mapping[str, dict[str, Any]],
-    people_map: Mapping[str, dict[str, Any]],
-) -> tuple[list[dict[str, Any]], set[str]]:
-    member_units: list[dict[str, Any]] = []
+    teams_map: Mapping[str, TeamSnapshotRow],
+    people_map: Mapping[str, PersonSnapshotRow],
+) -> tuple[list[PersonUnitLink], set[str]]:
+    member_units: list[PersonUnitLink] = []
     led_unit_ids: set[str] = set()
     for tid, unit in sorted(
         teams_map.items(),
@@ -308,25 +337,27 @@ def _person_units_and_led_ids(
         if is_lead:
             led_unit_ids.add(tid)
         path_nodes = teams.build_org_path(tid, teams_map, people_map)
-        member_units.append({
+        link_row: PersonUnitLink = {
             "id": tid, "name": unit["name"], "path": unit["path"],
-            **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
             "status": unit.get("status", "active"), "isLead": is_lead, "isMember": is_member,
             "orgPath": [n["name"] for n in path_nodes],
-        })
+        }
+        if "groupKind" in unit:
+            link_row["groupKind"] = unit["groupKind"]
+        member_units.append(link_row)
     return member_units, led_unit_ids
 
 
 def _person_escalation_and_reports(
     entity_id: str,
-    manager: dict[str, Any] | None,
+    manager: EntityBrief | None,
     led_unit_ids: set[str],
-    teams_map: Mapping[str, dict[str, Any]],
+    teams_map: Mapping[str, TeamSnapshotRow],
     children_map: Mapping[str, list[str]],
-    active_people: Mapping[str, dict[str, Any]],
-    people_map: Mapping[str, dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    escalation: list[dict[str, Any]] = []
+    active_people: Mapping[str, PersonSnapshotRow],
+    people_map: Mapping[str, PersonSnapshotRow],
+) -> tuple[list[EntityBrief], list[PersonBriefRow]]:
+    escalation: list[EntityBrief] = []
     seen = {entity_id}
     cur_mgr = manager
     while cur_mgr and cur_mgr.get("id") and cur_mgr["id"] not in seen:
@@ -354,50 +385,55 @@ def _person_escalation_and_reports(
                 for mid in child.get("memberIds", ()):
                     if mid != entity_id and mid in active_people:
                         candidate_reports.add(mid)
-    direct_reports: list[dict[str, Any]] = []
+    direct_reports: list[PersonBriefRow] = []
     for cid in sorted(candidate_reports, key=lambda pid: (people_map[pid]["name"].casefold(), pid)):
         resolved_mgr = teams.resolve_manager(cid, people_map, teams_map)
         if resolved_mgr and resolved_mgr.get("id") == entity_id:
-            direct_reports.append({**_person_brief(people_map[cid]), "via": resolved_mgr.get("via")})
+            report_row = _person_brief(people_map[cid])
+            report_row["via"] = resolved_mgr.get("via")
+            direct_reports.append(report_row)
     return escalation, direct_reports
 
 
 def _org_chain_person(
     entity_id: str,
-    people_map: Mapping[str, dict[str, Any]],
-    teams_map: Mapping[str, dict[str, Any]],
-    visible_teams: Mapping[str, dict[str, Any]],
+    people_map: Mapping[str, PersonSnapshotRow],
+    teams_map: Mapping[str, TeamSnapshotRow],
+    visible_teams: Mapping[str, TeamSnapshotRow],
     children_map: Mapping[str, list[str]],
-    active_people: Mapping[str, dict[str, Any]],
+    active_people: Mapping[str, PersonSnapshotRow],
     *,
     include_peers: bool,
-) -> dict[str, Any]:
+) -> OrgChainPersonResult:
     person = people_map[entity_id]
     member_units, led_unit_ids = _person_units_and_led_ids(entity_id, teams_map, people_map)
     primary_unit_id = member_units[0]["id"] if member_units else None
     org_path = teams.build_org_path(primary_unit_id, teams_map, people_map) if primary_unit_id else []
     manager = teams.resolve_manager(entity_id, people_map, teams_map, primary_team_id=primary_unit_id)
-    explicit_mgr: dict[str, Any] | None = None
-    if person.get("managerId"):
+    explicit_mgr: PersonBriefRow | EntityBrief | None = None
+    explicit_id = person.get("managerId")
+    if explicit_id:
         explicit_mgr = (
-            _person_brief(people_map[person["managerId"]])
-            if person["managerId"] in people_map
-            else teams.missing_entity(person["managerId"])
+            _person_brief(people_map[explicit_id])
+            if explicit_id in people_map
+            else cast(EntityBrief, teams.missing_entity(explicit_id))
         )
     escalation, direct_reports = _person_escalation_and_reports(
         entity_id, manager, led_unit_ids, teams_map, children_map, active_people, people_map
     )
-    led_units: list[dict[str, Any]] = []
+    led_units: list[LedUnitSummary] = []
     for tid in sorted(led_unit_ids, key=lambda u: (teams_map[u]["name"].casefold(), u)):
         unit = teams_map[tid]
-        led_units.append({
+        led_row: LedUnitSummary = {
             "id": tid, "name": unit["name"], "path": unit["path"],
-            **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
             "memberCount": sum(1 for m in unit.get("memberIds", ()) if m in active_people),
             "totalSubtreeCount": len(_subtree_people_ids(tid, visible_teams, children_map, active_people)) if tid in visible_teams else 0,
             "childUnits": _unit_child_summaries(tid, visible_teams, children_map, active_people, people_map),
-        })
-    result: dict[str, Any] = {
+        }
+        if "groupKind" in unit:
+            led_row["groupKind"] = unit["groupKind"]
+        led_units.append(led_row)
+    result: OrgChainPersonResult = {
         "entityType": "person", "person": _person_brief(person), "manager": manager,
         "explicitManager": explicit_mgr, "units": member_units, "orgPath": org_path,
         "escalationChain": escalation, "directReports": direct_reports, "ledUnits": led_units,
@@ -417,43 +453,45 @@ def _org_chain_person(
 
 def _org_chain_team(
     entity_id: str,
-    teams_map: Mapping[str, dict[str, Any]],
-    people_map: Mapping[str, dict[str, Any]],
-    visible_teams: Mapping[str, dict[str, Any]],
+    teams_map: Mapping[str, TeamSnapshotRow],
+    people_map: Mapping[str, PersonSnapshotRow],
+    visible_teams: Mapping[str, TeamSnapshotRow],
     children_map: Mapping[str, list[str]],
-    active_people: Mapping[str, dict[str, Any]],
+    active_people: Mapping[str, PersonSnapshotRow],
     *,
     include_peers: bool,
-) -> dict[str, Any]:
+) -> OrgChainTeamResult:
     unit = teams_map[entity_id]
     org_path = teams.build_org_path(entity_id, teams_map, people_map)
     parent_id = unit.get("parentId")
-    parent_info: dict[str, Any] | None = None
+    parent_info: TeamParentInfo | None = None
     if parent_id:
         if parent_id in teams_map:
             pu = teams_map[parent_id]
-            parent_info = {
-                "id": pu["id"], "name": pu["name"], "path": pu["path"],
-                **({"groupKind": pu["groupKind"]} if pu.get("groupKind") else {}),
-            }
+            parent_info = {"id": pu["id"], "name": pu["name"], "path": pu["path"]}
+            if "groupKind" in pu:
+                parent_info["groupKind"] = pu["groupKind"]
         else:
-            parent_info = teams.missing_entity(parent_id)
+            parent_info = cast(TeamParentInfo, teams.missing_entity(parent_id))
     child_units = _unit_child_summaries(entity_id, visible_teams, children_map, active_people, people_map)
-    escalation: list[dict[str, Any]] = []
+    escalation: list[EscalationLead] = []
     seen_leads: set[str] = set()
     for node in reversed(org_path):
         for lead in node.get("leads", ()):
-            if lead.get("id") and lead["id"] not in seen_leads:
-                seen_leads.add(lead["id"])
-                escalation.append({**lead, "viaTeamId": node["id"], "viaTeamName": node["name"]})
-    team_summary: dict[str, Any] = {
+            lead_id = lead.get("id")
+            if lead_id and lead_id not in seen_leads:
+                seen_leads.add(lead_id)
+                escalation.append(cast(EscalationLead, {**lead, "viaTeamId": node["id"], "viaTeamName": node["name"]}))
+    team_summary: TeamBriefSummary = {
         "id": unit["id"], "name": unit["name"], "path": unit["path"],
         "status": unit.get("status", "active"),
-        **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
-        **({"summary": unit["summary"]} if unit.get("summary") else {}),
     }
+    if "groupKind" in unit:
+        team_summary["groupKind"] = unit["groupKind"]
+    if "summary" in unit:
+        team_summary["summary"] = unit["summary"]
     member_count = sum(1 for m in unit.get("memberIds", ()) if m in active_people)
-    result: dict[str, Any] = {
+    result: OrgChainTeamResult = {
         "entityType": "team", "team": team_summary, "parent": parent_info,
         "leads": [teams.lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
         "orgPath": org_path, "escalationChain": escalation, "childUnits": child_units,
@@ -464,15 +502,17 @@ def _org_chain_team(
         ),
     }
     if include_peers:
-        result["peers"] = [
-            {
-                "id": tid, "name": sibling["name"], "path": sibling["path"],
-                **({"groupKind": sibling["groupKind"]} if sibling.get("groupKind") else {}),
-                "leads": [teams.lead_brief(lid, people_map) for lid in sibling.get("leadIds", ())],
-            }
-            for tid, sibling in sorted(visible_teams.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0]))
-            if tid != entity_id and sibling.get("parentId") == parent_id
-        ]
+        peers: list[OrgPathNode] = []
+        for tid, sibling in sorted(visible_teams.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
+            if tid != entity_id and sibling.get("parentId") == parent_id:
+                peer_node: OrgPathNode = {
+                    "id": tid, "name": sibling["name"], "path": sibling["path"],
+                    "leads": [teams.lead_brief(lid, people_map) for lid in sibling.get("leadIds", ())],
+                }
+                if "groupKind" in sibling:
+                    peer_node["groupKind"] = sibling["groupKind"]
+                peers.append(peer_node)
+        result["peers"] = peers
     return result
 
 
@@ -487,13 +527,13 @@ def org_chain(root: Path, entity_id: str, *, include_peers: bool = False) -> dic
     active_people = {pid: p for pid, p in people_map.items() if p.get("status", "active") != "inactive"}
 
     if entity_id in people_map:
-        return _org_chain_person(
+        return cast("dict[str, Any]", _org_chain_person(
             entity_id, people_map, teams_map, visible_teams, children_map, active_people, include_peers=include_peers
-        )
+        ))
     if entity_id in teams_map:
-        return _org_chain_team(
+        return cast("dict[str, Any]", _org_chain_team(
             entity_id, teams_map, people_map, visible_teams, children_map, active_people, include_peers=include_peers
-        )
+        ))
     raise FileNotFoundError(f"Человек или подразделение не найдены: {entity_id}")
 
 
@@ -540,7 +580,7 @@ def list_people(
         else:
             target_units = {team_id}
 
-    person_units: dict[str, list[tuple[str, dict[str, Any], bool]]] = {}
+    person_units: dict[str, list[tuple[str, TeamSnapshotRow, bool]]] = {}
     for tid, unit in sorted(teams_map.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
         lead_set = set(unit.get("leadIds", ()))
         mem_set = set(unit.get("memberIds", ()))
@@ -548,7 +588,7 @@ def list_people(
             person_units.setdefault(pid, []).append((tid, unit, pid in lead_set))
 
     term = normalize(match.strip())
-    entries: list[dict[str, Any]] = []
+    entries: list[PersonBriefRow] = []
     for pid, p in people_map.items():
         if status and status != "all" and p.get("status", "active") != status:
             continue
@@ -578,10 +618,13 @@ def list_people(
                 continue
         row = _person_brief(p)
         if p_units:
-            row["units"] = [
-                {"id": tid, "name": unit["name"], **({"isLead": True} if is_lead else {})}
-                for tid, unit, is_lead in p_units
-            ]
+            badges: list[PersonUnitBadge] = []
+            for tid, unit, is_lead in p_units:
+                badge: PersonUnitBadge = {"id": tid, "name": unit["name"]}
+                if is_lead:
+                    badge["isLead"] = True
+                badges.append(badge)
+            row["units"] = badges
         entries.append(row)
 
     entries.sort(key=lambda entry: (entry["name"].casefold(), entry["id"]))

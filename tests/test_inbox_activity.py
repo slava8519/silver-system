@@ -3,8 +3,6 @@ import hashlib
 from http.client import HTTPConnection
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -14,6 +12,11 @@ from second_brain.core import storage
 from second_brain.inbox import inbox_activity as activity
 from second_brain.inbox.api import Batch, Capture
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class InboxActivityTests(unittest.TestCase):
@@ -174,9 +177,8 @@ class InboxActivityTests(unittest.TestCase):
         response = conn.getresponse()
         self.assertEqual(response.status, 200)
         page = json.load(response)
-        cli = subprocess.check_output([sys.executable, "-m", "second_brain", "--vault", str(self.root),
-                                       "overview", "--arrivals", "--kind", "recipe", "--limit", "1"])
-        self.assertEqual(json.loads(cli), page)
+        cli = run_cli_json(self.root, "overview", "--arrivals", "--kind", "recipe", "--limit", "1")
+        self.assertEqual(cli, page)
         self.assertEqual(page["items"][0]["kinds"], {"recipe": 1})
         conn.request("GET", "/api/inbox/arrivals?day=2026-99-01")
         response = conn.getresponse()

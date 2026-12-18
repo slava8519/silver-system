@@ -24,7 +24,7 @@ from .gantt_entries import (
     text_digest as text_digest,
 )
 from ..core.markdown_sections import fenced_lines, has_marker
-from .plan_core import validate_due
+from ..work.api import validate_due
 
 
 HEADINGS: dict[str, str] = {"brief": "Коротко", "latest": "Последнее"}

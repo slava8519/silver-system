@@ -11,9 +11,8 @@ import json
 import re
 
 from ..core import plan_transaction, state_store, storage
-from ..work.api import due_options, read_due_history as read_history
+from ..work.api import due_options, read_due_history as read_history, validate_due
 from .dependencies import date_impact
-from .plan_core import validate_due
 from .planning import Planning
 
 __all__ = ["Deadlines", "date_event", "read_history"]

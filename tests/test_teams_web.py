@@ -7,6 +7,10 @@ import unittest
 
 from second_brain.core import storage
 from second_brain.interfaces.web.webserver import server
+if __package__:
+    from .vault_test_helpers import http_json_request
+else:
+    from vault_test_helpers import http_json_request
 
 
 class TeamsWebTests(unittest.TestCase):
@@ -21,18 +25,8 @@ class TeamsWebTests(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(self.httpd.shutdown)
 
-    def request(self, path, data=None, status=200):
-        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
-        try:
-            conn.request("GET" if data is None else "POST", "/api/" + path,
-                         body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
-                                                                                   "X-Brain-Vault": self.httpd.vault_binding})
-            response = conn.getresponse()
-            result = json.loads(response.read())
-            self.assertEqual(response.status, status, result)
-            return result
-        finally:
-            conn.close()
+    def request(self, path, data=None, status=200, *, owner=False):
+        return http_json_request(self.httpd, "/api/" + path, data, expected_status=status, owner=owner)
 
     def test_inbox_and_directory_remain_available_with_unrelated_broken_notes(self):
         direction = storage.create(self.root, "direction", "Дом")
@@ -199,6 +193,16 @@ class TeamsWebTests(unittest.TestCase):
 
         # POST /api/people/update (set explicit manager and later deactivate)
         eng_detail = self.request("person?id=" + colleague["id"])
+        self.request(
+            "people/update",
+            {
+                "id": colleague["id"],
+                "revision": eng_detail["revision"],
+                "focus": "k6 и Chaos Engineering",
+                "manager": owner["id"],
+            },
+            403,
+        )
         eng_updated = self.request(
             "people/update",
             {
@@ -207,6 +211,7 @@ class TeamsWebTests(unittest.TestCase):
                 "focus": "k6 и Chaos Engineering",
                 "manager": owner["id"],
             },
+            owner=True,
         )
         self.assertEqual(eng_updated["focus"], "k6 и Chaos Engineering")
         self.assertEqual(eng_updated["manager"]["id"], owner["id"])
@@ -247,7 +252,7 @@ class TeamsWebTests(unittest.TestCase):
 
         # Mark inactive and verify status filter
         eng_after = self.request("person?id=" + colleague["id"])
-        self.request("people/update", {"id": colleague["id"], "revision": eng_after["revision"], "status": "inactive"})
+        self.request("people/update", {"id": colleague["id"], "revision": eng_after["revision"], "status": "inactive"}, owner=True)
         active_list = self.request("people?status=active")
         self.assertNotIn(colleague["id"], [p["id"] for p in active_list["items"]])
         inactive_list = self.request("people?status=inactive")

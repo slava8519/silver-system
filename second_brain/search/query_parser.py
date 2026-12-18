@@ -270,8 +270,3 @@ def compile_scorer(parsed: ParsedQuery) -> Callable[[Iterable[str | None]], tupl
         return best, full
 
     return score
-
-
-def score_branch_hits(parsed: ParsedQuery, texts: Iterable[str | None]) -> tuple[int, bool]:
-    """Return (best_branch_hit_count, any_full_branch_matched) for one standalone record."""
-    return compile_scorer(parsed)(texts)

@@ -18,6 +18,11 @@ from second_brain.vault import api as vault_check
 from second_brain.inbox import extract_text
 from second_brain.search import api as search
 
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
+
 
 class ExtractTextTests(unittest.TestCase):
     def setUp(self):
@@ -141,21 +146,13 @@ class ExtractTextTests(unittest.TestCase):
                 thread.join(5)
 
         # 3. CLI quick-capture (--text and --stdin)
-        repo = Path(__file__).resolve().parents[1]
-        cli_text = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), "quick-capture",
-             "--text", "Купить фильтр", "--title", "Дом"],
-            cwd=repo, capture_output=True, text=True, check=True,
-        )
-        saved_text = json.loads(cli_text.stdout)
+        saved_text = run_cli_json(self.root, "quick-capture", "--text", "Купить фильтр", "--title", "Дом")
         self.assertTrue((self.root / saved_text["path"]).is_file())
         self.assertIn("Купить фильтр", (self.root / saved_text["path"]).read_text(encoding="utf-8"))
 
-        cli_stdin = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), "quick-capture", "--stdin", "--title", "Буфер"],
-            input="Строка из буфера обмена\n", cwd=repo, capture_output=True, text=True, check=True,
+        saved_stdin = run_cli_json(
+            self.root, "quick-capture", "--stdin", "--title", "Буфер", stdin="Строка из буфера обмена\n"
         )
-        saved_stdin = json.loads(cli_stdin.stdout)
         self.assertIn("Строка из буфера обмена", (self.root / saved_stdin["path"]).read_text(encoding="utf-8"))
 
     @unittest.skipUnless(sys.platform == "darwin" and bool(shutil.which("swift")), "Requires macOS with Swift/Vision/PDFKit")

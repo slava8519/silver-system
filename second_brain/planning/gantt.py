@@ -8,7 +8,14 @@ from typing import Any, Mapping
 from datetime import datetime, timezone
 
 from ..core import plan_transaction, state_store, storage
-from .cycle_snapshots import SNAPSHOT_ROW, closed_metadata, frozen_rows
+from ..work.api import (
+    SNAPSHOT_ROW,
+    TASK_SCALARS,
+    closed_metadata,
+    current_field,
+    frozen_rows,
+    outline as plan_outline,
+)
 from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
 from .gantt_metrics import plan_metrics
@@ -39,8 +46,6 @@ from .gantt_core import (
     write_entry,
 )
 from ..okr.api import KeyResults, current_readiness, current_resolution, visible_snapshot
-from .plan_core import TASK_SCALARS, current_field
-from .plan_tree_core import outline as plan_outline
 from .planning import Planning
 from .schedule import resolved_history, schedule_history, validate_start
 

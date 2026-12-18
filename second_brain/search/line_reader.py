@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from ..core import archive_reader, storage
-from ..core.card_fields import TASK_SCALARS
+from ..core.types import TASK_SCALARS
 from ..planning.api import redact_task
 from ..project_records.api import redact_card
 from ..core.originals import bytes_digest, PendingArrivals

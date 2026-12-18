@@ -12,9 +12,8 @@ from ..core.linked_facts import fact_id
 from ..okr.api import KeyResults, metric_task_ids
 from ..people.visibility_api import require_shared_sources
 from ..project_records.api import resolve_event_source
-from ..work.api import CardEntry, GroupEntry, PlanCards
+from ..work.api import CardEntry, GroupEntry, PlanCards, group_title, outline
 from .gantt_core import read_entries
-from .plan_tree_core import group_title, outline
 
 GROUP_FIELDS = ("plan_id", "group_key")
 GROUP_FOLDER = "Plans/Groups"

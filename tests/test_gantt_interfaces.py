@@ -3,8 +3,6 @@ import http.client
 import json
 from pathlib import Path
 from urllib.parse import urlencode
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -14,6 +12,11 @@ from second_brain.core import storage
 from second_brain.gateway.api import vault_key
 from second_brain.planning.api import Gantt, GanttFeedback, Planning
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class GanttInterfaces(unittest.TestCase):
@@ -45,9 +48,8 @@ class GanttInterfaces(unittest.TestCase):
             conn.close()
 
     def cli(self, *args, data=None, success=True):
-        result = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                                input=json.dumps(data) if data is not None else None, text=True,
-                                capture_output=True, timeout=15)
+        payload = json.dumps(data) if data is not None else None
+        result = run_cli(self.root, *args, stdin=payload)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return json.loads(result.stdout) if success else result.stderr
 

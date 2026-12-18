@@ -624,11 +624,7 @@ def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, 
         if body and not header.endswith((b"\r", b"\n")):
             header += b"\n"
         updated = header + body.encode("utf-8")
-        with staged_write(path, updated) as staged:
-            staged.chmod(stat.S_IMODE(path.stat().st_mode))
-            if path.is_symlink() or path.read_bytes() != data:
-                raise ConflictError(f"Файл изменился. Перечитайте запись: {path}")
-            os.replace(staged, path)
+        fs_ops.replace_bytes(path, data, updated)
     return (path, updated) if with_content else path
 
 

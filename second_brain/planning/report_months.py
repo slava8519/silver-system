@@ -12,8 +12,7 @@ from urllib.parse import quote
 from ..core import storage
 from ..core.citations import line_ref
 from ..okr.api import KeyResults, resolve_observation_source, visible_snapshot
-from ..work.api import task_is_inactive
-from .cycle_snapshots import closed_metadata
+from ..work.api import closed_metadata, task_is_inactive
 from .gantt import Gantt
 from .gantt_core import row_fields
 from .gantt_metrics import plan_metrics

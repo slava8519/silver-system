@@ -1,10 +1,13 @@
 import json
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -18,10 +21,7 @@ class VaultWorkflow(unittest.TestCase):
         self.vault = Path(self.temp.name) / "Three directions"
 
     def cli(self, *args, expect_success=True):
-        result = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.vault), *args],
-            cwd=PROJECT, capture_output=True, text=True, timeout=20,
-        )
+        result = run_cli(self.vault, *args)
         if expect_success:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:

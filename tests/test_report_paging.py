@@ -2,8 +2,6 @@
 
 from argparse import Namespace
 import json
-import subprocess
-import sys
 import unittest
 
 from second_brain import mcp_server
@@ -14,8 +12,10 @@ from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Planning
 
 if __package__:
+    from .cli_test_helpers import run_cli, run_cli_json
     from .mcp_server_fixture import MCPServerFixture
 else:
+    from cli_test_helpers import run_cli, run_cli_json
     from mcp_server_fixture import MCPServerFixture
 
 
@@ -96,19 +96,18 @@ class ReportMCPTests(MCPServerFixture):
         area = storage.read_record(storage.create(self.root, "direction", "Home"))["id"]
         goal = KeyResults(self.root).create_objective("Planting", plan_id=plan, direction=area)["id"]
         owner = "objective/" + goal
-        cli = [sys.executable, "-m", "second_brain", "--vault", str(self.root)]
-        read = [*cli, "gantt-outcomes", plan, "--owner-key", owner]
-        initial = json.loads(subprocess.check_output(read))
-        write = [*cli, "gantt-outcome", plan, owner, "--mode", "deadline", "--due-quarter", "2024-Q2",
+        read = ("gantt-outcomes", plan, "--owner-key", owner)
+        initial = run_cli_json(self.root, *read)
+        write = ["gantt-outcome", plan, owner, "--mode", "deadline", "--due-quarter", "2024-Q2",
                  "--confirmed-on-time", "--revision", initial["revision"]]
         for name, line in (("Plan", "Agreed deadline Q2 2024."), ("Review", "Planting completed on time.")):
             note = storage.create(self.root, "note", name, line)
             write.extend(["--source", note.relative_to(self.root).as_posix(), "--line",
                           str(storage.read_record(note)["body_start"]), "--quote", line])
-        self.assertNotEqual(subprocess.run(write[:-2], capture_output=True).returncode, 0)
-        self.assertEqual(json.loads(subprocess.check_output(read)), initial)
-        saved = json.loads(subprocess.check_output(write))
-        result = json.loads(subprocess.check_output(read))
+        self.assertNotEqual(run_cli(self.root, *write[:-2]).returncode, 0)
+        self.assertEqual(run_cli_json(self.root, *read), initial)
+        saved = run_cli_json(self.root, *write)
+        result = run_cli_json(self.root, *read)
         self.assertEqual(result["revision"], saved["revision"])
         outcome = result["items"][0]["outcome"]
         self.assertEqual(len(outcome["sources"]), 2)

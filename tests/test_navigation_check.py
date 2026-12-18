@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -13,6 +11,11 @@ from second_brain.core import storage
 from second_brain.interfaces.mcp.mcp_vault_tools import tool_vault_check, tool_vault_inspect
 from second_brain.planning.api import Planning, Cycles
 from second_brain.vault import api as vault
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class NavigationCheck(unittest.TestCase):
@@ -142,9 +145,7 @@ class NavigationCheck(unittest.TestCase):
     def test_cli_mcp_and_snapshot_isolation(self):
         (self.root / "Home.md").write_text("[one](1.md) [two](2.md)")
         self.assertEqual(vault.check_vault(self.root)["status"], "ok")
-        cli = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root),
-                              "check", "--links", "--offset", "1", "--limit", "1"],
-                             capture_output=True, text=True, timeout=10)
+        cli = run_cli(self.root, "check", "--links", "--offset", "1", "--limit", "1")
         self.assertEqual(cli.returncode, 1, cli.stderr)
         page = json.loads(cli.stdout)
         self.assertEqual(page["issues"]["total"], 2)

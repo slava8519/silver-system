@@ -17,6 +17,11 @@ from second_brain.planning.api import Planning
 from second_brain.search import api as search
 from second_brain.search import search_index
 
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
+
 
 class SharedCatalogTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -119,7 +124,7 @@ class SharedCatalogTests(unittest.TestCase):
         self.assertEqual(org_graph.load_snapshot(self.root), expected)
         self.assertTrue(search.refresh_index(self.root))
         self.assertEqual(org_graph.load_snapshot(self.root), expected)
-        state_store.delete_state(self.root, "person", peer["id"])
+        delete_state(self.root, "person", peer["id"])
         self.assertIsNone(org_graph.load_snapshot(self.root)[0][peer["id"]]["managerId"])
 
     def test_unindexed_or_missing_org_projection_falls_back_to_people(self) -> None:
@@ -145,8 +150,8 @@ class SharedCatalogTests(unittest.TestCase):
         group = self.teams.create("Unit", request_id="unit", leads=[lead["id"]])
         self.teams.member(group["id"], lead["id"], present=True, revision=group["revision"])
         # Simulate Markdown-only relations. No state fallback can hide a broken link.
-        state_store.delete_state(self.root, "person", peer["id"])
-        state_store.delete_state(self.root, "team", group["id"])
+        delete_state(self.root, "person", peer["id"])
+        delete_state(self.root, "team", group["id"])
         search.rebuild(self.root)
 
         def verify(target: str | None) -> None:

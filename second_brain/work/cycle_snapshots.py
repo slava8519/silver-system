@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
 from ..core import state_store, storage
-from ..core.card_fields import CYCLE_SEAL as CYCLE_SEAL
+from ..core.types import CYCLE_SEAL as CYCLE_SEAL
 
 SNAPSHOT_META = "<!-- brain-cycle: "
 SNAPSHOT_ROW = " <!-- brain-cycle-row: "

@@ -8,22 +8,23 @@ from typing import Any, Mapping
 from datetime import datetime, timezone
 
 from ..core import state_store, storage
-from .cycle_snapshots import closed_metadata
 from ..okr.api import KeyResults, require_line, valid_revision
-from .plan_scope_rules import (
+from ..work.api import (
     SCOPE_HEADING,
     SCOPE_KINDS,
     SCOPE_MARKER,
+    closed_metadata,
+    decisions,
+    group_title,
     last_decisions,
     legacy_events,
-    normalize_reason,
-    validate_event,
-    decisions,
     mark_rows,
+    normalize_reason,
+    outline,
     propagate_exclusions,
     scope_history,
+    validate_event,
 )
-from .plan_tree_core import group_title, outline
 
 
 def scope_row_title(service: KeyResults, path: Path, plan: Mapping[str, Any], kind: str, identifier: str) -> str:

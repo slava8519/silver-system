@@ -40,42 +40,6 @@ def fenced_lines(lines: Sequence[str], *, comments: bool = False) -> tuple[set[i
     return code, opening
 
 
-def write_section_row(
-    body: str, heading: str, marker: str, entry: str | None, newline: str, *, index: int | None = None
-) -> str:
-    """Keep marked list rows in their section, in their original journal order."""
-    lines = body.splitlines(keepends=True)
-    fenced, append_at = fenced_lines(lines, comments=True)
-    sections = headings(lines)
-    start = next((begin for level, title, begin in sections.values() if level == 2 and "## " + title == heading), None)
-    rows = [i for i, line in enumerate(lines) if i not in fenced and line.startswith("- ") and has_marker(line, marker)]
-    if index is not None:
-        lines[index] = entry + newline if entry is not None else ""
-        entry = None
-    position = append_at
-    inside = []
-    if start is not None:
-        end = next((i for i, (level, _, _) in sections.items() if i >= start and level <= 2), append_at)
-        inside = [i for i in rows if start <= i < end]
-        position = inside[-1] + 1 if inside else start
-    insert = []
-    if len(inside) != len(rows):
-        # Older writers appended rows below later headings. Moving every marked
-        # row together preserves the order of changes to the same parent link.
-        insert = [lines[i].rstrip("\r\n") + newline for i in rows if lines[i]]
-        for i in rows:
-            lines[i] = ""
-    if entry is not None:
-        insert.append(entry + newline)
-    if insert:
-        if start is None:
-            insert[:0] = [newline, heading + newline, newline]
-        if position and lines[position - 1] and not lines[position - 1].endswith(("\r", "\n")):
-            insert.insert(0, newline)
-        lines[position:position] = insert
-    return "".join(lines)
-
-
 # Inline code and escaped delimiters are literal Markdown, including Obsidian's %% comments.
 _INLINE_OR_COMMENT = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\<%`]|(?P<opener><!--|%%)")
 

@@ -1,8 +1,6 @@
 import http.client
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -13,6 +11,11 @@ from second_brain.core import storage
 from second_brain.core.citations import source_fragment
 from second_brain.interfaces.web.webserver import server
 
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
+
 
 class WorkingInterfaceTests(unittest.TestCase):
     def test_offline_and_browser_read_the_same_edited_sources(self):
@@ -21,10 +24,7 @@ class WorkingInterfaceTests(unittest.TestCase):
         root = generate(Path(temporary.name) / "Workshop")
 
         def search_offline(query):
-            output = subprocess.check_output(
-                [sys.executable, "-m", "second_brain", "--vault", str(root), "search", query, "--brief"],
-                cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
-            return json.loads(output)
+            return run_cli_json(root, "search", query, "--brief")
 
         before = search_offline("матовой")
         self.assertGreaterEqual(len(before["items"]), 1)

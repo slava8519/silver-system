@@ -6,9 +6,13 @@ import unittest
 from second_brain.core import state_store, storage
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.okr.api import KeyResults
-from second_brain.planning import cycle_snapshots
+from second_brain.work import cycle_snapshots
 from second_brain.planning.api import Cycles, Deadlines, Planning
 from second_brain.__main__ import command_line, run
+if __package__:
+    from .vault_test_helpers import create_card
+else:
+    from vault_test_helpers import create_card
 
 
 class OkrBoardTests(unittest.TestCase):
@@ -26,7 +30,7 @@ class OkrBoardTests(unittest.TestCase):
         self.q1 = self.plan.create_plan("I квартал")
 
     def card(self, kind, title, **options):
-        return storage.read_record(storage.create(self.root, kind, title, **options))["id"]
+        return create_card(self.root, kind, title, **options)
 
     def goal(self, name="Подготовить запуск", period=None, area=None, **options):
         return self.kr.create_objective(name, plan_id=(period or self.q4)["id"], direction=area or self.area, **options)

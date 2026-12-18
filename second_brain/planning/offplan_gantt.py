@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any, Mapping, cast
 
 from ..core import brief, project_layout, state_store, storage
-from . import cycles, dependencies, gantt_core, plan_core, planning
+from . import cycles, dependencies, gantt_core, planning
 from ..okr import api as okr_api
 from ..project_records.api import included_projects, project_status_group
+from ..work import api as plan_core
 from ..work.api import task_is_inactive
 from ..core.types import Record
 

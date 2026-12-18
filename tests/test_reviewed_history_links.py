@@ -1,12 +1,15 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
 from second_brain.core import archive_reader, evidence, storage
 from second_brain.vault import api as history_archive
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class ReviewedHistoryLinksTests(unittest.TestCase):
@@ -128,12 +131,10 @@ class ReviewedHistoryLinksTests(unittest.TestCase):
         before = self.project.read_bytes()
         review_file = self.root.parent / "review.json"
         review_file.write_text(json.dumps(self.review(), ensure_ascii=False))
-        result = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root),
-                                 "project-history-archive", self.project_id, "--as-of", "2026-11-28",
-                                 "--reviewed-links", str(review_file)],
-                                cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        plan = json.loads(result.stdout)
+        plan = run_cli_json(
+            self.root, "project-history-archive", self.project_id, "--as-of", "2026-11-28",
+            "--reviewed-links", str(review_file),
+        )
         self.assertEqual((plan["moved"], plan["skippedLinks"], plan["applied"]), (1, 0, False))
         self.assertEqual(self.project.read_bytes(), before)
 

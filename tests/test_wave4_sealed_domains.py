@@ -19,10 +19,16 @@ from second_brain.projects import api as project_updates
 from second_brain.inbox.api import Batch, Inbox
 from second_brain.okr.api import KeyResults
 from second_brain.people import api as people
-from second_brain.planning import cycle_snapshots, cycles
+from second_brain.planning import cycles
+from second_brain.work import cycle_snapshots
 from second_brain.planning.api import Planning
 from second_brain.reports import reports
 from second_brain.search import api as search
+
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
 from second_brain.vault.api import check_vault
 
 
@@ -264,7 +270,7 @@ class Wave4SealedDomainsTests(unittest.TestCase):
         })
         receipt_l = self.root / res_l["processedPath"]
         st_l = state_store.read_state(self.root, "receipt", l_rev)
-        state_store.delete_state(self.root, "receipt", l_rev)
+        delete_state(self.root, "receipt", l_rev)
         legacy_lines = [f"<!-- fact-id: {fid} -->\n" for fid in st_l["facts"]]
         receipt_l.write_text(receipt_l.read_text(encoding="utf-8") + "".join(legacy_lines), encoding="utf-8")
         (self.root / res_l["person"]["path"]).unlink()

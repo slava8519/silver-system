@@ -1,8 +1,6 @@
 import http.client
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -11,6 +9,13 @@ from urllib.parse import urlencode
 from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli
+    from .vault_test_helpers import http_json_request
+else:
+    from cli_test_helpers import run_cli
+    from vault_test_helpers import http_json_request
 
 
 class ReportInterfaceTests(unittest.TestCase):
@@ -30,18 +35,7 @@ class ReportInterfaceTests(unittest.TestCase):
         return run(self.args.parse_args(["--vault", str(self.root), *args]))
 
     def request(self, path, payload=None, *, status=200, headers=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
-        try:
-            conn.request("GET" if payload is None else "POST", path,
-                         body=None if payload is None else json.dumps(payload),
-                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
-                                  "X-Brain-Vault": self.httpd.vault_binding, **(headers or {})})
-            response = conn.getresponse()
-            body = response.read().decode()
-            self.assertEqual(response.status, status, body[:2000])
-            return json.loads(body) if "json" in response.getheader("Content-Type") else body
-        finally:
-            conn.close()
+        return http_json_request(self.httpd, path, payload, expected_status=status, headers=headers)
 
     def test_catalogs_keep_good_rows_when_an_owner_clears_a_required_property(self):
         for kind, args, fields in [
@@ -101,10 +95,13 @@ class ReportInterfaceTests(unittest.TestCase):
         evidence.write_text(json.dumps([{"path": filename, "line": 3, "claim": "Наблюдение после стирки",
                                          "quote": quote}]), encoding="utf-8")
         body = "## Результат\n\n" + quote
-        argv = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "report-save", "Проба на льне",
-                "--body-file", "-", "--template", first["id"], "--template-version", str(first["version"]),
-                "--template-revision", selected["revision"], "--sources-file", str(evidence), "--request-id", "linen"]
-        saved = subprocess.run(argv, input=body, encoding="utf-8", check=True, capture_output=True, timeout=15)
+        saved = run_cli(
+            self.root, "report-save", "Проба на льне",
+            "--body-file", "-", "--template", first["id"], "--template-version", str(first["version"]),
+            "--template-revision", selected["revision"], "--sources-file", str(evidence), "--request-id", "linen",
+            stdin=body,
+        )
+        self.assertEqual(saved.returncode, 0, saved.stderr)
         self.assertEqual(len(saved.stdout.splitlines()), 1)
         receipt = json.loads(saved.stdout)
         self.assertNotIn("body", receipt)

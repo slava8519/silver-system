@@ -3,8 +3,6 @@ from hashlib import sha256
 import http.client
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -12,6 +10,11 @@ from urllib.parse import urlencode
 
 from second_brain.core import storage
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class CaptureInterfaces(unittest.TestCase):
@@ -45,8 +48,7 @@ class CaptureInterfaces(unittest.TestCase):
                 worker.join()
 
     def cli(self, *args, content=None):
-        return json.loads(subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                                         input=content, capture_output=True, check=True, timeout=10).stdout)
+        return run_cli_json(self.root, *args, stdin=content)
 
     def test_capture_roundtrip_and_deferred_processing(self):
         text = "Строка из переписки.\r\nВторая строка.\n"

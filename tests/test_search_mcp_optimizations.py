@@ -5,8 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import subprocess
-import sys
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +20,12 @@ from second_brain.projects import api as project_updates
 from second_brain.search import api as search, query_parser, search_index
 from second_brain.vault import api as vault_check
 
-REPO = Path(__file__).resolve().parents[1]
+if __package__:
+    from .cli_test_helpers import CLIResult, run_cli
+    from .vault_test_helpers import call_mcp
+else:
+    from cli_test_helpers import CLIResult, run_cli
+    from vault_test_helpers import call_mcp
 
 
 class SearchMcpOptimizationTests(unittest.TestCase):
@@ -37,17 +40,10 @@ class SearchMcpOptimizationTests(unittest.TestCase):
         self.addCleanup(self.srv.close)
 
     def _mcp(self, name: str, args: dict) -> dict:
-        res = self.srv.call_tool(name, args)
-        self.assertFalse(res["isError"], f"MCP {name}({args}) failed: {res}")
-        return res["structuredContent"]
+        return call_mcp(self.srv, name, args)
 
-    def _cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        proc = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-        )
+    def _cli(self, *args: str) -> CLIResult:
+        proc = run_cli(self.root, *args)
         self.assertEqual(proc.returncode, 0, f"CLI {args} failed: {proc.stderr or proc.stdout}")
         return proc
 

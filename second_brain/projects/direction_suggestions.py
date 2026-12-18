@@ -6,9 +6,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import AbstractSet, Any
 
-from ..core import brief, state_store, storage
+from ..core import brief, project_layout, state_store, storage
 from ..project_records.api import visible_originals
-from . import direction_overview, project_layout
+from . import direction_overview
 from .direction_activity import all_stream_events, validate_range
 from .direction_suggestions_scope import (
     PROJECT_INITIATIVE_RE,

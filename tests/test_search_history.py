@@ -2,8 +2,6 @@ import json
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -14,6 +12,11 @@ from second_brain.projects import project_updates
 from second_brain.search import api as search, search_index
 from second_brain.search.api import WorkspaceQuery
 
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
+
 
 class HistorySearchTests(unittest.TestCase):
     def setUp(self):
@@ -23,8 +26,7 @@ class HistorySearchTests(unittest.TestCase):
         self.reader = WorkspaceQuery(self.root)
 
     def cli(self, *args):
-        command = [sys.executable, "-m", "second_brain", "--vault", str(self.root), *args]
-        return json.loads(subprocess.check_output(command, text=True))
+        return run_cli_json(self.root, *args)
 
     def test_current_and_historical_status_use_separate_sources_even_without_index(self):
         for title, area in (("Релиз", "Работа"), ("Переезд", "Личное"), ("Формула", "Парфюмерия")):

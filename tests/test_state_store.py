@@ -22,6 +22,11 @@ from second_brain.planning import api as schedule
 from second_brain.projects import api as project_membership
 from second_brain.projects import api as refresh_projects
 
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
+
 
 class StateStoreTests(unittest.TestCase):
     def setUp(self):
@@ -134,7 +139,7 @@ class StateStoreTests(unittest.TestCase):
         check = vault_check.check_vault(self.root)
         self.assertEqual(check["status"], "issues")
         self.assertTrue(any(i["code"] == "state.orphan" for i in check["issues"]["items"]))
-        state_store.delete_state(self.root, "task", "missing-task-id")
+        delete_state(self.root, "task", "missing-task-id")
 
         # Corrupt state file
         plan_state_path = state_store.state_path(self.root, "plan", plan["id"])

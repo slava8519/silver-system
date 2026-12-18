@@ -120,13 +120,16 @@ class BatchInterfaces(unittest.TestCase):
         with server(self.root, 0, mode="work") as httpd:
             worker = threading.Thread(target=httpd.serve_forever)
             worker.start()
-            def request(path, body=None):
+            def request(path, body=None, *, owner=False):
                 conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
                 try:
+                    headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
+                               "X-Brain-Vault": httpd.vault_binding}
+                    if owner:
+                        headers["Cookie"] = httpd.owner.cookie
                     conn.request("POST" if body is not None else "GET", path,
                                  body=json.dumps(body) if body is not None else None,
-                                 headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{httpd.server_port}",
-                                          "X-Brain-Vault": httpd.vault_binding})
+                                 headers=headers)
                     result = conn.getresponse()
                     return result.status, json.loads(result.read())
                 finally:
@@ -135,7 +138,8 @@ class BatchInterfaces(unittest.TestCase):
                 self.assertEqual(request("/api/inbox")[1]["triageOpen"], 1)
                 self.assertTrue(request("/api/inbox/rules?limit=2")[1]["truncated"])
                 self.assertEqual(request("/api/inbox/triage")[1]["items"], [question])
-                self.assertEqual(request("/api/inbox/resolve", {"id": question["id"], "clarification": "Это Маяк."})[0], 200)
+                self.assertEqual(request("/api/inbox/resolve", {"id": question["id"], "clarification": "Это Маяк."})[0], 403)
+                self.assertEqual(request("/api/inbox/resolve", {"id": question["id"], "clarification": "Это Маяк."}, owner=True)[0], 200)
             finally:
                 httpd.shutdown()
                 worker.join()

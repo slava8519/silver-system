@@ -8,6 +8,10 @@ from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles, Planning
 from second_brain.projects.api import ProjectMembership
 from second_brain.search.api import RelationMap
+if __package__:
+    from .vault_test_helpers import create_card
+else:
+    from vault_test_helpers import create_card
 
 
 class RelationMapTests(unittest.TestCase):
@@ -19,8 +23,7 @@ class RelationMapTests(unittest.TestCase):
         self.planning = Planning(self.root)
 
     def card(self, kind, title, **fields):
-        path = storage.create(self.root, kind, title, **fields)
-        return storage.read_record(path)["id"]
+        return create_card(self.root, kind, title, **fields)
 
     def group(self, key, group):
         return self.service.query("group", id=key, group=group)["items"]

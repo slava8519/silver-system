@@ -16,7 +16,8 @@ from second_brain.core import (
     storage,
     types,
 )
-from second_brain.planning import api as planning, cycle_snapshots, cycles
+from second_brain.planning import api as planning, cycles
+from second_brain.work import cycle_snapshots
 from second_brain.projects import api as project_updates
 from second_brain.inbox import api as routing
 from second_brain.okr import okr, okr_core
@@ -53,7 +54,6 @@ class TypesContractTests(unittest.TestCase):
             "PrivacyMode",
             "HistoryMode",
             "SearchScope",
-            "LegacySearchHit",
             "SearchHit",
             "CitationLine",
             "UnlinkedCitation",
@@ -148,13 +148,6 @@ class TypesContractTests(unittest.TestCase):
             }.issubset(types.StateDocument.__optional_keys__)
         )
 
-        self.assertEqual(
-            types.LegacySearchHit.__required_keys__,
-            frozenset({"path", "id", "title", "start", "end", "text"}),
-        )
-        self.assertEqual(types.LegacySearchHit.__optional_keys__, frozenset())
-        legacy_id_ann = types.LegacySearchHit.__annotations__["id"]
-        self.assertEqual(getattr(legacy_id_ann, "__forward_arg__", legacy_id_ann), "str")
         self.assertEqual(
             types.SearchHit.__required_keys__,
             frozenset({"path", "id", "type", "title", "direction", "start", "end", "text", "score"}),
@@ -393,7 +386,7 @@ class TypesContractTests(unittest.TestCase):
             self._assert_matches_typed_dict(kr_rec, types.Record, expected_types={"unit": (type(None),)})
             self.assertIsNone(kr_rec["unit"])
 
-            # SearchHit & LegacySearchHit contracts across managed and nullable-id scopes
+            # SearchHit contracts across managed and nullable-id scopes
             (root / "Notes/UnmanagedProbe.md").write_text(
                 "# Unmanaged Probe\n\nAlpha Launch unmanaged note.\n",
                 encoding="utf-8",
@@ -403,21 +396,6 @@ class TypesContractTests(unittest.TestCase):
                 encoding="utf-8",
             )
             search.rebuild(root)
-
-            legacy_hit_types: dict[str, tuple[type[Any], ...]] = {
-                "path": (str,),
-                "id": (str,),
-                "title": (str,),
-                "start": (int,),
-                "end": (int,),
-                "text": (str,),
-            }
-            legacy_hits = search.search(root, "Alpha")
-            self.assertTrue(legacy_hits)
-            for legacy_hit in legacy_hits:
-                self._assert_matches_typed_dict(
-                    legacy_hit, types.LegacySearchHit, expected_types=legacy_hit_types
-                )
 
             search_hit_types: dict[str, tuple[type[Any], ...]] = {
                 "path": (str,),

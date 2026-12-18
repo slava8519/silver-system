@@ -8,31 +8,105 @@ from hashlib import sha256
 import json
 from pathlib import Path, PurePosixPath
 import re
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping, Sequence, TypedDict, cast
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
 from ..okr.api import resolve_observation_source, visible_snapshot
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources
-from .cycle_snapshots import closed_metadata, snapshot_digest
+from ..work.api import closed_metadata, snapshot_digest
 from .gantt import Gantt
 from .report_months import project_quarter, quarter_months
 from .report_outcomes import move_text, ongoing_text, outcome_text
 
 
-Row = dict[str, Any]
+class ReportSourceRef(TypedDict, total=False):
+    id: str
+    path: str
+    line: int
+    kind: str
+    ref: str
+    quote: str
+    href: str
+    section: str
+    archivePlan: str
+    unavailable: bool
+
+
+class _ReportCellPartRequired(TypedDict):
+    text: str
+    edited: bool
+    manual: bool
+    sources: list[ReportSourceRef]
+
+
+class ReportCellPart(_ReportCellPartRequired, total=False):
+    editedAsOf: str
+
+
+class ReportDraftChange(TypedDict):
+    resultId: str
+    month: str
+    field: str
+    text: str | None
+    sources: list[ReportSourceRef]
+    actor: str
+    asOf: str
+    changedAt: str
+
+
+class ReportSnapshotMeta(TypedDict):
+    id: str
+    asOf: str
+    createdAt: str
+    path: str
+
+
+class ReportSnapshotEntry(TypedDict):
+    id: str
+    path: str
+    asOf: str
+    createdAt: str
+    sha256: str
+    data: dict[str, Any]
+    revision: str
+
+
+class ReportState(TypedDict):
+    changes: list[ReportDraftChange]
+    snapshots: list[ReportSnapshotEntry]
+
+
+class _GanttReportDataRequired(TypedDict):
+    id: str
+    title: str
+    asOf: str
+    months: list[str]
+    objectives: list[dict[str, Any]]
+    transfers: list[dict[str, Any]]
+    readinessAsOf: str
+
+
+class GanttReportData(_GanttReportDataRequired, total=False):
+    readOnly: bool
+    snapshotId: str | None
+    planRevision: str
+    revision: str
+    snapshots: list[ReportSnapshotMeta]
+
+
 CellKey = tuple[str, str, str]
 _DOMAIN = "ganttReports"
 _INVALID = "Проверьте сохранённые версии помесячного отчёта плана."
 _FIELDS = {"resultId", "month", "field", "text"}
 
 
-def _key(row: Row) -> CellKey:
+def _key(row: Mapping[str, Any]) -> CellKey:
     return row["resultId"], row["month"], row["field"]
 
 
-def _version(data: Row) -> str:
+def _version(data: Mapping[str, Any]) -> str:
     return snapshot_digest(["gantt-report-v1", data])
 
 
@@ -40,30 +114,35 @@ def _relative(as_of: str, identifier: str) -> str:
     return f"Reports/Gantt/{as_of} - {identifier}.md"
 
 
-def _metadata(snapshot: Row) -> Row:
-    return {k: snapshot[k] for k in ("id", "asOf", "createdAt", "path")}
+def _metadata(snapshot: ReportSnapshotEntry) -> ReportSnapshotMeta:
+    return {
+        "id": snapshot["id"],
+        "asOf": snapshot["asOf"],
+        "createdAt": snapshot["createdAt"],
+        "path": snapshot["path"],
+    }
 
 
-def _stored_link(ref: Row) -> Row:
+def _stored_link(ref: Mapping[str, Any]) -> ReportSourceRef:
     # Manual edits can retain the draft's generated work-card links. New
     # citations supplied by a caller always pass through verify_sources.
     kind = ref.get("kind")
     if kind not in ("task", "key_result"):
-        return dict(evidence.linked_source(ref, allow_originals=True))
+        return cast(ReportSourceRef, dict(evidence.linked_source(ref, allow_originals=True)))
     path = PurePosixPath(ref["path"])
     folder = "Tasks" if kind == "task" else "Plans/OKR"
     if (not path.is_relative_to(folder) or ".." in path.parts or path.suffix != ".md"
             or type(ref["line"]) is not int or ref["line"] < 1 or not isinstance(ref["id"], str)):
         raise ValueError(_INVALID)
     if kind == "key_result":
-        return {key: ref[key] for key in ("id", "path", "line", "kind")}
+        return {"id": ref["id"], "path": ref["path"], "line": ref["line"], "kind": "key_result"}
     if not re.fullmatch("[a-f0-9]{64}", ref["ref"]):
         raise ValueError(_INVALID)
     href = f"/source/{quote(ref['id'], safe='')}?kind=task&line={ref['line']}&ref={ref['ref']}#cited-line"
-    return {**ref, "href": href}
+    return cast(ReportSourceRef, {**ref, "href": href})
 
 
-def _state(root: Path, identifier: str) -> Row:
+def _state(root: Path, identifier: str) -> ReportState:
     present, state = state_store.get_domain(root, "plan", identifier, _DOMAIN)
     if not present:
         return {"changes": [], "snapshots": []}
@@ -90,17 +169,17 @@ def _state(root: Path, identifier: str) -> Row:
                 raise ValueError
     except (TypeError, KeyError, ValueError, AttributeError) as error:
         raise storage.ConflictError(_INVALID) from error
-    return state
+    return cast(ReportState, state)
 
 
-def _identity(data: Row) -> str:
+def _identity(data: Mapping[str, Any]) -> str:
     return str(uuid5(NAMESPACE_URL, "second-brain/gantt-report/" + _version(data)))
 
 
-def _edits(state: Row, as_of: str) -> dict[CellKey, Row]:
+def _edits(state: ReportState, as_of: str) -> dict[CellKey, ReportDraftChange]:
     # Report time is independent of the moment an edit was recorded. An older
     # reconstruction must not replace a more recent wording in the live plan.
-    active: dict[CellKey, Row] = {}
+    active: dict[CellKey, ReportDraftChange] = {}
     for entry in state["changes"]:
         key = _key(entry)
         if entry["asOf"] <= as_of and (key not in active or active[key]["asOf"] <= entry["asOf"]):
@@ -108,24 +187,25 @@ def _edits(state: Row, as_of: str) -> dict[CellKey, Row]:
     return active
 
 
-def _parts(data: Row) -> Iterator[tuple[CellKey, Row]]:
+def _parts(data: Mapping[str, Any]) -> Iterator[tuple[CellKey, ReportCellPart]]:
     for goal in data["objectives"]:
         for result in goal["results"]:
             for cell in result["cells"]:
                 for field in ("done", "plan"):
-                    if cell[field] is not None:
-                        yield (result["id"], cell["month"], field), cell[field]
+                    part: ReportCellPart | None = cell[field]
+                    if part is not None:
+                        yield (result["id"], cell["month"], field), part
 
 
-def _references(root: Path, entry: Row, cache: dict[Path, Any], frozen: bool) -> list[Row]:
-    refs = []
+def _references(root: Path, entry: ReportDraftChange, cache: dict[Path, Any], frozen: bool) -> list[ReportSourceRef]:
+    refs: list[ReportSourceRef] = []
     for saved in entry["sources"]:
         if frozen or saved.get("kind") in ("task", "key_result"):
             refs.append(_stored_link(saved))
             continue
         try:
             resolved = resolve_observation_source(root, saved, records=cache)
-            refs.append(dict(resolved))
+            refs.append(cast(ReportSourceRef, dict(resolved)))
         except (OSError, ValueError):
             refs.append({"path": saved["path"], "line": saved["line"], "id": saved["id"], "unavailable": True})
         except (KeyError, TypeError) as error:
@@ -133,32 +213,35 @@ def _references(root: Path, entry: Row, cache: dict[Path, Any], frozen: bool) ->
     return refs
 
 
-def freeze_report_edits(root: Path, plan_id: str) -> list[Row]:
+def freeze_report_edits(root: Path, plan_id: str) -> list[ReportDraftChange]:
     """Resolve each draft citation at closure, including ones no longer available."""
     cache: dict[Path, Any] = {}
     return [{**entry, "sources": _references(root, entry, cache, False)}
             for entry in _state(root, plan_id)["changes"]]
 
 
-def _overlay(root: Path, data: Row, state: Row, *, sealed: bool = False) -> None:
+def _overlay(root: Path, data: Mapping[str, Any], state: ReportState, *, sealed: bool = False) -> None:
     active = _edits(state, data["asOf"])
     cache: dict[Path, Any] = {}
     for key, part in _parts(data):
         entry = active.get(key)
         if entry is None or entry["text"] is None:
             continue
-        refs = entry["sources"] if sealed else _references(root, entry, cache, data["readOnly"])
+        refs = entry["sources"] if sealed else _references(root, entry, cache, bool(data.get("readOnly")))
         stale = entry["actor"] == "ai" and any(ref.get("unavailable") for ref in refs)
-        part.update(text="" if stale else entry["text"], edited=True, manual=entry["actor"] == "manual",
-                    sources=refs, editedAsOf=entry["asOf"])
+        part["text"] = "" if stale else entry["text"]
+        part["edited"] = True
+        part["manual"] = entry["actor"] == "manual"
+        part["sources"] = refs
+        part["editedAsOf"] = entry["asOf"]
 
 
-def _changes(root: Path, data: Row, cells: list[Row], actor: str) -> list[Row]:
+def _changes(root: Path, data: GanttReportData, cells: Sequence[Mapping[str, Any]], actor: str) -> list[ReportDraftChange]:
     if not isinstance(cells, list) or not cells or actor not in ("ai", "manual"):
         raise ValueError("Укажите изменённые ячейки отчёта и автора.")
     parts = dict(_parts(data))
     seen: set[CellKey] = set()
-    changed = []
+    changed: list[ReportDraftChange] = []
     timestamp = datetime.now(timezone.utc).isoformat()
     for cell in cells:
         if not isinstance(cell, dict) or not _FIELDS <= cell.keys() or cell.keys() - _FIELDS - {"sources"}:
@@ -175,15 +258,20 @@ def _changes(root: Path, data: Row, cells: list[Row], actor: str) -> list[Row]:
             if not isinstance(text, str) or len(text) > 1200 or "\0" in text:
                 raise ValueError("В ячейке отчёта допустимо до 1200 символов.")
             text = text.strip()
-        refs = [dict(ref) for ref in evidence.verify_sources(root, cell.get("sources", []), allow_originals=True)]
+        refs: list[ReportSourceRef] = [
+            cast(ReportSourceRef, dict(ref))
+            for ref in evidence.verify_sources(root, cell.get("sources", []), allow_originals=True)
+        ]
         if actor == "ai" and text is not None and (not text or not refs):
             raise ValueError("Для текста ИИ укажите основания с точными строками.")
         if text is None and not part["edited"]:
             continue
         if actor == "manual" and text and "sources" not in cell:
             # Keep the claim's links available when its author polishes the wording.
-            refs = [{k: v for k, v in _stored_link(ref).items() if k != "href"}
-                    for ref in part["sources"] if not ref.get("unavailable")]
+            refs = [
+                cast(ReportSourceRef, {k: v for k, v in _stored_link(ref).items() if k != "href"})
+                for ref in part["sources"] if not ref.get("unavailable")
+            ]
         changed.append({"resultId": key[0], "month": key[1], "field": key[2], "text": text,
                         "sources": refs, "actor": actor, "asOf": data["asOf"], "changedAt": timestamp})
     require_shared_sources(root, [ref for row in changed for ref in row["sources"]])
@@ -197,7 +285,7 @@ def _quantity(value: object, unit: str, en: bool) -> str:
     return number + (" " if unit and unit != "%" else "") + unit
 
 
-def _result_lines(row: Row, en: bool) -> Iterator[str]:
+def _result_lines(row: Mapping[str, Any], en: bool) -> Iterator[str]:
     deadline = outcome_text(row.get("outcome") or {}, en)
     if deadline:
         yield "- " + storage.markdown_label(deadline)
@@ -220,7 +308,7 @@ def _result_lines(row: Row, en: bool) -> Iterator[str]:
         yield "- " + storage.markdown_label(" · ".join(bits))
 
 
-def _heading(row: Row, en: bool, level: int) -> str:
+def _heading(row: Mapping[str, Any], en: bool, level: int) -> str:
     title = row["title"]
     if row.get("readiness") is not None:
         value = Decimal(row["readiness"])
@@ -238,7 +326,7 @@ def _heading(row: Row, en: bool, level: int) -> str:
     return "#" * level + " " + storage.markdown_label(title)
 
 
-def _markdown(data: Row, identifier: str, created: str, en: bool) -> bytes:
+def _markdown(data: GanttReportData, identifier: str, created: str, en: bool) -> bytes:
     title = data["title"] + " · " + data["asOf"]
     fields = {"type": "gantt_report", "schema_version": 1, "id": identifier, "plan_id": data["id"],
               "title": title, "as_of": data["asOf"], "created_at": created}
@@ -280,7 +368,7 @@ def _markdown(data: Row, identifier: str, created: str, en: bool) -> bytes:
     return ("\n".join(lines).strip() + "\n").encode()
 
 
-def _snapshots(state: Row) -> list[Row]:
+def _snapshots(state: ReportState) -> list[ReportSnapshotMeta]:
     return [_metadata(item) for item in reversed(state["snapshots"])]
 
 
@@ -297,8 +385,9 @@ def redact_gantt_report(root: Path, path: Path, raw: str) -> str:
             row = next(item for item in state["snapshots"] if item["path"] == relative)
             if sha256(raw.encode()).hexdigest() == row["sha256"]:
                 for en in (False, True):
-                    if _markdown(row["data"], row["id"], row["createdAt"], en).decode() == raw:
-                        visible = visible_snapshot(root, row["data"])
+                    row_data = cast(GanttReportData, row["data"])
+                    if _markdown(row_data, row["id"], row["createdAt"], en).decode() == raw:
+                        visible = cast(GanttReportData, visible_snapshot(root, row["data"]))
                         safe = _markdown(visible, row["id"], row["createdAt"], en).decode()
                         if len(safe.splitlines()) == len(raw.splitlines()):
                             return safe
@@ -308,24 +397,27 @@ def redact_gantt_report(root: Path, path: Path, raw: str) -> str:
     return re.sub(r"[^\r\n]+", "[…]", raw)
 
 
-def _verify_markdown(root: Path, row: Row) -> None:
+def _verify_markdown(root: Path, row: ReportSnapshotEntry) -> None:
     path = storage.inside_vault(root, row["path"])
     content = storage.read_version(path, storage.previous_versions(root))
     if sha256(content).hexdigest() != row["sha256"]:
         raise storage.ConflictError("Markdown сохранённого отчёта изменился. Проверьте снимок.")
 
 
-def report_integrity(root: Path, plan_id: str) -> tuple[list[Row], list[str]]:
+def report_integrity(root: Path, plan_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """Check all sealed files directly, without projecting historical snapshots onto live sources."""
     state = _state(root, plan_id)
-    problems = []
+    problems: list[str] = []
     for row in state["snapshots"]:
         try:
             _verify_markdown(root, row)
         except (FileNotFoundError, ValueError):
             problems.append(row["path"])
-    refs = [ref for edit in _edits(state, "9999-12-31").values() if edit["text"] is not None
-            for ref in edit["sources"] if ref.get("kind") not in ("task", "key_result")]
+    refs: list[dict[str, Any]] = [
+        dict(ref)
+        for edit in _edits(state, "9999-12-31").values() if edit["text"] is not None
+        for ref in edit["sources"] if ref.get("kind") not in ("task", "key_result")
+    ]
     return refs, problems
 
 
@@ -336,86 +428,106 @@ class GanttReport:
         self.gantt = Gantt(root)
         self.root = self.gantt.root
 
-    def _snapshot(self, state: Row, identifier: str, plan_revision: str) -> Row:
+    def _snapshot(self, state: ReportState, identifier: str, plan_revision: str) -> GanttReportData:
         row = next((s for s in state["snapshots"] if s["id"] == identifier), None)
         if not row:
             raise FileNotFoundError("Не найден снимок отчёта в выбранном плане.")
         _verify_markdown(self.root, row)
-        return {**visible_snapshot(self.root, row["data"]), "revision": _version(row["data"]), "planRevision": plan_revision,
-                "snapshotId": identifier, "readOnly": True, "snapshots": _snapshots(state)}
+        return cast(GanttReportData, {
+            **visible_snapshot(self.root, row["data"]),
+            "revision": _version(row["data"]),
+            "planRevision": plan_revision,
+            "snapshotId": identifier,
+            "readOnly": True,
+            "snapshots": _snapshots(state),
+        })
 
-    def _draft(self, state: Row, identifier: str, as_of: str | None) -> Row:
+    def _draft(self, state: ReportState, identifier: str, as_of: str | None) -> GanttReportData:
         with state_store.read_snapshot():
             data = project_quarter(self.gantt, identifier, as_of)
             frozen = closed_metadata(self.gantt.planning.find("plan", identifier)[2]) if data["readOnly"] else None
             if frozen and "reportEdits" in frozen:
-                _overlay(self.root, data, {"changes": frozen["reportEdits"]}, sealed=True)
+                _overlay(self.root, data, {"changes": frozen["reportEdits"], "snapshots": []}, sealed=True)
             else:
                 _overlay(self.root, data, state)
-        return {**visible_snapshot(self.root, data), "revision": _version(data), "snapshots": _snapshots(state)}
+        return cast(GanttReportData, {
+            **visible_snapshot(self.root, data),
+            "revision": _version(data),
+            "snapshots": _snapshots(state),
+        })
 
-    def view(self, plan_id: str, as_of: str | None = None, *, snapshot_id: str | None = None) -> Row:
+    def view(self, plan_id: str, as_of: str | None = None, *, snapshot_id: str | None = None) -> dict[str, Any]:
         with storage.vault_lock(self.root, write=False):
             state = _state(self.root, plan_id)
             if snapshot_id is None:
-                return self._draft(state, plan_id, as_of)
+                return cast("dict[str, Any]", self._draft(state, plan_id, as_of))
             if as_of is not None or not isinstance(snapshot_id, str) or not snapshot_id:
                 raise ValueError("Выберите либо дату отчёта, либо сохранённый снимок.")
             plan = self.gantt.planning.find("plan", plan_id)[2]
-            return self._snapshot(state, snapshot_id, plan["revision"])
+            return cast("dict[str, Any]", self._snapshot(state, snapshot_id, plan["revision"]))
 
-    def _checked(self, state: Row, identifier: str, as_of: str, revision: str) -> Row:
+    def _checked(self, state: ReportState, identifier: str, as_of: str, revision: str) -> GanttReportData:
         quarter_months(as_of)
         data = self._draft(state, identifier, as_of)
-        if data["readOnly"]:
+        if data.get("readOnly"):
             raise storage.ConflictError("Закрытый план доступен только для чтения.")
-        if not revision or revision != data["revision"]:
+        if not revision or revision != data.get("revision"):
             raise storage.ConflictError("Отчёт изменился. Обновите данные и повторите правку.")
         return data
 
-    def _prepare(self, data: Row, state: Row) -> tuple[Path, bytes | None, bytes, str]:
+    def _prepare(self, data: GanttReportData, state: ReportState) -> tuple[Path, bytes | None, bytes, str]:
         plan_id = data["id"]
         plan = self.gantt.planning.find("plan", plan_id)[2]
         path, before, after = state_store.prepare_domains(self.root, "plan", plan_id, {_DOMAIN: state})
-        if state_store.effective_revision(self.root, "plan", plan_id, plan["md_revision"], state_bytes=before) != data["planRevision"]:
+        if state_store.effective_revision(self.root, "plan", plan_id, plan["md_revision"], state_bytes=before) != data.get("planRevision"):
             raise storage.ConflictError("План изменился. Перечитайте отчёт.")
         new_rev = state_store.effective_revision(self.root, "plan", plan_id, plan["md_revision"], state_bytes=after)
         return path, before, after, new_rev
 
-    def edit(self, plan_id: str, as_of: str, revision: str, cells: list[Row], *, actor: str) -> Row:
+    def edit(self, plan_id: str, as_of: str, revision: str, cells: Sequence[Mapping[str, Any]], *, actor: str) -> dict[str, Any]:
         with storage.write_lock(self.root):
             state = _state(self.root, plan_id)
             data = self._checked(state, plan_id, as_of, revision)
             changed = _changes(self.root, data, cells, actor)
             if not changed:
-                return data
+                return cast("dict[str, Any]", data)
             state["changes"].extend(changed)
             path, before, after, _ = self._prepare(data, state)
             # Native editors do not acquire the CLI lock. A linked task or KR
             # can change while verifying citations without changing the plan.
             self._checked(_state(self.root, plan_id), plan_id, as_of, revision)
             storage.publish_transaction(self.root, [(path, before, after)])
-            return self._draft(state, plan_id, as_of)
+            return cast("dict[str, Any]", self._draft(state, plan_id, as_of))
 
-    def save(self, plan_id: str, as_of: str, revision: str) -> Row:
+    def save(self, plan_id: str, as_of: str, revision: str) -> dict[str, Any]:
         with storage.write_lock(self.root):
             state = _state(self.root, plan_id)
             for previous in state["snapshots"]:
                 if previous["revision"] == revision and previous["asOf"] == as_of:
                     plan = self.gantt.planning.find("plan", plan_id)[2]
-                    return self._snapshot(state, previous["id"], plan["revision"])
+                    return cast("dict[str, Any]", self._snapshot(state, previous["id"], plan["revision"]))
             data = self._checked(state, plan_id, as_of, revision)
-            content = {key: data[key] for key in ("id", "title", "asOf", "readinessAsOf", "months", "objectives", "transfers")}
+            data_map = dict(data)
+            content: dict[str, Any] = {
+                key: data_map[key] for key in ("id", "title", "asOf", "readinessAsOf", "months", "objectives", "transfers")
+            }
             identifier = _identity(content)
             if any(row["id"] == identifier for row in state["snapshots"]):
-                return self._snapshot(state, identifier, data["planRevision"])
+                return cast("dict[str, Any]", self._snapshot(state, identifier, data.get("planRevision", "")))
             created = datetime.now(timezone.utc).isoformat()
-            markdown = _markdown(content, identifier, created, storage.vault_language(self.root) == "en")
+            markdown = _markdown(cast(GanttReportData, content), identifier, created, storage.vault_language(self.root) == "en")
             relative = _relative(as_of, identifier)
             target = storage.inside_vault(self.root, relative)
-            state["snapshots"].append({"id": identifier, "path": relative, "asOf": as_of, "createdAt": created,
-                                       "sha256": sha256(markdown).hexdigest(), "data": content, "revision": revision})
+            state["snapshots"].append({
+                "id": identifier,
+                "path": relative,
+                "asOf": as_of,
+                "createdAt": created,
+                "sha256": sha256(markdown).hexdigest(),
+                "data": content,
+                "revision": revision,
+            })
             path, before, after, new_rev = self._prepare(data, state)
             self._checked(_state(self.root, plan_id), plan_id, as_of, revision)
             storage.publish_transaction(self.root, [(target, None, markdown), (path, before, after, target)])
-            return self._snapshot(state, identifier, new_rev)
+            return cast("dict[str, Any]", self._snapshot(state, identifier, new_rev))

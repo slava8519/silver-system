@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ..core import entry_matcher, state_store, storage
 from ..core.originals import original_line
 from . import people
+from .contracts import RefreshPeopleResult
 
 
 def refresh_people(root: Path) -> dict[str, Any]:
     """The caller holds the vault write lock. Personal facts stay outside this pass."""
     directory = people.People(root)
-    result: dict[str, Any] = {"examined": 0, "changed": 0, "historyAdded": 0, "issues": []}
+    result: RefreshPeopleResult = {"examined": 0, "changed": 0, "historyAdded": 0, "issues": []}
     seen: dict[str, str] = {}
     pending: dict[str, tuple[Path, storage.Record, list[dict[str, Any]]]] = {}
     for path in directory.paths():
@@ -72,4 +73,4 @@ def refresh_people(root: Path) -> dict[str, Any]:
         result["changed"] += 1
         result["historyAdded"] += len(observed)
         result.setdefault("example", {"id": identifier, "path": path.relative_to(directory.root).as_posix()})
-    return result
+    return cast("dict[str, Any]", result)

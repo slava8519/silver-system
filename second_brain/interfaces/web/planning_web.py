@@ -555,7 +555,7 @@ def planning_request(
     if post and context_keys and path in _ROW_ACTIONS:
         if len(context_keys) != 1:
             raise ValueError("Укажите одно представление, из которого открыта работа.")
-        with core.vault_lock(root, write=not path.endswith("/preview")):
+        with (core.vault_lock(root, write=False) if path.endswith("/preview") else core.write_lock(root)):
             planning = Planning(root)
             if "projectId" in context_keys:
                 project_id = data["projectId"]
