@@ -16,6 +16,7 @@ from ..core.markdown_sections import fenced_lines, has_marker
 from .contracts import WeightRows, ProgressPacket
 from .metric_progress import rounded_progress
 from .result_readiness import apply_result_readiness, owned_criteria
+from .weight_history import link_history, normalize_after_removal
 from .okr_core import (
     COUNT_SEPARATOR,
     GROUPED_INTEGER,
@@ -159,8 +160,10 @@ def weight_fields(record: Mapping[str, Any], *, root: Path | None = None) -> dic
     rows = read_weights(record, root=root)
     parent = record.get("objective_id")
     weight = rows.get(("objective", parent)) if parent else None
-    return {"weight": weight[1] if weight else None,
-            "taskWeights": {key: item[1] for (kind, key), item in rows.items() if kind == "task"}}
+    tasks = {key: item[1] for (kind, key), item in rows.items() if kind == "task"}
+    normalize = bool(tasks and root and normalize_after_removal(tasks, link_history(root, record["id"])))
+    return {"weight": weight[1] if weight else None, "taskWeights": tasks,
+            **({"normalizeTaskWeights": True} if normalize else {})}
 
 
 def validate_reading(data: object, *, line: int, error_message: str | None, visible: str | None = None) -> dict[str, Any]:
@@ -367,11 +370,13 @@ def weight_share(weight: str | int, total: Decimal | int) -> str:
         return plain_decimal(value)
 
 
-def add_edge_shares(progress: ProgressPacket | None, weights: Mapping[str, str | None], formula: str) -> None:
+def add_edge_shares(
+    progress: ProgressPacket | None, weights: Mapping[str, str | None], formula: str, *, normalize: bool = False,
+) -> None:
     if not progress or not progress.get("childFormula", progress["formula"]).startswith(formula):
         return
     included = progress["contributions"]
-    if len(included) == len(weights):
+    if len(included) == len(weights) and not normalize:
         progress["effectiveWeights"] = dict(weights)
         return
     total_weight = progress["weightSum"]
@@ -398,7 +403,7 @@ def add_board_shares(structure: Mapping[str, Any] | None) -> None:
     for goal in goals:
         for kr in goal["results"]:
             weights = {key: kr.get("taskWeights", {}).get(key) for key in kr["taskIds"]}
-            add_edge_shares(kr.get("progress"), weights, TASK_FORMULA)
+            add_edge_shares(kr.get("progress"), weights, TASK_FORMULA, normalize=kr.get("normalizeTaskWeights", False))
         weights = {kr["id"]: kr.get("weight") for kr in goal["results"]}
         add_edge_shares(goal.get("progress"), weights, GOAL_FORMULA)
     progress = structure.get("progress")
@@ -410,10 +415,12 @@ def add_board_shares(structure: Mapping[str, Any] | None) -> None:
 
 def weighted_progress(
     children: Sequence[tuple[str, str | None, bool]], weights: Mapping[str, str | None], formula: str,
-    excluded: Collection[str] = (),
+    excluded: Collection[str] = (), *, normalize: bool = False,
 ) -> ProgressPacket:
     if excluded:
         children = [child for child in children if child[0] not in excluded]
+        normalize = True
+    if normalize:
         formula += " / сумму весов включённых строк"
     total = Decimal(0)
     weighted = Decimal(0)
@@ -440,16 +447,16 @@ def weighted_progress(
             if value is None:
                 missing_values.append(key)
             estimates |= estimated
-        covered = 0 < total <= 1 if excluded else total == 1
+        covered = 0 < total <= 1 if normalize else total == 1
         complete = children and covered and not (missing_weights or missing_values)
         value = None
-        if excluded and covered and not missing_weights:
+        if normalize and covered and not missing_weights:
             contributions = {key: decimal_quotient(Decimal(points), total) if points is not None else None
                              for key, points in contributions.items()}
-        elif excluded:
+        elif normalize:
             contributions = {key: "0" if weights.get(key) == "0" else None for key in contributions}
         if complete:
-            value = decimal_quotient(weighted, total) if excluded else plain_decimal(weighted)
+            value = decimal_quotient(weighted, total) if normalize else plain_decimal(weighted)
         result = progress_result(formula, len(children), value,
                          plain_decimal(total), missing_weights, missing_values, estimates)
         return {**result, "contributions": contributions}
@@ -500,6 +507,7 @@ def task_readings(root: Path, items: Sequence[dict[str, Any]]) -> dict[str, dict
 def task_progress(
     identifiers: Iterable[str], weights: Mapping[str, str | None], readings: Mapping[str, Mapping[str, Any] | None],
     excluded: Collection[str] = (), resolutions: Mapping[str, Mapping[str, Any]] | None = None,
+    *, normalize: bool = False,
 ) -> ProgressPacket:
     children: list[tuple[str, str | None, bool]] = []
     resolutions = resolutions or {}
@@ -511,7 +519,7 @@ def task_progress(
         else:
             children.append((identifier, reading["value"] if reading else None,
                              bool(reading and reading["kind"] == "estimate")))
-    return weighted_progress(children, weights, TASK_FORMULA, excluded)
+    return weighted_progress(children, weights, TASK_FORMULA, excluded, normalize=normalize)
 
 
 def goal_progress(results: Sequence[Mapping[str, Any]], excluded: Collection[str] = ()) -> ProgressPacket:
@@ -567,12 +575,13 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
         goal_metrics: list[dict[str, Any]] = []
         for result in results:
             excluded = excluded_tasks.intersection(result["taskIds"])
+            normalize = result.get("normalizeTaskWeights", False)
             result["progress"] = task_progress(
-                result["taskIds"], result["taskWeights"], readings, excluded, resolutions=resolutions
+                result["taskIds"], result["taskWeights"], readings, excluded, resolutions=resolutions, normalize=normalize,
             )
             if excluded and len(excluded) == len(result["taskIds"]):
                 original = task_progress(
-                    result["taskIds"], result["taskWeights"], readings, resolutions=resolutions
+                    result["taskIds"], result["taskWeights"], readings, resolutions=resolutions, normalize=normalize,
                 )
                 result["progress"] = retained_progress(original)
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],

@@ -57,7 +57,7 @@ class ProjectMembership:
     def _save(
         self, entry: tuple[Path, bytes, Record, bytes], lines: list[str], *,
         extra_domains: Mapping[str, object] | None = None,
-        related: Sequence[tuple[Path, bytes, bytes] | tuple[Path, bytes | None, bytes, Path]] = (), project_id: str,
+        related: Sequence[plan_core.FileChange] = (), project_id: str,
         title: str, present: bool, actor: str, newline: str, task_id: str | None = None,
         task_title: str | None = None,
     ) -> Record:
@@ -94,7 +94,7 @@ class ProjectMembership:
             is_legacy = PROJECTS_MARKERS[0] in plan["body"] or PROJECTS_MARKERS[1] in plan["body"] or "<!-- project-id:" in plan["body"]
             members, _ = read_members(lines, root=self.root, plan=plan, card_path=path)
             plan_changes = (project_id in members) != present
-            related: list[tuple[Path, bytes, bytes] | tuple[Path, bytes | None, bytes, Path]] = []
+            related: list[plan_core.FileChange] = []
             context = {}
             if kr_id is not None and kr_revision is not None:
                 saved_revision, related = KeyResults(self.root).prepare_project_context(

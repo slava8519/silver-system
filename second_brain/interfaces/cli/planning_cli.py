@@ -26,7 +26,7 @@ def _plans_page(result: dict[str, Any], args: Namespace) -> dict[str, Any]:
 
 
 def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, Any]:
-    from ...planning.api import date_event, read_history, resolved_history, schedule_history, task_date_history
+    from ...planning.api import date_entries, date_event, resolved_history, task_date_history
 
     if field is not None:
         offsets = {name: vars(args)[name + "_offset"] for name in ("due", "forecast", "completed")
@@ -40,12 +40,7 @@ def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, A
     with core.vault_lock(planning.root, write=False):
         path, _, record, _ = planning.find("task", args.task_id)
         relative = path.relative_to(planning.root).as_posix()
-        if field == "due":
-            rows = read_history(record, relative, root=planning.root)
-        else:
-            rows = schedule_history(record, relative, root=planning.root)
-            if field:
-                rows = [row for row in rows if row["field"] == field]
+        rows = date_entries(planning.root, record, relative, field)
         state = core.state_path(planning.root, "task", args.task_id).relative_to(planning.root).as_posix()
         page = core.page(reversed(rows), args.limit, args.offset)
         selected = page["items"] if field == "due" else resolved_history(planning.root, page["items"])
@@ -54,18 +49,19 @@ def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, A
 
 
 def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
-    schedule = commands.add_parser("task-schedule", help="показать согласованный срок, изменить прогноз или записать факт завершения")
+    schedule = commands.add_parser("task-schedule", help="показать даты задачи, изменить плановые даты, прогноз или факт завершения")
     schedule.add_argument("task_id")
     action = schedule.add_mutually_exclusive_group()
-    action.add_argument("--show", action="store_true", help="показать три даты задачи (по умолчанию)")
+    action.add_argument("--show", action="store_true", help="показать даты задачи (по умолчанию)")
     action.add_argument("--history", action="store_true", help="показать историю прогноза и завершения")
-    for field, label in (("forecast", "прогноз"), ("completed", "факт завершения")):
+    for field, label in (("start", "начало"), ("baseline", "базовую дату плана"),
+                         ("forecast", "прогноз"), ("completed", "факт завершения")):
         action.add_argument("--" + field, metavar="YYYY-MM-DD", default=argparse.SUPPRESS, help="записать " + label)
         action.add_argument("--clear-" + field, dest=field, action="store_const", const=None,
                             default=argparse.SUPPRESS, help="снять " + label)
     schedule.add_argument("--apply", metavar="REV", help="применить версию из предпросмотра")
     schedule.add_argument("--reason", help="сохранить пояснение в истории правки")
-    schedule.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил факт или его исправление")
+    schedule.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил дату или её исправление")
     schedule.add_argument("--source", metavar="ПУТЬ", help="путь к карточке заметки или проекта")
     schedule.add_argument("--line", type=int, metavar="N", help="номер строки основания")
     schedule.add_argument("--quote", help="точная цитата из строки основания")
@@ -77,14 +73,14 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
     from ...planning.api import Schedule
 
     service = Schedule(root)
-    field = next((name for name in ("forecast", "completed") if hasattr(args, name)), None)
+    field = next((name for name in ("start", "baseline", "forecast", "completed") if hasattr(args, name)), None)
     if field is None:
         if any(v is not None for v in (args.apply, args.reason, args.source, args.line, args.quote)) or args.owner_confirmed:
-            raise ValueError("Для записи выберите --forecast, --completed или соответствующее снятие даты.")
+            raise ValueError("Для записи выберите --start, --baseline, --forecast, --completed или соответствующее снятие даты.")
         if args.history:
             return _date_history(planning.root, args, None)
         row = planning.task(args.task_id)
-        return {key: row[key] for key in ("id", "title", "path", "baseline", "baselineLine", "due", "dueLine",
+        return {key: row[key] for key in ("id", "title", "path", "start", "startLine", "baseline", "baselineLine", "due", "dueLine",
                                           "forecast", "forecastLine", "completed", "completedLine") if key in row}
     if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
         raise ValueError("Для ссылки передайте --source ПУТЬ и --line N вместе.")
@@ -157,8 +153,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     move.add_argument("--reason", help="пояснение к изменению согласованного срока")
     move.add_argument("--correction", action="store_true", help="исправить ошибку в записи срока")
     history = commands.add_parser("task-history", help="показать изменения выбранной даты задачи")
-    history.add_argument("--field", choices=("due", "forecast", "completed", "all"), default="due",
-                         help="срок (по умолчанию), прогноз, факт завершения или три отдельные истории")
+    history.add_argument("--field", choices=("start", "baseline", "due", "forecast", "completed", "all"), default="due",
+                         help="начало, базовая дата, срок (по умолчанию), прогноз, факт завершения или последние три истории")
     history.add_argument("--as-of", help="для all — отметить внесения и поступления к моменту с часовым поясом")
     history.add_argument("--max-chars", type=int, help="для all — размер ответа в байтах UTF-8 от 1000 до 40000")
     for name in ("due", "forecast", "completed"):

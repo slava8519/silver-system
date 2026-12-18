@@ -45,7 +45,7 @@ class PlanningContractTests(unittest.TestCase):
         self.assertTrue(plan["annotations"]["readOnlyHint"])
         properties = plan["inputSchema"]["properties"]
         self.assertTrue({"summary", "task_history"} <= set(properties["action"]["enum"]))
-        self.assertEqual(set(properties["field"]["enum"]), {"due", "forecast", "completed", "all"})
+        self.assertEqual(set(properties["field"]["enum"]), {"start", "baseline", "due", "forecast", "completed", "all"})
         self.assertEqual(set(properties["history_offsets"]["properties"]), {"due", "forecast", "completed"})
         self.assertEqual(properties["as_of"]["type"], "string")
         self.assertTrue({"status", "include_counts"} <= properties.keys())

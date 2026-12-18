@@ -114,6 +114,23 @@ def membership(
     return ids, end
 
 
+def remove_member_line(
+    root: Path, path: Path, lines: list[str], index: int, *, legacy: bool, newline: str,
+) -> None:
+    """Unlink one task in a plan or KR, retaining prose and other legacy ID markers."""
+    raw = lines[index]
+    if legacy:
+        # membership_lines has already validated this marker and decoded the ID.
+        marker = raw.rindex("<!-- task-id:")
+        ending = raw[len(raw.rstrip("\r\n")):]
+        lines[index] = raw[:marker].rstrip() + (ending or newline)
+    links = [norm for _, _, norm in link_sections.extract_line_links(root, path.parent, lines[index])
+             if norm.startswith("Tasks/")]
+    if len(links) != 1:
+        raise storage.ConflictError("Проверьте строку работы. Нужна одна ссылка на карточку задачи.")
+    link_sections.remove_clean_link(lines, index, root=root, card_dir=path.parent, norm_rel=links[0])
+
+
 def strip_legacy_member_markers(lines: list[str]) -> None:
     """Strip legacy <!-- plan-members --> wrappers and trailing <!-- task-id: ... --> from lines in-place."""
     out = []

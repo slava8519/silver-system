@@ -99,12 +99,24 @@ class DailyPlanningTests(DailyHarness):
         await self.tree(plan_id, first["id"], second["id"], project_id)
         await self.views(plan_id, project_id)
         await self.cascades(direction_id)
+        transfer = await self.call("plan_gantt", action="create", title="Следующий месяц")
+        current = await self.call("plan_read", action="summary", id=plan_id)
+        move = dict(action="remove_task", plan_id=plan_id, revision=current["revision"], task_id=second["id"],
+                    target_plan_id=transfer["id"], target_revision=transfer["revision"])
+        preview = await self.call("plan_gantt", **move)
+        self.assertFalse(preview["applied"])
+        self.assertEqual(preview, await self.call("plan_gantt", dry_run=True, **move))
+        saved = await self.call("plan_gantt", token=preview["token"], **move)
+        self.assertTrue(saved["applied"])
+        reread = await self.call("plan_read", action="view", id=transfer["id"])
+        self.assertEqual(reread["revision"], saved["targetRevision"])
+        self.assertEqual([r["id"] for r in reread["items"]], [second["id"]])
         close = await self.call("plan_gantt", action="close_preview", id=plan_id)
         saved = await self.call("plan_gantt", action="close_apply", id=plan_id, revision=close["revision"])
         self.assertEqual(saved["status"], "closed")
         expected = {(tool, action) for tool in _PLANNING for action in ACTIONS[tool]}
         self.assertEqual(expected - self.covered, set())
-        self.assertEqual(len(expected), 87)
+        self.assertEqual(len(expected), 88)
 
     async def monthly(self, plan: str, result: str, source: Json) -> None:
         target = {"id": plan, "owner_key": "result/" + result}

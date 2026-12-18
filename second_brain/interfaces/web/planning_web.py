@@ -19,6 +19,8 @@ from ...planning.api import (
     OffplanGantt,
     Planning,
     Schedule,
+    change_membership,
+    plan_edit,
     set_metric,
     set_outcome,
     set_parent,
@@ -28,6 +30,12 @@ from ...planning.api import (
 from ...projects import api as projects_api
 from ...projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
 from ...reports.api import published_issues
+
+_EDIT_FIELDS = {
+    "/api/plan/okr/link": {"taskId"}, "/api/plan/okr/unlink": {"taskId"},
+    "/api/plan/okr/weight": {"weight"}, "/api/plan/scope": {"rowId", "kind", "reason"},
+    "/api/plan/parent": {"taskId", "parentId"},
+}
 
 _ROW_ACTIONS = frozenset({
     "/api/plan/task/edit",
@@ -304,6 +312,32 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
 
 def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gantt_view: bool) -> dict[str, Any] | None:
     identifier = _text_field(data, "id")
+    if path == "/api/plan/membership":
+        required = {"id", "taskId", "revision", "present"}
+        if not required <= data.keys() <= required | {"targetPlanId", "targetRevision", "token"}:
+            raise ValueError("Укажите план, работу, действие и ревизию плана.")
+        return change_membership(
+            root, identifier, _text_field(data, "taskId"), present=data["present"],
+            revision=_text_field(data, "revision"), actor="manual",
+            target_plan_id=_text_field(data, "targetPlanId") if "targetPlanId" in data else None,
+            target_revision=_text_field(data, "targetRevision") if "targetRevision" in data else None,
+            token=_text_field(data, "token") if "token" in data else None,
+        )
+    if ("preview" in data or "token" in data) and path in _EDIT_FIELDS:
+        fields = _EDIT_FIELDS[path]
+        required = {"id", "revision"} | fields
+        if not required <= data.keys() <= required | {"preview", "token", "taskId"}:
+            raise ValueError("Проверьте поля изменения плана.")
+        if data.get("preview") is not True and not _text_field(data, "token"):
+            raise ValueError("Нужен токен предпросмотра.")
+        action = path.rsplit("/", 1)[1]
+        return plan_edit(
+            root, "set_" + action if action in ("parent", "scope") else action,
+            identifier, _text_field(data, "revision"), task_id=data.get("taskId"),
+            kind=data.get("kind"), row_id=data.get("rowId"), reason=data.get("reason"),
+            parent_id=data.get("parentId"), weight=data.get("weight"), actor="manual",
+            preview=data.get("preview", False), token=data.get("token"),
+        )
     if path == "/api/plan/initiative-work":
         required = {"id", "parentId", "revision"}
         parent_id, revision = _text_field(data, "parentId"), _text_field(data, "revision")

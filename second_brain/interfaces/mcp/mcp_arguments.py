@@ -10,10 +10,19 @@ from .mcp_schemas import int_param, require_bool
 _DRY_RUN_ACTIONS = {
     "record_lifecycle": ("archive", "delete", "rename", "merge_people", "promote_to_project"),
     "people_manage": ("org_sync",),
-    "plan_gantt": ("close_with_cascade",),
+    "plan_gantt": ("close_with_cascade", "remove_task", "set_scope", "set_parent"),
     "task_manage": ("close_with_cascade",),
-    "okr_manage": ("close_with_cascade",),
+    "okr_manage": ("close_with_cascade", "weight", "link", "unlink"),
 }
+
+
+TASK_PLAN_HINT = ("Invalid argument plan_id for a task card. Omit plan_id to read the task, "
+                  "or include work_events=true with plan_id to read nested work of a KR initiative.")
+
+
+def task_card_has_plan(args: dict[str, Any]) -> bool:
+    return ((args.get("kind") or "task") == "task" and args.get("plan_id") is not None
+            and args.get("work_events") is not True)
 
 
 def validate_dry_run(name: str, args: dict[str, Any]) -> None:

@@ -12,7 +12,7 @@ from ..core.types import TaskRecord
 from ..okr.api import manual_wording, read_readings
 from ..project_records.api import ProjectFeedback
 from .dependencies import dependency_history, predecessor_ids
-from .gantt_core import row_fields
+from .gantt_core import changes_for, row_fields
 from .plan_dates import read_history as due_history
 from .planning import Planning
 from .schedule import schedule_history
@@ -35,6 +35,12 @@ def _snapshot(
         # Retain review tokens from vaults that have only the original two dates.
         dates.extend([record.get("forecast"), record.get("completed"), history[-1]["revision"] if history else None])
     snapshot = [record["id"], dates, decisions]
+    if record.get("baseline"):
+        snapshot.append(["baseline", record["baseline"]])
+    journal = changes_for(record, record["body"].splitlines(), root=root)
+    planned = next((entry for entry in reversed(journal) if entry.get("field") in ("start", "baseline")), None)
+    if planned and planned.get("revision"):
+        snapshot.append(["planned", planned["revision"]])
     deadlines = due_history(record, path, root=root)
     if deadlines:
         snapshot.append(["due", deadlines[-1]["revision"]])
@@ -56,7 +62,7 @@ def _snapshot(
         snapshot.append(["wording", [text for _, text in wording]])
     token = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False,
                                       separators=(",", ":")).encode()).hexdigest()
-    return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit), len(predecessors), wording, len(deadlines)
+    return token, len(manual) + len(manual_readings) + len(wording), bool(history or last_edit or planned), len(predecessors), wording, len(deadlines)
 
 
 def pending_task(
@@ -67,7 +73,7 @@ def pending_task(
         record, relative, fields=fields, root=root
     )
     previous = record.get("gantt_reviewed")
-    dates = {key: record.get(key) for key in ("start", "due", "forecast", "completed")}
+    dates = {key: record.get(key) for key in ("start", "baseline", "due", "forecast", "completed")}
     kind = record.get("task_kind", "task")
     if (previous or manual_count or has_history or due_total or any(dates.values()) or predecessor_count
             or kind == "milestone") and previous != token:

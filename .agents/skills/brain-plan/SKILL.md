@@ -19,10 +19,10 @@ description: Задачи, планы, Гант, OKR. Готовность, ве
 
 ## Другие операции
 
-- [Состав, статусы, проекты, поиск и создание](references/plans.md). Число задач даёт `plan_read(action="summary")`.
+- [Состав, перенос между планами, статусы, проекты и поиск](references/plans.md). Число задач даёт `plan_read(action="summary")`.
 - [Состав инициативы и метрики](references/gantt.md#инициативы-и-метрики), [срок цели или КР](references/gantt.md#срок-цели-или-кр), [помесячный отчёт и снимки](references/gantt.md#помесячный-отчёт).
 
-- [Сроки и история](references/schedule.md), [зависимости](references/dependencies.md), [Гант и ручные правки](references/gantt.md), [закрытие и каскад](references/cycles.md).
+- [Плановые даты, сроки и история](references/schedule.md), [зависимости](references/dependencies.md), [Гант и ручные правки](references/gantt.md), [закрытие и каскад](references/cycles.md).
 - [Оценка готовности](references/readiness-estimates.md), [цели и КР](references/okr.md), [изменение весов, условий и участия](references/okr-progress.md).
 - [История и сводка самостоятельного КР](references/gantt.md#кр-вне-плана) по его ID без `plan_id`. В разных планах используй одну карточку работы.
 - [Моя команда](../brain-person/references/teams.md) через `people_read(action="owner_context")`, [все сводки и истории](../brain-vault/SKILL.md#обнови-все-сводки-и-истории).

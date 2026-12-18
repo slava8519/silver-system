@@ -7,6 +7,7 @@ from typing import Any, TypedDict
 
 from ...core import api as core
 from . import mcp_budgets, mcp_plan_budgets
+from .mcp_arguments import TASK_PLAN_HINT, task_card_has_plan
 from .mcp_planning_common import call_close_with_cascade, change_revision, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...okr import api as okr_api
@@ -17,12 +18,11 @@ from ...planning.api import (
     GanttGroups,
     Planning,
     Schedule,
+    date_entries,
     date_event,
     dated_change,
     plan_readiness,
-    read_history,
     resolved_history,
-    schedule_history,
     task_date_history,
     work_events as gantt_work_events,
 )
@@ -52,8 +52,8 @@ def _date_field(args: dict[str, Any]) -> str:
     field = optional_str(args, "field")
     if field is None:
         return "due"
-    if field not in ("due", "forecast", "completed", "all"):
-        raise ValueError("History field must be 'due', 'forecast', 'completed' or 'all'.")
+    if field not in ("start", "baseline", "due", "forecast", "completed", "all"):
+        raise ValueError("History field must be 'start', 'baseline', 'due', 'forecast', 'completed' or 'all'.")
     return field
 
 
@@ -87,11 +87,7 @@ def task_history(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         path, _, record, _ = planning.find("task", task_id)
         relative = path.relative_to(planning.root).as_posix()
         state = _task_state_path(planning.root, task_id)
-        if field == "due":
-            events = read_history(record, relative, root=planning.root)
-        else:
-            events = [entry for entry in schedule_history(record, relative, root=planning.root)
-                      if entry["field"] == field]
+        events = date_entries(planning.root, record, relative, field)
         end = max(0, len(events) - offset)
         start = max(0, end - limit)
         selected = reversed(events[start:end])
@@ -150,8 +146,10 @@ def task_show(
                 root, require_str(args, "plan_id"), "initiative", row_id, limit=limit, offset=offset,
             )
             return mcp_plan_budgets.budget_paged_list(context, offset=offset, max_chars=budget)
-        if optional_str(args, "plan_id") is not None or changes:
-            raise ValueError("For tasks, plan_id is only valid with work_events and changes is unavailable.")
+        if task_card_has_plan(args):
+            raise ValueError(TASK_PLAN_HINT)
+        if changes:
+            raise ValueError("Invalid argument changes for a task. Use task_history for date changes.")
         paged = compact or max_chars is not None or "limit" in args or "offset" in args
         row = _task_detail(root, row_id, all_entries=paged or manual,
                            history_field=_date_field(args) if history else "due")
@@ -230,6 +228,8 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
     if "correction" in args and field != "due":
         raise ValueError("Only an agreed date (field=due) accepts correction.")
     if optional_bool(args, "history", False):
+        if field in ("start", "baseline"):
+            return task_history(root, {"id": task_id, "field": field, "limit": limit, "offset": offset})
         # Preserve the older combined forecast/completion stream for task_manage.
         service = Deadlines(root) if field == "due" else Schedule(root)
         with core.vault_lock(service.root, write=False):
@@ -245,6 +245,8 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
                 "id",
                 "title",
                 "path",
+                "start",
+                "startLine",
                 "baseline",
                 "baselineLine",
                 "due",
@@ -268,7 +270,9 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
             else deadlines.preview(task_id, args["value"], reason=reason, correction=correction)
         )
         return due_result
-    if field in ("forecast", "completed"):
+    if field in ("start", "baseline", "forecast", "completed"):
+        if field in ("start", "baseline") and optional_str(args, "actor") not in (None, "ai"):
+            raise ValueError("Use actor='ai' for planned dates through MCP. Manual edits belong in the Gantt editor.")
         svc = Schedule(root)
         evidence: ScheduleEvidence = {
             "actor": optional_str(args, "actor") or "ai",
@@ -282,7 +286,7 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
             else svc.preview(task_id, field, args["value"], **evidence)
         )
         return sched_result
-    raise ValueError("Schedule field must be 'due', 'forecast', or 'completed'.")
+    raise ValueError("Schedule field must be 'start', 'baseline', 'due', 'forecast', or 'completed'.")
 
 
 def task_dependency(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
@@ -352,6 +356,8 @@ def task_gantt_edit(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     row_id = pick_id(args, "id", "task_id")
     kind = optional_str(args, "kind") or "task"
     field = require_str(args, "field")
+    if kind == "task" and field in ("start", "baseline"):
+        raise ValueError("Use task_manage(action='schedule', id=ID, field=FIELD, value=DATE) without revision to preview.")
     actor = optional_str(args, "actor") or "ai"
     revision = require_str(args, "revision")
     data: dict[str, Any] = {"id": row_id, "field": field, "actor": actor, "revision": revision}

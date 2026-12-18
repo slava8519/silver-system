@@ -4,8 +4,8 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
-import {dateLabels, dateText, isoDay, todayDay} from "./gantt-axis.js";
-import {readinessText} from "./gantt-detail-text.js";
+import {timelineDates, dateText, isoDay, todayDay} from "./gantt-axis.js";
+import {appendRelated, readinessText} from "./gantt-detail-text.js";
 
 export function openInspectorForm(ui, title) {
   const form = ui.node("form", "gantt-form dialog-form");
@@ -53,7 +53,7 @@ export async function displayError(ctx, error, feedback) {
   info.append(node("summary", "", uiText("Текущая карточка")));
   if (!group) {
     info.append(node("p", "", uiText("Готовность · ") + readinessText(current.readiness)));
-    info.append(node("p", "", Object.entries(dateLabels).map(([field, label]) => label + " · " + dateText(current[field])).join(" / ")));
+    info.append(node("p", "", Object.entries(timelineDates).map(([field, label]) => label + " · " + dateText(current[field])).join(" / ")));
   }
   info.append(prose(current.brief?.text || uiText("Сводка пока не записана."), "gantt-summary-text"));
   for (const entry of current.latest) info.append(prose(dateText(entry.date) + " · " + entry.text, "gantt-event-text"));
@@ -177,7 +177,11 @@ export function dateForm(ctx, dragged) {
   if (dragged) selectPane("work");
   const form = openInspectorForm(ui, milestone ? uiText("Даты вехи") : uiText("Даты задачи"));
   const field = node("select");
-  for (const key of milestone ? ["due", "forecast", "completed"] : ["due", "forecast", "completed", "start"]) field.append(ui.option(key, dateLabels[key]));
+  field.name = "field";
+  const labels = {...timelineDates, start:uiText("Плановое начало"), baseline:uiText("Плановый конец (базовая дата)")};
+  for (const key of ["due", "forecast", "completed", ...(milestone ? [] : ["start"]), "baseline"]) {
+    field.append(ui.option(key, labels[key]));
+  }
   if (dragged) field.value = dragged.field;
   const date = node("input"); date.type = "date"; date.name = "value";
   const reason = node("input"); reason.type = "text"; reason.maxLength = 600; reason.name = "reason";
@@ -189,13 +193,13 @@ export function dateForm(ctx, dragged) {
   correctionBox.append(correction, node("span", "", uiText("Исправление ошибки в дате без переноса")));
   const preview = node("div", "gantt-date-preview");
   form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), correctionBox, reasonBox, preview);
-  const labels = {start: uiText("Сохранить начало"), due: uiText("Проверить перенос"), forecast: uiText("Проверить прогноз"), completed: uiText("Проверить факт")};
+  const check = {start: uiText("Проверить дату"), baseline: uiText("Проверить дату"), due: uiText("Проверить перенос"), forecast: uiText("Проверить прогноз"), completed: uiText("Проверить факт")};
   let proposal = null;
   function invalidate() {
     proposal = null;
     preview.replaceChildren();
     feedback.replaceChildren();
-    submit.textContent = correction.checked ? uiText("Проверить исправление") : labels[field.value];
+    submit.textContent = correction.checked ? uiText("Проверить исправление") : check[field.value];
   }
   function fill() {
     date.value = task[field.value] || "";
@@ -206,13 +210,12 @@ export function dateForm(ctx, dragged) {
     reason.required = field.value === "completed";
     correction.checked = false;
     correctionBox.hidden = field.value !== "due" || !task.due;
-    reasonBox.hidden = field.value === "start";
     reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения факта завершения") :
-      field.value === "due" ? uiText("Основание (необязательно)") : uiText("Основание прогноза (необязательно)");
+      field.value === "forecast" ? uiText("Основание прогноза (необязательно)") : uiText("Основание (необязательно)");
   }
   fill();
   if (dragged) date.value = dragged.value;
-  const {submit, feedback} = formActions(ctx, form, labels[field.value], getEditDate?.(), date, "compact");
+  const {submit, feedback} = formActions(ctx, form, check[field.value], getEditDate?.(), date, "compact");
   field.addEventListener("change", () => { fill(); invalidate(); });
   date.addEventListener("input", invalidate);
   reason.addEventListener("input", invalidate);
@@ -222,11 +225,6 @@ export function dateForm(ctx, dragged) {
     if (submit.disabled) return;
     submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = true;
     try {
-      if (field.value === "start") {
-        await api("plan/task/edit", {id: task.id, revision: task.revision, field: "start", value: date.value || null});
-        await refreshInspector(ctx, uiText("Дата начала сохранена."));
-        return;
-      }
       const agreed = field.value === "due";
       const route = agreed ? "plan/due/" : "plan/schedule/";
       const payload = agreed ? {id: task.id, due: date.value || null,
@@ -234,16 +232,21 @@ export function dateForm(ctx, dragged) {
         {id: task.id, field: field.value, value: date.value || null, reason: reason.value.trim()};
       if (proposal) {
         await api(route + "apply", {...payload, revision: proposal.revision});
-        await refreshInspector(ctx, dateLabels[field.value] + uiText(" · изменение сохранено."));
+        await refreshInspector(ctx, labels[field.value] + uiText(" · изменение сохранено."));
         return;
       }
       const result = await api(route + "preview", payload);
+      if (result.taskRevision && result.taskRevision !== task.revision) {
+        throw Object.assign(Error(uiText("Карточка изменилась. Перечитайте даты перед правкой.")), {status:409});
+      }
       if (!result.changed) { feedback.textContent = uiText("Это значение уже записано."); return; }
       proposal = result;
-      preview.replaceChildren(node("strong", "", dateLabels[field.value] + " · " + dateText(result.before) + " → " + dateText(result.after)));
+      preview.replaceChildren(node("strong", "", labels[field.value] + " · " + dateText(result.before) + " → " + dateText(result.after)));
       if (!agreed) preview.append(node("p", "", uiText("Согласованный срок · ") + dateText(result.due)));
       if (result.plans.length) preview.append(node("p", "", uiText("Изменение увидят планы «") + result.plans.map(p => p.title).join(uiText("», «")) + uiText("».")));
-      const confirm = {due: uiText("Подтвердить перенос"), forecast: uiText("Сохранить прогноз"), completed: uiText("Подтвердить факт")};
+      if (["start", "baseline"].includes(field.value)) preview.append(node("p", "", uiText("Прогноз") + " · " + dateText(result.forecast)));
+      appendRelated(ui, preview, result);
+      const confirm = {start: uiText("Сохранить начало"), baseline: uiText("Сохранить плановый конец"), due: uiText("Подтвердить перенос"), forecast: uiText("Сохранить прогноз"), completed: uiText("Подтвердить факт")};
       submit.textContent = correction.checked ? uiText("Подтвердить исправление") : confirm[field.value];
     } catch (error) {
       invalidate();

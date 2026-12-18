@@ -390,17 +390,26 @@ export function buildGanttToolbar(ctx) {
   };
   const style = "gantt-tool gantt-tool-accent gantt-add-milestone";
   let addWork;
-  if (!projectView && plan.objectives?.some(goal => goal.results.length)) {
+  if (!projectView && plan.revision) {
     addWork = node("select", style + " gantt-create-select");
     const caption = ui.option("", uiText("+ Добавить"));
     caption.disabled = true;
-    addWork.append(caption, ui.option("initiative", uiText("Инициатива")), ui.option("milestone", uiText("Веха")));
+    addWork.append(caption);
+    if (plan.objectives?.some(goal => goal.results.length)) addWork.append(ui.option("initiative", uiText("Инициатива")));
+    addWork.append(ui.option("task", uiText("Привязать задачу к плану")), ui.option("milestone", uiText("Веха")));
     addWork.value = "";
     addWork.setAttribute("aria-label", uiText("+ Добавить"));
     addWork.addEventListener("change", () => {
       const type = addWork.value;
       addWork.value = "";
       if (type === "initiative") ctx.onAddInitiative(addWork);
+      if (type === "task" && !isBusy() && !isDialogOpen() && !presenting) ctx.onAddTask(addWork, saved => {
+        ctx.setScope("");
+        ctx.folded.delete("plan/" + plan.id);
+        ctx.folded.delete("outside");
+        onSetSelected(saved.taskId);
+        return onRefreshAfterEdit(uiText("Состав плана перечитан."));
+      });
       if (type === "milestone") add();
     });
   } else {

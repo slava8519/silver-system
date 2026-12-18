@@ -23,3 +23,17 @@ export function readinessText(state) {
     ? (state.ownerConfirmed ? uiText("ИИ · принято владельцем") : uiText("ИИ")) : "";
   return [progressText(state.value), basis, state.date && dateText(state.date), author].filter(Boolean).join(" · ");
 }
+
+export function appendRelated(ui, box, proposal) {
+  for (const [label, rows] of [[uiText("Сначала завершить"), proposal.predecessors], [uiText("Затем можно начать"), proposal.successors]]) {
+    if (!rows?.length) continue;
+    box.append(ui.node("p", "gantt-byline", label));
+    for (const row of rows) {
+      const facts = [row.title || row.id];
+      if (row.start) facts.push(uiText("Плановое начало") + " " + dateText(row.start));
+      if (row.finish) facts.push(uiText("Факт или прогноз завершения") + " " + dateText(row.finish));
+      if (row.conflict) facts.push(uiText("Проверьте последовательность дат"));
+      box.append(ui.node("p", row.conflict ? "gantt-impact-state is-changed" : "", facts.filter(Boolean).join(" · ")));
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
-import {editor, field} from "./gantt-okr-forms.js";
+import {editor, field, resultLink} from "./gantt-okr-forms.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 import {symbols} from "./gantt-okr-values.js";
 
@@ -116,11 +116,11 @@ export function weightEditor(ui, result, rows, done) {
     function fill() { weight.value = (item.value === "kr" ? result.weight : result.taskWeights?.[item.value]) ?? ""; }
     item.addEventListener("change", fill); fill();
     remove.addEventListener("change", () => { weight.disabled = remove.checked; });
-    return async () => {
+    return {needsPreview: () => Boolean(result.planId), change: () => {
       const data = {id: result.id, weight: remove.checked ? null : weight.value.trim(), revision: result.revision};
       if (item.value !== "kr") data.taskId = item.value;
-      await ui.api("plan/okr/weight", data);
-    };
+      return {route: "plan/okr/weight", payload:data};
+    }};
   }, () => done(uiText("Вес сохранён."), "initiatives"), result.title);
 }
 
@@ -191,9 +191,12 @@ export function relationsEditor(ui, result, rows, options, done) {
       hint.textContent = action.value === "unlink" ? uiText("Снимаются связь с этим результатом и её вес. Карточка задачи сохраняется.") : "";
     }
     action.addEventListener("change",fill); fill();
-    return async () => {
-      if (action.value === "unlink") await ui.api("plan/okr/unlink", {id:result.id,taskId:record.value,revision:result.revision});
-      else await ui.api("plan/okr/context", {id:result.id,projectId:record.value,present:action.value === "add",revision:result.revision});
+    return {
+      needsPreview: () => Boolean(result.planId) && action.value === "unlink",
+      change: () => action.value === "unlink" ? resultLink(result, record.value, false) : {
+        route:"plan/okr/context",
+        payload:{id:result.id,projectId:record.value,present:action.value === "add",revision:result.revision},
+      },
     };
   }, () => done(uiText("Связи обновлены."), "initiatives"), result.title);
 }

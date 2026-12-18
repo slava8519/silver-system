@@ -12,6 +12,7 @@ import re
 
 from ..core import plan_transaction, state_store, storage
 from ..work.api import due_options, read_due_history as read_history
+from .dependencies import date_impact
 from .plan_core import validate_due
 from .planning import Planning
 
@@ -24,7 +25,8 @@ def date_event(entry: Mapping[str, Any], state_path: str) -> dict[str, Any]:
     if event.get("line") == 0:
         del event["line"]
         event["path"] = state_path
-        event["domain"] = "dueHistory" if event["field"] == "due" else "scheduleHistory"
+        event["domain"] = {"due": "dueHistory", "start": "ganttHistory", "baseline": "ganttHistory"}.get(
+            event["field"], "scheduleHistory")
     return event
 
 
@@ -43,20 +45,22 @@ class Deadlines:
         plans = [{key: plan[key] for key in ("id", "title", "path")}
                  for plan in self.planning.plans_for_task(record["id"])]
         # Membership matters to what the owner previews; unrelated plan text does not.
-        snapshot = [record["id"], record["revision"], due, sorted(plan["id"] for plan in plans)]
+        impact = date_impact(self.planning, record, "due", due)
+        snapshot = [record["id"], record["revision"], due, sorted(plan["id"] for plan in plans), impact]
         if options:
             snapshot.append(options)
         revision = hashlib.sha256(json.dumps(snapshot, separators=(",", ":")).encode()).hexdigest()
         return {"id": record["id"], "title": record["title"], "path": path,
                 "due": before, "before": before, "after": due, "revision": revision,
-                "taskRevision": record["revision"], "plans": plans, "changed": before != due, **options}
+                "taskRevision": record["revision"], "plans": plans, "changed": before != due, **options, **impact}
 
     def preview(self, task_id: str, due: str | None, *, reason: str | None = None,
                 correction: bool = False) -> dict[str, Any]:
         due = validate_due(due)
-        path, _, record, header = self.planning.find("task", task_id)
-        self._check_start(record, due)
-        return self._preview(path.relative_to(self.root).as_posix(), record, header, due, due_options(reason, correction))
+        with storage.vault_lock(self.root, write=False):
+            path, _, record, header = self.planning.find("task", task_id)
+            self._check_start(record, due)
+            return self._preview(path.relative_to(self.root).as_posix(), record, header, due, due_options(reason, correction))
 
     @staticmethod
     def _check_start(record: Mapping[str, Any], due: str | None) -> None:

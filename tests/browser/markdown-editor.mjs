@@ -548,10 +548,14 @@ try {
   await click("Исключить из расчёта");
   await until(`${dialog}?.querySelector('[name="reason"]') === document.activeElement`);
   await command("Input.insertText", {text:"Перенос на следующий квартал"});
+  await click("Проверить изменения", dialog);
+  await until(`${dialog}?.querySelector(".gantt-plan-preview")?.innerText.includes("Готовность плана")`);
   await click("Исключить из расчёта", dialog);
   await until(`!${dialog} && document.querySelector("tr[data-task].gantt-excluded")?.innerText.includes("Перенос на следующий квартал")`);
   assert.equal(await evaluate(`${percent}.textContent`), "75%");
   await click("Вернуть в расчёт");
+  await click("Проверить изменения", dialog);
+  await until(`${dialog}?.querySelector(".gantt-plan-preview")?.innerText.includes("Готовность плана")`);
   await click("Вернуть в расчёт", dialog);
   await until(`!${dialog} && !document.querySelector("tr[data-task].gantt-excluded")`);
   await visit("#records");

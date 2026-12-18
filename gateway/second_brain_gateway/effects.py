@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from second_brain.core import api as core
-from second_brain.interfaces.mcp.mcp_arguments import validate_dry_run
+from second_brain.interfaces.mcp.mcp_arguments import task_card_has_plan, validate_dry_run
 from second_brain.interfaces.mcp.mcp_schemas import tool_definitions
 from second_brain.search import api as search
 
@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "303fd7c8b65b7d9d86cdc070e87fd5992434916c5667a53402653d9d8b2cb4d0"
+CONTRACT = "3d80a4c6ce0e0eeb9720e4aa75fe697e7d659febcc1b520bd174cd5ec50970cb"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -35,15 +35,15 @@ _ROWS = {
                       "org_sync owner_context"),
     "project_updates": ("read", "write close_desk", "archive_history"),
     "plan_read": (_PLAN + " task_list task_history task_show task_scenario task_readiness project_updates", "", ""),
-    "plan_gantt": (_PLAN + " close_preview", "create set_project close_apply ack_feedback set_parent set_scope "
+    "plan_gantt": (_PLAN + " close_preview", "create set_project close_apply ack_feedback "
                    "edit_report save_report set_metric set_outcome",
-                   "close_with_cascade"),
+                   "close_with_cascade remove_task set_scope set_parent"),
     "task_manage": ("list show", "create add_to_plan gantt_edit set_resolution",
                     "schedule dependency scenario readiness close_with_cascade"),
     "okr_read": (_OKR, "", ""),
-    "okr_manage": (_OKR, "create_objective create_kr link unlink measure weight assign context_project rename "
+    "okr_manage": (_OKR, "create_objective create_kr measure assign context_project rename "
                    "create_initiative criterion_add criterion_target criterion_measure criterion_weight "
-                   "criterion_resolve", "close_with_cascade"),
+                   "criterion_resolve", "close_with_cascade link unlink weight"),
     "report_read": (_REPORT + " templates series weekly_review", "", ""),
     "report_manage": (_REPORT, "save edit finalize", "templates series weekly_review"),
     "vault_inspect": ("check verify_citations find_references rename_preview delete_preview", "", ""),
@@ -66,6 +66,10 @@ def reviewed_catalog() -> list[Json]:
 
 def _mutates(name: str, action: str, args: Json) -> bool:
     if name == "record_lifecycle" or action == "close_with_cascade":
+        return args.get("dry_run") is not True
+    if name == "plan_gantt" and action == "remove_task":
+        return "token" in args
+    if name in ("plan_gantt", "okr_manage"):
         return args.get("dry_run") is not True
     if name == "people_manage":
         if action == "org_sync":
@@ -104,6 +108,8 @@ def classify(name: str, args: Json) -> str:
     action = args.get("action", "check" if name in ("vault_inspect", "vault_check") else None)
     if not isinstance(action, str) or action not in ACTIONS.get(name, {}):
         raise ValueError("scope")
+    if (name, action) in (("plan_read", "task_show"), ("task_manage", "show")) and task_card_has_plan(args):
+        raise InputError("task_card_plan", "plan_id")
     effect = ACTIONS[name][action]
     if effect != "mixed":
         return effect

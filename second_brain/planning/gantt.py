@@ -39,10 +39,10 @@ from .gantt_core import (
     write_entry,
 )
 from ..okr.api import KeyResults, current_readiness, current_resolution, visible_snapshot
-from .plan_core import TASK_SCALARS, current_field, validate_due
+from .plan_core import TASK_SCALARS, current_field
 from .plan_tree_core import outline as plan_outline
 from .planning import Planning
-from .schedule import resolved_history, schedule_history
+from .schedule import resolved_history, schedule_history, validate_start
 
 
 class Gantt:
@@ -87,11 +87,15 @@ class Gantt:
     def _detail(self, path: Path, record: Mapping[str, Any], *, all_entries: bool = False) -> dict[str, Any]:
         dates = schedule_history(record, path.relative_to(self.root).as_posix(), root=self.root)
         resolution = current_resolution(self.root, record)
+        fields = row_fields(record, all_entries=all_entries, root=self.root)
+        for index, event in enumerate(fields["history"]):
+            if event.get("field") in ("start", "baseline") and event.get("sources"):
+                fields["history"][index] = next(resolved_history(self.root, [event]))
         return {**self.planning.task_summary(path, record, self.planning.project_directions([record])),
                 "readiness": current_readiness(self.root, record),
                 **({"resolution": resolution} if resolution else {}),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
-                **visible_snapshot(self.root, row_fields(record, all_entries=all_entries, root=self.root))}
+                **visible_snapshot(self.root, fields)}
 
     def edit(self, data: dict[str, Any], *, accepted_manual_revision: str | None = None, distinct: bool = False) -> dict[str, Any]:
         if not isinstance(data, dict) or data.get("actor") not in ("ai", "manual"):
@@ -117,12 +121,7 @@ class Gantt:
             if field == "start":
                 if actor != "manual" or "value" not in data:
                     raise ValueError("Укажите начало задачи вручную, датой или null.")
-                start = validate_due(data["value"])
-                if start and current["kind"] == "milestone":
-                    raise ValueError("У вехи одна точка на шкале. Укажите её срок или прогноз.")
-                due = validate_due(record.get("due"))
-                if start and due and start > due:
-                    raise ValueError("Начало задачи позже её срока.")
+                start = validate_start(record, data["value"])
                 previous_start = record.get("start")
                 if previous_start is None:
                     # The reader also returns None for opaque, owner-defined YAML values.

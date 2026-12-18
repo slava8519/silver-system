@@ -288,6 +288,7 @@ test("planScopeButton, workEvents, snapshotInspector, and cyclePreview handle sc
     const calls = [];
     const api = async (endpoint, payload) => {
       calls.push({endpoint, payload});
+      if (endpoint === "plan/scope" && payload.preview) return {changed:true, token:"scope-1", before:"10", after:"20"};
       if (endpoint.startsWith("plan/task-location")) return {path: "Tasks/T1.md", plans: [{id: "pl2", title: "Q1"}]};
       if (endpoint === "plan/close/preview") return {status: "open", revision: "cr-1", okrCounts: {objectives: 1, results: 2}, items: [{id: "t1", title: "T1", path: "T1.md", due: "2026-12-10"}]};
       return {ok: true};
@@ -306,7 +307,10 @@ test("planScopeButton, workEvents, snapshotInspector, and cyclePreview handle sc
     const scForm = doc.body.querySelector(".editor-dialog form.dialog-form");
     scForm.querySelector('input[name="reason"]').value = "Отложено";
     await scForm.trigger("submit");
-    assert.ok(calls.some(c => c.endpoint === "plan/scope" && c.payload.reason === "Отложено"));
+    assert.ok(calls.some(c => c.endpoint === "plan/scope" && c.payload.preview && c.payload.reason === "Отложено"));
+    assert.match(scForm.textAll(), /10% → 20%/);
+    await scForm.trigger("submit");
+    assert.ok(calls.some(c => c.endpoint === "plan/scope" && c.payload.token === "scope-1"));
 
     // workEvents lazy load + error retry
     let failEv = true;

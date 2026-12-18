@@ -403,7 +403,8 @@ class KeyResults:
             parent = None
             if objective_id is not None:
                 parent = self.objective(fields["objective_id"])
-                self.active_plan(parent["planId"])
+                _, plan = self.active_plan(parent["planId"])
+                okr_links.check_initiatives(self.root, plan, ids)
                 fields.update(objective=parent["title"], direction=parent["direction"])
             folder = storage.inside_vault(self.root, KR_KINDS["key_result"])
             direction_path = storage.find_record(self.root, fields["direction"])
@@ -446,9 +447,11 @@ class KeyResults:
                 raise storage.ConflictError("Ключевой результат уже привязан к другой цели.")
             check_revision(record, revision)
             parent = self.objective(objective_id)
-            self.active_plan(parent["planId"])
+            _, plan = self.active_plan(parent["planId"])
             if record["direction"] != parent["direction"]:
                 raise ValueError("Выберите цель в том же направлении, что и ключевой результат.")
+            ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=path)
+            okr_links.check_initiatives(self.root, plan, ids)
             header = storage.patch_header(header, record, {"objective_id": objective_id})
             newline = storage.header_newline(header)
             link = storage.markdown_link(parent["title"], self.root / parent["path"], path.parent)
@@ -468,9 +471,25 @@ class KeyResults:
 
     def prepare_project_context(
         self, identifier: str, project_id: str, *, plan_id: str, revision: str, plan_changes: bool,
-    ) -> tuple[str, List[tuple[Path, bytes, bytes] | tuple[Path, bytes | None, bytes, Path]]]:
-        """Stage a KR link for the caller's locked plan transaction. No writes here."""
+    ) -> tuple[str, List[plan_core.FileChange]]:
+        return self._prepare_plan_link(identifier, project_id, plan_id=plan_id, revision=revision,
+                                       kind="project", present=True, plan_changes=plan_changes)
+
+    def prepare_task_link(
+        self, identifier: str, task_id: str, *, plan_id: str, revision: str, present: bool,
+    ) -> tuple[str, List[plan_core.FileChange]]:
+        """Validate the exact KR and stage its task edge inside a locked plan edit."""
+        return self._prepare_plan_link(identifier, task_id, plan_id=plan_id, revision=revision,
+                                       kind="task", present=present, plan_changes=True)
+
+    def _prepare_plan_link(
+        self, identifier: str, linked_id: str, *, plan_id: str, revision: str, kind: str,
+        present: bool, plan_changes: bool,
+    ) -> tuple[str, List[plan_core.FileChange]]:
         valid_revision(revision)
+        linked_id = require_line(linked_id, "ID связи")
+        if type(present) is not bool:
+            raise ValueError("Укажите добавление или снятие связи.")
         entry = self.find(require_line(identifier, "ID ключевого результата"))
         record = entry[2]
         objective = record.get("objective_id")
@@ -478,9 +497,10 @@ class KeyResults:
             raise storage.ConflictError("Ключевой результат не входит в выбранный план.")
         if plan_changes:
             # Even an existing KR link must still match the decision the owner read.
+            self.active_plan(plan_id)
             check_revision(record, revision)
         prepared = okr_links.prepare_connection(
-            self, entry, project_id, kind="project", present=True, revision=revision
+            self, entry, linked_id, kind=kind, present=present, revision=revision
         )
         if prepared is None:
             return record["revision"], []

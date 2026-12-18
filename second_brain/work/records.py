@@ -400,11 +400,23 @@ class PlanStore(PlanCards):
         self, entry: CardEntry, target: Path, task: Mapping[str, Any], task_data: bytes | None,
         expected_revision: str | None, parent_id: str | None,
     ) -> None:
-        """Publish the card, plan membership and optional detail link in a single transaction."""
+        changes = self.prepare_inclusion(entry, target, task, task_data, expected_revision, parent_id)
+        if len(changes) > 1:
+            plan_transaction.publish(self.root, changes)
+        elif changes:
+            file_path, previous, current = changes[0][:3]
+            storage.replace_bytes(file_path, previous, current)
+
+    def prepare_inclusion(
+        self, entry: CardEntry, target: Path, task: Mapping[str, Any], task_data: bytes | None,
+        expected_revision: str | None, parent_id: str | None,
+        *, extra_domains: Mapping[str, Any] | None = None,
+    ) -> list[FileChange]:
+        """Stage the card and plan links for publication under the caller's lock."""
         path, data, plan, header = entry
         task_id = task["id"]
         members, end = membership(plan["body"], root=self.root, record=plan, card_path=path)
-        domains: dict[str, Any] = {}
+        domains: dict[str, Any] = dict(extra_domains or {})
         if parent_id is not None:
             initiatives = self.initiative_ids(plan["id"])
             if not initiatives or parent_id not in initiatives or self.task(parent_id)["kind"] == "milestone":
@@ -435,10 +447,10 @@ class PlanStore(PlanCards):
             )
         if domains:
             s_path, before, after = state_store.prepare_domains(self.root, "plan", plan["id"], domains)
+            if state_store.effective_revision(
+                self.root, "plan", plan["id"], plan["md_revision"], state_bytes=before,
+            ) != plan["revision"]:
+                raise storage.ConflictError("Изменилось состояние плана. Повторите предпросмотр.")
             if before != after:
-                changes.append((s_path, before, after, path))
-        if len(changes) > 1:
-            plan_transaction.publish(self.root, changes)
-        elif changes:
-            file_path, previous, current = changes[0][:3]
-            storage.replace_bytes(file_path, previous, current)
+                changes.append((s_path, before, after, path) if task_id not in members else (s_path, before, after))
+        return changes

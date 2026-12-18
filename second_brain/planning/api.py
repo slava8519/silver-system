@@ -43,6 +43,8 @@ from .plan_core import validate_due as validate_due
 from .plan_dates import Deadlines as Deadlines
 from .plan_dates import date_event as date_event
 from .plan_dates import read_history as read_history
+from .plan_membership import change_membership as change_membership
+from .edit_preview import plan_edit as plan_edit
 from .plan_readiness import plan_readiness as plan_readiness
 from .plan_scope import set_scope as set_scope
 from .plan_scope_rules import SCOPE_MARKER as SCOPE_MARKER
@@ -66,6 +68,7 @@ from .schedule import read_entries as read_schedule_entries
 from .schedule import resolved_history as resolved_history
 from .schedule import schedule_history as schedule_history
 from .task_visibility import redact_task as redact_task
+from .task_history import date_entries as date_entries
 from .task_history import dated_change as dated_change
 from .task_history import task_date_history as task_date_history
 
@@ -102,6 +105,7 @@ __all__ = [
     "closed_metadata",
     "decisions",
     "date_event",
+    "date_entries",
     "dated_change",
     "dependency_history",
     "entry_to_state",
@@ -118,6 +122,8 @@ __all__ = [
     "parent_links",
     "payload_hash",
     "plan_metrics",
+    "change_membership",
+    "plan_edit",
     "plan_readiness",
     "plan_list",
     "plan_summary",

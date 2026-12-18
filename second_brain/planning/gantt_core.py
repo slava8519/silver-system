@@ -295,7 +295,8 @@ def row_fields(
         "brief": summary,
         "latest": latest,
         "latestTotal": total,
-        "history": (changes if all_history else changes[-MAX_HISTORY:])[::-1],
+        "history": [{k: v for k, v in entry.items() if k != "requestHash"}
+                    for entry in reversed(changes if all_history else changes[-MAX_HISTORY:])],
         "historyTotal": len(changes),
     }
 

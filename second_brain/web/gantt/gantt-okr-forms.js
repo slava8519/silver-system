@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {previewChange} from "./gantt-edit-preview.js";
 
 // Keep unsaved inputs out of the board's replaceable DOM. The shared
 // editor guards navigation and closes only once the write is acknowledged.
@@ -10,7 +11,7 @@ export function editor(ui, caption, submitText, build, done, context = "") {
     actionDialog(ui, caption, context, trigger, submitText, form => {
       form.classList.add("okr-form");
       const save = build(form);
-      return {focus:form.querySelector("input,select,textarea"), save};
+      return {focus:form.querySelector("input,select,textarea"), ...(typeof save === "function" ? {save} : save)};
     }, done, uiText("Перечитать данные"));
   });
   trigger.setAttribute("aria-haspopup", "dialog");
@@ -53,7 +54,7 @@ export function objectiveEditor(ui, planId, directions, done, planTitle) {
 
 export const taskScope = row => row.projectTitle || row.directionTitle || row.project || row.direction || "";
 
-function taskPicker(ui, form, rows, multiple) {
+export function taskPicker(ui, form, rows, multiple) {
   const {node, labelled, button, counted} = ui;
   const group = node("fieldset", "okr-picker");
   group.append(node("legend", "", multiple ? uiText("Связанные задачи") : uiText("Задача")));
@@ -146,12 +147,20 @@ export function resultEditor(ui, objectives, tasks, done, planTitle) {
 export function linkEditor(ui, result, tasks, done) {
   return editor(ui, uiText("Привязать задачу"), uiText("Привязать"), form => {
     const selected = taskPicker(ui, form, tasks.filter(row => !result.taskIds.includes(row.id)), false);
-    return async () => {
+    return {needsPreview: () => Boolean(result.planId), change: () => {
       const [taskId] = selected;
       if (!taskId) throw new Error(uiText("Выберите задачу для этого результата."));
-      return ui.api("plan/okr/link", {id: result.id, taskId, revision: result.revision});
-    };
+      return resultLink(result, taskId, true);
+    }};
   }, done, result.title);
+}
+
+export function resultLink(result, taskId, present) {
+  return {
+    route: present ? "plan/okr/link" : "plan/okr/unlink",
+    payload: {id: result.id, taskId, revision: result.revision},
+    confirm: present ? uiText("Привязать") : uiText("Отвязать инициативу"),
+  };
 }
 
 export function assignmentEditor(ui, card, options) {
@@ -177,12 +186,13 @@ export function assignmentEditor(ui, card, options) {
   }, plan => ui.go("#okr?" + new URLSearchParams({plan})), card.title);
 }
 
-function actionDialog(ui, caption, context, trigger, submitLabel, build, done, reloadLabel = uiText("Перечитать карточку")) {
+export function actionDialog(ui, caption, context, trigger, submitLabel, build, done, reloadLabel = uiText("Перечитать карточку")) {
   if (editorDialogOpen()) return;
   const form = ui.node("form", "gantt-form dialog-form");
-  const {focus, save} = build(form);
+  const {focus, save, change, needsPreview} = build(form);
   const submit = ui.node("button", "button button-primary", submitLabel);
   submit.type = "submit";
+  const commit = change ? previewChange(ui, form, submit, change, needsPreview) : async () => ({saved: await save()});
   const actions = ui.node("div", "work-tools");
   const errors = ui.node("div"); errors.setAttribute("role", "alert");
   const dialog = openEditorDialog({title:caption, context, trigger, content:form, size:"compact",
@@ -195,10 +205,11 @@ function actionDialog(ui, caption, context, trigger, submitLabel, build, done, r
     form.inert = submit.disabled = true;
     errors.replaceChildren();
     try {
-      const saved = await save();
+      const result = await commit();
+      if (!result) return;
       dialog.close();
       try {
-        await done(saved);
+        await done(result.saved);
       } catch (error) {
         if (trigger.isConnected) trigger.after(ui.notice(uiText("Сохранено. Не удалось обновить страницу. ") + error.message));
       }

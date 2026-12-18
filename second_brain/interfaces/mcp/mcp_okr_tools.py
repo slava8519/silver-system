@@ -12,7 +12,7 @@ from ..cli import okr_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 from ...okr import api as okr_api
-from ...planning.api import outline
+from ...planning.api import outline, plan_edit
 from ...projects import api as direction_analytics
 
 
@@ -340,20 +340,15 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             request_id=optional_str(args, "request_id"),
         )
         return created_kr
-    if action == "link":
-        linked: dict[str, Any] = service.link(
-            require_str(args, "id"),
-            require_str(args, "task_id"),
-            require_str(args, "revision"),
+    if action in ("link", "unlink", "weight"):
+        if action == "weight" and "weight" not in args:
+            raise ValueError("Parameter 'weight' is required (number or null).")
+        return plan_edit(
+            root, action, pick_id(args, "id", "result_id"), require_str(args, "revision"),
+            task_id=optional_str(args, "task_id") if action == "weight" else require_str(args, "task_id"),
+            weight=args.get("weight"), preview=optional_bool(args, "dry_run", False),
+            token=require_str(args, "token") if "token" in args else None,
         )
-        return linked
-    if action == "unlink":
-        unlinked: dict[str, Any] = service.unlink(
-            require_str(args, "id"),
-            require_str(args, "task_id"),
-            require_str(args, "revision"),
-        )
-        return unlinked
     if action == "measure":
         source = require_dict(args.get("source"), "source")
         if not source:
@@ -366,16 +361,6 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             revision=require_str(args, "revision"),
         )
         return measured
-    if action == "weight":
-        if "weight" not in args:
-            raise ValueError("Parameter 'weight' is required (number or null).")
-        weighted: dict[str, Any] = okr_api.Progress(root).set_weight(
-            pick_id(args, "id", "result_id"),
-            task_id=optional_str(args, "task_id"),
-            weight=args["weight"],
-            revision=require_str(args, "revision"),
-        )
-        return weighted
     if action == "progress":
         return _progress(service, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)
     if action == "assign":

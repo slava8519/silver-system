@@ -71,7 +71,9 @@ def tool_plan_gantt() -> dict[str, Any]:
         "name": "plan_gantt",
         "description": (
             "List, view, create, and close plans, inspect plan tree/activity/project Gantt, "
-            "manage hierarchy/scope/project membership, and review Gantt feedback."
+            "manage hierarchy/scope/project membership, and review Gantt feedback. "
+            "set_scope keeps the row. remove_task previews detaching task_id from plan_id and all its KRs "
+            "at revision. Supply target_plan_id and target_revision to move the same card. Repeat with token to apply."
         ),
         "inputSchema": {
             "type": "object",
@@ -96,6 +98,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                         "edit_report",
                         "save_report",
                         "set_scope",
+                        "remove_task",
                         "project_history",
                         "activity",
                         "unpackaged_activity",
@@ -109,6 +112,8 @@ def tool_plan_gantt() -> dict[str, Any]:
                 },
                 "id": {"type": "string"},
                 "plan_id": {"type": "string"},
+                "target_plan_id": {"type": "string", "description": "Optional active destination for remove_task."},
+                "target_revision": {"type": "string", "description": "Required with target_plan_id."},
                 **_plan_list_options(),
                 "snapshot_id": {"type": "string", "description": "Open a frozen report instead of a dated draft."},
                 "kr_id": {"type": "string", "description": "For set_project with present=true, also link the project to this KR of the same plan atomically. Requires kr_revision."},
@@ -156,7 +161,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "include_tasks": {"type": "boolean", "default": True},
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade only. To preview closing a plan, use close_preview."},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview set_scope, set_parent, remove_task or close_with_cascade. For closing a plan use close_preview."},
                 "title": {"type": "string"},
                 "present": {"type": "boolean"},
                 "pending": {"type": "boolean", "default": False},
@@ -167,7 +172,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "revision": {"type": "string"},
-                "token": {"type": "string"},
+                "token": {"type": "string", "description": "Feedback token or exact preview token to apply remove_task, set_scope or set_parent."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "request_id": {"type": "string"},
                 "match": {"type": "string"},
@@ -189,6 +194,8 @@ def tool_task_manage() -> dict[str, Any]:
             "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
             "from the TARGET plan, after checking existing membership. Stop on conflict. "
             "For schedule, send id, field and value without revision to preview. "
+            "For start and baseline use actor='ai' and dated sources. To replace a manual date or clear it, "
+            "supply reason and owner_confirmed=true only after owner consent. Review plans and dependencies. "
             "Apply only with the revision from that preview. For date history use plan_read(action='task_history')."
         ),
         "inputSchema": {
@@ -229,7 +236,7 @@ def tool_task_manage() -> dict[str, Any]:
                 "project": {"type": "string"},
                 "direction": {"type": "string"},
                 "due": {"type": "string"},
-                "field": {"type": "string", "description": "For schedule, choose due (agreed), forecast or completed."},
+                "field": {"type": "string", "description": "For schedule choose start (planned), baseline (original planned finish), due (agreed), forecast or completed. Use gantt_edit for text."},
                 "correction": {"type": "boolean", "description": "schedule with field=due only. Correct a data entry mistake. Repeat with the same reason on apply."},
                 "value": {"description": "For schedule use YYYY-MM-DD or null to clear. The date parameter does not set a task date."},
                 "text": {"type": "string"},
@@ -331,7 +338,8 @@ def tool_okr_manage() -> dict[str, Any]:
                 "include_tasks": {"type": "boolean", "default": True},
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
-                "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade only."},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade or active plan link, unlink and weight."},
+                "token": {"type": "string", "description": "For link, unlink and weight, repeat the preview inputs with this token and omit dry_run. Unlink removes only this KR edge."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "present": {"type": "boolean"},
                 "primary": {"type": "boolean", "default": False},
@@ -374,9 +382,10 @@ def tool_plan_read() -> dict[str, Any]:
             "summary and view auto-select a sole active plan and intersect direction, project_id, objective_id and result_id. "
             "For view, itemsTotal counts all matches and pageSize counts this page. Follow nextOffset for tasks "
             "and nextObjectivesOffset via objectives_offset for goals. "
+            "Use task_show with id alone to read a task. Add plan_id and work_events=true together for its nested work. "
             "Use task_history with task_id and field='all' for separate due, forecast and completed histories. "
             "Compare eventDate with recordedAt and sources[].evidenceAt. Neither timestamp dates owner confirmation. "
-            "Use field='due' for agreed date changes. scheduleHistory excludes due. "
+            "Use field='start' or 'baseline' for Gantt dates, 'due' for agreed date changes. scheduleHistory excludes due. "
             "Cite the task path and currentLine for its current date. JSON changes are identified by domain "
             "and revision in task_history. Do not call read_lines on Settings/State."
         ),
@@ -409,7 +418,7 @@ def tool_plan_read() -> dict[str, Any]:
                     ],
                 },
                 "id": {"type": "string"},
-                "plan_id": {"type": "string"},
+                "plan_id": {"type": "string", "description": "On task_show for kind=task only use with work_events=true. Omit for the task card."},
                 **_plan_list_options(),
                 "snapshot_id": {"type": "string", "description": "Open a frozen report instead of a dated draft."},
                 "owner_key": {"type": "string", "description": "outcomes: choose objective/ID or result/ID. Omit to list. compact=false includes change history."},
@@ -421,8 +430,8 @@ def tool_plan_read() -> dict[str, Any]:
                 },
                 "project_id": {"type": "string"},
                 "task_id": {"type": "string"},
-                "field": {"type": "string", "enum": ["due", "forecast", "completed", "all"],
-                          "description": "task_history only. Default due. Newest first per field, limit per history."},
+                "field": {"type": "string", "enum": ["start", "baseline", "due", "forecast", "completed", "all"],
+                          "description": "task_history only. Default due. Newest first per field. all groups due, forecast and completed. Request start and baseline separately."},
                 "date": {"type": "string", "description": "report: YYYY-MM-DD. Use result_id to select one KR."},
                 "as_of": {"type": "string", "description": "task_history field=all only. ISO timestamp with UTC offset. "
                           "Labels edits and original receipts by cutoff. Current values are not a historical snapshot."},

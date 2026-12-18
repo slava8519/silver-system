@@ -1,90 +1,22 @@
-"""Forecasts and confirmed completion dates on shared Markdown task cards."""
+"""Preview and record planned dates, forecasts and confirmed completion on shared task cards."""
 
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from pathlib import Path
+import re
 from typing import Any, Iterable, Iterator, Mapping
 
-from datetime import date, datetime, timezone
-import hashlib
-import json
-import re
-
 from ..core import plan_transaction, state_store, storage
-from ..core.evidence import linked_source, verify_sources
+from ..core.evidence import dated_quote, verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
+from .dependencies import date_impact
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
-
-
-_LABELS = {"forecast": "Прогноз", "completed": "Факт завершения"}
-_MARK = " <!-- brain-schedule: "
-
-
-def payload_hash(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                     separators=(",", ":")).encode()).hexdigest()
-
-
-def _validate_entry(change: Mapping[str, Any], seen: set[str]) -> dict[str, Any]:
-    if not isinstance(change, dict):
-        raise ValueError
-    token = change["revision"]
-    if (not re.fullmatch("[0-9a-f]{64}", token) or token in seen or change["field"] not in _LABELS
-            or not re.fullmatch("[0-9a-f]{64}", change["requestHash"])
-            or change["actor"] not in ("ai", "manual") or type(change["ownerConfirmed"]) is not bool):
-        raise ValueError
-    validate_due(change["before"])
-    validate_due(change["after"])
-    sources = [linked_source(s, allow_originals=True) for s in change["sources"]]
-    seen.add(token)
-    return {**change, "sources": sources}
-
-
-def entry_to_state(entry: Mapping[str, Any]) -> dict[str, Any]:
-    cleaned = {k: v for k, v in entry.items() if k not in ("path", "line")}
-    cleaned["sources"] = [{k: v for k, v in s.items() if k != "href"} for s in cleaned["sources"]]
-    return cleaned
-
-
-def _legacy_entries(record: Mapping[str, Any], path: str) -> list[dict[str, Any]]:
-    entries = []
-    seen: set[str] = set()
-    for number, line in enumerate(record["body"].splitlines(), record["body_start"]):
-        if _MARK not in line:
-            continue
-        try:
-            if not line.startswith("- ") or not line.endswith(" -->"):
-                raise ValueError
-            change = _validate_entry(json.loads(line.rsplit(_MARK, 1)[1][:-4]), seen)
-        except (TypeError, KeyError, ValueError) as error:
-            raise storage.ConflictError(f"Проверьте запись истории дат в {path}, строка {number}.") from error
-        entries.append({**change, "path": path, "line": number})
-    return entries
-
-
-def read_entries(record: Mapping[str, Any], path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
-    present, raw = state_store.get_domain(root, "task", record.get("id"), "scheduleHistory")
-    if present and root is not None:
-        state_rel = state_store.relative_path(root, "task", record["id"])
-        if not isinstance(raw, list):
-            raise storage.ConflictError(f"Проверьте историю дат в {state_rel}.")
-        entries = []
-        seen: set[str] = set()
-        for item in raw:
-            try:
-                change = _validate_entry(item, seen)
-            except (TypeError, KeyError, ValueError) as error:
-                raise storage.ConflictError(f"Проверьте запись истории дат в {state_rel}.") from error
-            entries.append({**change, "path": path, "line": 0})
-        return entries
-    return _legacy_entries(record, path)
-
-
-def schedule_history(record: Mapping[str, Any], relative_path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
-    """Return authored changes, oldest first, with clickable original evidence."""
-    return [{k: v for k, v in entry.items() if k != "requestHash"}
-            for entry in read_entries(record, relative_path, root=root)]
+from .schedule_entries import (
+    PLAN_DATES, entry_to_state as entry_to_state, payload_hash as payload_hash, plan_date_entries,
+    prepare_change as prepare_change, read_entries as read_entries, schedule_history as schedule_history,
+)
 
 
 def resolved_history(root: Path, entries: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -106,8 +38,8 @@ def _request(
     field: str, value: str | None, actor: str, reason: str | None, sources: list[dict[str, Any]] | None,
     owner_confirmed: bool,
 ) -> dict[str, Any]:
-    if not isinstance(field, str) or field not in _LABELS:
-        raise ValueError("Выберите прогноз или факт завершения.")
+    if not isinstance(field, str) or field not in (*PLAN_DATES, "forecast", "completed"):
+        raise ValueError("Выберите начало, базовую дату плана, прогноз или факт завершения.")
     validate_due(value)
     if actor not in ("manual", "ai") or type(owner_confirmed) is not bool:
         raise ValueError("Укажите автора и явное подтверждение владельца.")
@@ -128,15 +60,32 @@ def _request(
             "ownerConfirmed": owner_confirmed}
 
 
-def prepare_change(
-    root: Path, record: Mapping[str, Any], header: bytes, change: Mapping[str, Any],
-    entries: list[dict[str, Any]],
-) -> tuple[bytes, tuple[Path, bytes | None, bytes]]:
-    header = storage.patch_header(header, record, {change["field"]: change["after"]})
-    updated = header + record["body"].encode("utf-8")
-    state_entries = [entry_to_state(entry) for entry in entries] + [entry_to_state(change)]
-    state_op = state_store.prepare_domains(root, "task", record["id"], {"scheduleHistory": state_entries})
-    return updated, state_op
+def validate_start(record: Mapping[str, Any], value: object) -> str | None:
+    start = validate_due(value)
+    if start and record.get("task_kind") == "milestone":
+        raise ValueError("У вехи одна точка на шкале. Укажите её срок или прогноз.")
+    due = validate_due(record.get("due"))
+    if start and due and start > due:
+        raise ValueError("Начало задачи позже её срока.")
+    return start
+
+
+def _check_plan_date(
+    root: Path, record: Mapping[str, Any], before: str | None, request: Mapping[str, Any],
+) -> None:
+    field, value = request["field"], request["after"]
+    if field == "start":
+        validate_start(record, value)
+    if request["actor"] == "manual" or owner_basis(request) or value == before:
+        return
+    entries = plan_date_entries(root, record, field)
+    last = entries[-1] if entries else None
+    # Protect owner decisions, including an explicit clear and edits made directly in Markdown.
+    if (last and (last.get("after") != before or last.get("actor") != "ai" or last.get("ownerConfirmed"))
+            or not last and before is not None):
+        raise ValueError("Для изменения ручной даты нужны owner_confirmed=true и пояснение в reason.")
+    if not value or not dated_quote(value, request["sources"]):
+        raise ValueError("Для плановой даты укажите источник с датой или owner_confirmed=true и reason.")
 
 
 class Schedule:
@@ -153,6 +102,7 @@ class Schedule:
     def _context(self, record: Mapping[str, Any], path: Path) -> dict[str, Any]:
         plans = [{k: p[k] for k in ("id", "title", "path")} for p in self.planning.plans_for_task(record["id"])]
         return {"id": record["id"], "title": record["title"], "path": path.relative_to(self.root).as_posix(),
+                "start": record.get("start"), "baseline": record.get("baseline"),
                 "due": record.get("due"), "forecast": record.get("forecast"), "completed": record.get("completed"),
                 "taskRevision": record["revision"], "plans": plans}
 
@@ -165,17 +115,21 @@ class Schedule:
                                  completion_date=request["after"] if check_completion else None,
                                  clear_completion=check_completion and before is not None and request["after"] is None)
         verified = {**request, "sources": sources}
+        if request["field"] in PLAN_DATES:
+            _check_plan_date(self.root, record, before, verified)
+        impact = date_impact(self.planning, record, request["field"], request["after"])
         revision = payload_hash(["schedule", record["id"], record["revision"], verified,
-                          sorted(p["id"] for p in context["plans"])])
-        return {**context, **verified, "before": before, "revision": revision, "changed": before != request["after"]}
+                                 sorted(p["id"] for p in context["plans"]), impact])
+        return {**context, **verified, **impact, "before": before, "revision": revision, "changed": before != request["after"]}
 
     def preview(
         self, task_id: str, field: str, value: str | None, *, actor: str, reason: str | None = None,
         sources: list[dict[str, Any]] | None = None, owner_confirmed: bool = False,
     ) -> dict[str, Any]:
         request = _request(field, value, actor, reason, sources, owner_confirmed)
-        path, _, record, header = self.planning.find("task", task_id)
-        return self._preview(self._context(record, path), record, header, request)
+        with storage.vault_lock(self.root, write=False):
+            path, _, record, header = self.planning.find("task", task_id)
+            return self._preview(self._context(record, path), record, header, request)
 
     def apply(
         self, task_id: str, field: str, value: str | None, revision: str, *, actor: str,
@@ -187,12 +141,13 @@ class Schedule:
         with storage.write_lock(self.root):
             path, data, record, header = self.planning.find("task", task_id)
             context = self._context(record, path)
-            entries = read_entries(record, context["path"], root=self.root)
-            existing = next((e for e in entries if e["revision"] == revision), None)
+            entries = (plan_date_entries(self.root, record, field) if field in PLAN_DATES
+                       else read_entries(record, context["path"], root=self.root))
+            existing = next((e for e in entries if e.get("revision") == revision), None)
             if existing:
-                if existing["requestHash"] != payload_hash(request):
+                if existing.get("requestHash") != payload_hash(request):
                     raise storage.ConflictError("Для этого предпросмотра уже сохранено другое изменение.")
-                change = {k: v for k, v in existing.items() if k != "requestHash"}
+                change = next(resolved_history(self.root, [{k: v for k, v in existing.items() if k != "requestHash"}]))
                 return {**context, "field": field, "revision": revision, "changed": False, "replayed": True,
                         "before": change["before"], "after": value, "change": change}
             try:
@@ -209,5 +164,6 @@ class Schedule:
             saved, _ = storage.parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
             state_store.apply_revision(self.root, saved, state_bytes=s_after)
             plan_transaction.publish(self.root, [(path, data, updated), (s_path, s_before, s_after, path)])
-            entry = schedule_history(saved, context["path"], root=self.root)[-1]
+            entry = ({k: v for k, v in change.items() if k != "requestHash"} if field in PLAN_DATES
+                     else schedule_history(saved, context["path"], root=self.root)[-1])
             return {**proposal, field: value, "taskRevision": saved["revision"], "replayed": False, "change": entry}

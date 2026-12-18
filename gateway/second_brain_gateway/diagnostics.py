@@ -7,6 +7,8 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from second_brain.interfaces.mcp.mcp_arguments import TASK_PLAN_HINT
+
 Json = dict[str, Any]
 
 
@@ -97,6 +99,7 @@ def validate_daily(validator: Draft202012Validator, args: Json) -> None:
 
 
 _HINTS = {
+    "task_card_plan": ("check_schema", TASK_PLAN_HINT),
     "unknown_field": ("check_schema", "Use only fields declared in the tool schema."),
     "missing_field": ("check_schema", "Supply the required field from the tool schema."),
     "invalid_type": ("check_schema", "Check the declared JSON type in the tool schema."),

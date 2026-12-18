@@ -264,7 +264,7 @@ class MCPTaskHistoryTests(MCPServerFixture):
         self.change("forecast", "2020-05-04", reason=reason)
         state = state_store.state_path(self.root, "task", self.identifier)
         before = self.path.read_bytes(), state.read_bytes()
-        for options in ({"field": "start"}, {"field": ""}, {"limit": 101}, {"limit": True},
+        for options in ({"field": "unknown"}, {"field": ""}, {"limit": 101}, {"limit": True},
                         {"offset": -1}, {"offset": "1"}, {"max_chars": 999}, {"max_chars": 40001},
                         {"value": None}, {"revision": "b" * 64}, {"id": "other"}):
             with self.subTest(options=options):

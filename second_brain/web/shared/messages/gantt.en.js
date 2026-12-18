@@ -1,5 +1,7 @@
 // Product interface copy (gantt). Keys are fixed Russian UI messages.
+import {planEditMessages} from "./plan-edits.en.js";
 export const ganttMessages = {
+  ...planEditMessages,
   "Проекты объединяют работы ради результата, планы собирают работы и OKR на период.": "Projects group work toward an outcome; plans collect work and OKRs for a period.",
   "Гант плана": "Plan Gantt",
   "Работа проекта": "Project work item",
@@ -186,7 +188,6 @@ export const ganttMessages = {
   "Проверить факт": "Preview completion",
   "Основание изменения факта завершения": "Reason for changing the completion date",
   "Основание прогноза (необязательно)": "Forecast rationale (optional)",
-  "Дата начала сохранена.": "Start date saved.",
   " · изменение сохранено.": " · change saved.",
   "Это значение уже записано.": "This value is already recorded.",
   "Согласованный срок · ": "Agreed due date · ",
@@ -423,7 +424,6 @@ export const ganttMessages = {
   "Строка возвращена в расчёт.": "Row included in calculation again.",
   "Строка исключена из расчёта.": "Row excluded from calculation.",
   "Перечитать план": "Reload plan",
-  "План перечитан.": "Plan reloaded.",
   "События вложенных работ": "Events from nested work items",
   "Загрузка событий…": "Loading events…",
   "У вложенных работ пока нет событий.": "No events from nested work items yet.",

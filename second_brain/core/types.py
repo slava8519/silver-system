@@ -232,6 +232,7 @@ class StateDocument(_StateDocumentRequired, total=False):
     metricBindings: list[dict[str, Any]]
     ganttReports: dict[str, Any]
     outcomeHistory: dict[str, list[dict[str, Any]]]
+    membershipHistory: list[dict[str, Any]]
     scopeHistory: list[dict[str, Any]]
     includedProjects: list[dict[str, Any]]
     projectChanges: list[dict[str, Any]]

@@ -14,7 +14,7 @@ import re
 from urllib.parse import unquote
 
 from ..core import link_sections, plan_transaction, state_store, storage
-from . import plan_core, schedule
+from . import plan_core, schedule_entries as schedule
 from .plan_core import validate_due
 from .planning import Planning
 
@@ -256,6 +256,31 @@ def _finish(record: Mapping[str, Any], header: bytes) -> str | None:
     if completed or _resolved(record):
         return completed
     return plan_core.current_field(record, header, "forecast")
+
+
+def date_impact(
+    planning: Planning, record: Mapping[str, Any], field: str, value: str | None,
+) -> dict[str, Any]:
+    """Compare direct finish-to-start constraints. A single date never shifts another task."""
+    graph = _Graph(planning)
+    task_id = record["id"]
+    proposed = {**record, field: value}
+
+    def finish(card: Mapping[str, Any]) -> str | None:
+        return card.get("completed") or (None if _resolved(card) else card.get("forecast"))
+
+    def neighbor(key: str, predecessor: bool) -> dict[str, Any]:
+        row = graph.describe(key)
+        if key not in graph.cards:
+            return {**row, "revision": None, "start": None, "finish": None, "conflict": None}
+        other: Mapping[str, Any] = graph.card(key)[2]
+        end = finish(other if predecessor else proposed)
+        start = (proposed if predecessor else other).get("start")
+        return {**row, "revision": other.get("revision"), "start": other.get("start"), "finish": finish(other),
+                "conflict": end > start if end and start else None}
+
+    return {"predecessors": [neighbor(key, True) for key in graph.parents[task_id]],
+            "successors": [neighbor(key, False) for key in sorted(graph.children[task_id])]}
 
 
 def _slack(due: str | None, finish: str | None) -> int | None:

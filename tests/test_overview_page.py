@@ -314,6 +314,13 @@ class OverviewPageTests(unittest.TestCase):
         self.assertEqual(result["dueQuarter"], f"{today.year + 1}-Q1")
         self.assertEqual(len(result["history"]), 2)
 
+    def test_active_plan_edits_in_chromium(self) -> None:
+        if __package__:
+            from .plan_edits_fixture import check_plan_edits
+        else:
+            from plan_edits_fixture import check_plan_edits
+        check_plan_edits(self)
+
     def test_create_rename_and_reopen_inline_okr_initiatives(self):
         from second_brain.okr.api import KeyResults
         keys = KeyResults(self.root)

@@ -92,6 +92,9 @@ from .plan_core import (
     membership_lines as membership_lines,
 )
 from .plan_core import (
+    remove_member_line as remove_member_line,
+)
+from .plan_core import (
     strip_legacy_member_markers as strip_legacy_member_markers,
 )
 from .plan_core import (
@@ -137,6 +140,7 @@ from .plan_tree_core import (
     PARENT_MARKER as PARENT_MARKER,
 )
 from .plan_tree_core import (
+    attach_work as attach_work,
     check_parents as check_parents,
 )
 from .plan_tree_core import (

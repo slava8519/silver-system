@@ -13,7 +13,8 @@ from ..work import api as plan_core
 from ..work.api import closed_metadata
 from .okr import KeyResults
 from .readiness_events import work_event
-from .okr_core import latest_observation, measured_date, require_line, valid_revision
+from .okr_core import check_write_base, latest_observation, measured_date, require_line, valid_revision
+from .weight_history import link_history
 from .okr_readiness import (
     COUNT_PAIR_RE,
     GOAL_FORMULA,
@@ -97,9 +98,11 @@ def enrich_card(root: Path, card: dict[str, Any]) -> None:
     for t in card["tasks"]:
         if t["id"] in cancelled:
             t["excludedFromCalculation"] = True
-    card["progress"] = task_progress(readings.keys(), card["taskWeights"], readings, excluded=cancelled, resolutions=resolutions)
+    normalize = card.get("normalizeTaskWeights", False)
+    card["progress"] = task_progress(readings.keys(), card["taskWeights"], readings, excluded=cancelled,
+                                     resolutions=resolutions, normalize=normalize)
     weights = {key: card["taskWeights"].get(key) for key in readings}
-    add_edge_shares(card["progress"], weights, TASK_FORMULA)
+    add_edge_shares(card["progress"], weights, TASK_FORMULA, normalize=normalize)
 
 
 class Progress:
@@ -110,12 +113,17 @@ class Progress:
 
     def set_weight(
         self, result_id: str, *, weight: str | int | float | None, revision: str, task_id: str | None = None,
+        preview: bool = False,
     ) -> dict[str, Any]:
         valid_revision(revision)
+        if type(preview) is not bool:
+            raise ValueError("Укажите логическое значение preview.")
         if weight is not None:
             weight = bounded_number(weight, 1)
-        with storage.write_lock(self.root):
-            path, data, record, header = self.results.find(result_id)
+        lock = storage.vault_lock(self.root, write=False) if preview else storage.write_lock(self.root)
+        with lock:
+            entry = self.results.find(result_id)
+            path, _, record, _ = entry
             parent_id = record.get("objective_id")
             if parent_id:
                 parent = self.results.objective(parent_id)
@@ -141,24 +149,34 @@ class Progress:
                 other_weights = [weight_fields(kr, root=self.root)["weight"] for _, _, kr, _ in self.results.entries({parent_id})
                                  if kr["id"] != result_id]
             current = weights.get(key)
-            answer = {"id": result_id, "path": path.relative_to(self.root).as_posix(), "revision": record["revision"],
-                      "weight": weight, "taskId": task_id, "objectiveId": parent_id}
-            if (current[1] if current else None) == weight:
-                return answer
-            if record["revision"] != revision:
+            answer: dict[str, Any] = {"id": result_id, "path": path.relative_to(self.root).as_posix(),
+                                      "revision": record["revision"], "weight": weight, "taskId": task_id,
+                                      "objectiveId": parent_id, **({"preview": True} if preview else {})}
+            previous = current[1] if current else None
+            if record["revision"] != revision and (preview or previous != weight):
                 raise storage.ConflictError("Вес или карточка изменились. Перечитайте ключевой результат.")
+            if previous == weight:
+                return answer
             with localcontext() as ctx:
                 ctx.prec = 600
                 if weight is not None and Decimal(weight) + sum(Decimal(w) for w in other_weights if w is not None) > 1:
                     raise ValueError("Сумма весов превышает 1. Сначала уменьшите другой вес.")
+            if preview:
+                return answer
             updated_weights = dict(weights)
             if weight is None:
                 updated_weights.pop(key, None)
             else:
                 updated_weights[key] = (None, weight)
-            _, state_bytes = state_store.write_domain(
-                self.root, "key_result", result_id, "weights", weights_to_state(updated_weights)
-            )
+            history = link_history(self.root, result_id)
+            history.append({"updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                            "kind": key[0] + "Weight", "id": key[1], "previousWeight": previous, "weight": weight})
+            target, before, state_bytes = state_store.prepare_domains(self.root, "key_result", result_id, {
+                "weights": weights_to_state(updated_weights), "linksHistory": history,
+            })
+            check_write_base(self.root, entry, before)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(target, before, state_bytes)
             new_rev = state_store.effective_revision(
                 self.root, "key_result", result_id, record["md_revision"], state_bytes=state_bytes
             )

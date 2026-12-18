@@ -26,7 +26,7 @@ from .plan_scope_rules import (
 from .plan_tree_core import group_title, outline
 
 
-def _row_title(service: KeyResults, path: Path, plan: Mapping[str, Any], kind: str, identifier: str) -> str:
+def scope_row_title(service: KeyResults, path: Path, plan: Mapping[str, Any], kind: str, identifier: str) -> str:
     if kind == "task":
         if identifier in service.planning.member_ids(plan):
             try:
@@ -51,8 +51,11 @@ def _row_title(service: KeyResults, path: Path, plan: Mapping[str, Any], kind: s
     raise ValueError("Выберите строку этого плана.")
 
 
-def set_scope(root: Path, plan_id: str, kind: str, row_id: str, reason: str | None, revision: str) -> dict[str, Any]:
+def set_scope(root: Path, plan_id: str, kind: str, row_id: str, reason: str | None, revision: str, *,
+              actor: str = "manual") -> dict[str, Any]:
     valid_revision(revision)
+    if actor not in ("ai", "manual"):
+        raise ValueError("Укажите автора изменения.")
     if kind not in SCOPE_KINDS:
         raise ValueError("Выберите работу, КР, цель или группу плана.")
     row_id = require_line(row_id, "ID строки")
@@ -73,11 +76,11 @@ def set_scope(root: Path, plan_id: str, kind: str, row_id: str, reason: str | No
             # The last project task may have moved since exclusion. Restoration is still valid.
             title = previous["title"]
         else:
-            title = _row_title(service, path, plan, kind, row_id)
+            title = scope_row_title(service, path, plan, kind, row_id)
             if reason is None:
                 return result
         when = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        event = {"kind": kind, "id": row_id, "title": title, "reason": reason, "updated": when, "actor": "manual"}
+        event = {"kind": kind, "id": row_id, "title": title, "reason": reason, "updated": when, "actor": actor}
         updated_events = [*events, event]
         _, state_bytes = state_store.write_domain(service.root, "plan", plan_id, "scopeHistory", updated_events)
         new_rev = state_store.effective_revision(

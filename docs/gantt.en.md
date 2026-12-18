@@ -26,6 +26,26 @@ Use `plan_read(action="project_gantt", id=ID, limit=20)` for a project timeline.
 
 Paged `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Compact pages provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
 
+### Task cards and initiative work
+
+Read the shared task card with `plan_read(action="task_show", id=TASK_ID)`. For events on work nested under a KR initiative in an active plan, use `plan_read(action="task_show", id=INITIATIVE_ID, plan_id=PLAN_ID, work_events=true)`. Read the plan's membership with `plan_read(action="view", id=PLAN_ID)`.
+
+For a task, supplying `plan_id` without `work_events=true` is an argument error. Daily Gateway reports `gateway/arguments` with `field=plan_id` and advice on correcting the request. Use `task_history` for dates. The `changes` flag covers text edits on plans, groups, objectives and KRs. If access is denied, stop and check the permissions of the selected connection.
+
+### Planned start and finish
+
+Open **Edit dates** on the task panel. The `start` field holds the planned start. The `baseline` field holds the original planned finish. A revised start can fall after that baseline. It must fall on or before the agreed deadline `due`. Milestones have no start date. The forecast `forecast` and confirmed completion `completed` change independently.
+
+For example, the owner confirmed that the work starts after pickup. Substitute the task ID to preview a move from December 28 to January 21.
+
+```text
+task_manage(action="schedule", id=TASK_ID, field="start", value="2027-01-21", actor="ai", owner_confirmed=true, reason="After pickup")
+```
+
+Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with the preview's `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
+
+Agent edits retain `actor="ai"`. For a new date you can supply `sources` with a dated quote. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and a `reason`. Daily Gateway also requires owner approval for that write. Verify the result with `plan_read(action="task_history", task_id=TASK_ID, field="start")` or `field="baseline"`. These entries stay in the Gantt journal. The `field="all"` query continues to group the three separate histories for deadline, forecast and completion.
+
 ### Changing dates and checking their history
 
 Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. In `task_show`, `dueHistoryTotal` counts agreed date changes and `scheduleHistoryTotal` combines forecast and completion changes. Machine events carry a state path, domain and revision. Markdown events include a source line.
@@ -144,11 +164,28 @@ If the vault check reports `gantt.source_unavailable`, inspect the decision hist
 
 Record the new agreed deadline in [result settings](#result-type-and-deadline) or the task dates. Decide separately whether the row still counts towards the previous plan. If an open plan is named for a future quarter, such as **OKR Q1 2027**, switching from the chart to the report selects that quarter’s first day. The header shows the date of the progress calculation separately.
 
-Select a row in the current plan’s Gantt, choose **Exclude from calculation** and enter a reason, such as “The customer moved the tests to next quarter.” The OKR board offers the same action for an objective, KR or initiative. The title is crossed out and the reason appears beside it. Choose **Include in calculation** on the row to reverse the decision.
+Open a task in the active plan’s Gantt chart or OKR board. Choose the action that matches where the row should remain.
 
-Two KRs with weights of 40% and 60% and progress of 80% and 20% give the objective 44%. Deferring the second KR preserves its 20% progress. The first KR takes 100% of the weight and the objective becomes 80%. If several KRs remain, their shares increase in proportion to their original weights and sum to 100%. The same applies to initiatives within a KR. Including a row again restores its original participation. If all objectives are excluded, the period aggregate is blank.
+| Goal | Action |
+| --- | --- |
+| Keep the same task in both periods | Choose **Link an existing task to this plan** in the next period. Both plans share a single card. |
+| Keep a crossed-out row | Choose **Exclude from calculation** and enter a reason. **Include in calculation** reverses this decision. These controls also apply to objectives, KRs and groups. |
+| Remove one link | In **Move, remove or change KR links**, unlink the task from one KR. Any direct membership or other KR link keeps the task in this plan. |
+| Remove the row entirely | Choose **Remove from plan**. The direct link, all this plan’s KR links, milestone binding and task exclusion are cleared. Children remain in the plan without this parent. |
+| Move the row | Choose **Move to another plan** and select an active destination. An existing row keeps its links. Otherwise the destination receives one direct reference. Choose a KR separately if needed. |
 
-Deferral applies to one plan. In the project Gantt, select the work, expand **Participation in plans** and follow a period name. Adjust participation in that plan. To schedule the same work in the next quarter, add its existing ID to the next plan separately. [Calculation rules and commands](../.agents/skills/brain-plan/references/okr-progress.md)
+Select **Preview changes**. Review predecessors, successors, effective weights and progress before saving. Plan membership changes preserve card dates, dependencies and history. Refresh both plans after a conflict. Closed periods retain their snapshots.
+
+For example, three tasks with weights of 50%, 25% and 25% are 100%, 49% and 0% ready. The first two contribute 62.25 percentage points. Excluding the third gives 62.25 / 0.75 = 83% readiness. Removing that task preserves the 83% result and the relative shares. Link history accounts for normalization. Check for a complete allocation when manually changing task weights again.
+
+For a Gateway move, get both revisions with `plan_read(action="summary", plan_id=ID)`. Substitute the IDs and revisions in this call.
+
+```text
+plan_gantt(action="remove_task", plan_id=Q4, task_id=TASK, revision=REV_Q4,
+           target_plan_id=Q1, target_revision=REV_Q1)
+```
+
+The first call previews the impact. Repeat with the returned `token` to apply. Omit both `target_*` arguments for removal only. Check `revision`, `targetRevision`, membership and [OKR progress](../.agents/skills/brain-plan/references/okr-progress.md). For `set_scope`, `set_parent` and active-plan `okr_manage` actions `link`, `unlink` and `weight`, pass `dry_run=true` to preview. Replace it with the returned `token` to save.
 
 ## How an edit reaches Codex
 

@@ -1,6 +1,6 @@
 import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
-import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
+import {addPlanTask, membershipButton, planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {objectiveEditor, resultEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {
@@ -202,7 +202,7 @@ function renderObjectivesTable(ui, ctx) {
   return table;
 }
 
-function renderUnlinkedTasks(ui, {data, plan, planURL}) {
+function renderUnlinkedTasks(ui, {data, plan, planURL, refresh}) {
   const {node, link} = ui;
   const box = node("details", "okr-extra-work");
   const rows = new Map(data.items.map(row => [row.id, row]));
@@ -210,8 +210,17 @@ function renderUnlinkedTasks(ui, {data, plan, planURL}) {
   const list = node("ul", "okr-work-list");
   for (const id of data.gaps.unlinkedTaskIds) {
     const row = rows.get(id); const li = node("li");
-    if (row && !row.missing) li.append(link(row.title, planURL(plan.id, id), "text-link"), node("small", "okr-sub", taskScope(row)));
-    else li.textContent = uiText("Карточка задачи недоступна · ") + id;
+    if (row && !row.missing) {
+      const title = link(row.title, planURL(plan.id, id), "text-link");
+      li.append(title, node("small", "okr-sub", taskScope(row)));
+      if (row.exclusion) {
+        li.classList.add("okr-excluded");
+        li.append(node("small", "okr-scope-note", planScopeLabel(row.exclusion)));
+      }
+      if (!data.historical) li.append(rowActions(ui, uiText("Действия") + " · " + row.title,
+        planScopeButton(ui, {plan, kind:"task", id, title:row.title, exclusion:row.exclusion, refresh}),
+        membershipButton(ui, plan, row, refresh)));
+    } else li.textContent = uiText("Карточка задачи недоступна · ") + id;
     list.append(li);
   }
   box.append(list);
@@ -222,7 +231,8 @@ function drawBoard(ctx, data, message = "", focusId) {
   const {ui, view, catalogTitle, getOptions, expanded, remember, refresh, planURL} = ctx;
   if (!view.isConnected) return;
   const {node, link, labelled, option, pageHead, counted} = ui;
-  const {plan, objectives} = data;
+  const {objectives} = data;
+  const plan = {...data.plan, objectives, items:data.items};
   const historical = data.historical;
   const options = getOptions();
   const chooser = node("select");
@@ -265,6 +275,9 @@ function drawBoard(ctx, data, message = "", focusId) {
     }
     if (objectives.length) manage.append(resultEditor(ui, objectives, options.tasks, saved => created(saved, uiText("Ключевой результат создан.")), plan.title));
     for (const button of manage.querySelectorAll(".okr-editor")) button.prepend(icon("plus", 16));
+    const attach = ui.button(uiText("Привязать задачу к плану"), "button button-secondary okr-attach", () =>
+      addPlanTask(ui, plan, attach, () => refresh(uiText("Состав плана перечитан.")), options.tasks));
+    manage.append(attach);
     bar.append(manage);
   }
   const needsReview = data.gaps.unavailableReadinessTaskIds || [];
@@ -280,7 +293,7 @@ function drawBoard(ctx, data, message = "", focusId) {
   } else content.append(node("p", "empty-state gantt-empty", historical && data.hierarchyRecorded === false ?
     uiText("В снимке этого цикла цели и результаты не были зафиксированы.") : uiText("В этом плане пока нет целей.")));
   if (data.gaps.unlinkedTaskIds.length && data.hierarchyRecorded !== false) {
-    content.append(renderUnlinkedTasks(ui, {data, plan, planURL}));
+    content.append(renderUnlinkedTasks(ui, {data, plan, planURL, refresh}));
   }
   if (!historical) {
     mountOkrBoardSuggestions(ui, content, {planId: plan.id, onApplied: () => refresh(uiText("Связь с КР обновлена."))});

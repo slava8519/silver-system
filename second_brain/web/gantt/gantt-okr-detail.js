@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {planScopeButton, planScopeLabel} from "./gantt-scope.js";
+import {membershipButton, planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {cardLinks} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
@@ -151,7 +151,8 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
         const rename = wordingButton(ui, row, "task", () => done(uiText("Формулировка инициативы сохранена."), "initiatives"), card.id);
         const scopeAction = planScopeButton(ui, {plan, kind:"task", id:row.id, title:row.title, exclusion,
           refresh:message => done(message, "initiatives")});
-        th.append(rowActions(ui, uiText("Действия с инициативой «") + row.title + uiText("»"), rename, scopeAction));
+        th.append(rowActions(ui, uiText("Действия с инициативой «") + row.title + uiText("»"), rename, scopeAction,
+          membershipButton(ui, plan, row, message => done(message, "initiatives"))));
       }
       if (row.plans?.length) {
         const plans = node("details","okr-other-plans"); plans.append(node("summary","text-link",uiText("В планах")));
@@ -219,7 +220,7 @@ export async function cardPage(ui, view, id, planId, planURL) {
     const physical = new Map((board?.items || options.tasks || []).map(row => [row.id,row]));
     const details = new Map((card.tasks || []).map(row => [row.id,row]));
     const rows = card.taskIds.map(key => ({id:key,...details.get(key),...physical.get(key)}));
-    const plan = board?.plan;
+    const plan = board && {...board.plan, objectives:board.objectives, items:board.items};
     const nav = node("nav","okr-detail-nav work-tools");
     nav.append(link(plan ? "← " + plan.title : uiText("← Проекты и Гант"),boardURL(currentPlan),"back-link"));
     if (plan) nav.append(link(uiText("Ветвь КР в Ганте"),planURL(plan.id) + "?" + new URLSearchParams({okr:id}),"text-link"));

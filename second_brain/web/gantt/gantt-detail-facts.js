@@ -3,7 +3,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {originalURL} from "../shared/note-links.js";
 import {readinessLabel, resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
-import {progressText, progressValue, dateLabels, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
+import {progressText, progressValue, dateLabels, timelineDates, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
 import {byline, readinessText} from "./gantt-detail-text.js";
 import {planScopeLabel} from "./gantt-scope.js";
 
@@ -91,7 +91,11 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
   measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
   const span = recordedSpan(group.rows);
   if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateRangeText(span.start, span.end)));
-  if (group.kind === "key_result") cardActions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
+  if (group.kind === "key_result") {
+    cardActions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
+    if (!readOnly && !settings.presenting) cardActions.append(link(uiText("Инициативы и веса"),
+      resultURL(group.id, settings.plan.id, "initiatives"), "text-link"));
+  }
   facts.append(measures, cardActions);
   if (group.rows.length) {
     const members = node("details", "gantt-members");
@@ -113,21 +117,23 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
 
 function appendScheduleHistory(ui, facts, {task, detailLabels, root}) {
   const {node} = ui;
-  const recorded = ["baseline", "due", "forecast", "completed"].filter(field => task[field] && task[field + "Line"]);
-  if (!recorded.length && !task.scheduleHistory?.length) return;
+  const recorded = ["start", "baseline", "due", "forecast", "completed"].filter(field => task[field] && task[field + "Line"]);
+  const planned = (task.history || []).filter(change => ["start", "baseline"].includes(change.field));
+  const history = [...planned, ...(task.scheduleHistory || [])].sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+  if (!recorded.length && !history.length) return;
   const basis = node("details", "gantt-schedule-history");
   basis.append(node("summary", "", uiText("Основания дат")));
   for (const field of recorded) {
     basis.append(node("p", "", detailLabels[field] + " · " + task.path + uiText(" · строка ") + task[field + "Line"]));
   }
-  if (task.scheduleHistory?.length) {
-    const shown = task.scheduleHistory.length;
-    const title = shown < task.scheduleHistoryTotal ? uiText("Последние изменения · ") + shown + uiText(" из ") + task.scheduleHistoryTotal : uiText("История изменений");
+  if (history.length) {
+    const title = task.historyTotal > task.history?.length || task.scheduleHistoryTotal > task.scheduleHistory?.length
+      ? uiText("Последние изменения · ") + history.length : uiText("История изменений");
     basis.append(node("strong", "", title));
   }
-  for (const change of task.scheduleHistory || []) {
+  for (const change of history) {
     const article = node("article");
-    article.append(node("strong", "", dateLabels[change.field] + " · " + dateText(change.before) + " → " + dateText(change.after)));
+    article.append(node("strong", "", timelineDates[change.field] + " · " + dateText(change.before) + " → " + dateText(change.after)));
     const author = byline({author: change.actor, updated: change.updated});
     if (author) article.append(node("p", "gantt-byline", author));
     if (change.reason) article.append(node("p", "", change.reason));
@@ -173,9 +179,7 @@ export function appendTaskFacts(ui, facts, {task, root, readOnly, milestone, car
     }
     dates.append(node("dt", "", uiText("Приёмка / статус")), resCell);
   }
-  const detailLabels = task.baseline
-    ? {start: dateLabels.start, baseline: uiText("Базовая дата плана"), ...dateLabels}
-    : dateLabels;
+  const detailLabels = task.baseline ? timelineDates : dateLabels;
   for (const [field, label] of Object.entries(detailLabels)) {
     if (field === "start" && milestone) continue;
     const value = node("dd", task[field] ? "" : "gantt-missing-date", task[field] ? dateText(task[field]) : uiText("Нет даты"));
@@ -228,9 +232,10 @@ export function appendTaskFacts(ui, facts, {task, root, readOnly, milestone, car
 }
 
 export function appendParticipationScope(ui, facts, settings) {
-  if (!settings.exclusion && !settings.scopeButton) return;
+  if (!settings.exclusion && !settings.scopeButton && !settings.membershipButton) return;
   const participation = ui.node("div", "gantt-row-scope");
   if (settings.exclusion) participation.append(ui.node("p", "gantt-scope-label", planScopeLabel(settings.exclusion)));
   if (settings.scopeButton) participation.append(settings.scopeButton);
+  if (settings.membershipButton) participation.append(settings.membershipButton);
   facts.append(participation);
 }

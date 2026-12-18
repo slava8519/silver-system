@@ -1,10 +1,9 @@
 import {uiText} from "../shared/i18n.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {dateText, dayOf, timelineDates, upcomingDeadline} from "./gantt-axis.js";
 import {cardLinks, journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
 import {describeRow} from "./gantt-rows.js";
-import {planScopeButton} from "./gantt-scope.js";
+import {editParent, membershipButton, planScopeButton} from "./gantt-scope.js";
 import {projectUpdatesPanel} from "../overview/project-updates.js";
 
 export const endpoint = (path, id) => path + "?id=" + encodeURIComponent(id);
@@ -99,44 +98,6 @@ function renderGroupInspector(ctx, group, pane, scopeSettings) {
   return inspector;
 }
 
-function renderParentEditorButton(ctx, row) {
-  const {ui, plan, planId, detailPlace, refreshAfterEdit} = ctx;
-  const {node, button, option, api, notice} = ui;
-  const parent = plan.items.find(item => item.id === row.parentId);
-  const parents = button(parent ? uiText("Подработа · ") + parent.title : uiText("Вложенность работы"), "gantt-action gantt-parent-editor", () => {
-    if (editorDialogOpen()) return;
-    const form = node("form", "gantt-form dialog-form");
-    const select = node("select");
-    select.append(option("", uiText("Верхний уровень")));
-    for (const other of plan.items) {
-      if (other.id !== row.id && !other.missing) select.append(option(other.id, other.title + (other.projectTitle ? " · " + other.projectTitle : "")));
-    }
-    select.value = row.parentId || "";
-    const save = node("button", "button button-primary", uiText("Сохранить"));
-    save.type = "submit";
-    const status = node("div"); status.setAttribute("role", "status");
-    const commands = node("div", "work-tools");
-    commands.append(save, button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose()));
-    form.append(ui.labelled(uiText("Родительская работа в этом плане"), select), commands, status);
-    const dialog = openEditorDialog({
-      title: uiText("Вложенность работы"), context: row.title, trigger: parents,
-      content: form, size: "compact", initialFocus: select, isBusy: () => save.disabled,
-    });
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      if (save.disabled) return;
-      select.disabled = save.disabled = true;
-      try {
-        await api("plan/parent", {id: planId, taskId: row.id, parentId: select.value || null, revision: plan.revision});
-        dialog.close();
-        await refreshAfterEdit(uiText("Вложенность сохранена."));
-      } catch (error) { status.replaceChildren(notice(error.message)); }
-      finally { select.disabled = save.disabled = false; }
-    });
-  });
-  detailPlace.append(parents);
-}
-
 function renderTaskInspector(ctx, pane, scopeSettings) {
   const {
     ui, plan, root, detail, selected, selectedEntryKey, grouping, getGrouping, projectView, presenting,
@@ -154,6 +115,8 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
     task: detail, row, plan, root, urlFor,
     choose, presenting, today: ctx.today, planApi: api,
     ...scopeSettings("task", selected, row.title, entry?.exclusion || row.exclusion),
+    detach: trigger => editParent(ui, plan, row, trigger, refreshAfterEdit, true),
+    membershipButton: presenting || projectView ? null : membershipButton(ui, plan, row, refreshAfterEdit),
     restoreReadinessFocus: trigger => {
       const target = trigger.dataset.readinessTask
         ? [...stage.querySelectorAll(".gantt-percent-edit")].find(button =>
@@ -180,7 +143,12 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
     },
   });
   detailPlace.replaceChildren(inspector.element);
-  if (!presenting && !projectView && !plan.objectives?.length && plan.items.length > 1) renderParentEditorButton(ctx, row);
+  if (!presenting && !projectView && !plan.objectives?.length && plan.items.length > 1) {
+    const parent = plan.items.find(item => item.id === row.parentId);
+    const parents = ui.button(parent ? uiText("Подработа · ") + parent.title : uiText("Вложенность работы"),
+      "gantt-action gantt-parent-editor", () => editParent(ui, plan, row, parents, refreshAfterEdit));
+    detailPlace.append(parents);
+  }
   return inspector;
 }
 

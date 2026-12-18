@@ -3,6 +3,7 @@ import {createRequest} from "../shared/api.js";
 import {isConflictError} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {dateText} from "./gantt-axis.js";
+import {appendRelated} from "./gantt-detail-text.js";
 import {planSourceLink} from "../shared/note-links.js";
 
 export function newWorkForm(ui, plan, trigger, finish) {
@@ -112,8 +113,26 @@ export function dependencySection(ui, settings) {
     const select = node("select"); select.name = "predecessor"; select.required = true;
     const query = node("input"); query.type = "search"; query.name = "taskSearch";
     const hint = node("small", "gantt-byline"); hint.setAttribute("role", "status");
+    const effect = node("div", "gantt-date-preview");
+    effect.setAttribute("aria-live", "polite");
+    select.addEventListener("change", () => {
+      effect.replaceChildren();
+      if (!select.value) return;
+      const selected = select.selectedOptions[0].textContent;
+      const row = plan.items.find(item => item.id === select.value);
+      effect.append(node("strong", "", selected + " → " + task.title),
+        node("p", "", adding ? uiText("Связь появится во всех планах. Даты работ не сдвинутся автоматически.")
+          : uiText("Связь исчезнет во всех планах. Даты работ сохранятся.")));
+      const finish = row?.completed || row?.forecast;
+      if (adding && finish && task.start && finish > task.start) {
+        effect.append(node("p", "gantt-impact-state is-changed", uiText("Проверьте последовательность дат") + " · " +
+          dateText(finish) + " → " + dateText(task.start)));
+      }
+      appendRelated(ui, effect, {successors});
+    });
     const excluded = new Set([task.id, ...predecessors.map(item => item.id)]);
     function options(list) {
+      effect.replaceChildren();
       const items = adding ? list.filter(item => !excluded.has(item.id) && !item.missing) : list;
       const counts = new Map();
       for (const item of items) counts.set(item.title, (counts.get(item.title) || 0) + 1);
@@ -144,7 +163,7 @@ export function dependencySection(ui, settings) {
         }, 180);
       });
     }
-    form.append(labelled(uiText("Предшественник"), select), hint);
+    form.append(labelled(uiText("Предшественник"), select), hint, effect);
     const {submit, feedback} = actions(form, adding ? uiText("Добавить связь") : uiText("Убрать связь"), trigger, null, "compact");
     form.addEventListener("submit", async event => {
       event.preventDefault();

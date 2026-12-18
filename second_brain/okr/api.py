@@ -38,6 +38,7 @@ from .okr_links import remove_connection as remove_connection
 from .okr_links import strip_legacy_project_markers as strip_legacy_project_markers
 from .okr_progress import Progress as Progress
 from .okr_progress import enrich_card as enrich_card
+from .okr_readiness import add_board_shares as add_board_shares
 from .okr_readiness import check_readiness_fact as check_readiness_fact
 from .okr_readiness import current_readiness as current_readiness
 from .okr_readiness import current_resolution as current_resolution
@@ -49,11 +50,13 @@ from .okr_readiness import weight_fields as weight_fields
 from .okr_readiness import weighted_progress as weighted_progress
 from .progress_view import progress_page as progress_page
 from .progress_view import validate_progress_scope as validate_progress_scope
+from .weight_history import project_task_link as project_task_link
 
 __all__ = [
     "KR_FIELDS",
     "KeyResults",
     "Progress",
+    "add_board_shares",
     "check_readiness_fact",
     "connections",
     "context_project_rows",
@@ -78,6 +81,7 @@ __all__ = [
     "plan_task_ids",
     "prepare_outcome",
     "project_outcome",
+    "project_task_link",
     "progress_page",
     "read_criteria",
     "read_events",

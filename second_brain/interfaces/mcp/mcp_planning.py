@@ -21,8 +21,8 @@ from ...planning.api import (
     Planning,
     plan_list,
     plan_summary,
-    set_parent,
-    set_scope,
+    change_membership,
+    plan_edit,
 )
 from ...projects import api as projects_api
 
@@ -214,31 +214,35 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "tree":
         tree = plan_gantt_tree(root, args, limit=limit, offset=offset)
         return mcp_plan_budgets.budget_paged_list(tree, offset=offset, max_chars=page_budget)
-    if action == "set_parent":
-        if "parent_id" not in args:
-            raise ValueError("Provide 'parent_id' (task ID or null to clear).")
-        parent_id = require_str(args, "parent_id") if args["parent_id"] is not None else None
-        parent_out: dict[str, Any] = set_parent(
-            Planning(root),
-            pick_id(args, "id", "plan_id"),
-            require_str(args, "task_id"),
-            parent_id,
-            require_str(args, "revision"),
+    if action == "remove_task":
+        if args.keys() - {"action", "id", "plan_id", "task_id", "revision", "target_plan_id", "target_revision",
+                          "token", "dry_run", "compact"}:
+            raise ValueError("Use plan_id, task_id, revision and optionally target_plan_id and target_revision.")
+        if "id" in args and "plan_id" in args and args["id"] != args["plan_id"]:
+            raise ValueError("Provide only one source plan ID.")
+        if "token" in args and optional_bool(args, "dry_run", False):
+            raise ValueError("Omit token for dry_run.")
+        return change_membership(
+            root, pick_id(args, "id", "plan_id"), require_str(args, "task_id"),
+            revision=require_str(args, "revision"), present=False,
+            target_plan_id=require_str(args, "target_plan_id") if "target_plan_id" in args else None,
+            target_revision=require_str(args, "target_revision") if "target_revision" in args else None,
+            token=require_str(args, "token") if "token" in args else None,
         )
-        return parent_out
-    if action == "set_scope":
-        if "reason" not in args:
-            raise ValueError("Provide 'reason' (exclusion reason string, or null to restore).")
-        reason = require_str(args, "reason") if args["reason"] is not None else None
-        scope_out: dict[str, Any] = set_scope(
-            root,
-            pick_id(args, "id", "plan_id"),
-            require_str(args, "kind"),
-            require_str(args, "row_id"),
-            reason,
-            require_str(args, "revision"),
+    if action in ("set_parent", "set_scope"):
+        key = "parent_id" if action == "set_parent" else "reason"
+        if key not in args:
+            raise ValueError(f"Provide '{key}' (a string or null to clear).")
+        value = require_str(args, key) if args[key] is not None else None
+        return plan_edit(
+            root, action, pick_id(args, "id", "plan_id"), require_str(args, "revision"),
+            task_id=require_str(args, "task_id") if action == "set_parent" else None,
+            parent_id=value if action == "set_parent" else None,
+            kind=require_str(args, "kind") if action == "set_scope" else None,
+            row_id=require_str(args, "row_id") if action == "set_scope" else None,
+            reason=value if action == "set_scope" else None, preview=optional_bool(args, "dry_run", False),
+            token=require_str(args, "token") if "token" in args else None,
         )
-        return scope_out
     if action == "project_history":
         hist_out: dict[str, Any] = projects_api.ProjectFeedback(root).history(
             resolve_plan_id(root, args, "id", "plan_id"),

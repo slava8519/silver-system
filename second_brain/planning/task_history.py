@@ -1,4 +1,4 @@
-"""Read the three date histories from one task version without merging their timelines."""
+"""Read separate date histories from the same task revision."""
 
 from __future__ import annotations
 
@@ -11,10 +11,24 @@ from ..core import originals, state_store, storage
 from .plan_dates import date_event, read_history
 from .planning import Planning
 from .schedule import resolved_history, schedule_history
+from .schedule_entries import PLAN_DATES, plan_date_entries
 
 _FIELDS = ("due", "forecast", "completed")
 _LIMITS = ("Current card. recordedAt dates an edit, evidenceAt a verified original's receipt. "
            "Neither dates owner confirmation or proves past knowledge.")
+
+
+def date_entries(
+    root: Path, record: Mapping[str, Any], relative: str, field: str | None,
+) -> list[dict[str, Any]]:
+    """Read one date journal, leaving evidence resolution to the requested page."""
+    if field == "due":
+        return read_history(record, relative, root=root)
+    if field is not None and field in PLAN_DATES:
+        return [{"path": relative, **{k: v for k, v in entry.items() if k != "requestHash"}}
+                for entry in plan_date_entries(root, record, field)]
+    events = schedule_history(record, relative, root=root)
+    return [event for event in events if field is None or event["field"] == field]
 
 
 def _original_id(ref: Mapping[str, Any]) -> str | None:

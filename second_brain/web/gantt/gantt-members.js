@@ -49,27 +49,25 @@ function editMembers(ui, settings, tools, index, operation, trigger) {
   const {plan, row, planApi} = settings;
   const {openForm, actions, refresh} = tools;
   const {node, labelled, notice} = ui;
-  const adding = operation === "add", linking = operation === "link";
-  const action = adding ? uiText("Добавить работу") : linking ? uiText("Привязать задачу") : uiText("Убрать из состава");
+  const adding = operation === "add";
+  const action = adding ? uiText("Добавить работу") : uiText("Привязать задачу");
   const form = openForm(action);
   const title = node("input"); title.name = "taskTitle"; title.required = true;
   const due = node("input"); due.type = "date"; due.name = "due";
   let select;
   if (adding) {
     form.append(labelled(uiText("Название работы"), title), labelled(uiText("Согласованный срок"), due));
-  } else if (linking) select = workOptions(ui, plan, index, form);
-  else form.append(node("p", "", uiText("Задача останется в плане, её карточка и история сохранятся.")));
+  } else select = workOptions(ui, plan, index, form);
   const {submit, feedback} = actions(form, action, trigger, adding ? title : null);
   const create = createRequest(planApi);
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (submit.disabled || adding && !title.value.trim() || linking && !select.value) return;
+    if (submit.disabled || adding && !title.value.trim() || !adding && !select.value) return;
     const target = {id: plan.id, parentId: row.id, revision: plan.revision};
     for (const control of form.elements) control.disabled = true;
     try {
       if (adding) await create("plan/initiative-work", {...target, title: title.value.trim(), due: due.value || null});
-      else if (linking) await planApi("plan/initiative-work", {...target, taskId: select.value});
-      else await planApi("plan/parent", {...target, taskId: row.id, parentId: null});
+      else await planApi("plan/initiative-work", {...target, taskId: select.value});
       await refresh(uiText("Состав работ обновлён."));
     } catch (error) { feedback.replaceChildren(notice(error.message)); }
     finally { for (const control of form.elements) control.disabled = false; }
@@ -215,7 +213,8 @@ export function appendMembers(ui, settings, tools) {
   if (owner) {
     const back = button("← " + owner.title, "gantt-action gantt-member-back", () => choose(owner.id, {field: "members"}));
     facts.prepend(back);
-    if (writable) facts.append(action(uiText("Убрать из состава"), "remove"));
+    if (writable) facts.append(button(uiText("Убрать из состава"), "gantt-action gantt-member-remove",
+      event => settings.detach(event.currentTarget)));
   }
   if (!isInitiative && !members.length) return false;
   const section = node("section", "gantt-initiative-members");

@@ -11,6 +11,7 @@ import {
 import {initialFolds, renderGanttBoard, revealTaskInTree} from "./gantt-board.js";
 import {buildGanttLegend, drawLinks, markSelection} from "./gantt-links.js";
 import {initiativeIndex} from "./gantt-initiatives.js";
+import {addPlanTask} from "./gantt-scope.js";
 import {initiativeForm, initiativeTargets} from "./gantt-okr-forms.js";
 import {
   drawInspector, endpoint, hasSelection, journalFor, readDetail, renderCycleLinks, renderProjectContextFacts,
@@ -78,6 +79,7 @@ function redrawChart(ctx) {
     onDrawInspector: pane => drawInspector(ctx.inspectorCtx(), pane),
     onSetSelected: id => setSelected(ctx, id),
     onAddInitiative: trigger => addInitiative(ctx, trigger),
+    onAddTask: (trigger, done) => addPlanTask(ui, ctx.plan, trigger, done),
     onRefreshAfterEdit: message => refreshAfterEdit(ctx, message),
   });
   ctx.scopeRows = scopeRows;

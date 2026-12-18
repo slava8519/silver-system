@@ -1,0 +1,188 @@
+"""Preview changes to an active plan with the same roll-up as the live board."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+from ..core import storage
+from ..okr import api as okr
+from ..work import api as work
+from .dependencies import Dependencies
+from .plan_scope import scope_row_title, set_scope
+from .schedule import payload_hash
+
+Row = dict[str, Any]
+
+
+def results(board: Row) -> dict[str, Row]:
+    return {r["id"]: r for goal in board["objectives"] for r in goal["results"]}
+
+
+def active_board(service: okr.KeyResults, plan_id: str, revision: str | None = None) -> Row:
+    board = service.board(plan_id, metric_history=True)
+    if board["historical"]:
+        raise storage.ConflictError("План закрыт. Состав и расчёт сохранены в снимке.")
+    if revision is not None and revision != board["plan"]["revision"]:
+        raise storage.ConflictError("План изменился. Обновите данные и повторите предпросмотр.")
+    return board
+
+
+def board_version(board: Row) -> list[Any]:
+    return [board["plan"]["revision"], [(r["id"], r.get("revision"))
+            for r in (*board["items"], *board["objectives"], *results(board).values())]]
+
+
+def task_context(root: Path, board: Row, task_id: str) -> Row:
+    edges = Dependencies(root).links(task_id)
+    parent = next((r.get("parentId") for r in board["items"] if r["id"] == task_id), None)
+    children = [r for r in board["items"] if r.get("parentId") == task_id]
+    return {"parentId": parent, "taskRevision": edges["revision"],
+            **{name: [{"id": row["id"], "title": row["title"]} for row in rows] for name, rows in (
+                ("children", children), ("predecessors", edges["predecessors"]), ("successors", edges["successors"]))}}
+
+
+def _comparison(old: Row, new: Row, titles: dict[str, str], weight: str | None) -> Row:
+    previous, current = old["progress"], new["progress"]
+    before, after = previous.get("effectiveWeights", {}), current.get("effectiveWeights", {})
+    return {"id": old["id"], "title": old["title"], "weight": weight,
+            "before": previous["value"], "after": current["value"],
+            "weightsBefore": before, "weightsAfter": after,
+            "titles": {key: titles.get(key) or key for key in dict.fromkeys([*before, *after])},
+            "missingWeights": current["missingWeights"], "missingValues": current["missingValues"]}
+
+
+def impact(root: Path, board: Row, proposed: Row, task_id: str | None, *, result_id: str | None = None) -> Row:
+    """Rebuild inherited exclusions and effective weights after changing the local links."""
+    old, new = results(board), results(proposed)
+    for row in (*proposed["items"], *proposed["objectives"], *new.values()):
+        row.pop("exclusion", None)
+    view = {**proposed["plan"], "items": proposed["items"]}
+    okr.enrich_board(root, view, proposed)
+    okr.add_board_shares(proposed)
+    titles = {r["id"]: r["title"] for r in (*board["items"], *proposed["items"], *new.values())}
+    changed = [_comparison(r, new[key], titles, r["taskWeights"].get(task_id))
+               for key, r in old.items() if key == result_id or r["taskIds"] != new[key]["taskIds"]
+               or r["progress"] != new[key]["progress"] or r.get("exclusion") != new[key].get("exclusion")]
+    goals = [_comparison(g, updated, titles, old[result_id]["weight"] if result_id else None)
+             for g, updated in zip(board["objectives"], proposed["objectives"])
+             if g["progress"] != updated["progress"] or g.get("exclusion") != updated.get("exclusion")]
+    return {"before": board["progress"]["value"], "after": proposed["progress"]["value"],
+            "results": changed, "goals": goals}
+
+
+def check_token(token: str | None, preview: Row) -> None:
+    if token != preview["token"]:
+        raise storage.ConflictError("Изменились условия или состав правки. Повторите предпросмотр.")
+
+
+def _project_result(service: okr.KeyResults, board: Row, action: str, identifier: str,
+                    revision: str, task_id: str | None, weight: Any) -> None:
+    result = results(board)[identifier]
+    if revision != result["revision"]:
+        raise storage.ConflictError("Карточка КР изменилась. Откройте её ещё раз.")
+    if action == "weight":
+        value = okr.Progress(service.root).set_weight(
+            identifier, weight=weight, task_id=task_id, revision=revision, preview=True,
+        )["weight"]
+        if task_id is None:
+            result["weight"] = value
+        elif result["taskWeights"].get(task_id) != value:
+            result.pop("normalizeTaskWeights", None)
+            if value is None:
+                result["taskWeights"].pop(task_id, None)
+            else:
+                result["taskWeights"][task_id] = value
+        return
+    if not task_id:
+        raise ValueError("Укажите ID работы.")
+    present = action == "link"
+    service.prepare_task_link(identifier, task_id, plan_id=board["plan"]["id"], revision=revision, present=present)
+    okr.project_task_link(result, task_id, present=present)
+    if present and not any(r["id"] == task_id for r in board["items"]):
+        board["items"].append(service.planning.task(task_id))
+    if not present and not any(task_id in r["taskIds"] for r in results(board).values()):
+        path, plan = service.active_plan(board["plan"]["id"])
+        if task_id not in work.membership(plan["body"], root=service.root, record=plan, card_path=path)[0]:
+            board["items"] = [r for r in board["items"] if r["id"] != task_id]
+
+
+def _project_parent(board: Row, task_id: str | None, parent_id: str | None) -> None:
+    items = {r["id"]: r for r in board["items"] if not r.get("missing")}
+    if not task_id or task_id not in items or (parent_id is not None and parent_id not in items):
+        raise ValueError("Выберите существующие работы этого плана.")
+    if parent_id is None:
+        items[task_id].pop("parentId", None)
+    elif items[task_id].get("parentId") != parent_id:
+        parents = {key: row["parentId"] for key, row in items.items() if row.get("parentId")}
+        linked = {tid for r in results(board).values() for tid in r["taskIds"]}
+        work.attach_work(parents, task_id, parent_id, linked if board["objectives"] else None,
+                         milestone=items[parent_id]["kind"] == "milestone")
+        items[task_id]["parentId"] = parent_id
+
+
+def plan_edit(
+    root: Path, action: str, identifier: str, revision: str, *, task_id: str | None = None,
+    parent_id: str | None = None, kind: str | None = None, row_id: str | None = None,
+    reason: str | None = None, weight: Any = None, preview: bool = False,
+    token: str | None = None, actor: str = "ai",
+) -> Row:
+    """Wrap existing single-record commands, retaining their original non-preview contracts."""
+    if type(preview) is not bool or (preview and token is not None):
+        raise ValueError("Передайте preview=true для проверки или token для записи.")
+    service = okr.KeyResults(root)
+    root = service.root
+    if action not in ("set_scope", "set_parent", "link", "unlink", "weight"):
+        raise ValueError("Неизвестная правка плана.")
+    if action == "set_scope":
+        if kind not in work.SCOPE_KINDS or not row_id:
+            raise ValueError("Укажите вид и ID строки.")
+        task_id = row_id if kind == "task" else None
+    if action in ("set_parent", "link", "unlink") and not task_id:
+        raise ValueError("Укажите ID работы.")
+    with storage.vault_lock(root, write=False) if preview else storage.write_lock(root):
+        if preview or token is not None:
+            is_result = action in ("link", "unlink", "weight")
+            plan_id = service.show(identifier)["planId"] if is_result else identifier
+            if not plan_id:
+                raise ValueError("Предпросмотр доступен для КР активного плана.")
+            board = active_board(service, plan_id, None if is_result else revision)
+            proposed = deepcopy(board)
+            if is_result:
+                _project_result(service, proposed, action, identifier, revision, task_id, weight)
+            elif action == "set_parent":
+                _project_parent(proposed, task_id, parent_id)
+            elif kind and row_id:
+                reason = work.normalize_reason(reason)
+                current = proposed["plan"].get("exclusions", [])
+                previous = next((r for r in current if (r["kind"], r["id"]) == (kind, row_id)), None)
+                if reason is not None or not previous:
+                    path, plan = service.active_plan(plan_id)
+                    scope_row_title(service, path, plan, kind, row_id)
+                if reason != (previous or {}).get("reason"):
+                    rows = [r for r in current if r != previous]
+                    if reason is not None:
+                        rows.append({"kind": kind, "id": row_id, "reason": reason})
+                    proposed["plan"]["exclusions"] = rows
+            title = results(board)[identifier]["title"] if is_result else board["plan"]["title"]
+            change = {"changed": board != proposed, "id": identifier, "taskId": task_id,
+                "revision": revision, "title": title,
+                **(task_context(root, board, task_id) if task_id else {}),
+                **impact(root, board, proposed, task_id, result_id=identifier if is_result else None)}
+            if action == "unlink":
+                change["leavesPlan"] = len(proposed["items"]) < len(board["items"])
+            change["token"] = payload_hash([action, actor, change, board_version(board), weight, kind,
+                                            row_id, reason, parent_id])
+            if preview:
+                return change
+            check_token(token, change)
+        if action == "set_scope" and kind and row_id:
+            return set_scope(root, identifier, kind, row_id, reason, revision, actor=actor)
+        if action == "set_parent" and task_id:
+            return work.set_parent(service.planning, identifier, task_id, parent_id, revision)
+        if action == "weight":
+            return okr.Progress(root).set_weight(identifier, task_id=task_id, weight=weight, revision=revision)
+        if not task_id:
+            raise ValueError("Укажите ID работы.")
+        return (service.link if action == "link" else service.unlink)(identifier, task_id, revision)

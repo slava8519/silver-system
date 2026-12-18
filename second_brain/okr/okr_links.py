@@ -5,15 +5,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping
 
 from .contracts import CardEntry, ResultService, StateUpdate
 from ..core.types import Record
 from ..core.link_sections import connections as connections
 from ..core import link_sections, plan_transaction, state_store, storage
 from ..work import api as plan_core
-from .okr_core import check_revision, parse_key_result, require_line, valid_revision
+from .okr_core import check_revision, check_write_base, parse_key_result, require_line, valid_revision
 from .okr_readiness import WEIGHT_MARKER, read_weights, weights_to_state
+from .weight_history import exclusion_basis, link_history, partial_allocation
 from ..people.api import ensure_section
 
 
@@ -135,11 +136,22 @@ def strip_legacy_project_markers(lines: list[str], markers: tuple[str, str]) -> 
     lines[:] = out
 
 
-def _links_history_state(root: Path, record: Mapping[str, Any]) -> list[dict[str, Any]]:
-    present, raw = state_store.get_domain(root, "key_result", record["id"], "linksHistory")
-    if present and isinstance(raw, list):
-        return list(raw)
-    return []
+def check_initiatives(
+    root: Path, plan: Mapping[str, Any], ids: Collection[str], *, added: str | None = None,
+) -> None:
+    """Prevent new double counting inside one KR. Older chains remain editable."""
+    if len(ids) < 2:
+        return
+    parents = plan_core.parent_links(plan["body"], root=root, plan_id=plan["id"])
+    plan_core.check_parents(parents)
+    selected = set(ids)
+    for task in selected:
+        ancestor = task
+        while ancestor in parents:
+            ancestor = parents[ancestor]
+            if ancestor in selected and (added is None or added in (task, ancestor)):
+                raise ValueError("Работа и её родитель не могут иметь отдельные веса в одном КР. "
+                                 "Сначала снимите вложенность или связь с КР.")
 
 
 def prepare_connection(
@@ -164,8 +176,17 @@ def prepare_connection(
     if present == (linked_id in existing_ids) and (present or weight is None):
         return None
     check_revision(record, revision)
+    removed: dict[str, Any] = {"previousWeight": weight[1] if weight else None} if task and not present else {}
     if record.get("objective_id"):
-        service.active_plan(service.objective(record["objective_id"])["planId"])
+        _, plan = service.active_plan(service.objective(record["objective_id"])["planId"])
+        if task and present:
+            check_initiatives(service.root, plan, [*existing_ids, linked_id], added=linked_id)
+        elif task and partial_allocation(row[1] for edge, row in all_weights.items() if edge[0] == "task"):
+            board = service.board(plan["id"])
+            result = next((r for goal in board["objectives"] for r in goal["results"] if r["id"] == record["id"]), None)
+            if result is None or result["revision"] != revision:
+                raise storage.ConflictError("Ключевой результат изменился. Откройте его ещё раз.")
+            removed.update(exclusion_basis(result, linked_id))
     newline = storage.header_newline(header)
     note = ("Добавлена" if present else "Снята") + (" связь с работой" if task else " связь с проектом")
     domains: dict[str, object] = {}
@@ -201,18 +222,8 @@ def prepare_connection(
         if task:
             if linked_id in task_lines:
                 idx = task_lines[linked_id]
-                if is_legacy:
-                    legacy_rows, _ = connections(lines, (plan_core.MEMBERS_BEGIN, plan_core.MEMBERS_END), "task")
-                    if linked_id in legacy_rows:
-                        lidx, lmark = legacy_rows[linked_id]
-                        note += " · " + lines[lidx][:lmark.start()].strip().removeprefix("- ")
-                        remove_connection(lines, legacy_rows[linked_id])
-                    plan_core.strip_legacy_member_markers(lines)
-                else:
-                    clean_links = link_sections.extract_line_links(service.root, path.parent, lines[idx].rstrip("\r\n"))
-                    norm_rel = next((n for _, _, n in clean_links if n.startswith("Tasks/")), None)
-                    note += " · " + lines[idx].strip().removeprefix("- ")
-                    link_sections.remove_clean_link(lines, idx, root=service.root, card_dir=path.parent, norm_rel=norm_rel)
+                note += " · " + lines[idx].partition("<!-- task-id:")[0].strip().removeprefix("- ")
+                plan_core.remove_member_line(service.root, path, lines, idx, legacy=is_legacy, newline=newline)
         elif linked_id in proj_rows:
             idx, marker = proj_rows[linked_id]
             if isinstance(marker, re.Match):
@@ -226,8 +237,8 @@ def prepare_connection(
         new_ids = [i for i in existing_ids if i != linked_id]
 
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    history = _links_history_state(service.root, record)
-    history.append({"updated": stamp, "kind": kind, "id": linked_id, "present": present, "note": note})
+    history = link_history(service.root, record["id"])
+    history.append({"updated": stamp, "kind": kind, "id": linked_id, "present": present, "note": note, **removed})
     domains["linksHistory"] = history
 
     if task:
@@ -255,6 +266,7 @@ def prepare_connection(
         ]
 
     state_update = state_store.prepare_domains(service.root, "key_result", record["id"], domains)
+    check_write_base(service.root, entry, state_update[1])
     updated = header + "".join(lines).encode()
     saved, _ = parse_key_result(path, updated)
     return path, original, updated, saved, state_update
