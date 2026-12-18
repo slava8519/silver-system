@@ -37,8 +37,9 @@ def set_outcome(
     root: Path, plan_id: str, owner_key: str, *, revision: str, mode: str, due: str | None = None,
     completed: str | None = None, confirmed_on_time: bool = False, reason: str = "",
     due_quarter: str | None = None, actor: str = "manual", sources: list[Row] | None = None,
+    start: object = state_store.UNSET,
 ) -> Row:
-    """Replace the outcome for exactly one plan row, without touching its work or metrics."""
+    """Replace one outcome. Older clients omit the KR start; only an explicit null clears it."""
     if not isinstance(plan_id, str) or not plan_id.strip():
         raise ValueError("Укажите план.")
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
@@ -50,7 +51,13 @@ def set_outcome(
         streams = outcome_events(root, plan_id)
         history = streams.get(owner_key, [])
         before = history[-1] if history else {}
+        if start is state_store.UNSET:
+            start = before.get("start")
+        is_result = owner_key.startswith("result/")
+        if not is_result and start is not None:
+            raise ValueError("Плановое начало можно указать только для КР.")
         event = prepare_outcome(root, {
+            **({"start": start} if is_result else {}),
             "mode": mode, "due": due, "dueQuarter": due_quarter, "completed": completed,
             "confirmedOnTime": confirmed_on_time, "reason": reason.strip() if isinstance(reason, str) else reason,
             "actor": actor, "sources": sources if sources is not None else [], "changedOn": date.today().isoformat(),

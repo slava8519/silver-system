@@ -45,7 +45,9 @@ function quarterOf(date) {
 export function outcomeParts(row, asOf, progress = null) {
   const dates = agreedDates(row, asOf);
   const moved = dueMoved(row);
-  const label = dates ? (moved ? uiText("Перенос") : uiText("Срок")) + " " + dates : "";
+  const start = row.mode && row.start ? uiText("Плановое начало") + " " + dateLabel(row.start, asOf) : "";
+  const deadline = dates ? (moved ? uiText("Перенос") : uiText("Срок")) + " " + dates : "";
+  const label = [start, deadline].filter(Boolean).join(" · ");
   const done = row.completed;
   const late = done && (row.due ? done > row.due : row.dueQuarter && quarterOf(done) > row.dueQuarter);
   const closed = Boolean(done || row.confirmedOnTime);

@@ -131,6 +131,10 @@ A **Metric** has its own line below a KR or objective. It stays visible when you
 
 ### Result type and deadline
 
+For a KR, enter **Planned start** and an exact **Agreed due date**. The progress bar spans both dates in the KR row even when there are no initiatives. Select the date at the end of the bar to edit the schedule. An empty bar with a dash means readiness is unknown. A recorded zero displays as 0%. The fill follows KR readiness independently of elapsed time.
+
+A deadline on its own gets a date marker. A quarter-only commitment keeps its quarter label. Without both exact dates, KRs with initiatives retain the range of known work dates. Changing the planned start records a decision in this plan’s history and leaves task dates unchanged.
+
 On the Gantt chart, select an objective or KR title and choose **Result type and deadline**. In the **Report**, select **Edit**, expand the objective and use the same action on the relevant row. The choice applies to this plan. Work weights and progress stay the same.
 
 - **Metric** shows the measurement, its date and the target. You can also set an agreed deadline. To display a measure on an objective, set its type to **Metric**, open the KR metric on the chart and select **On the objective row**.

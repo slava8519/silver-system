@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from argparse import ArgumentParser, Namespace, _SubParsersAction
+from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
 
 from ...core import api as brief
@@ -32,11 +32,15 @@ def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     read.add_argument("--full", action="store_true", help="добавить историю изменений")
     read.add_argument("--limit", type=brief.result_limit, default=brief.DEFAULT_LIMIT)
     read.add_argument("--offset", type=brief.offset, default=0)
-    write = commands.add_parser("gantt-outcome", help="заменить режим оценки и все даты одной цели или КР")
+    write = commands.add_parser("gantt-outcome", help="изменить режим оценки и даты одной цели или КР")
     write.add_argument("id")
     write.add_argument("owner_key", metavar="objective/ID|result/ID")
     write.add_argument("--mode", choices=("metric", "deadline"), required=True)
     write.add_argument("--revision", required=True, help="ревизия плана из gantt-outcomes")
+    start = write.add_mutually_exclusive_group()
+    start.add_argument("--start", default=SUPPRESS, metavar="YYYY-MM-DD", help="плановое начало КР, по умолчанию сохраняется")
+    start.add_argument("--clear-start", dest="start", action="store_const", const=None, default=SUPPRESS,
+                       help="снять плановое начало КР")
     due = write.add_mutually_exclusive_group()
     due.add_argument("--due", metavar="YYYY-MM-DD", help="согласованный срок")
     due.add_argument("--due-quarter", metavar="YYYY-QN", help="квартал без точной даты")
@@ -86,7 +90,8 @@ def _outcome(root: Path, args: Namespace) -> dict[str, Any]:
         sources.append(source)
     return set_outcome(root, args.id, args.owner_key, mode=args.mode, revision=args.revision, due=args.due,
                        due_quarter=args.due_quarter, completed=args.completed, confirmed_on_time=args.confirmed_on_time,
-                       reason=args.reason, actor=args.actor, sources=sources)
+                       reason=args.reason, actor=args.actor, sources=sources,
+                       **({"start": args.start} if hasattr(args, "start") else {}))
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:

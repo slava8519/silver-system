@@ -185,7 +185,7 @@ export function fitWindow(rows, today, project, objectives = []) {
   // Include date markers for commitments even without any scheduled work.
   for (const goal of objectives) {
     for (const owner of [goal, ...goal.results]) {
-      for (const field of ["previousDue", "due", "completed"]) {
+      for (const field of ["start", "previousDue", "due", "completed"]) {
         const day = dayOf(owner.outcome?.[field]);
         if (day !== null) { first = Math.min(first, day); last = Math.max(last, day); }
       }

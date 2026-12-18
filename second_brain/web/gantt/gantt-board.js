@@ -9,7 +9,7 @@ import {planScopeLabel} from "./gantt-scope.js";
 import {attachColResizer} from "./gantt-present.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 
-import {fitMetricLabels, outcomeOwner, readinessLabel, renderRowMetrics} from "./gantt-metrics.js";
+import {fitMetricLabels, outcomeOwner, readinessLabel, renderResultOutcome, renderRowMetrics} from "./gantt-metrics.js";
 
 export {appendGroupLabel, initialFolds, buildTimelineLane, renderTimeAxisHeader};
 
@@ -182,6 +182,17 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
     return;
   }
   renderPercentageCell(ctx, tr, value, estimated, basis ? readinessLabel(basis) : "");
+  const commitment = kind === "result" || kind === "objective" ? outcomeOwner(plan, selection)?.outcome : null;
+  const result = kind === "result" ? commitment : null;
+  // Only an explicit pair of plan dates overrides the work span. Never infer
+  // the start from the viewport, a completion date, or a quarter boundary.
+  const planned = result && dayOf(result.start) !== null && dayOf(result.due) !== null;
+  if (planned) span = {start:result.start, end:result.due};
+  if (mode === "list" && result) {
+    renderResultOutcome(ctx, selection, label, tr, value);
+    renderRowMetrics(ctx, selection, body, label, metricLane, value);
+    return;
+  }
   const rest = tr.insertCell();
   rest.className = "gantt-cell-track";
   rest.colSpan = mode === "chart" ? 1 : Object.keys(timelineDates).length;
@@ -189,19 +200,24 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
     const lane = metricLane();
     if (span) {
       const start = Math.max(period.start, dayOf(span.start)), end = Math.min(period.start + period.size, dayOf(span.end) + 1);
-      lane.title = uiText("Диапазон известных дат работ · ") + dateRangeText(span.start, span.end);
+      lane.title = (planned ? "" : uiText("Диапазон известных дат работ · ")) + dateRangeText(span.start, span.end);
       if (end > start) {
-        lane.append(renderProgressBand(ui, period, "gantt-tree-span", (start - period.start) / period.size,
-          (end - period.start) / period.size, span.start, span.end, value));
+        const band = renderProgressBand(ui, period, "gantt-tree-span", (start - period.start) / period.size,
+          (end - period.start) / period.size, span.start, span.end, value);
+        if (planned) {
+          band.classList.add("gantt-range", "gantt-result-range");
+          band.classList.toggle("cut-start", dayOf(span.start) < period.start);
+          band.classList.toggle("cut-end", dayOf(span.end) >= period.start + period.size);
+        }
+        lane.append(band);
       }
-    } else if (kind === "objective" || kind === "result") {
-      const commitment = outcomeOwner(plan, selection)?.outcome;
-      if (!commitment?.due && !commitment?.dueQuarter && !commitment?.completed) {
-        const note = node("span", "gantt-mark gantt-undated", uiText("Без дат"));
-        note.dataset.layer = "notes";
-        lane.append(note);
-      }
+    } else if (!result && (kind === "objective" || kind === "result") &&
+        !commitment?.due && !commitment?.dueQuarter && !commitment?.completed) {
+      const note = node("span", "gantt-mark gantt-undated", uiText("Без дат"));
+      note.dataset.layer = "notes";
+      lane.append(note);
     }
+    if (result) renderResultOutcome(ctx, selection, label, lane, value);
     rest.append(lane);
   } else if (span) {
     rest.textContent = dateRangeText(span.start, span.end);

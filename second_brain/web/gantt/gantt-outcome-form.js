@@ -24,8 +24,16 @@ function historyList(ui, form, outcome) {
   form.append(history);
 }
 
-function dueInputs(ui, form, current) {
+function dueInputs(ui, form, current, isResult) {
   const {node, option, labelled} = ui;
+  const fields = node("div", "outcome-fields");
+  const start = isResult ? node("input") : null;
+  if (start) {
+    start.type = "date";
+    start.name = "start";
+    start.value = current.start || "";
+    fields.append(labelled(uiText("Плановое начало"), start));
+  }
   const kind = node("select");
   kind.name = "precision";
   kind.append(option("date", uiText("Точная дата")), option("quarter", uiText("Квартал")));
@@ -45,7 +53,6 @@ function dueInputs(ui, form, current) {
   quarter.append(option("", uiText("Выбрать")));
   for (let n = 1; n <= 4; n++) quarter.append(option("Q" + n, quarterLabel("2000-Q" + n).slice(0, -5)));
   quarter.value = current.dueQuarter?.slice(-2) || "";
-  const fields = node("div", "outcome-fields");
   const calendar = labelled(uiText("Согласованный срок"), due);
   const y = labelled(uiText("Год"), year);
   const q = labelled(uiText("Квартал"), quarter);
@@ -56,10 +63,13 @@ function dueInputs(ui, form, current) {
     year.required = quarter.required = due.disabled = period;
     calendar.hidden = period;
     y.hidden = q.hidden = year.disabled = quarter.disabled = !period;
-    return {
-      due: period ? null : due.value || null,
-      dueQuarter: period && quarter.value ? year.value.padStart(4, "0") + "-" + quarter.value : null,
-    };
+    const dueQuarter = period && quarter.value ? year.value.padStart(4, "0") + "-" + quarter.value : null;
+    const dates = {due: period ? null : due.value || null, dueQuarter};
+    if (!start) return dates;
+    const lastDay = {Q1:"03-31", Q2:"06-30", Q3:"09-30", Q4:"12-31"};
+    start.max = dueQuarter ? dueQuarter.slice(0, 5) + lastDay[quarter.value] : dates.due || "";
+    due.min = start.value;
+    return {...dates, start:start.value || null};
   };
 }
 
@@ -71,7 +81,7 @@ function outcomeFields(ui, form, plan, key, current) {
   mode.value = current.mode || (plan.metrics?.some(m => m.ownerKey === key) ? "metric" : "deadline");
   const hint = node("p", "gantt-form-hint");
   form.append(labelled(uiText("Как оцениваем результат"), mode), hint);
-  const readDue = dueInputs(ui, form, current);
+  const readDue = dueInputs(ui, form, current, key.startsWith("result/"));
   const done = node("input");
   done.name = "completed";
   done.type = "date";
@@ -116,7 +126,7 @@ function outcomeFields(ui, form, plan, key, current) {
     reason.required = Boolean(shift || values.confirmedOnTime && !current.confirmedOnTime);
     reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения") : uiText("Основание (необязательно)");
     const display = outcomeParts(next, today);
-    preview.hidden = !shift && !target && !display.status;
+    preview.hidden = !shift && !display.label && !display.status;
     preview.textContent = shift && !target ? uiText("Снять срок") + " · " + agreedDates({...current,previousDue:null,previousQuarter:null}, today)
       : [display.label, display.status].filter(Boolean).join(" · ");
     return {...values, reason:reason.value.trim()};
@@ -153,7 +163,7 @@ export function openOutcome(ui, plan, key, trigger, onSave) {
     if (save.disabled) return;
     const draft = values();
     if (!form.reportValidity()) return;
-    if (!draft.reason && Object.entries(draft).every(([k, v]) => k === "reason" || v === current[k])) {
+    if (!draft.reason && Object.entries(draft).every(([k, v]) => k === "reason" || v === (current[k] ?? null))) {
       dialog.close();
       return;
     }

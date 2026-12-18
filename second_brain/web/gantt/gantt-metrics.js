@@ -7,7 +7,7 @@ import {dateLabels, dateText, dayOf, isoDay, timelineDates} from "./gantt-axis.j
 import {acceptedOn, quantity, repeatsMetricTitle, resultURL, symbols} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-detail-facts.js";
 export {readinessLabel} from "./gantt-okr-values.js";
-export {outcomeOwner} from "./gantt-outcome-row.js";
+export {outcomeOwner, renderResultOutcome} from "./gantt-outcome-row.js";
 
 function formatValue(metric, value, withUnit = true) {
   if (metric.kind === "boolean") return value ? uiText("Да") : uiText("Нет");

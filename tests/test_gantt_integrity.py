@@ -39,13 +39,13 @@ class GanttIntegrityTests(unittest.TestCase):
 
     def test_only_live_edited_cells_and_outcomes_resolve_current_notes(self):
         self.day = date.today().isoformat()
-        text = "Planting completed on time."
+        text = "Planned start 2024-01-15. Planting completed on time."
         note = storage.create(self.root, "note", "Review", text)
         refs = [{"path": note.relative_to(self.root).as_posix(), "quote": text,
                  "line": storage.read_record(note)["body_start"]}]
         view = self.reports.view(self.plan, self.day)
         set_outcome(self.root, self.plan, "result/" + self.kr, mode="deadline",
-                    revision=view["planRevision"], confirmed_on_time=True, actor="ai", sources=refs)
+                    revision=view["planRevision"], start="2024-01-15", confirmed_on_time=True, actor="ai", sources=refs)
         view = self.reports.view(self.plan, self.day)
         cell = {"resultId": self.kr, "month": self.day[:7], "field": "done", "text": text, "sources": refs}
         edited = self.reports.edit(self.plan, self.day, view["revision"], [cell], actor="ai")
@@ -61,6 +61,8 @@ class GanttIntegrityTests(unittest.TestCase):
         note.write_text(note.read_text().replace(text, "Revised statement."))
         self.assertIn("gantt.source_unavailable", self.codes())
         kr = Gantt(self.root).view(self.plan)["objectives"][0]["results"][0]
+        self.assertIsNone(kr["outcome"]["start"])
+        self.assertEqual(kr["outcome"]["history"][-1]["start"], "2024-01-15")
         self.assertFalse(kr["outcome"]["confirmedOnTime"])
         self.assertTrue(kr["outcome"]["history"][-1]["confirmedOnTime"])
         self.assertNotEqual(readiness(), "100")
@@ -70,6 +72,7 @@ class GanttIntegrityTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.reports.save(self.plan, self.day, revision)
         frozen = self.reports.view(self.plan, snapshot_id=saved["snapshotId"])["objectives"][0]["results"][0]
+        self.assertEqual(frozen["outcome"]["start"], "2024-01-15")
         self.assertTrue(frozen["outcome"]["confirmedOnTime"])
         self.assertIn(text, [c["done"]["text"] for c in frozen["cells"] if c["done"]])
         note.write_text(note.read_text().replace("Revised statement.", text))

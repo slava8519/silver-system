@@ -19,6 +19,10 @@ Row = dict[str, Any]
 _FIELDS = {"mode", "due", "dueQuarter", "completed", "confirmedOnTime", "reason", "changedOn", "actor", "sources"}
 
 
+def _quarter(day: str) -> str:
+    return day[:4] + "-Q" + str((int(day[5:7]) - 1) // 3 + 1)
+
+
 def _validate(event: Row, before: Row) -> None:
     if event["mode"] not in ("metric", "deadline") or event["actor"] not in ("manual", "ai"):
         raise ValueError("Укажите вид результата (metric или deadline) и автора (manual или ai).")
@@ -30,6 +34,9 @@ def _validate(event: Row, before: Row) -> None:
     if quarter is not None:
         if due or not isinstance(quarter, str) or not re.fullmatch(r"(?!0000)[0-9]{4}-Q[1-4]", quarter):
             raise ValueError("Укажите либо дату срока, либо квартал в формате 2027-Q1.")
+    start = validate_due(event.get("start"))
+    if start and ((due and start > due) or (quarter and _quarter(start) > quarter)):
+        raise ValueError("Плановое начало КР позже согласованного срока.")
     completed = validate_due(event["completed"])
     if completed and completed > day:
         raise ValueError("Факт завершения нельзя датировать будущим днём.")
@@ -50,7 +57,7 @@ def _validate(event: Row, before: Row) -> None:
     if event["actor"] == "ai":
         if before.get("actor") == "manual":
             raise storage.ConflictError("Решение владельца можно изменить только вручную.")
-        if not sources and (due or quarter or completed or confirmed or previous
+        if not sources and (start or before.get("start") or due or quarter or completed or confirmed or previous
                             or before.get("completed") or before.get("confirmedOnTime")):
             raise ValueError("Для изменения дат результата укажите подтверждающие источники.")
         if not (sources or reason.strip()):
@@ -91,6 +98,13 @@ _CLEAR = re.compile(
     r"\b(?:(?:срок|дедлайн|дат[ау])\s+(?:снят|отмен[её]н|отозван)(?:а|ы)?|"
     r"(?:снял|отменил|отозвал)[аи]?\s+(?:срок|дедлайн|дату)|без\s+(?:срока|дедлайна)|"
     r"(?:deadline|due date)\s+(?:was\s+)?(?:removed|cleared|withdrawn|cancelled|canceled))\b", re.I)
+_START_LABEL = re.compile(
+    r"\b(?:дат[ау] начала|начало(?:\s+(?:работы?|окна|КР|по плану))?|старт|start(?:\s+date)?)\b"
+    r"\s*(?:(?:на|с|on|is)\s+)?(?:[-–—:]\s*)?$", re.I)
+_CLEAR_START = re.compile(
+    r"\b(?:(?:начало|старт|дат[ау] начала)\s+(?:снят|отмен[её]н)[ао]?|"
+    r"(?:снял|отменил)[аи]?\s+(?:плановое\s+)?(?:начало|старт|дату начала)|"
+    r"start(?: date)?\s+(?:was\s+)?(?:removed|cleared|withdrawn|cancelled|canceled))\b", re.I)
 
 
 def _statements(root: Path, sources: list[Row]) -> Iterator[tuple[str, str]]:
@@ -132,9 +146,13 @@ def _due_in_statement(sentence: str, quote: str, due: str) -> bool:
 def _check_commitment(root: Path, event: Row, before: Row, sources: list[Row]) -> None:
     due, quarter = event["due"], event["dueQuarter"]
     removed = (before.get("due") or before.get("dueQuarter")) and not (due or quarter)
-    if not (due or quarter or removed or event["confirmedOnTime"]):
+    start = event.get("start")
+    clear_start = before.get("start") and not start
+    if not (start or clear_start or due or quarter or removed or event["confirmedOnTime"]):
         return
     deadline, confirmed = False, False
+    starts: set[str] = set()
+    cleared = False
     expression = _quarter_expression(quarter) if quarter else None
     for sentence, quote in _statements(root, sources):
         context = re.sub(r"\b(?:не\s+(?=позднее|позже)|no\s+(?=later than))", "", sentence, flags=re.I)
@@ -142,8 +160,14 @@ def _check_commitment(root: Path, event: Row, before: Row, sources: list[Row]) -
             continue
         if removed and any(m[0] in quote for m in _CLEAR.finditer(sentence)):
             deadline = True
+        if clear_start and any(m[0] in quote for m in _CLEAR_START.finditer(sentence)):
+            cleared = True
         if _REVOKED.search(sentence):
             continue
+        if start and not re.search(r"\b(?:фактическ\w*|actual)\b", sentence, re.I):
+            for (left, right), day in evidence.date_spans(sentence).items():
+                if sentence[left:right] in quote and _START_LABEL.search(sentence[:left]):
+                    starts.add(day)
         if due and _due_in_statement(sentence, quote, due):
             deadline = True
         if expression and any(_COMMITMENT.search(clause) and any(m[0] in quote for m in expression.finditer(clause))
@@ -152,6 +176,8 @@ def _check_commitment(root: Path, event: Row, before: Row, sources: list[Row]) -
         if not (_TENTATIVE.search(sentence) or _PENDING.search(sentence)) and any(
                 m[0] in quote for m in _ON_TIME.finditer(sentence)):
             confirmed = True
+    if (start and starts != {start}) or (clear_start and not cleared):
+        raise ValueError("Укажите цитату с плановой датой начала КР или её снятием.")
     if (due or quarter or removed) and not deadline:
         raise ValueError("Укажите цитату с подтверждением согласованного срока или его снятия.")
     if event["confirmedOnTime"] and not confirmed:
@@ -187,9 +213,11 @@ def outcome_events(root: Path, plan_id: str) -> dict[str, list[Row]]:
             kind, _, identifier = key.partition("/")
             if kind not in ("objective", "result") or not identifier.strip() or not isinstance(entries, list) or not entries:
                 raise ValueError
+            # Legacy records have no start. No other keys are optional.
+            shapes = (_FIELDS, _FIELDS | {"start"}) if kind == "result" else (_FIELDS,)
             before: Row = {}
             for entry in entries:
-                if not isinstance(entry, dict) or set(entry) != _FIELDS:
+                if not isinstance(entry, dict) or set(entry) not in shapes:
                     raise ValueError
                 _validate(entry, before)
                 for source in entry["sources"]:
@@ -208,13 +236,14 @@ def _refinement(previous: Row, event: Row) -> bool:
     day = event["due"]
     if not previous.get("dueQuarter") or not day:
         return False
-    return bool(previous["dueQuarter"] == day[:4] + "-Q" + str((int(day[5:7]) - 1) // 3 + 1))
+    return bool(previous["dueQuarter"] == _quarter(day))
 
 
 def effective_outcome(event: Mapping[str, Any]) -> Row:
     """Keep recorded decisions in history, withholding unverified AI claims from live totals."""
     if event.get("actor") == "ai" and any(s.get("unavailable") for s in event.get("sources", ())):
-        return {**event, "due": None, "dueQuarter": None, "completed": None, "confirmedOnTime": False,
+        return {**event, **({"start": None} if "start" in event else {}),
+                "due": None, "dueQuarter": None, "completed": None, "confirmedOnTime": False,
                 "previousDue": None, "previousQuarter": None, "dueChangedOn": None, "dueReason": None,
                 "reason": "", "evidenceUnavailable": True}
     return dict(event)

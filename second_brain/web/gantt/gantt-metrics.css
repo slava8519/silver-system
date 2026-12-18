@@ -153,6 +153,26 @@ button.gantt-outcome:hover .outcome-line, .outcome-set {
   font: 500 12px/1.45 var(--sans); font-variant-numeric: tabular-nums;
 }
 .gantt-work-count + .gantt-task-dates { margin-inline-start: 9px; }
+.gantt-grid .gantt-result-range.is-unknown {
+  background: var(--track-bg);
+  border: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--track-fill) 24%, transparent);
+}
+.gantt-result-date {
+  color: var(--info-fill); font: 600 12px/1.3 var(--sans); font-variant-numeric: tabular-nums;
+  background: transparent; padding: 0 3px; border: 0;
+}
+button.gantt-result-date { cursor: pointer; }
+button.gantt-result-date:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px; }
+button.gantt-result-date:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+.gantt-result-dated .gantt-tree-span { top: calc(50% - 8px); }
+.gantt-result-dated .outcome-tick { top: calc(50% - 13px); }
+.gantt-result-dated .gantt-result-date {
+  position: absolute; top: 50%; left: 50%; transform: translateX(-50%); z-index: 2;
+  max-width: 100%; box-sizing: border-box; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-size: 11px; line-height: 16px;
+}
+.gantt-grid tr.gantt-result td.gantt-cell-track:has(.gantt-result-dated) { height: 34px; }
 .gantt-outcome-row .gantt-cell-track:has(.outcome-track) { height: 34px; }
 .outcome-track { pointer-events: none; }
 .outcome-tick { position: absolute; width: 2px; height: 10px; top: 2px; background: var(--info-fill); }
@@ -174,7 +194,7 @@ button.gantt-outcome:hover .outcome-line, .outcome-set {
   font: 600 14px/1.45 var(--sans); border-radius: 6px;
 }
 @container gantt-stage (max-width: 480px) {
-  .gantt-metric-track.outcome-track { display: none; }
+  .gantt-outcome-row .gantt-metric-track.outcome-track { display: none; }
   .gantt-okr-layout .gantt-okr-grid .gantt-outcome-row .gantt-cell-track:has(.outcome-track) { height: 0; }
 }
 @media print {
@@ -186,7 +206,4 @@ button.gantt-outcome:hover .outcome-line, .outcome-set {
 .gantt-outcome-row.gantt-objective .gantt-outcome { padding-top: 6px; }
 .gantt-pending-initiatives .gantt-action {
   display: block; max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere;
-}
-@media (hover: hover) {
-  .gantt-outcome:has(.outcome-line):not(:hover,:focus-visible) .outcome-set { visibility: hidden; }
 }

@@ -49,7 +49,7 @@ _FIELDS = {
     "edit_report": {"date", "revision", "cells"},
     "save_report": {"date", "revision"},
     "set_metric": {"revision", "result_id", "criterion_id", "owner", "points", "short_label"},
-    "set_outcome": {"revision", "owner_key", "mode", "due", "due_quarter", "completed",
+    "set_outcome": {"revision", "owner_key", "mode", "start", "due", "due_quarter", "completed",
                     "confirmed_on_time", "reason", "sources"},
 }
 
@@ -74,7 +74,8 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
                               mode=require_str(args, "mode"), due=optional_str(args, "due"), actor="ai",
                               due_quarter=optional_str(args, "due_quarter"), completed=optional_str(args, "completed"),
                               confirmed_on_time=optional_bool(args, "confirmed_on_time"),
-                              reason=optional_str(args, "reason") or "", sources=args.get("sources"))
+                              reason=optional_str(args, "reason") or "", sources=args.get("sources"),
+                              **({"start": optional_str(args, "start")} if "start" in args else {}))
         return {key: outcome[key] for key in ("id", "ownerKey", "revision", "changed")}
     if action == "metrics":
         return _metrics(root, identifier, result, objective, limit, offset, budget, compact)

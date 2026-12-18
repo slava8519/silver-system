@@ -439,11 +439,12 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
                           points=data["points"], revision=data["revision"], short_label=data.get("shortLabel"))
     if path == "/api/plan/outcome":
         required = {"id", "ownerKey", "mode", "revision"}
-        if not required <= data.keys() <= required | {"due", "completed", "confirmedOnTime", "dueQuarter", "reason"}:
+        if not required <= data.keys() <= required | {"start", "due", "completed", "confirmedOnTime", "dueQuarter", "reason"}:
             raise ValueError("Укажите план, цель или КР, режим и прочитанную версию плана.")
         return set_outcome(root, identifier, data["ownerKey"], revision=data["revision"], mode=data["mode"],
                            due=data.get("due"), due_quarter=data.get("dueQuarter"), completed=data.get("completed"),
-                           confirmed_on_time=data.get("confirmedOnTime", False), reason=data.get("reason", ""), actor="manual")
+                           confirmed_on_time=data.get("confirmedOnTime", False), reason=data.get("reason", ""), actor="manual",
+                           **({"start": data["start"]} if "start" in data else {}))
     if path == "/api/plan/parent":
         if data.keys() != {"id", "taskId", "parentId", "revision"}:
             raise ValueError("Укажите план, работу, родителя и версию плана.")

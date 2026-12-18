@@ -42,6 +42,88 @@ class GanttOutcomes(unittest.TestCase):
         note = storage.create(self.root, "note", "Сверка " + str(len(body)), body=body)
         return {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
 
+    def test_planned_start_is_a_plan_decision_independent_of_completion_or_readiness(self) -> None:
+        original = self.chart.view(self.plan)
+        with patch("second_brain.planning.gantt_outcomes.date", wraps=date) as clock:
+            clock.today.return_value = date(2025, 1, 1)
+            self.save(start="2025-01-20", due="2025-02-14")
+            clock.today.return_value = date(2025, 1, 8)
+            self.save(start="2025-01-24", due="2025-02-14")
+        view = self.chart.view(self.plan)
+        outcome = view["objectives"][0]["results"][0]["outcome"]
+        self.assertEqual(outcome_at(outcome, "2025-01-07")["start"], "2025-01-20")
+        self.assertEqual(outcome["start"], "2025-01-24")
+        self.assertIsNone(outcome["previousDue"])
+        self.assertIsNone(outcome["completed"])
+        self.assertEqual(view["items"], original["items"])
+        self.assertEqual(view["progress"], original["progress"])
+        unchanged = self.save(due="2025-02-14")
+        self.assertFalse(unchanged["changed"])
+        moved = self.save(due="2025-02-28", reason="Перенос")["outcome"]
+        self.assertEqual(moved["start"], "2025-01-24")
+        self.assertEqual(moved["previousDue"], "2025-02-14")
+        cleared = self.save(start=None, due="2025-02-28")["outcome"]
+        self.assertIsNone(cleared["start"])
+        self.assertEqual(cleared["previousDue"], "2025-02-14")
+        self.assertEqual([event["start"] for event in cleared["history"]],
+                         ["2025-01-20", "2025-01-24", "2025-01-24", None])
+
+    def test_only_results_accept_start_and_validate_the_actual_deadline_precision(self) -> None:
+        initial = self.revision
+        for args in ({"owner_key": "objective/" + self.goal, "start": "2027-01-01"},
+                     {"start": "2027-02-29"}, {"start": True}, {"start": ""},
+                     {"start": "2027-01-30", "due": "2027-01-29"},
+                     {"start": "2027-04-01", "due_quarter": "2027-Q1"}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.save(**args)
+        self.assertEqual(self.chart.view(self.plan)["revision"], initial)
+        self.save(mode="metric", start="2027-01-29", due="2027-01-29")
+        with self.assertRaises(storage.ConflictError):
+            self.save(start="2027-01-22", due="2027-01-29", revision=initial)
+        quarter = self.save(start="2027-03-31", due_quarter="2027-Q1", reason="Уточнение")["outcome"]
+        self.assertIsNone(quarter["due"])
+        self.assertEqual(quarter["start"], "2027-03-31")
+        with self.assertRaises(ValueError):
+            self.save(due="2027-03-01", reason="Срок раньше начала")
+
+    def test_legacy_deadline_does_not_invent_a_start_and_closure_seals_the_new_window(self) -> None:
+        self.save(due="2027-01-29")
+        _, records = state_store.get_domain(self.root, "plan", self.plan, "outcomeHistory")
+        old = records[self.owner][0]
+        old.pop("start", None)
+        state_store.write_domain(self.root, "plan", self.plan, "outcomeHistory", records)
+        view = self.chart.view(self.plan)
+        self.revision = view["revision"]
+        self.assertIsNone(view["objectives"][0]["results"][0]["outcome"].get("start"))
+        self.assertFalse(self.save(due="2027-01-29")["changed"])
+        current = self.save(due="2027-01-29", start="2027-01-01")["outcome"]
+        self.assertNotIn("start", current["history"][0])
+        cycles = Cycles(self.root)
+        cycles.close(self.plan, cycles.preview(self.plan)["revision"])
+        state_store.write_domain(self.root, "plan", self.plan, "outcomeHistory", {})
+        self.assertEqual(self.chart.view(self.plan)["objectives"][0]["results"][0]["outcome"], current)
+
+    def test_cited_start_must_be_explicit_and_cannot_replace_the_deadline(self) -> None:
+        for text in ("Возможно, начало 2027-01-01.", "Фактическое начало 2027-01-01.",
+                     "Срок 2027-01-01.", "Начало 2027-01-01 отменено.",
+                     "2027-01-01 обсуждали начало 2027-01-15.", "Tentative start 2027-01-01."):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.save(actor="ai", start="2027-01-01", sources=[{**self.evidence(text), "quote": "2027-01-01"}])
+        ref = self.evidence("Плановое начало — 2027-01-01. Срок — 2027-01-29.")
+        values = {"actor": "ai", "start": "2027-01-01", "due": "2027-01-29"}
+        with self.assertRaises(ValueError):
+            self.save(**values, sources=[{**ref, "quote": "Плановое начало — 2027-01-01"}])
+        self.save(**values, sources=[ref])
+        with self.assertRaises(ValueError):
+            self.save(actor="ai", start=None, due="2027-01-29", sources=[ref])
+        clear = self.evidence("Плановое начало снято. Срок 29.01.2027.")
+        cleared = self.save(actor="ai", start=None, due="2027-01-29", sources=[clear])
+        self.assertIsNone(cleared["outcome"]["start"])
+        self.save(**values, sources=[self.evidence("Planned start 2027-01-01, due 2027-01-29.")])
+        self.save(start="2027-01-08", due="2027-01-29")
+        with self.assertRaises(storage.ConflictError):
+            self.save(**values, sources=[ref])
+
     def test_deadline_and_measurement_are_independent_for_kr_and_objective(self) -> None:
         source = self.evidence("2025-01-17 проверено 9 циклов.")
         self.okr.measure(self.kr["id"], value=9, date="2025-01-17", source=source, revision=self.kr["revision"])
@@ -242,9 +324,11 @@ class GanttOutcomes(unittest.TestCase):
             with self.assertRaises(ValueError):
                 set_outcome(self.root, plan, self.owner, revision=revision, mode="deadline")
             revision = set_scope(self.root, plan, "key_result", result, "Перенос", revision)["revision"]
-            set_outcome(self.root, plan, "result/" + result, revision=revision, mode="deadline", due_quarter="2027-Q1")
+            set_outcome(self.root, plan, "result/" + result, revision=revision, mode="deadline",
+                        start="2027-01-10", due_quarter="2027-Q1")
             row = self.chart.view(plan)["objectives"][0]["results"][0]
             self.assertTrue(row["exclusion"])
+            self.assertEqual(row["outcome"]["start"], "2027-01-10")
             self.assertEqual(row["outcome"]["dueQuarter"], "2027-Q1")
         self.assertEqual(self.chart.view(self.plan)["objectives"][0]["results"][0]["outcome"]["mode"], "metric")
 

@@ -31,6 +31,7 @@ async function exercise() {
   const first = await wait(form);
   require(first.elements.mode.value === "metric", "Expected metric by default");
   set(first,"mode","deadline");
+  set(first,"start",today);
   set(first,"due",today);
   set(first,"completed",today);
   first.requestSubmit();
@@ -41,12 +42,16 @@ async function exercise() {
   (await wait("[data-control=chart]")).click();
   const kr = ".gantt-result .gantt-outcome";
   await wait(".outcome-track .outcome-completed");
+  const band = await wait(".gantt-group.gantt-result .gantt-result-range");
+  require(band.querySelector(".gantt-fill")?.style.width === "100%", "Expected a filled one-day KR bar");
+  require(!document.querySelector(".gantt-result.gantt-outcome-row"), "Deadline took an extra row");
   require((await wait(".gantt-result .gantt-percent")).textContent === "100%", "The Gantt result disagrees with the report");
   (await wait(".gantt-group-select[data-selection^='result/']")).click();
   await wait(".gantt-pending-initiatives","Контрольная проверка");
   await wait(".gantt-facts","≈65%");
   (await wait(kr,"Выполнено в срок")).click();
   const second = await wait(form);
+  require(second.elements.namedItem("start").value === today, "Missing planned start");
   set(second,"mode","metric");
   quarter(second);
   require(second.elements.reason.required, "A new deadline requires a reason");

@@ -37,6 +37,8 @@ def report_outcomes(view: Row, as_of: str, plan_day: str) -> dict[str, Row]:
                     if row.get("exclusion"):
                         selected = _transfer_for_quarter(selected, _quarter(as_of))
                     outcomes[owner] = {**{key: selected.get(key) for key in _FIELDS}, "inProgress": active}
+                    if "start" in selected:
+                        outcomes[owner]["start"] = selected["start"]
     return outcomes
 
 
