@@ -1,5 +1,6 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
 import {renderConflictAction} from "../shared/conflict.js";
+import {rememberFocus, restoreFocus} from "../shared/dom.js";
 
 const statuses = {
   open: uiText("Нужен ответ"), deferred: uiText("Отложено"), ready: uiText("Ответ сохранён"),
@@ -179,11 +180,11 @@ function closeControl(helpers, submit) {
   const close = control(helpers, "close", uiText("Закрыть без правок"), () => {
     const cancel = control(helpers, "cancel", uiText("Отменить"), () => {
       area.replaceChildren(close);
-      close.focus();
+      restoreFocus(close, {container: area});
     });
     area.replaceChildren(node("span", "", uiText("Закрыть вопрос и оставить обе карточки без изменений?")),
       control(helpers, "confirm-close", uiText("Закрыть вопрос"), () => submit("close")), cancel);
-    cancel.focus();
+    restoreFocus(cancel, {container: area});
   });
   area.append(close);
   return area;
@@ -207,26 +208,36 @@ export function cardQuestion(helpers, item, onClosed) {
   status.setAttribute("role", "status");
   const response = node("div", "batch-reply");
   const feedback = node("div", "editor-feedback");
+  feedback.setAttribute("aria-live", "polite");
   async function submit(action, answer = {}) {
     if (card.inert) return;
+    const previousFocus = rememberFocus(card);
     card.inert = true;
     feedback.replaceChildren();
     try {
       const saved = await api("inbox/resolve", {id: item.id, revision: item.revision, action, ...answer});
       const next = cardQuestion(helpers, saved, onClosed);
       card.replaceWith(next);
-      next.querySelector('[role="status"]').focus({preventScroll: true});
+      restoreFocus(next.querySelector('[role="status"]'), {container: next, afterFrame: true});
       if (saved.status === "resolved") onClosed();
     } catch (error) {
-      if (renderConflictAction(feedback, error, {onReload: () => location.reload()})) card.replaceChildren(feedback);
+      renderConflictAction(feedback, error, {
+        onReload: () => location.reload(),
+        noticeFn: helpers.notice,
+        buttonFn: helpers.button,
+      });
+      feedback.scrollIntoView?.({block: "nearest"});
     } finally {
       card.inert = false;
+      if (card.isConnected) {
+        restoreFocus(previousFocus, {container: card, fallback: () => feedback.querySelector("button") || card.querySelector("input,button")});
+      }
     }
   }
   function showSaved() {
     const edit = control(helpers, "edit", uiText("Исправить ответ"), () => {
       response.replaceChildren(answerForm(helpers, item, submit, showSaved));
-      response.querySelector("input").focus();
+      restoreFocus(response.querySelector("input"), {container: response});
     });
     response.replaceChildren(savedAnswer(helpers, item),
       node("p", "muted", uiText("Ответ ждёт разбора. Карточки пока не изменены. В чате напишите «Разбери всё новое».")), edit);

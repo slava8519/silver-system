@@ -1,6 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {randomRequestId} from "../shared/api.js";
 import {isConflictError} from "../shared/conflict.js";
+import {rememberFocus, restoreFocus} from "../shared/dom.js";
 import {readSessionJson, writeSessionJson} from "../shared/storage.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 
@@ -17,6 +18,7 @@ export function createReportEditor(ui, view, vault, heading, key) {
   const form = node("form", "report-form");
   if (heading) form.append(node("h2", "report-form-title", heading));
   const feedback = node("div", "report-feedback");
+  feedback.setAttribute("aria-live", "polite");
   view.append(form);
   // The same folder can be replaced while this tab and its session storage survive.
   const cacheKey = "second-brain:report-form:" + JSON.stringify([vault.root, vault.binding, key]);
@@ -72,6 +74,7 @@ export function createReportEditor(ui, view, vault, heading, key) {
     form.addEventListener("submit", async event => {
       event.preventDefault();
       if (submit.disabled) return;
+      const previousFocus = rememberFocus(form);
       submit.disabled = true;
       // Keep the live status and error feedback exposed while the fields are locked.
       const locked = Array.from(form.children).filter(child => child !== actions && child !== feedback && !child.inert);
@@ -131,6 +134,7 @@ export function createReportEditor(ui, view, vault, heading, key) {
         status.textContent = "";
         submit.disabled = false;
         if (settings.alternateSubmit) settings.alternateSubmit.disabled = false;
+        if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("a,button") || submit});
       }
     });
   }

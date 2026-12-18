@@ -3,9 +3,9 @@ import {uiText} from "./i18n.js";
 import {readStorage, writeStorage} from "./storage.js";
 
 export const THEME_STORAGE_KEY = "second-brain:theme";
-export const THEME_MODES = ["auto", "light", "dark"];
+const THEME_MODES = ["auto", "light", "dark"];
 
-export function normalizeTheme(value) {
+function normalizeTheme(value) {
   return THEME_MODES.includes(value) ? value : "auto";
 }
 
@@ -49,7 +49,7 @@ export function applyTheme(mode, doc = globalThis.document, matchMedia = globalT
   return {mode: normalized, dark};
 }
 
-export function themeLabel(mode) {
+function themeLabel(mode) {
   const normalized = normalizeTheme(mode);
   if (normalized === "light") return uiText("Светлая");
   if (normalized === "dark") return uiText("Тёмная");

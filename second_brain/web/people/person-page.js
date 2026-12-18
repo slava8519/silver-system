@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
+import {rememberFocus, restoreFocus} from "../shared/dom.js";
 import {readSessionJson, writeSessionJson} from "../shared/storage.js";
 import {checkSummary, issueLocation} from "../overview/vault-check.js";
 import {icon} from "../shared/icons.js";
@@ -63,6 +64,7 @@ function createCorrectionForm(helpers, ctx, fact, cancel) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (save.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = save.disabled = true;
     saveDraft();
     const submitted = ctx.getDraft();
@@ -72,7 +74,7 @@ function createCorrectionForm(helpers, ctx, fact, cancel) {
       ctx.clearSubmitted(submitted);
       if (!form.isConnected) return;
       ctx.setCurrent(await api(ctx.endpoint, undefined, ctx.binding));
-      renderPersonFacts(helpers, ctx);
+      renderPersonFacts(helpers, ctx, fact.id);
     } catch (error) {
       if (!form.isConnected) return;
       feedback.append(notice(error.message));
@@ -95,17 +97,22 @@ function createCorrectionForm(helpers, ctx, fact, cancel) {
       }
     } finally {
       form.inert = false;
+      if (form.isConnected) {
+        feedback.scrollIntoView?.({block: "nearest"});
+        restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || input});
+      }
     }
   });
   return form;
 }
 
-function renderPersonFacts(helpers, ctx) {
+function renderPersonFacts(helpers, ctx, focusFactId = null) {
   const {node, link, button, recordURL} = helpers;
   const current = ctx.getCurrent();
   ctx.list.replaceChildren();
   if (!current.facts.length) ctx.list.append(node("p", "empty-state", ctx.personal ? uiText("В этой области пока нет подтверждённых сведений.") : uiText("В этой области пока нет общих сведений.")));
   let resume;
+  let restoredEdit;
   for (const fact of current.facts) {
     const card = node("article", "person-fact");
     const tags = node("div", "person-scope");
@@ -126,13 +133,14 @@ function renderPersonFacts(helpers, ctx) {
         editor.remove();
         edit.hidden = false;
         otherEdits.forEach(b => { b.disabled = false; });
-        edit.focus();
+        restoreFocus(edit, {container: card});
       });
       card.append(editor);
       editor.querySelector("textarea").focus();
     });
     edit.classList.add("edit-person-fact");
     if (ctx.getDraft()?.factId === fact.id) resume = edit;
+    if (fact.id === focusFactId) restoredEdit = edit;
     actions.append(edit);
     card.append(tags, text, actions);
     if (fact.history?.length) {
@@ -150,7 +158,8 @@ function renderPersonFacts(helpers, ctx) {
     }
     ctx.list.append(card);
   }
-  resume?.click();
+  if (resume) resume.click();
+  else if (restoredEdit) restoreFocus(restoredEdit, {container: ctx.list, afterFrame: true});
 }
 
 export async function openPersonPage(helpers, state, personTeams, view, {id, params, vault, binding, directions}) {

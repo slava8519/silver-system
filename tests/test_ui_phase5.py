@@ -152,6 +152,47 @@ class UIPhase5Tests(unittest.TestCase):
             self.assertTrue(report["ok"])
             self.assertEqual(self.get("/api/overview/attention")["inboxNew"], 2)
 
+    def test_gantt_present_mode_in_chromium(self):
+        from second_brain.okr.api import KeyResults
+        from second_brain.planning.api import Gantt
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Chromium and Node.js are required for browser E2E verification.")
+        project = storage.read_record(storage.create(self.root, "project", "Стенд", direction=self.area["id"]))
+        start = (date.today() - timedelta(days=5)).isoformat()
+        due = (date.today() + timedelta(days=5)).isoformat()
+        task = self.planning.create_task_in_plan(
+            self.plan["id"], "Проверить режим показа", direction=self.area["id"],
+            project=project["id"], due=due,
+        )
+        detail = Gantt(self.root).edit({
+            "id": task["id"], "revision": task["revision"], "field": "start", "actor": "manual", "value": start,
+        })
+        note_path = storage.create(self.root, "note", "Основание показа", body="Подтверждено стендом.\n")
+        note_line = note_path.read_text(encoding="utf-8").splitlines().index("Подтверждено стендом.") + 1
+        Gantt(self.root).edit({
+            "id": task["id"],
+            "revision": detail["revision"],
+            "field": "latest",
+            "actor": "manual",
+            "date": date.today().isoformat(),
+            "text": "Проверена поставка",
+            "sources": [{"path": note_path.relative_to(self.root).as_posix(), "line": note_line}],
+        })
+        keys = KeyResults(self.root)
+        goal = keys.create_objective("Показать план", plan_id=self.plan["id"], direction=self.area["id"])
+        kr = keys.create("Сдать обзор", objective_id=goal["id"], task_ids=[task["id"]])
+        payload = json.dumps({"plan": self.plan["id"], "task": task["id"], "kr": kr["id"], "project": project["id"]})
+        with chromium() as profile, profile.cdp() as port_file:
+            base_url = f"http://127.0.0.1:{self.http.server_port}/"
+            helper = Path(__file__).parent / "browser" / "gantt-present.mjs"
+            result = subprocess.run([node, str(helper), str(port_file), base_url, payload],
+                                    capture_output=True, text=True, timeout=45)
+            if result.returncode == 77:
+                self.skipTest("Node.js WebSocket support is unavailable.")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

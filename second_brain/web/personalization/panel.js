@@ -59,7 +59,7 @@ function modePanel(ctx) {
   return panel;
 }
 
-export function correctionGroup(ctx) {
+function correctionGroup(ctx) {
   const group = node("section", "work-panel pref-learning");
   const signals = ctx.signals;
   const details = el("details", {}, node("summary", "", uiText("Мои правки") + " · " + signals.length));

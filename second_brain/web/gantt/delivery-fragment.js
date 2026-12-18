@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {openEditorDialog, rememberFocus, renderConflictAction, restoreFocus} from "../shared/editor-dialog.js";
 import {sourceFields} from "./delivery-transfer.js";
 import {evidence} from "./gantt-detail-facts.js";
 import {deliveryLabel} from "./gantt-outcomes.js";
@@ -70,6 +70,7 @@ function editFragment(ui, goal, field, title, trigger, onSave) {
   });
   const errors = node("div", "gantt-status");
   errors.setAttribute("role", "alert");
+  errors.setAttribute("aria-live", "polite");
   const submit = node("button", "button button-primary", uiText("Сохранить"));
   submit.type = "submit";
   const actions = node("div", "work-tools");
@@ -82,6 +83,7 @@ function editFragment(ui, goal, field, title, trigger, onSave) {
     const body = mode.value === "write" ? read() : {text:mode.value === "empty" ? "" : null};
     const values = mode.value !== "hide" && source.values();
     if (values?.length) body.sources = values;
+    const previousFocus = rememberFocus(form);
     errors.textContent = "";
     submit.disabled = form.inert = true;
     try {
@@ -89,8 +91,18 @@ function editFragment(ui, goal, field, title, trigger, onSave) {
       dialog.close();
       redraw();
     } catch (error) {
-      errors.replaceChildren(ui.notice(error.message));
-    } finally { submit.disabled = form.inert = false; }
+      renderConflictAction(errors, error, {
+        reloadLabel: uiText("Перечитать данные"),
+        buttonClass: "text-link",
+        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
+        noticeFn: ui.notice,
+        buttonFn: ui.button,
+      });
+      errors.scrollIntoView?.({block: "nearest"});
+    } finally {
+      submit.disabled = form.inert = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
+    }
   });
 }
 

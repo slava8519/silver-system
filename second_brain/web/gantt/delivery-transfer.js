@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {openEditorDialog, rememberFocus, renderConflictAction, restoreFocus} from "../shared/editor-dialog.js";
 import {deliveryLabel} from "./gantt-outcomes.js";
 import {progressText} from "./gantt-axis.js";
 
@@ -131,6 +131,7 @@ export function openTransfer(ui, plan, owner, trigger, onSave) {
   const form = node("form", "gantt-form dialog-form gantt-metric-form transfer-form");
   const feedback = node("div", "gantt-status");
   feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
   const target = targetFields(ui, form, plan, feedback);
   const deadline = newDeadline(ui, form);
   const customer = node("input");
@@ -169,8 +170,10 @@ export function openTransfer(ui, plan, owner, trigger, onSave) {
       reason:reason.value.trim(), sources:source.values(), customerDecision:customer.checked};
     const input = JSON.stringify(payload);
     const body = previous?.input === input ? {...payload, token:previous.token} : payload;
-    feedback.textContent = "";
+    const previousFocus = rememberFocus(form);
+    feedback.replaceChildren();
     form.inert = submit.disabled = true;
+    let applied = false;
     try {
       const result = await ui.api("plan/result-transfer", body);
       if (!result.applied) {
@@ -180,12 +183,24 @@ export function openTransfer(ui, plan, owner, trigger, onSave) {
         submit.textContent = uiText("Подтвердить перенос");
         return;
       }
+      applied = true;
+      dialog.close();
+      await onSave(uiText("КР перенесён."));
     } catch (error) {
-      reset();
-      feedback.replaceChildren(ui.notice(error.message));
-      return;
-    } finally { form.inert = submit.disabled = false; }
-    dialog.close();
-    await onSave(uiText("КР перенесён."));
+      const conflict = renderConflictAction(feedback, error, {
+        reloadLabel: uiText("Перечитать данные"),
+        buttonClass: "text-link",
+        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
+        noticeFn: ui.notice,
+        buttonFn: ui.button,
+      });
+      if (!conflict) reset();
+      feedback.scrollIntoView?.({block: "nearest"});
+    } finally {
+      form.inert = submit.disabled = false;
+      if (!applied && form.isConnected) {
+        restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || submit});
+      }
+    }
   });
 }

@@ -19,8 +19,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
 const WEB_DIR = path.join(REPO_ROOT, "second_brain", "web");
+const SECOND_BRAIN_DIR = path.join(REPO_ROOT, "second_brain");
 const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "web");
 const WEB_MESSAGES_PATH = path.join(REPO_ROOT, "second_brain", "web-messages.en.json");
+
+export const INDIRECT_SERVER_MESSAGE_ALLOWLIST = new Set([
+  // planning/gantt_brief_format.py: "Используйте каждый раздел один раз, в порядке " + " → ".join(SECTIONS) + "."
+  "Используйте каждый раздел один раз, в порядке Сделано → Дальше → Мешает → Риск → Срок → Решение.",
+]);
 
 export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
   // relation-map-source.js (relationCaptions -> uiText(value))
@@ -184,7 +190,7 @@ export function translateDiagnostic(message, compiled) {
   return message;
 }
 
-function decodePythonStringBody(raw, isRaw, isFString) {
+function decodePythonStringBody(raw, isRaw, isFString, slotMarker = "sample") {
   let out = "";
   let i = 0;
   while (i < raw.length) {
@@ -213,7 +219,7 @@ function decodePythonStringBody(raw, isRaw, isFString) {
         else if (c === "}") depth--;
         i++;
       }
-      out += "sample";
+      out += slotMarker;
       continue;
     }
     if (isFString && raw[i] === "}" && raw[i + 1] === "}") {
@@ -239,7 +245,7 @@ function decodePythonStringBody(raw, isRaw, isFString) {
   return out;
 }
 
-function tokenizePython(source) {
+function tokenizePython(source, slotMarker = "sample") {
   const rawTokens = [];
   let line = 1;
   let i = 0;
@@ -293,7 +299,7 @@ function tokenizePython(source) {
       }
       rawTokens.push({
         type: "string",
-        value: decodePythonStringBody(body, isRaw, isFString),
+        value: decodePythonStringBody(body, isRaw, isFString, slotMarker),
         line: startLine,
         endLine: line,
         parenDepth,
@@ -509,6 +515,114 @@ export async function checkServerErrorParity(interfacesWebDir, messagesPath) {
   return { extractedCount, missing };
 }
 
+async function walkPyFiles(dir) {
+  const results = [];
+  async function visit(current) {
+    const entries = await readdir(current, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === "__pycache__") continue;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await visit(full);
+      } else if (entry.isFile() && entry.name.endsWith(".py")) {
+        results.push(full);
+      }
+    }
+  }
+  await visit(dir);
+  return results;
+}
+
+export async function findDeadServerMessages(secondBrainDir, messages, allowlist = INDIRECT_SERVER_MESSAGE_ALLOWLIST) {
+  const pyFiles = await walkPyFiles(secondBrainDir);
+  const exactStrings = new Set();
+  const templates = new Set();
+  const allSources = [];
+
+  for (const pyPath of pyFiles) {
+    const source = await readFile(pyPath, "utf8");
+    allSources.push(source);
+    const tokens = tokenizePython(source, "\x00");
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.type !== "string") continue;
+      if (tok.value.includes("\x00")) templates.add(tok.value);
+      else exactStrings.add(tok.value);
+      if (tokens[i + 1]?.type === "punct" && tokens[i + 1].value === "+") {
+        let joined = tok.value;
+        let k = i + 1;
+        while (tokens[k]?.type === "punct" && tokens[k].value === "+") {
+          k++;
+          if (tokens[k]?.type === "string" && tokens[k + 1]?.value !== "." && tokens[k + 1]?.value !== "[") {
+            joined += tokens[k].value;
+            k++;
+          } else {
+            let depth = 0;
+            while (k < tokens.length) {
+              const val = tokens[k].value;
+              if (tokens[k].type === "punct" && (val === "(" || val === "[" || val === "{")) depth++;
+              else if (tokens[k].type === "punct" && (val === ")" || val === "]" || val === "}")) {
+                if (depth === 0) break;
+                depth--;
+              } else if (depth === 0 && tokens[k].type === "punct" && (val === "+" || val === "," || val === ";")) {
+                break;
+              } else if (depth === 0 && tokens[k].line > tokens[k - 1].endLine && tokens[k].parenDepth === 0) {
+                break;
+              }
+              k++;
+            }
+            joined += "\x00";
+          }
+        }
+        if (joined.includes("\x00")) templates.add(joined);
+      }
+    }
+  }
+
+  const combinedSource = allSources.join("\n");
+  const invalidAllowlistKeys = [];
+  for (const key of allowlist) {
+    if (!Object.hasOwn(messages, key)) {
+      invalidAllowlistKeys.push({ key, reason: "missing_in_messages" });
+    } else if (exactStrings.has(key)) {
+      invalidAllowlistKeys.push({ key, reason: "already_direct_key" });
+    } else if (!combinedSource.includes("Используйте каждый раздел один раз, в порядке ")) {
+      invalidAllowlistKeys.push({ key, reason: "missing_source_pattern" });
+    }
+  }
+
+  const slotRe = /(\{\d+\})/;
+  const deadKeys = [];
+  for (const key of Object.keys(messages)) {
+    if (allowlist.has(key) || exactStrings.has(key)) continue;
+    const parts = key.split(slotRe);
+    if (parts.length > 1) {
+      const regexSrc = parts.map(p => (/^\{\d+\}$/.test(p) ? "[\\s\\S]*?" : escapeRegex(p))).join("");
+      const rx = new RegExp(`^${regexSrc}$`);
+      let matched = false;
+      for (const tpl of templates) {
+        if (rx.test(tpl)) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        for (const ex of exactStrings) {
+          if (rx.test(ex)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) continue;
+    }
+    deadKeys.push(key);
+  }
+
+  return { scannedFiles: pyFiles.length, invalidAllowlistKeys, deadKeys };
+}
+
 // --- Tests ---
 
 test("English workspace formats measurements and dates while preserving recorded statuses", () => {
@@ -612,6 +726,12 @@ test("web adapter server diagnostics have complete English parity in web-message
   const parity = await checkServerErrorParity(INTERFACES_WEB_DIR, WEB_MESSAGES_PATH);
   assert.ok(parity.extractedCount >= 83, `Expected >= 83 extracted Python diagnostic strings, got ${parity.extractedCount}`);
   assert.deepEqual(parity.missing, [], `Untranslated server diagnostics:\n${parity.missing.join("\n")}`);
+
+  const messages = JSON.parse(await readFile(WEB_MESSAGES_PATH, "utf8"));
+  const deadReport = await findDeadServerMessages(SECOND_BRAIN_DIR, messages, INDIRECT_SERVER_MESSAGE_ALLOWLIST);
+  assert.ok(deadReport.scannedFiles >= 50, `Expected >= 50 Python modules scanned, got ${deadReport.scannedFiles}`);
+  assert.deepEqual(deadReport.invalidAllowlistKeys, [], `Invalid server allowlist keys: ${JSON.stringify(deadReport.invalidAllowlistKeys)}`);
+  assert.deepEqual(deadReport.deadKeys, [], `Dead web-messages.en.json keys:\n${deadReport.deadKeys.join("\n")}`);
 });
 
 test("i18n guardrails reject synthetic unused enMessages keys and missing server error translations", async () => {
@@ -656,6 +776,12 @@ test("i18n guardrails reject synthetic unused enMessages keys and missing server
     const pyReport = await checkServerErrorParity(pyDir, msgJsonPath);
     assert.equal(pyReport.extractedCount, 5);
     assert.equal(pyReport.missing.length, 4);
+
+    const deadServer = await findDeadServerMessages(pyDir, {
+      "Переведённая ошибка": "Translated error",
+      "Мёртвая ошибка сервера": "Dead server error",
+    }, new Set());
+    assert.deepEqual(deadServer.deadKeys, ["Мёртвая ошибка сервера"]);
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });
   }

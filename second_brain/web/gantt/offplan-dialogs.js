@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
 import {showToast} from "../shared/toast.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 
 async function refreshSaved(onSaved, result = undefined) {
   try {
@@ -33,6 +33,7 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
   const hint = node("p", "gantt-context",
     uiText("Проект будет создан вне планов и OKR по умолчанию и сразу появится в общем Ганте «Проекты вне планов»."));
   const errorBox = node("div");
+  errorBox.setAttribute("aria-live", "polite");
   const controls = node("div", "work-tools");
   const submit = node("button", "button button-primary", uiText("Создать проект"));
   submit.type = "submit";
@@ -60,6 +61,7 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
+    const previousFocus = rememberFocus(form);
     form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
@@ -79,8 +81,10 @@ export function openPromoteDialog(ui, candidate, trigger, onSaved) {
       await refreshSaved(onSaved, result);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
+      errorBox.scrollIntoView?.({block: "nearest"});
     } finally {
       form.inert = saving = submit.disabled = cancel.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: submit});
     }
   });
 }
@@ -96,6 +100,7 @@ export function openCreateKrTaskDialog(ui, candidate, trigger, onSaved) {
   titleInput.value = candidate.suggestedTaskTitle || candidate.text || "";
   const hint = node("p", "gantt-context", uiText("План · ") + (candidate.planTitle || ""));
   const errorBox = node("div");
+  errorBox.setAttribute("aria-live", "polite");
   const controls = node("div", "work-tools");
   const submit = node("button", "button button-primary", uiText("Создать и привязать"));
   submit.type = "submit";
@@ -115,6 +120,7 @@ export function openCreateKrTaskDialog(ui, candidate, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
+    const previousFocus = rememberFocus(form);
     form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
@@ -128,8 +134,10 @@ export function openCreateKrTaskDialog(ui, candidate, trigger, onSaved) {
       await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
+      errorBox.scrollIntoView?.({block: "nearest"});
     } finally {
       form.inert = saving = submit.disabled = cancel.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: submit});
     }
   });
 }
@@ -144,6 +152,7 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
     kr => !project.direction || !kr.direction || kr.direction === project.direction,
   );
   const errorBox = node("div");
+  errorBox.setAttribute("aria-live", "polite");
   const cancel = button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose());
   const planSelect = node("select");
   planSelect.required = true;
@@ -184,6 +193,7 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
+    const previousFocus = rememberFocus(form);
     form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
@@ -202,8 +212,10 @@ export function openIncludeProjectDialog(ui, project, data, trigger, onSaved) {
       await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
+      errorBox.scrollIntoView?.({block: "nearest"});
     } finally {
       form.inert = saving = submit.disabled = cancel.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: submit});
     }
   });
 }
@@ -217,6 +229,7 @@ export function openLinkTaskDialog(ui, task, data, trigger, onSaved) {
     kr => !task.direction || !kr.direction || kr.direction === task.direction,
   );
   const errorBox = node("div");
+  errorBox.setAttribute("aria-live", "polite");
   const cancel = button(uiText("Отменить"), "button button-secondary", () => dialog.requestClose());
   const krSelect = node("select");
   krSelect.required = true;
@@ -243,6 +256,7 @@ export function openLinkTaskDialog(ui, task, data, trigger, onSaved) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (saving) return;
+    const previousFocus = rememberFocus(form);
     form.inert = saving = submit.disabled = cancel.disabled = true;
     errorBox.replaceChildren();
     try {
@@ -253,8 +267,10 @@ export function openLinkTaskDialog(ui, task, data, trigger, onSaved) {
       await refreshSaved(onSaved);
     } catch (error) {
       errorBox.replaceChildren(notice(error.message));
+      errorBox.scrollIntoView?.({block: "nearest"});
     } finally {
       form.inert = saving = submit.disabled = cancel.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: submit});
     }
   });
 }

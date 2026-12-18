@@ -1,21 +1,23 @@
 import {uiText} from "../shared/i18n.js";
+import {isPopoverOpen} from "../shared/dom.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {fitWindow, namedQuarter, todayDay, zoomPeriod} from "./gantt-axis.js";
 import {
-  announceStatus, createShareControls, ganttHash, hasPresentationParam, isTypingTarget,
-  readTitleColWidth, renderPresentSummary, syncPresentationButton, urlFor,
+  announceStatus, createShareControls, ganttHash, renderPresentSummary, syncPresentationButton, urlFor,
 } from "./gantt-present.js";
 import {
-  buildGanttToolbar, closedStamp, createGanttIntro, createLayerController, readInspectorDock, resolvePlanClock,
+  buildGanttToolbar, closedStamp, createGanttIntro, createLayerController, resolvePlanClock,
 } from "./gantt-toolbar.js";
 import {initialFolds, renderGanttBoard, revealTaskInTree} from "./gantt-board.js";
 import {buildGanttLegend, drawLinks, markSelection} from "./gantt-links.js";
 import {initiativeIndex} from "./gantt-initiatives.js";
 import {addPlanTask} from "./gantt-scope.js";
-import {initiativeForm, initiativeTargets} from "./gantt-okr-forms.js";
 import {
   drawInspector, endpoint, hasSelection, journalFor, readDetail, renderCycleLinks, renderProjectContextFacts,
 } from "./gantt-inspector-host.js";
+import {
+  addInitiativeForChart, createChartStage, createChartState, scheduleMidnight, setupLifecycleObservers,
+} from "./gantt-chart-setup.js";
 function reportError(ctx, error) {
   if (ctx.view.isConnected) {
     ctx.liveStatus.textContent = "";
@@ -26,37 +28,15 @@ function setSelected(ctx, id) {
   ctx.selected = id;
   history.replaceState(history.state, "", ctx.chartURL(id, ctx.scope));
 }
-async function addInitiative(ctx, trigger, resultId) {
-  if (ctx.closed || ctx.presenting || ctx.savedRefresh || editorDialogOpen() || trigger.disabled) return;
-  const {ui, plan} = ctx;
-  const {cards, selected} = initiativeTargets(ctx, resultId);
-  if (!cards.length) return;
-  const version = ctx.refreshVersion;
-  trigger.disabled = true;
-  try {
-    const {projects} = await ui.api("plan/okr-options?projectsOnly=1");
-    if (!trigger.isConnected || ctx.plan !== plan || ctx.refreshVersion !== version || ctx.presenting || editorDialogOpen()) return;
-    initiativeForm(ui, trigger, {
-      cards, selected, projects, context: cards.length === 1 ? cards[0].title : plan.title,
-      done: async saved => {
-        const goal = plan.objectives.find(item => item.results.some(kr => kr.id === saved.resultId));
-        if (ctx.scope && ![goal?.id, saved.resultId].includes(ctx.scope)) ctx.scope = "";
-        for (const key of [ctx.rootKey, "objective/" + goal?.id, "result/" + saved.resultId]) ctx.folded.delete(key);
-        ctx.selectedEntryKey = null;
-        setSelected(ctx, saved.id);
-        await refreshAfterEdit(ctx, uiText("Инициатива добавлена."));
-        ctx.stage.querySelector(".is-selected")?.scrollIntoView({block: "nearest"});
-      },
-    });
-  } catch (error) { reportError(ctx, error); }
-  finally { trigger.disabled = false; }
+function addInitiative(ctx, trigger, resultId) {
+  return addInitiativeForChart(ctx, trigger, resultId, {refreshAfterEdit, setSelected, reportError});
 }
 function redrawChart(ctx) {
   const {ui, stage, layerController, introNodes} = ctx;
   const lastBoard = stage.querySelector(".gantt-board");
   const scrollTop = lastBoard?.scrollTop || 0, scrollLeft = lastBoard?.scrollLeft || 0;
   const toolbarLeft = stage.querySelector(".gantt-toolbar")?.scrollLeft || 0;
-  const pickerOpen = layerController.layerPanel.matches(":popover-open");
+  const pickerOpen = isPopoverOpen(layerController.layerPanel);
   const pickerFocus = layerController.layerPanel.contains(document.activeElement) || document.activeElement === layerController.layerButton ? document.activeElement : null;
   const {controls, scopeRows} = buildGanttToolbar({
     ui, plan: ctx.plan, projectView: ctx.projectView, closed: ctx.closed, mode: ctx.mode,
@@ -111,7 +91,7 @@ function redrawChart(ctx) {
   stage.replaceChildren(controls, boardResult.board, legend);
   layerController.arrangePicker();
   controls.scrollLeft = toolbarLeft;
-  if (pickerOpen && layerController.layerPanel.isConnected && !layerController.layerPanel.matches(":popover-open")) {
+  if (pickerOpen && layerController.layerPanel.isConnected && !isPopoverOpen(layerController.layerPanel)) {
     layerController.layerPanel.showPopover();
   }
   if (pickerFocus?.isConnected && pickerFocus instanceof HTMLElement) pickerFocus.focus({preventScroll: true});
@@ -278,74 +258,6 @@ function updateCalendarDay(ctx) {
   if (!ctx.selected) drawInspector(ctx.inspectorCtx());
 }
 
-function setupLifecycleObservers(ctx, life) {
-  const {view, detailPlace, layerController, dispose} = ctx;
-  if (typeof MutationObserver === "function" && view.parentNode) {
-    const observer = new MutationObserver(() => {
-      if (!view.isConnected) dispose();
-    });
-    observer.observe(view.parentNode, {childList: true});
-    life.signal.addEventListener("abort", () => observer.disconnect(), {once: true});
-  }
-  if (typeof window !== "undefined") {
-    window.addEventListener("hashchange", () => {
-      if (!view.isConnected) { dispose(); return; }
-      if (editorDialogOpen()) return;
-      const route = (location.hash.slice(1) || "overview").split("?")[0];
-      const [nextPage, nextId] = route.split("/");
-      if (!nextId || (nextPage !== "plan" && nextPage !== "project-gantt")) dispose();
-    }, {signal: life.signal});
-    window.addEventListener("resize", layerController.arrangePicker, {signal: life.signal});
-    window.addEventListener("focus", () => {
-      if (!view.isConnected) { dispose(); return; }
-      if (!ctx.savedRefresh && !editorDialogOpen() && !ctx.dragging && !document.hidden) {
-        refreshChartData(ctx).catch(error => reportError(ctx, error));
-      }
-    }, {signal: life.signal});
-    window.addEventListener("keydown", event => {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!view.isConnected || editorDialogOpen() || document.querySelector?.("dialog[open]")) return;
-      let pickerOpen = false;
-      try { pickerOpen = Boolean(layerController.layerPanel.matches?.(":popover-open")); } catch {}
-      if (pickerOpen) return;
-      if (event.key === "Escape" && !event.shiftKey) {
-        if (ctx.presenting) { event.preventDefault(); setPresentingMode(ctx, false, {focus: true}); }
-        else if (ctx.selected && !isTypingTarget(event.target)) { event.preventDefault(); chooseSelection(ctx, null); }
-        return;
-      }
-      const isT = event.code === "KeyT" || String(event.key || "").toLowerCase() === "t";
-      if (isT && !event.shiftKey && !isTypingTarget(event.target) && ctx.mode === "chart") {
-        event.preventDefault();
-        jumpToToday(ctx);
-      }
-    }, {signal: life.signal});
-  }
-  detailPlace.addEventListener("keydown", event => {
-    if (event.key === "Escape" && ctx.selected && !event.defaultPrevented && !editorDialogOpen()) {
-      event.preventDefault();
-      chooseSelection(ctx, null);
-    }
-  }, {signal: life.signal});
-}
-
-function scheduleMidnight(ctx, life) {
-  if (ctx.closed) return;
-  let timer;
-  const arm = () => {
-    const now = new Date();
-    const midnight = new Date(now);
-    midnight.setHours(24, 0, 0, 0);
-    timer = setTimeout(() => {
-      if (!ctx.view.isConnected) return;
-      updateCalendarDay(ctx);
-      arm();
-    }, midnight.getTime() - now.getTime());
-  };
-  arm();
-  life.signal.addEventListener("abort", () => clearTimeout(timer), {once: true});
-}
-
 export async function openGanttChart(ui, view, id, selectedId, page, layers, {okrLink = null, setDispose = null} = {}) {
   const {node, api} = ui;
   const projectView = page === "project-gantt";
@@ -367,43 +279,17 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   if (!view.isConnected) return;
   view.classList.add("gantt-workspace");
   const {name: vault, root} = catalog || initial;
-  const {closed, archive, today, hasStatusDay, cursorLabel} = resolvePlanClock(initial, projectView, todayDay);
-  const okrLayout = Boolean(!projectView && !closed && initial.objectives?.length);
+  const clock = resolvePlanClock(initial, projectView, todayDay);
+  const okrLayout = Boolean(!projectView && !clock.closed && initial.objectives?.length);
   view.classList.toggle("gantt-okr-layout", okrLayout);
-  const defaultGrouping = projectView ? "none" : (initial.objectives?.length || initial.items.some(row => row.parentId)) ? "tree" : "direction";
-  const stage = node("section", "gantt-stage");
-  const detailPlace = node("div", "gantt-detail-place");
-  detailPlace.setAttribute("role", "region");
-  detailPlace.setAttribute("aria-label", uiText("Подробности Ганта"));
-  detailPlace.tabIndex = 0;
-  const feedback = node("p", "gantt-status");
-  feedback.setAttribute("role", "status");
-  const liveStatus = node("div", "sr-only");
-  liveStatus.setAttribute("role", "status");
-  const shareManual = node("div", "copy-box-manual gantt-share-manual");
-  shareManual.hidden = true;
-
-  const ctx = {
-    ui, view, id, planId, projectView, source, vault, root, layers, stage, detailPlace, feedback, liveStatus, shareManual, dispose,
-    closed, archive, today, hasStatusDay, cursorLabel, okrLayout, plan: initial,
-    selected: selectedId || query.get("row"),
-    detail: null, inspector: null, selectedEntryKey: null, inspectorTrigger: null,
-    rootKey: (projectView ? "project/" : "plan/") + id,
-    defaultGrouping, grouping: defaultGrouping,
-    mode: query.get("tab") === "list" ? "list" : "chart",
-    refreshVersion: 0,
-    scope: query.get("okr") || "",
-    scopeRows: initial.items,
-    dragging: false, overviewOpen: false, savedRefresh: null,
-    presenting: hasPresentationParam(location.hash),
-    titleColWidth: readTitleColWidth(okrLayout),
-    inspectorDock: readInspectorDock(okrLayout ? "bottom" : "side"),
-    fitTickLabels: () => {},
-    fit: () => fitWindow(ctx.plan.items, ctx.today, ctx.plan.project, ctx.plan.objectives),
-  };
+  const nodes = createChartStage(node);
+  const ctx = createChartState({
+    ui, view, id, planId, projectView, source, vault, root, layers, dispose, initial,
+    selectedId, query, clock, okrLayout, nodes, hasSelection, drawLinks,
+  });
+  const {stage, detailPlace, feedback, liveStatus, shareManual} = nodes;
+  ctx.fit = () => fitWindow(ctx.plan.items, ctx.today, ctx.plan.project, ctx.plan.objectives);
   ctx.period = (okrLayout && namedQuarter(initial.title)) || ctx.fit();
-  ctx.isGroupSelection = key => Boolean(key && (key.startsWith("group/") || key.startsWith("objective/") || key.startsWith("result/") || key === ctx.rootKey));
-  ctx.hasVisibleSelection = () => [...stage.querySelectorAll("[data-selection]")].some(control => control.dataset.selection === ctx.selected);
   ctx.chartURL = (key, nextScope = ctx.scope, present = ctx.presenting) => {
     const group = hasSelection(ctx.plan, key, ctx.closed) && !ctx.plan.items.some(r => r.id === key);
     const hash = ganttHash({id, projectView, task: key, scope: nextScope, group, present});
@@ -415,21 +301,10 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     return params.size ? hash + (hash.includes("?") ? "&" : "?") + params : hash;
   };
   ctx.folded = initialFolds(ctx.plan, ctx.scope, ctx.selected);
-  if (ctx.selected && ["group/direction/", "group/project/"].some(p => ctx.selected.startsWith(p))
-      && hasSelection(ctx.plan, ctx.selected, ctx.closed)) {
-    ctx.grouping = ctx.selected.split("/")[1];
-  }
-  stage.style.setProperty("--gantt-title-col", ctx.titleColWidth + "%");
-  view.classList.toggle("gantt-layout-side", ctx.inspectorDock === "side");
-
-  ctx.sizing = new ResizeObserver(() => {
-    ctx.fitTickLabels();
-    drawLinks(stage, {layers, detail: ctx.detail, selected: ctx.selected});
-  });
   life.signal.addEventListener("abort", () => ctx.sizing.disconnect(), {once: true});
 
   ctx.layerController = createLayerController({
-    ui, view, stage, plan: ctx.plan, layers, cursorLabel: ctx.cursorLabel, projectView, defaultGrouping,
+    ui, view, stage, plan: ctx.plan, layers, cursorLabel: ctx.cursorLabel, projectView, defaultGrouping: ctx.defaultGrouping,
     getMode: () => ctx.mode, getGrouping: () => ctx.grouping, setGrouping: g => { ctx.grouping = g; },
     getDock: () => ctx.inspectorDock, setDock: d => { ctx.inspectorDock = d; },
     getSelected: () => ctx.selected,
@@ -482,7 +357,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
 
   view.append(ctx.introNodes.intro, stage, detailPlace, feedback, liveStatus, shareManual);
   syncPresentationButton(ui, {view, presentButton: ctx.shareControls.presentButton, presenting: ctx.presenting});
-  setupLifecycleObservers(ctx, life);
+  setupLifecycleObservers(ctx, life, {refreshChartData, setPresentingMode, chooseSelection, jumpToToday, reportError});
 
   if (ctx.selected && hasSelection(ctx.plan, ctx.selected, ctx.closed)) {
     ctx.detail = await readDetail(api, {id: ctx.selected, data: ctx.plan, projectView, closed: ctx.closed, planId});
@@ -493,6 +368,6 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     redrawChart(ctx);
     drawInspector(ctx.inspectorCtx());
     if (ctx.selected) stage.querySelector(".is-selected")?.scrollIntoView({block: okrLayout ? "nearest" : "center"});
-    scheduleMidnight(ctx, life);
+    scheduleMidnight(ctx, life, updateCalendarDay);
   }
 }

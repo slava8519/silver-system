@@ -69,6 +69,14 @@ try {
         return st.display !== "none" && st.visibility !== "hidden" && r.width > 0 && r.height > 0;
       });
     };
+    const clickTab = name => document.querySelector('.gantt-initiative-panel .gantt-inspector-tab[value="' + name + '"]')?.click();
+    clickTab("brief");
+    const briefEditVisible = visible(".gantt-brief > .gantt-pane-heading > .gantt-action");
+    clickTab("history");
+    const historyAddVisible = visible(".gantt-history > .gantt-pane-heading > .gantt-action");
+    const historyEditVisible = visible(".gantt-events > .gantt-event > .gantt-event-head > .gantt-action");
+    const evidenceVisible = visible(".gantt-evidence");
+    clickTab("work");
     return {
       hash: location.hash,
       mastheadVisible: visible(".masthead"),
@@ -87,12 +95,12 @@ try {
       dateActionsVisible: visible(".gantt-date-actions"),
       scopeActionVisible: visible(".gantt-scope-action"),
       parentEditorVisible: visible(".gantt-parent-editor"),
-      briefEditVisible: visible(".gantt-brief > .gantt-pane-heading > .gantt-action"),
-      historyAddVisible: visible(".gantt-history > .gantt-pane-heading > .gantt-action"),
-      historyEditVisible: visible(".gantt-events > .gantt-event > .gantt-event-head > .gantt-action"),
+      briefEditVisible,
+      historyAddVisible,
+      historyEditVisible,
       depAddVisible: visible(".gantt-dependencies > .gantt-pane-heading > .gantt-action"),
       depRemoveVisible: visible(".gantt-dependencies > .gantt-action"),
-      evidenceVisible: visible(".gantt-evidence"),
+      evidenceVisible,
       boardHeight: document.querySelector(".gantt-board").getBoundingClientRect().height,
       overflowX: document.documentElement.scrollWidth > innerWidth
     };

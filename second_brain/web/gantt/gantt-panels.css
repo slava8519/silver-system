@@ -101,7 +101,7 @@
 .cycle-preview-rows { overflow: auto; max-height: 50dvh; border-block: 1px solid var(--work-stroke); }
 .cycle-preview-table { width: 100%; min-width: 570px; border-collapse: separate; border-spacing: 0; font-size: 13px; text-align: left; }
 .cycle-preview-table :is(th,td) { padding: 8px 10px; border-bottom: 1px solid var(--work-stroke); }
-.cycle-preview-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-subtle); font-size: 12px; color: var(--muted); }
+.cycle-preview-table thead th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--surface-subtle); font-size: 12px; color: var(--muted); }
 .cycle-preview-table tbody th { width: 40%; font-weight: 550; overflow-wrap: anywhere; }
 .cycle-preview-table td { font-variant-numeric: tabular-nums; }
 .cycle-preview-table small { display: block; color: var(--warn); }
@@ -250,7 +250,7 @@
 @media (max-width: 900px) {
   .gantt-detail-place .gantt-inspector { grid-template-columns: minmax(0, 1fr); }
   .gantt-inspector .gantt-identity { display: contents; }
-  .gantt-inspector-head { grid-row: 1; position: sticky; top: 0; z-index: 2; background: var(--card); }
+  .gantt-inspector-head { grid-row: 1; position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); }
   .gantt-inspector-head > .gantt-pane-heading { margin: 0; padding: 4px 12px 0; min-height: 30px; border: 0; }
   .gantt-inspector-head h2 { padding: 0 12px 4px; }
   .gantt-inspector:not([data-pane=work]) .gantt-inspector-head h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -357,7 +357,7 @@
 .gantt-stage [data-layer][hidden] { display: none; }
 .gantt-stage:not(.gantt-show-notes) .gantt-grid .gantt-percent::before { content: none; }
 .gantt-cursor-stamp {
-  position: absolute; inset-block: 0; z-index: 1; border-left: 1px solid currentColor; padding-inline-start: 4px;
+  position: absolute; inset-block: 0; z-index: var(--z-sticky); border-left: 1px solid currentColor; padding-inline-start: 4px;
   white-space: nowrap; font: 600 11px/18px var(--sans); font-variant-numeric: tabular-nums; color: var(--danger); background: var(--surface-subtle);
 }
 .gantt-cursor-stamp.align-end { transform: translateX(-100%); border: 0; border-right: 1px solid currentColor; padding-inline: 0 4px; }

@@ -514,10 +514,42 @@ test("card questions hide stale evidence and answers, keep a redacted history an
     assert.doesNotMatch(damaged.textAll(), hidden);
     assert.equal(damaged.querySelector("button"), null);
     const ready = render({status: "ready"});
-    await ready.querySelector('[data-action="close"]').trigger("click");
-    await ready.querySelector('[data-action="confirm-close"]').trigger("click");
-    assert.doesNotMatch(ready.textAll(), hidden);
+    const closeBtn = ready.querySelector('[data-action="close"]');
+    closeBtn.click();
+    const confirmClose = ready.querySelector('[data-action="confirm-close"]');
+    confirmClose.focus();
+    await confirmClose.trigger("click");
+    // Non-destructive 409 recovery: never replaceChildren(feedback) on card; preserve card content and show conflict action
+    assert.ok(ready.textAll().includes("Ответ владельца"));
+    assert.ok(ready.textAll().includes("Какую дату"));
     assert.match(ready.textAll(), /Конфликт версий/);
-    assert.ok(ready.querySelector(".editor-feedback button"));
+    const readyFeedback = ready.querySelector(".editor-feedback");
+    assert.equal(readyFeedback.getAttribute("aria-live"), "polite");
+    assert.ok(readyFeedback.querySelector("button"));
+    assert.equal(ready.inert, false);
+    assert.equal(doc.activeElement, confirmClose);
+
+    // Open card question preserves <input name="clarification"> and change draft on 409
+    const openCard = render({status: "open", clarification: ""});
+    const clarification = openCard.querySelector('input[name="clarification"]');
+    clarification.value = "Мой несохранённый ответ";
+    const changeSel = openCard.querySelector('select[name="change"]');
+    changeSel.value = "forecast:trip";
+    changeSel.dispatch("change");
+    const changeVal = openCard.querySelector('input[name="value"]');
+    changeVal.value = "2027-02-01";
+    const saveBtn = openCard.querySelector('[data-action="answer"]');
+    saveBtn.focus();
+    await openCard.querySelector("form.batch-answer").trigger("submit");
+    assert.equal(openCard.inert, false);
+    assert.equal(openCard.querySelector('input[name="clarification"]'), clarification);
+    assert.equal(clarification.value, "Мой несохранённый ответ");
+    assert.equal(changeSel.value, "forecast:trip");
+    assert.equal(changeVal.value, "2027-02-01");
+    const openFeedback = openCard.querySelector(".editor-feedback");
+    assert.equal(openFeedback.getAttribute("aria-live"), "polite");
+    assert.match(openFeedback.textAll(), /Конфликт версий/);
+    assert.ok(openFeedback.querySelector("button"));
+    assert.equal(doc.activeElement, saveBtn);
   } finally { cleanup(); }
 });

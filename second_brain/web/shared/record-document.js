@@ -55,7 +55,7 @@ export function recordDocument(record, markdown, ui, {
       }
     }
     if (reportLinks && ["#Итог цикла", "#Cycle summary"].includes(target.subpath) && target.path.startsWith("Plans/")) {
-      const n = / · строка ([1-9]\d*)$/.exec(label)?.[1];
+      const n = / · (?:строка|line) ([1-9]\d*)$/.exec(label)?.[1];
       const row = n && legacySnapshotLinks?.[target.path]?.[n];
       if (row) return planSourceLink(ui, label, "snapshot", row.plan, row.task);
       if (n) label = uiText("Файл плана · Итог цикла");

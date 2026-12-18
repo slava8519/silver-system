@@ -1,5 +1,7 @@
 import {uiText} from "./i18n.js";
-import {button, node} from "./dom.js";
+import {button, node, rememberFocus, restoreFocus} from "./dom.js";
+export {rememberFocus, restoreFocus};
+export {renderConflictAction} from "./conflict.js";
 let active = null;
 
 export function editorDialogOpen() {
@@ -16,16 +18,12 @@ function action(text, primary, run) {
   return button(text, "button button-" + (primary ? "primary" : "secondary"), run);
 }
 
-function restoreFocus(element) {
-  if (element?.isConnected && typeof element.focus === "function") element.focus({preventScroll: true});
-}
-
 /**
  * @param {{title: string, context?: string, content: HTMLElement, trigger?: Element | null,
  *   initialFocus?: HTMLElement | (() => HTMLElement | null), isDirty?: () => boolean,
  *   isBusy?: () => boolean, onClose?: () => void, size?: "full" | "compact"}} options
  */
-export function openEditorDialog({title, context, content, trigger = document.activeElement,
+export function openEditorDialog({title, context, content, trigger = rememberFocus(),
   initialFocus, isDirty, isBusy = () => false, onClose, size = "full"}) {
   if (active) throw Error(uiText("Редактор уже открыт."));
   const dialog = node("dialog", size === "compact" ? "editor-dialog editor-dialog--compact" : "editor-dialog");
@@ -99,7 +97,7 @@ export function guardEditor({content, container = content, isDirty = null, isBus
   function requestClose(after) {
     if (isBusy() || confirmation || active !== session) return;
     if (!dirty()) { close(); after?.(); return; }
-    const previousFocus = document.activeElement;
+    const previousFocus = rememberFocus(container);
     confirmation = node("dialog", "editor-discard");
     confirmation.setAttribute("aria-labelledby", "editor-discard-title");
     const question = node("h3", "", uiText("Закрыть без сохранения?"));
@@ -108,7 +106,7 @@ export function guardEditor({content, container = content, isDirty = null, isBus
       confirmation.close();
       confirmation.remove();
       confirmation = null;
-      restoreFocus(previousFocus);
+      restoreFocus(previousFocus, {container});
     };
     const keep = action(uiText("Вернуться к правке"), true, resume);
     const actions = node("div", "work-tools");

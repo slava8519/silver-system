@@ -1,22 +1,13 @@
 import {english, uiText} from "../shared/i18n.js";
-import {readStorage, writeStorage} from "../shared/storage.js";
 import {dayOf, futureReportStart, namedQuarter, zoomPeriod} from "./gantt-axis.js";
 import {kindPrefix} from "./gantt-tree.js";
-import {iconSvg, isDefaultLayers, layerPicker, modeSwitch, positionPicker} from "./gantt-layers.js";
+import {iconSvg, modeSwitch} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
 import {archiveStamp, closedDay, closedStamp, cyclePreview} from "./gantt-cycle.js";
 import {planProjects} from "./project-participation.js";
+import {createLayerController, readInspectorDock, writeInspectorDock} from "./gantt-chart-setup.js";
 
-const INSPECTOR_DOCK_STORAGE_KEY = "second-brain:gantt-inspector-dock";
-
-export function readInspectorDock(fallback = "side") {
-  const dock = readStorage(INSPECTOR_DOCK_STORAGE_KEY);
-  return dock === "bottom" || dock === "side" ? dock : fallback;
-}
-
-export function writeInspectorDock(dock) {
-  writeStorage(INSPECTOR_DOCK_STORAGE_KEY, dock);
-}
+export {createLayerController, readInspectorDock, writeInspectorDock};
 
 export function resolvePlanClock(plan, projectView, todayDayFn) {
   const closed = !projectView && plan.status === "closed";
@@ -25,68 +16,6 @@ export function resolvePlanClock(plan, projectView, todayDayFn) {
   const hasStatusDay = !closed || !!archive?.date || (!archive && !!plan.closedAt);
   const cursorLabel = archive?.label || (closed ? uiText("Закрытие") : uiText("Сегодня"));
   return {closed, archive, today, hasStatusDay, cursorLabel};
-}
-
-export function createLayerController(ctx) {
-  const {
-    ui, view, stage, plan, layers, cursorLabel, projectView, defaultGrouping,
-    getMode, getGrouping, setGrouping, getDock, setDock, getSelected,
-    isGroupSelection, hasVisibleSelection, isDialogOpen, onUpdateChart, onDeselect,
-    onFitTicks, onDrawLinks,
-  } = ctx;
-  let layerButton, layerPanel, syncPicker;
-
-  const isDisplayCustomized = () => (!projectView && getGrouping() !== defaultGrouping) || (getMode() === "chart" && !isDefaultLayers(layers));
-
-  function applyLayers() {
-    for (const item of stage.querySelectorAll("[data-layer]")) {
-      item.hidden = !layers.has(item.dataset.layer);
-    }
-    const legend = stage.querySelector(".gantt-legend");
-    if (legend && !legend.querySelector(".gantt-legend-item:not([hidden])")) legend.hidden = true;
-    stage.classList.toggle("gantt-show-notes", layers.has("notes"));
-    syncPicker({customized: isDisplayCustomized()});
-    onFitTicks();
-    ctx.onMarkSelection();
-  }
-
-  function arrangePicker() {
-    const toolbar = layerButton.closest?.(".gantt-toolbar") || layerButton.parentElement;
-    if (!toolbar?.isConnected) return;
-    if (layerPanel.matches(":popover-open")) {
-      const trigger = layerButton.getBoundingClientRect(), bounds = toolbar.getBoundingClientRect();
-      if (trigger.right <= bounds.left || trigger.left >= bounds.right) layerPanel.hidePopover();
-      else positionPicker(layerButton, layerPanel);
-    }
-  }
-
-  [layerButton, layerPanel, syncPicker] = layerPicker(ui.node, layers, cursorLabel, projectView, applyLayers, {
-    grouping: !projectView ? {
-      hasTree: Boolean(plan.tree?.length),
-      value: getGrouping(),
-      onChange: next => {
-        if (isDialogOpen()) { syncPicker({grouping: getGrouping()}); return; }
-        onUpdateChart(() => { setGrouping(next); });
-        if (isGroupSelection(getSelected()) && !hasVisibleSelection()) onDeselect();
-      },
-    } : null,
-    dock: {
-      value: getDock(),
-      onChange: next => {
-        if (getDock() === next) return;
-        setDock(next);
-        writeInspectorDock(next);
-        stage.style.setProperty("--gantt-title-col", ctx.getTitleColWidth() + "%");
-        view.classList.toggle("gantt-layout-side", next === "side");
-        syncPicker({dock: next});
-        onFitTicks();
-        onDrawLinks();
-        if (layerPanel.matches(":popover-open")) positionPicker(layerButton, layerPanel);
-      },
-    },
-  });
-
-  return {layerButton, layerPanel, syncPicker, applyLayers, arrangePicker, isDisplayCustomized};
 }
 
 export function createPlanChooser(ui, {items, value, ariaLabel, isDialogOpen, onSelect}) {

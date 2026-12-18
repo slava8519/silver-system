@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDate, formatLocalDateTime} from "../shared/date-format.js";
-import {editorDialogOpen} from "../shared/editor-dialog.js";
+import {editorDialogOpen, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {modeSwitch} from "./gantt-layers.js";
 import {announceStatus, createShareControls, syncPresentationButton} from "./gantt-present.js";
 import {openOutcome} from "./gantt-outcome-form.js";
@@ -162,6 +162,7 @@ function reportTools(ctx) {
 async function editOutcome(ctx, key, trigger) {
   if (ctx.busy || (!ctx.editing && ctx.data.formatVersion !== 2) || ctx.data.readOnly || ctx.data.snapshotId || ctx.presenting || editorDialogOpen()) return;
   const {ui, data, feedback} = ctx;
+  const previousFocus = rememberFocus(ctx.view);
   trigger.disabled = true;
   try {
     const plan = await ui.api("plan?id=" + encodeURIComponent(ctx.id));
@@ -169,6 +170,9 @@ async function editOutcome(ctx, key, trigger) {
     if (plan.revision !== data.planRevision) {
       feedback.replaceChildren(ui.notice(uiText("План изменился. Обновите отчёт.")),
         ui.button(uiText("Перечитать данные"), "text-link", () => read(ctx, data.asOf)));
+      feedback.scrollIntoView?.({block: "nearest"});
+      trigger.disabled = false;
+      restoreFocus(feedback.querySelector("button"), {fallback: feedback, container: ctx.view});
       return;
     }
     openOutcome(ui, plan, key, trigger, async message => {
@@ -179,6 +183,9 @@ async function editOutcome(ctx, key, trigger) {
     });
   } catch (error) {
     feedback.replaceChildren(ui.notice(error.message));
+    feedback.scrollIntoView?.({block: "nearest"});
+    trigger.disabled = false;
+    restoreFocus(previousFocus || trigger, {fallback: feedback, container: ctx.view});
   } finally { trigger.disabled = false; }
 }
 
@@ -193,6 +200,7 @@ function draw(ctx, keepScroll = false) {
   const tools = reportTools(ctx);
   const body = reportContent(ui, data, ctx.scope, ctx.editing && !ctx.presenting, cells => edit(ctx, cells), {
     onOutcome:(key, trigger) => editOutcome(ctx, key, trigger),
+    onReload:() => read(ctx, data.asOf, "", false, ctx.editing, data.metricMonth),
     onFragments:changes => edit(ctx, changes, true), presenting:ctx.presenting,
     expanded: ctx.expanded, tools: tools.querySelector(".gantt-toolbar-main"),
   });
@@ -210,6 +218,12 @@ function draw(ctx, keepScroll = false) {
 async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = false, metricMonth = null, legacy = ctx.legacy) {
   if (ctx.busy) return;
   const {ui, id, view, feedback} = ctx;
+  const previousFocus = rememberFocus(view);
+  const focusControl = previousFocus?.dataset?.control;
+  const isMetricWindow = previousFocus?.classList?.contains("metric-window");
+  const isPeriodDate = previousFocus?.classList?.contains("period-date") && !isMetricWindow;
+  const isSnapshots = previousFocus?.classList?.contains("period-snapshots");
+  let hadError = false;
   ctx.busy = true;
   view.setAttribute("aria-busy", "true");
   for (const target of view.querySelectorAll(".gantt-toolbar,.gantt-intro,.period-body")) target.inert = true;
@@ -236,10 +250,24 @@ async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = fals
     if (!view.isConnected) return;
     if (ctx.data) draw(ctx, true);
     feedback.replaceChildren(ui.notice(error.message), ui.button(uiText("Открыть текущий отчёт"), "gantt-tool", () => read(ctx)));
+    feedback.scrollIntoView?.({block: "nearest"});
+    hadError = true;
   } finally {
     view.removeAttribute("aria-busy");
     ctx.busy = false;
     for (const target of view.querySelectorAll(".gantt-toolbar,.gantt-intro,.period-body")) target.inert = false;
+    if (view.isConnected) {
+      if (hadError) {
+        restoreFocus(feedback.querySelector("button"), {fallback: feedback, container: view, afterFrame: true});
+      } else if (previousFocus) {
+        const replacement = focusControl ? view.querySelector('[data-control="' + focusControl + '"]')
+          : isMetricWindow ? view.querySelector(".metric-window")
+          : isPeriodDate ? view.querySelector(".period-date:not(.metric-window)")
+          : isSnapshots ? view.querySelector(".period-snapshots")
+          : null;
+        restoreFocus(previousFocus, {fallback: replacement || view.querySelector(".period-body"), container: view, afterFrame: true});
+      }
+    }
   }
 }
 
@@ -255,6 +283,8 @@ export async function openPlanReport(ui, view, id, query, setDispose) {
   const shareManual = node("div", "copy-box-manual gantt-share-manual");
   live.setAttribute("role", "status");
   feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
+  feedback.tabIndex = -1;
   shareManual.hidden = true;
   const ctx = {
     ui, view, id, query:new URLSearchParams(query), header, heading, stamp, readinessStamp, feedback, live, shareManual, share:null, data:null,

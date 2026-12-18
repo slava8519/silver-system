@@ -275,7 +275,7 @@
 }
 @media print {
   @page { size: auto; margin: 15mm 16mm; }
-  .about-page { background: white; color: black; font-size: 10pt; line-height: 1.48; }
+  .about-page { background: var(--card); color: var(--ink); font-size: 10pt; line-height: 1.48; }
   .about-page .skip-link, .about-home { display: none; }
   .about-masthead, .about-main { padding: 0; width: 100%; max-width: none; }
   .about-masthead { min-height: 0; padding-bottom: 5pt; }
@@ -300,7 +300,7 @@
   .about-article tr, .about-layers > div { break-inside: avoid; }
   .about-article :is(td,th), .about-layers > div { padding: 5pt; }
   .about-article pre { white-space: pre-wrap; overflow: visible; padding: 5pt; font-size: 8.5pt; }
-  .about-article a { color: black; }
+  .about-article a { color: var(--ink); }
   .about-comparison { margin-top: 4pt; padding-top: 4pt; }
   .about-comparison summary { display: block; break-after: avoid; }
   .about-comparison::details-content { display: contents; content-visibility: visible; }

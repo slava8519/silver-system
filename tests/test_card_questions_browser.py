@@ -16,6 +16,7 @@ from unittest.mock import patch
 from examples.planning_vault import create_examples
 from second_brain.__main__ import command_line, run
 from second_brain.interfaces.web.webserver import start_background, stop_background
+from second_brain.interfaces.web.work_control import owner_url
 
 if __package__:
     from .browser_runner import chromium
@@ -56,6 +57,7 @@ class CardQuestionsBrowser(unittest.TestCase):
         self.addCleanup(stop_background, server, thread)
         url = f"http://127.0.0.1:{server.server_port}/#inbox"
         fixture = {"scenario": scenario, "plans": plans, "id": question["id"], "reason": reason, "sources": sources,
+                   "ownerUrl": owner_url(server.server_port, server.owner.key),
                    "cli": [sys.executable, "-m", "second_brain", "--vault", str(self.root), "--json"]}
         driver = Path(__file__).resolve().parent / "browser" / "card-questions.mjs"
         with chromium() as profile, profile.cdp() as port:

@@ -1,6 +1,5 @@
 /* A goal owns the full width. Only result and initiative rows have a bar. */
 .gantt-okr-layout {
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --muted: color-mix(in srgb, var(--gantt-percent) 80%, var(--card));
   --work-stroke: color-mix(in srgb, var(--gantt-percent) 16%, var(--card));
   --gantt-month-line: var(--work-stroke);

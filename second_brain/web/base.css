@@ -121,7 +121,7 @@ button.text-link { border: none; background: transparent; padding: 0; cursor: po
 .work-field > span { color: var(--ink); font-size: 13px; font-weight: 650; }
 .work-field :is(input,textarea,select) { width: 100%; min-height: 38px; min-width: 0; border: 1px solid var(--border-strong); border-radius: 7px; padding: 8px 11px; background: var(--surface-input); color: var(--ink); font: 400 14px/1.4 var(--sans); }
 .work-field :is(input,textarea,select):focus {
-  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid transparent; outline-offset: 2px; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .work-field textarea { resize: vertical; }
 .work-field select:disabled { opacity: .7; }
@@ -158,7 +158,7 @@ summary.folder-row:is(:hover,:focus-visible) { background: var(--surface-hover);
   .language-short { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
 }
 @media print {
   .language-switch { display: none; }

@@ -30,7 +30,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .editor-dialog-scroll > form > .markdown-editor { flex: 1 0 auto; display: flex; flex-direction: column; }
 .editor-dialog-scroll .markdown-live { flex: 1 0 auto; }
 .editor-dialog-scroll > form > .work-tools {
-  position: sticky; bottom: 0; z-index: 1; align-self: stretch; padding: 10px 0 max(10px,env(safe-area-inset-bottom));
+  position: sticky; bottom: 0; z-index: var(--z-sticky); align-self: stretch; padding: 10px 0 max(10px,env(safe-area-inset-bottom));
   background: var(--paper); border-top: 1px solid var(--work-stroke);
 }
 .editor-discard { max-width: min(440px,calc(100% - 24px)); color: var(--ink); background: var(--card); padding: var(--space-6); border: 1px solid var(--work-stroke); border-radius: 12px; }
@@ -43,7 +43,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   padding: 7px 10px; border: 1px solid var(--border-strong); border-bottom: 0; background: var(--surface-tint); border-radius: 9px 9px 0 0;
 }
 .markdown-history-actions,.markdown-format { display: flex; align-items: center; gap: 2px; }
-.markdown-tools { position: sticky; top: 61px; z-index: 1; background: var(--card); border-radius: 9px 9px 0 0; }
+.markdown-tools { position: sticky; top: 61px; z-index: var(--z-sticky); background: var(--card); border-radius: 9px 9px 0 0; }
 @media (max-width: 900px) { .markdown-tools { top: 55px; } }
 .editor-dialog .markdown-tools { top: 0; }
 .markdown-format { flex: 1; min-width: 0; }
@@ -180,7 +180,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   .work-editor .editor-metadata { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
 main > .work-editor > .editor-actions {
-  position: sticky; bottom: 0; z-index: 1; background: var(--card); padding-block: 12px;
+  position: sticky; bottom: 0; z-index: var(--z-sticky); background: var(--card); padding-block: 12px;
   margin-bottom: -10px; border-top: 1px solid var(--line);
 }
 .editor-dialog-head > :is(h2,p) { max-width: 1080px; margin-inline: auto; }

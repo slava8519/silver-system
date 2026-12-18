@@ -4,7 +4,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import {assertViewportWidth, connectPage} from "./chromium.mjs";
 
 const [portFile, url, data] = process.argv.slice(2);
-const {scenario, id: initialId, plans, reason, sources, cli: [python, ...args]} = JSON.parse(data);
+const {scenario, id: initialId, plans, reason, sources, ownerUrl, cli: [python, ...args]} = JSON.parse(data);
 const [target, note] = sources;
 const forecast = scenario === "forecast";
 const value = forecast ? "2026-12-23" : note.quote;
@@ -244,6 +244,10 @@ async function inspectUpdatedPlans() {
 }
 
 try {
+  if (ownerUrl) {
+    await command("Page.navigate", {url: ownerUrl});
+    await until("document.querySelector('meta[name=\"brain-vault\"]')?.dataset.owner === '1'");
+  }
   if (forecast) await manualForecast();
   await command("Page.navigate", {url});
   await click(tab + ".has-questions");

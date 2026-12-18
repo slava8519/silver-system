@@ -2,7 +2,7 @@ export {appendGroupOutcome} from "./gantt-outcome-form.js";
 import {customerFields} from "./delivery-transfer.js";
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {timelineDates, dateText, isoDay, todayDay} from "./gantt-axis.js";
 import {appendRelated, readinessText} from "./gantt-detail-text.js";
@@ -45,6 +45,7 @@ export async function displayError(ctx, error, feedback) {
   const {ui, group, journal, prose} = ctx;
   const {node, button, notice} = ui;
   feedback.replaceChildren(notice(error.message));
+  feedback.scrollIntoView?.({block: "nearest"});
   if (!isConflictError(error)) return;
   const current = await journal.current().catch(() => null);
   if (!current || !feedback.isConnected) return;
@@ -58,6 +59,7 @@ export async function displayError(ctx, error, feedback) {
   info.append(prose(current.brief?.text || uiText("Сводка пока не записана."), "gantt-summary-text"));
   for (const entry of current.latest) info.append(prose(dateText(entry.date) + " · " + entry.text, "gantt-event-text"));
   feedback.append(info, button(uiText("Отбросить правку и перечитать карточку"), "button button-secondary", () => refreshInspector(ctx, uiText("Карточка перечитана."))));
+  feedback.scrollIntoView?.({block: "nearest"});
 }
 
 export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
@@ -85,6 +87,7 @@ export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = submit.disabled = true;
     try {
       const saved = await api("plan/okr/readiness", {
@@ -97,7 +100,10 @@ export function readinessForm(ctx, trigger = ctx.getEditReadiness?.()) {
       settings.restoreReadinessFocus?.(trigger);
     } catch (error) {
       await displayError(ctx, error, feedback);
-    } finally { form.inert = submit.disabled = false; }
+    } finally {
+      form.inert = submit.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || submit});
+    }
   });
 }
 
@@ -130,6 +136,7 @@ export function textForm(ctx, field, entry, trigger) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = submit.disabled = true;
     feedback.replaceChildren();
     try {
@@ -147,7 +154,10 @@ export function textForm(ctx, field, entry, trigger) {
       await refreshInspector(ctx, uiText("Изменения сохранены."));
     } catch (error) {
       await displayError(ctx, error, feedback);
-    } finally { form.inert = submit.disabled = false; }
+    } finally {
+      form.inert = submit.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || submit});
+    }
   });
 }
 
@@ -218,6 +228,7 @@ export function dateForm(ctx, dragged) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = true;
     try {
       const agreed = field.value === "due";
@@ -246,6 +257,9 @@ export function dateForm(ctx, dragged) {
     } catch (error) {
       invalidate();
       await displayError(ctx, error, feedback);
-    } finally { form.inert = submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = false; }
+    } finally {
+      form.inert = submit.disabled = field.disabled = date.disabled = correction.disabled = reason.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || submit});
+    }
   });
 }

@@ -3,6 +3,7 @@ import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {originalURL} from "../shared/note-links.js";
 import {environmentsURL, isAnalysis, isEnvironment, userAliases} from "../shared/environment.js";
+import {showToast} from "../shared/toast.js";
 
 const TYPE_LABELS = () => ({
   direction: uiText("Направление"),
@@ -308,11 +309,27 @@ function bindPaletteEvents(doc, dialog, input, state, actions) {
     const isK = event.code === "KeyK" || String(event.key || "").toLowerCase() === "k";
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && isK) {
       if (dialog.open) { event.preventDefault(); actions.close(true); return; }
-      if (editorDialogOpen() || doc?.querySelector?.("dialog[open]") || event.target?.closest?.(".markdown-editor")) return;
+      if (actions.syncTrigger()) {
+        event.preventDefault();
+        showToast(uiText("Редактор уже открыт."), {doc});
+        return;
+      }
+      if (event.target?.closest?.(".markdown-editor")) return;
       event.preventDefault();
       actions.open();
     }
   });
+  const scheduleSync = () => queueMicrotask(() => actions.syncTrigger());
+  doc?.addEventListener?.("focusin", () => actions.syncTrigger());
+  doc?.addEventListener?.("click", scheduleSync);
+  globalThis.window?.addEventListener?.("hashchange", () => {
+    actions.syncTrigger();
+    scheduleSync();
+  });
+  if (typeof globalThis.MutationObserver === "function" && doc?.body) {
+    const observer = new globalThis.MutationObserver(() => actions.syncTrigger());
+    observer.observe(doc.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["open"]});
+  }
 }
 
 export function mountCommandPalette(container, ui) {
@@ -385,8 +402,32 @@ export function mountCommandPalette(container, ui) {
     }
   }
 
+  function hasOtherOpenDialog() {
+    const openDialogs = doc?.querySelectorAll?.("dialog[open]");
+    if (openDialogs) {
+      for (const el of openDialogs) {
+        if (el !== dialog) return true;
+      }
+      return false;
+    }
+    const openOne = doc?.querySelector?.("dialog[open]");
+    return Boolean(openOne && openOne !== dialog);
+  }
+
+  function syncTrigger() {
+    const blocked = Boolean(editorDialogOpen() || hasOtherOpenDialog());
+    trigger.disabled = blocked;
+    if (blocked) trigger.setAttribute("aria-disabled", "true");
+    else trigger.removeAttribute("aria-disabled");
+    return blocked;
+  }
+
   function open() {
-    if (dialog.open || editorDialogOpen() || doc?.querySelector?.("dialog[open]")) return;
+    if (dialog.open) return;
+    if (syncTrigger()) {
+      showToast(uiText("Редактор уже открыт."), {doc});
+      return;
+    }
     state.returnFocus = doc?.activeElement || trigger;
     input.value = "";
     input.setAttribute("aria-expanded", "true");
@@ -411,6 +452,7 @@ export function mountCommandPalette(container, ui) {
   }
 
   const clear = () => display([], uiText("Ищем по хранилищу…"));
-  bindPaletteEvents(doc, dialog, input, state, {setActive, execute, runQuery, open, close, clear});
-  return {trigger, dialog, open, close, runQuery};
+  bindPaletteEvents(doc, dialog, input, state, {setActive, execute, runQuery, open, close, clear, syncTrigger});
+  syncTrigger();
+  return {trigger, dialog, open, close, runQuery, syncTrigger};
 }

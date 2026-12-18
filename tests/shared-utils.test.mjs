@@ -6,6 +6,7 @@ import {
   button,
   counted,
   el,
+  isPopoverOpen,
   labelled,
   link,
   node,
@@ -13,6 +14,8 @@ import {
   option,
   pageHead,
   recordURL,
+  rememberFocus,
+  restoreFocus,
   section,
   svgIcon
 } from "../second_brain/web/shared/dom.js";
@@ -120,6 +123,85 @@ test("shared/dom builds elements, forms, sections, notices, headers, URLs, plura
     assert.equal(svg.getAttribute("width"), "14");
     assert.equal(svg.children.length, 2);
   } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("shared/dom rememberFocus, restoreFocus, and isPopoverOpen handle inert/disabled/disconnected/throws safely", () => {
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const doc = createDocument({lang: "ru"});
+  globalThis.document = doc;
+  try {
+    assert.equal(isPopoverOpen(null), false);
+    assert.equal(isPopoverOpen(undefined), false);
+    assert.equal(isPopoverOpen({}), false);
+    const pop = doc.createElement("div");
+    assert.equal(isPopoverOpen(pop), false);
+    pop.popoverOpen = true;
+    assert.equal(isPopoverOpen(pop), true);
+    assert.equal(isPopoverOpen({matches() { throw new SyntaxError("unsupported :popover-open"); }}), false);
+
+    assert.equal(rememberFocus(), null);
+    doc.activeElement = doc.body;
+    assert.equal(rememberFocus(), null);
+    doc.activeElement = doc.documentElement;
+    assert.equal(rememberFocus(), null);
+
+    const form = doc.createElement("form");
+    const hidden = doc.createElement("input");
+    hidden.type = "hidden";
+    const status = doc.createElement("div");
+    status.tabIndex = -1;
+    const inp = doc.createElement("input");
+    const submit = doc.createElement("button");
+    submit.type = "submit";
+    const outside = doc.createElement("button");
+    form.append(hidden, status, inp, submit);
+    doc.body.append(form, outside);
+
+    outside.focus();
+    assert.equal(rememberFocus(), outside);
+    assert.equal(rememberFocus(form), null);
+
+    submit.focus();
+    const captured = rememberFocus(form);
+    assert.equal(captured, submit);
+
+    // Simulate inert/disabled blur, then restore
+    form.inert = submit.disabled = true;
+    doc.activeElement = doc.body;
+    assert.equal(restoreFocus(captured, {container: form}), null); // still inert
+
+    form.inert = false;
+    // submit is still disabled -> falls back to first focusable inside form (skipping hidden & tabindex=-1)
+    restoreFocus(captured, {container: form});
+    assert.equal(doc.activeElement, inp);
+
+    // When submit is re-enabled and connected, restoreFocus returns directly to captured element
+    submit.disabled = false;
+    doc.activeElement = doc.body;
+    restoreFocus(captured, {container: form});
+    assert.equal(doc.activeElement, submit);
+
+    // Disconnected target falls back to explicit fallback
+    submit.remove();
+    const fb = doc.createElement("button");
+    form.append(fb);
+    restoreFocus(captured, {container: form, fallback: fb});
+    assert.equal(doc.activeElement, fb);
+
+    // afterFrame defers via requestAnimationFrame when available
+    const queued = [];
+    globalThis.requestAnimationFrame = cb => queued.push(cb);
+    doc.activeElement = doc.body;
+    restoreFocus(inp, {container: form, afterFrame: true});
+    assert.equal(doc.activeElement, doc.body);
+    assert.equal(queued.length, 1);
+    queued[0]();
+    assert.equal(doc.activeElement, inp);
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
     globalThis.document = prevDoc;
   }
 });
