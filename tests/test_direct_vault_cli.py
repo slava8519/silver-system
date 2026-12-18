@@ -144,6 +144,49 @@ assert cli("plan-list")["items"] == []
         self.assertEqual(result["migratedDeskCount"], 1)
         self.assertEqual(self.cli("show", result["project"]["id"])["title"], "Rollout")
 
+    def test_note_receipt_checks_saved_text_and_detects_a_replayed_creation_after_edit(self) -> None:
+        self.cli("init")
+        for area, subject in (("IT", "Стенд"), ("Дом", "Термометр"), ("Парфюмерия", "Пробник")):
+            with self.subTest(direction=area):
+                direction = self.cli("create", "direction", area)["id"]
+                original = subject + " в верхнем ящике.\r\n"
+                args = ("create", "note", subject, "--direction", direction, "--body", original, "--request-id", area)
+                created = self.cli(*args)
+                self.assertTrue(created["bodyMatches"])
+                self.assertNotIn("body", created)
+                self.assertEqual(self.cli(*args), created)
+                hit, = self.cli("search", subject, "--brief", "--direction", direction)["items"]
+                self.assertEqual((hit["path"], hit["text"]), (created["path"], original.rstrip()))
+                self.assertNotIn("truncatedFields", hit)
+                self.assertEqual(hit["text"], self.cli("read", hit["path"], str(hit["start"]), str(hit["end"]))["text"])
+                note = self.cli("show", created["id"])
+                self.assertEqual(note["revision"], created["revision"])
+                edited = note["body"].replace("\r\n", "\n") + "Сверено.\n"
+                saved = self.cli("update", note["id"], "--body", edited, "--revision", note["revision"])
+                self.assertTrue(saved["bodyMatches"])
+                self.assertNotEqual(saved["revision"], created["revision"])
+                replay = self.cli(*args)
+                self.assertFalse(replay["bodyMatches"])
+                self.assertEqual(replay["revision"], saved["revision"])
+                with self.assertRaises(ValueError):
+                    self.cli("update", note["id"], "--body", "Stale", "--revision", note["revision"])
+                current = self.cli("show", note["id"])
+                self.assertEqual(current["body"], edited.replace("\n", "\r\n"))
+                self.assertEqual(current["revision"], saved["revision"])
+
+    def test_long_line_requires_read_and_the_draft_is_outside_the_index(self) -> None:
+        self.cli("init")
+        draft = self.root / "Drafts" / "sample.md"
+        draft.parent.mkdir(exist_ok=True)
+        draft.write_text("Черновая гипотеза.\n", encoding="utf-8")
+        text = "Согласование " + "теста " * 120 + "отменили."
+        note = self.cli("create", "note", "Сроки", "--body", text)
+        self.assertEqual(self.cli("search", "гипотеза", "--brief")["items"], [])
+        item, = self.cli("search", "Согласование", "--brief")["items"]
+        self.assertIn("text", item["truncatedFields"])
+        self.assertNotIn("отменили", item["text"])
+        self.assertEqual(self.cli("read", note["path"], str(item["start"]), str(item["end"]))["text"], text)
+
     def test_browser_launch_only_shares_the_public_url_with_the_cli(self) -> None:
         self.cli("init")
         output = io.StringIO()

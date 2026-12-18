@@ -80,10 +80,9 @@ Run the example once in a fresh vault (on Windows, substitute `py -3 -m second_b
 ```sh
 second-brain --vault ~/Documents/MyVault create note "Household supplies" --body "The spare thermometer is in the green drawer."
 second-brain --vault ~/Documents/MyVault search "spare thermometer" --brief --limit 1
-second-brain --vault ~/Documents/MyVault read "Notes/Household supplies.md" 8 8
 ```
 
-The `search` result includes the matching line and its `path`, `start`, and `end`. In a fresh vault the sentence is on line 8. For other notes or later edits, use the path and line numbers returned by `search`.
+The note receipt includes `revision` and `bodyMatches`. The search result includes the matching line and its `path`, `start` and `end`. Use these coordinates for the citation. If `truncatedFields` includes `text` or the sentence needs context, use `read PATH START END` with the returned location.
 
 </details>
 

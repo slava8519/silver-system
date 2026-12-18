@@ -21,7 +21,7 @@ description: Задачи, планы, Гант, OKR. Готовность, ве
 
 - [Состав, перенос между планами, статусы, проекты и поиск](references/plans.md). Число задач даёт `plan-summary`.
 - [Состав инициативы и метрики](references/gantt.md#инициативы-и-метрики), [срок цели или КР](references/gantt.md#срок-цели-или-кр), [помесячный отчёт и снимки](references/gantt.md#помесячный-отчёт).
-- [Плановые даты, сроки и история](references/schedule.md), [зависимости](references/dependencies.md), [Гант и ручные правки](references/gantt.md), [закрытие и каскад](references/cycles.md).
+- [Срок, прогноз, другие даты и история](references/schedule.md#как-изменить-дату), [зависимости](references/dependencies.md), [Гант и ручные правки](references/gantt.md), [закрытие и каскад](references/cycles.md).
 - [Оценка готовности](references/readiness-estimates.md), [цели и КР](references/okr.md), [изменение весов, условий и участия](references/okr-progress.md).
 - [История и сводка самостоятельного КР](references/gantt.md#кр-вне-плана) по его ID без `--plan`. В разных планах используй одну карточку работы.
 - [Моя команда](../brain-person/references/teams.md) через `owner-context`, [все сводки и истории](../brain-vault/SKILL.md#обнови-все-сводки-и-истории).

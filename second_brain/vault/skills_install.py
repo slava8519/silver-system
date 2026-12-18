@@ -22,7 +22,7 @@ SKILLS_PREFIX = ".agents/skills/"
 
 _SKILLS_INVENTORY = {
     "brain-analyze": ("references/incident.md",),
-    "brain-ask": (),
+    "brain-ask": ("references/evidence.md",),
     "brain-chat-intake": (),
     "brain-environment": (
         "references/clients.md",
@@ -47,7 +47,7 @@ _SKILLS_INVENTORY = {
         "references/readiness-estimates.md",
         "references/schedule.md",
     ),
-    "brain-record": (),
+    "brain-record": ("references/projects.md", "references/environment.md",),
     "brain-report": ("references/formats.md", "references/review.md"),
     "brain-start": (),
     "brain-update": ("scripts/compare.py",),

@@ -373,8 +373,16 @@ def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
             raise ValueError("Укажите, какое поле карточки обновить.")
         record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
     receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
-    if args.command == "update":
+    if args.command == "update" or record["type"] == "note":
         receipt["revision"] = record["revision"]
+    if record["type"] == "note" and args.body is not None:
+        # A create replay can return an edited note. Compare the saved projection,
+        # preserving significant whitespace while allowing the vault's line endings.
+        saved = record["body"]
+        receipt["bodyMatches"] = isinstance(saved, str) and (
+            saved.replace("\r\n", "\n").replace("\r", "\n")
+            == args.body.replace("\r\n", "\n").replace("\r", "\n")
+        )
     updates = record.get("projectUpdates")
     warnings = updates.get("warnings") if isinstance(updates, dict) else None
     if warnings:

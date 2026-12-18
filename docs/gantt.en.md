@@ -53,6 +53,8 @@ Use `task-history ID --field due` for agreed deadlines. Select `forecast` or `co
 
 `task-create "title" --request-id KEY` saves the task immediately. To preview a deadline change, run `task-due ID --date 2027-01-15`. To save, repeat the command with `--apply REV`, replacing REV with the returned `revision`.
 
+For a known task and an explicit new date, the preview shows the old due date in `before`. Read the current dates first for a relative change such as “one week later”. For a forecast, use `task-schedule ID --forecast DATE` with verified evidence or a reason. Check `change.revision` and the new value in the receipt. For warnings or a request to check impact across plans, use `plan-show PLAN --task ID` for each affected plan.
+
 ## Project Gantt at any time scale
 
 **Projects and Gantt → Project Gantt** shows all work with the project’s ID. The year-long workshop example has four items from February to December, with two selected for a quarterly KR. Changing a task’s forecast updates both active views. Closed plans have their own snapshots. [Example project](guide.en.md#project-activity)

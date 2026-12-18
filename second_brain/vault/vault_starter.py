@@ -7,7 +7,7 @@ import hashlib
 
 _START_EN = (
     '# Second Brain\n\n'
-    'This folder is the vault. Work locally using skills and the CLI. Prefix commands below with `second-brain --vault . --json` or `python3 -m second_brain --vault . --json`. Paths are vault-relative. Select the matching SKILL.md in `.agents/skills/` for the task and always read it before writes. Check command help and the installed version if an operation is missing. Do not edit files behind the CLI.\n\n'
+    'This folder is the vault. Work locally using skills and the CLI. Prefix commands below with `second-brain --vault . --json` or `python3 -m second_brain --vault . --json`. Paths are vault-relative. Select the matching SKILL.md in `.agents/skills/` for the task and always read it before writes. Check command help and the installed version if an operation is missing. Edit managed records only through the CLI. For a separate plain-text draft in `Drafts/` follow brain-record.\n\n'
     '## Two built-in read procedures\n\n'
     '- Meetings (brain-overview) — `overview --arrivals --materials --kind meeting --limit 20` with an exact `--project-title`, `--direction-title` or known ID when scoped. To resume, use `--arrival-view boundary` without dates. Give all latest meetings and latest receipt separately. Repeat from ifUnverified with deduplication. Use ifComplete only with proof of a complete day. For `--arrival-view table`, --received-from/--received-to (local) and --meeting-from/--meeting-to are inclusive. Count selection.total separately from unknownItems with missing dates. Cite verified meetingDateQuote via originalPath or path and meetingDateLine. Check scope, coverage, vaultArchive. Receipt proves neither uploader nor completeness. Consult brain-personalize.\n\n'
     '- OKR (brain-plan) — `okr-progress --details calculation --limit 30 --match "Title"` or replace --match and its value with --plan-id ID. Use only the snapshot for a closed plan. Use summary for counts. Distinguish tasks from links, exclusions from missing values and zeros. Check contributions using effectiveWeight. Separate readiness, completion and achievement. Verify quotes with `read PATH N N` or `read-batch` using source.line.\n\n'
@@ -20,7 +20,7 @@ _START_EN = (
 )
 _START_RU = (
     '# Второй мозг\n\n'
-    'Это хранилище. Для CLI используй `second-brain --vault . --json` или `python3 -m second_brain --vault . --json`. Далее команды без префикса. Выбери подходящий SKILL.md в `.agents/skills/` по задаче и обязательно прочитай перед записью. Параметры — в `--help`. Изменяй данные через CLI.\n\n'
+    'Это хранилище. Для CLI используй `second-brain --vault . --json` или `python3 -m second_brain --vault . --json`. Выбери SKILL.md в `.agents/skills/` по задаче и прочитай перед записью. Карточки меняй через CLI. Для отдельных черновиков в `Drafts/` см. brain-record.\n\n'
     '## Две встроенные инструкции чтения\n\n'
     '- Встречи (brain-overview) — `overview --arrivals --materials --kind meeting --limit 20`, при необходимости с точным `--project-title`, `--direction-title` или ID. Для продолжения — `--arrival-view boundary` без дат. Укажи все последние встречи, отдельно последнее поступление. При сомнении повтори день ifUnverified без дублей. ifComplete — лишь для полного дня. Для списка — `--arrival-view table`. Границы --received-from/--received-to по местному дню и --meeting-from/--meeting-to включительны. Отделяй selection.total от unknownItems. Цитируй проверенные meetingDateQuote по originalPath или path и meetingDateLine. Сверь scope, coverage, vaultArchive. Дата поступления не доказывает авторство или полноту дня. Учти brain-personalize.\n\n'
     '- OKR (brain-plan) — `okr-progress --details calculation --limit 30 --match "Название"` или --plan-id ID. Закрытый план — только снимок. Счётчики — summary, вклад — по effectiveWeight. Различай работы и связи, исключения, пропуски и нули, готовность, сдачу и достижение критерия. Для цитат проверь source.line через `read ПУТЬ N N` или `read-batch`.\n\n'
@@ -37,8 +37,10 @@ def instructions(language: str) -> bytes:
     return (_START_EN if language == "en" else _START_RU).encode("utf-8")
 
 
-# Only replace a complete, unchanged starter block from 337d22a.
+# Only replace a complete, unchanged block from 337d22a or 5c93352.
 _LEGACY_STARTERS = (
+    (4490, "eb819f8ef0b38d90ef27f910899d4c3a7aa9df41890cc6331b5292ef3cd8df10", _START_RU),
+    (3211, "c9720307b669f2f5e522840c978e6972e5abe8c5355d735eaeed75b74b124a3a", _START_EN),
     (4592, "61cdda2654668f7052a812125a887e1493f2eaa5dc6a83a5759185d2d9e74e6b", _START_RU),
     (3411, "b6f5742ab9950fe50f343bfb16f8f65af1405b13fd1384e61f16e1eafc5e25b7", _START_EN),
 )

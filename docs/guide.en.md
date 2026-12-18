@@ -514,12 +514,18 @@ Replace `DIRECTION_ID` below with the `id` returned when the area was created.
 
 ```sh
 python3 -m second_brain --vault "local/My Vault" create note "First observation" --direction DIRECTION_ID --body "I took the lunar filter."
-python3 -m second_brain --vault "local/My Vault" search "Which filter did I take?"
+python3 -m second_brain --vault "local/My Vault" search "lunar filter" --brief --limit 3
 ```
 
 Use the `project` type to create a project. Add `--alias` for another name you use. `list --direction DIRECTION_ID` lists the area’s records. A standalone note can omit the area. An assistant can perform the same steps when asked to create an astronomy area and record your first observation.
 
-You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `update ID --revision REVISION --body "New full text"`. This checks the revision and preserves front matter fields. Search includes cards with IDs in `Directions`, `Notes` and `Projects`, and confirmed shared facts from people cards. `--include-history` adds quarterly archives referenced by projects. The index lives in `.second-brain/` within the vault. Rebuild it with `rebuild`.
+For a simple fact, cite the matching line using `path` and `start` if it gives a complete, unambiguous answer. For exact quotations, missing context or `text` in `truncatedFields`, open the relevant range with `read PATH START END`.
+
+If you know the ID, use `show ID` for the text or `show ID --brief` for the card fields. To append to a note, send the entire revised body with `update ID --revision REVISION --body "New full text"`. Use `revision` from the card you read. Creating a note or updating its body returns `revision` and `bodyMatches`. A value of `true` confirms the text matches, allowing for line endings. On `false`, read the note again. A repeated creation request may find a note that has since been edited. Preserve those edits.
+
+An assistant can read an explicitly identified, unrestricted plain-text document outside managed areas in full. At the owner's request, it can create a standalone draft in the top-level `Drafts/` folder. These drafts stay outside search, plans and reports. To save one as a note, follow [brain-record](../.agents/skills/brain-record/SKILL.md). Keep cards, Inbox, sources and archives behind the CLI. People and owner context require the [people commands](../.agents/skills/brain-person/SKILL.md).
+
+Search includes cards with IDs in `Directions`, `Notes` and `Projects`, and confirmed shared facts from people cards. `--include-history` adds quarterly archives referenced by projects. The index lives in `.second-brain/` within the vault. Rebuild it with `rebuild`.
 
 ## Documents
 

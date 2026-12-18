@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Add new public skill files here; drafts in the same directories stay out of releases.
 SKILLS = {
     "brain-analyze": "references/incident.md",
-    "brain-ask": "",
+    "brain-ask": "references/evidence.md",
     "brain-chat-intake": "",
     "brain-environment": """
         references/clients.md references/context.md references/profile.md
@@ -36,7 +36,7 @@ SKILLS = {
         references/cycles.md references/dependencies.md references/gantt.md references/okr-progress.md
         references/okr.md references/plans.md references/readiness-estimates.md references/schedule.md
     """,
-    "brain-record": "",
+    "brain-record": "references/projects.md references/environment.md",
     "brain-report": "references/formats.md references/review.md",
     "brain-start": "",
     "brain-update": "scripts/compare.py",

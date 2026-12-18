@@ -40,7 +40,7 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertNotIn("second-brain-gateway", instructions)
                     for token in ("second-brain --vault .", "--arrival-view boundary", "--arrival-view table",
                                   "--project-title", "--direction-title", "--details calculation", "inbox-new",
-                                  "plan-summary", "People/*.md", "Settings/Owner.md", "personal=false"):
+                                  "plan-summary", "People/*.md", "Settings/Owner.md", "personal=false", "Drafts/"):
                         self.assertIn(token, instructions)
                     gantt_rules = (
                         ("Гант (brain-plan)", "разобранные Входящие", "Без новых фактов сохрани значения",
@@ -100,6 +100,8 @@ class PackageBuildTests(unittest.TestCase):
             vault = storage.initialize(Path(temporary) / "vault")
             install_skills(vault)
             for name, reference, fields in (
+                ("brain-ask", "evidence.md", ("search", "--brief", "truncatedFields", "owner-context")),
+                ("brain-record", "projects.md", ("show ID", "--revision", "bodyMatches", "Drafts/")),
                 ("brain-overview", "overview.md", ("--arrival-view", "--direction-title", "--project-title", "unknownItems")),
                 ("brain-plan", "plans.md", ("calculation", "effectiveWeight", "historical", "criteriaMet")),
             ):
