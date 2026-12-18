@@ -16,6 +16,11 @@ from second_brain.inbox.api import Capture
 from second_brain.planning.api import Planning
 from second_brain.vault.api import check_vault
 
+if __package__:
+    from .browser_runner import chromium
+else:
+    from browser_runner import chromium
+
 
 class UIPhase5Tests(unittest.TestCase):
     def setUp(self):
@@ -132,38 +137,20 @@ class UIPhase5Tests(unittest.TestCase):
             self.assertEqual(calls.call_count, 1)
 
     def test_phase5_ui_end_to_end_in_chromium(self):
-        chrome = (shutil.which("chromium") or shutil.which("google-chrome")
-                  or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         node = shutil.which("node")
-        if not Path(chrome).is_file() or not node:
+        if not node:
             self.skipTest("Chromium and Node.js are required for browser E2E verification.")
         check_vault(self.root, snapshot="new")
-        with tempfile.TemporaryDirectory() as profile:
-            port_file = Path(profile) / "DevToolsActivePort"
-            chrome_args = [
-                chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
-                "--user-data-dir=" + profile, "--remote-debugging-port=0", "about:blank",
-            ]
+        with chromium() as profile, profile.cdp() as port_file:
             url = f"http://127.0.0.1:{self.http.server_port}/#overview"
             helper = Path(__file__).parent / "browser" / "ui-phase5.mjs"
-            with subprocess.Popen(chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
-                try:
-                    result = subprocess.run([node, str(helper), str(port_file), url], capture_output=True, text=True, timeout=45)
-                    if result.returncode == 77:
-                        self.skipTest("Node.js WebSocket support is unavailable.")
-                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-                    report = json.loads(result.stdout)
-                    self.assertTrue(report["ok"])
-                    self.assertEqual(self.get("/api/overview/attention")["inboxNew"], 2)
-                finally:
-                    try:
-                        browser.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        browser.terminate()
-                        try:
-                            browser.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            browser.kill()
+            result = subprocess.run([node, str(helper), str(port_file), url], capture_output=True, text=True, timeout=45)
+            if result.returncode == 77:
+                self.skipTest("Node.js WebSocket support is unavailable.")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            self.assertTrue(report["ok"])
+            self.assertEqual(self.get("/api/overview/attention")["inboxNew"], 2)
 
 
 if __name__ == "__main__":

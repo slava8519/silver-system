@@ -57,6 +57,8 @@ python3 -m unittest discover -s lab/analyst/tests -v
 
 Install Chrome or Chromium and check the skip count. [CI](.github/workflows/ci.yml) requires zero skipped tests on macOS and allows only the macOS-specific Vision/PDFKit integration to skip on Linux.
 
+All Chromium tests use the shared launcher in `tests/browser_runner.py`. It creates a disposable profile for each test, selects the mock keychain on macOS and the basic password store on Linux, and disables sync. These settings apply only to the test process. For local checks without starting a browser, prefix the Python test command with `SECOND_BRAIN_SKIP_BROWSER_TESTS=1`. The launcher tests still run with mocked subprocesses. This partial run skips the browser scenarios and does not replace the full CI check.
+
 For Gateway changes, install both packages from the same checkout in an isolated Python 3.11+ environment. Run `python3 -I -m unittest discover -s gateway/tests -v` there. CI also checks the Gateway types, public dependencies and package compatibility. The Windows job tests the core wheel and entry points.
 
 ## Pull request checklist

@@ -21,6 +21,11 @@ from second_brain.projects import api as project_updates
 from second_brain.interfaces.web.webserver import server
 from second_brain.interfaces.web.work_control import owner_url
 
+if __package__:
+    from .browser_runner import chromium
+else:
+    from browser_runner import chromium
+
 
 class OverviewPageTests(unittest.TestCase):
     def setUp(self):
@@ -51,22 +56,22 @@ class OverviewPageTests(unittest.TestCase):
         return json.loads(result)
 
     def test_catalog_context_and_report_drafts_in_chromium(self):
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("records", profile, "catalog-and-report-drafts.mjs")
 
     def test_report_draft_lifecycle_in_chromium(self):
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("reports", profile, "report-draft-lifecycle.mjs")
 
     def test_new_report_restores_unattached_source_in_chromium(self):
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("reports/new", profile, "report-source-draft.mjs")
 
     def test_personalization_review_in_chromium(self) -> None:
         for name in ("Work", "Home", "Perfumery"):
             direction = storage.read_record(storage.create(self.root, "direction", name))["id"]
             storage.create(self.root, "project", name + " project", direction=direction)
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("personalization", profile, "personalization.mjs")
         self.assertFalse(self.get("/api/inbox")["items"])
 
@@ -83,7 +88,7 @@ class OverviewPageTests(unittest.TestCase):
             "sources": [{"id": name, "group": "test", "tools": [{"name": "read", **limits}]} for name in ("logs", "code")],
         })
         gateway.reject(home, revision, "logs", "read", "window")
-        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), TemporaryDirectory() as profile:
+        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), chromium() as profile:
             before = self.get("/api/gateway")
             self.browser_html("gateway?environment=" + env["id"], profile, "gateway.mjs")
             after = self.get("/api/gateway")
@@ -109,7 +114,7 @@ class OverviewPageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "confirmation_required"):
             gateway.local_send(home, session, "task_manage", "write", confirmation=digest)
         (self.root / ".mcp.json").write_text('{"mcpServers":{"second-brain":{"command":"second-brain-mcp"}}}')
-        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), TemporaryDirectory() as profile:
+        with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), chromium() as profile:
             self.browser_html("gateway", profile, "gateway-local.mjs")
             state = self.get("/api/gateway")["local"]
         self.assertFalse(state["unknown"])
@@ -122,7 +127,7 @@ class OverviewPageTests(unittest.TestCase):
             direction = storage.read_record(storage.create(self.root, "direction", area))["id"]
             storage.create(self.root, "note", "Основание " + area, "Проверяемая запись.", direction=direction)
         project = storage.read_record(storage.create(self.root, "project", "Проверка"))["id"]
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             ids = json.loads(self.browser_html("new/environment?project=" + project, profile, "environment-cards.mjs"))
         self.assertEqual(len(set(ids)), 3)
         rows = self.get("/api/record", id=project, view="current")["environments"]
@@ -152,44 +157,23 @@ class OverviewPageTests(unittest.TestCase):
         self.assertIn('href="/about.html"', shell)
 
     def browser_html(self, route, profile, script="document.mjs"):
-        chrome = (shutil.which("chromium") or shutil.which("google-chrome")
-                  or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-        if not Path(chrome).is_file():
-            self.skipTest("Для проверки навигации нужен Chromium.")
-        chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
-                       "--user-data-dir=" + profile]
         url = f"http://127.0.0.1:{self.http.server_port}/#{route}"
         if script in {"gateway-local.mjs", "gateway.mjs", "personalization.mjs"}:
             url = owner_url(self.http.server_port, self.http.owner.key, fragment="#" + route)
         node = shutil.which("node")
         if node:
-            port_file = Path(profile) / "DevToolsActivePort"
-            port_file.unlink(missing_ok=True)
-            with subprocess.Popen([*chrome_args, "--remote-debugging-port=0", "about:blank"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
-                try:
-                    helper = Path(__file__).parent / "browser" / script
-                    result = subprocess.run([node, str(helper), str(port_file), url],
-                                            capture_output=True, text=True, timeout=30)
-                    if result.returncode != 77:  # Older Node versions lack a built-in WebSocket.
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        return result.stdout
-                finally:
-                    try:
-                        browser.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        browser.terminate()
-                        try:
-                            browser.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            browser.kill()
+            with profile.cdp() as port_file:
+                helper = Path(__file__).parent / "browser" / script
+                result = subprocess.run([node, str(helper), str(port_file), url],
+                                        capture_output=True, text=True, timeout=30)
+                if result.returncode != 77:  # Older Node versions lack a built-in WebSocket.
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    return result.stdout
         if script != "document.mjs":
             self.skipTest("Для переходов в браузере нужен Node.js со встроенным WebSocket.")
         # Keep the Chromium-only path for installations without a supported Node.
         for _ in range(3):
-            html = subprocess.check_output([
-                *chrome_args, "--virtual-time-budget=5000", "--dump-dom", url],
-                text=True, timeout=20, stderr=subprocess.DEVNULL)
+            html = profile.dump_dom(url)
             if '<main id="content" tabindex="-1" aria-busy="true"' not in html:
                 return html
         self.fail(f"Страница #{route} не дождалась ответа API.")
@@ -204,7 +188,7 @@ class OverviewPageTests(unittest.TestCase):
         plan = results.planning.create_plan("План квартала")
         objective = results.create_objective("Цель квартала", plan_id=plan["id"], direction=direction)
         kr = results.create("Отклик сервиса", objective_id=objective["id"], target=25, unit="мс")
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("offplan-gantt", profile, "offplan-membership.mjs")
         self.assertCountEqual([row["id"] for row in results.show(kr["id"])["contextProjects"]], projects)
         activity = self.get("/api/plan/activity")
@@ -237,7 +221,7 @@ class OverviewPageTests(unittest.TestCase):
         for n in range(24):
             storage.create(self.root, "note", "Проверка " + str(n) + " " + "LongTitle" * 7,
                            aliases=["environment/v1"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("records", profile, "environment-navigation.mjs")
 
     def test_back_from_source_and_gantt_restores_filtered_list(self):
@@ -253,7 +237,7 @@ class OverviewPageTests(unittest.TestCase):
         chart.edit({"id": task["id"], "revision": task["revision"], "actor": "manual",
                     "field": "latest", "date": "2026-12-14", "text": "14.12.26. Стенд готов. • Решение — начать проверку"})
         storage.create(self.root, "project", "Кедр")
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("record/" + project["id"] + "?line=110", profile, "workspace-back.mjs")
 
     def test_inbox_and_directory_restore_drafts_filters_and_parent_routes(self):
@@ -268,7 +252,7 @@ class OverviewPageTests(unittest.TestCase):
                 item = Capture(self.root).save_text(role, "Редколлегия")
                 Inbox(self.root).process({"path": item["path"], "revision": item["revision"], "person": {"id": person["id"]},
                     "facts": [{"kind": "role", "direction": area["id"], "visibility": "shared", "line": 1, "text": role}]})
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("inbox", profile, "inbox-people-back.mjs")
 
     def test_gantt_months_edit_present_and_reopen_snapshot(self):
@@ -283,7 +267,7 @@ class OverviewPageTests(unittest.TestCase):
         keys.create("Отобрать образцы", objective_id=goal["id"], target="3", unit="шт.", task_ids=[task["id"]])
         other = keys.create_objective("Летняя серия", plan_id=plan, direction=direction)
         keys.create("Выбрать флаконы", objective_id=other["id"], target="2", unit="шт.")
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("plan/" + plan + "?tab=report&asOf=2026-11-18", profile, "gantt-months.mjs")
         draft = GanttReport(self.root).view(plan, "2026-11-18")
         self.assertEqual(len(draft["snapshots"]), 1)
@@ -304,7 +288,7 @@ class OverviewPageTests(unittest.TestCase):
         progress.set_weight(kr["id"], weight=1, revision=edge["revision"])
         progress.set_readiness(task["id"], kind="estimate", value=65, date=today.isoformat(), actor="manual",
                                reason="Проверена часть", revision=work.task(task["id"])["revision"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("plan/" + plan + "?tab=report&asOf=" + today.isoformat(), profile, "gantt-outcomes.mjs")
         objective = Gantt(self.root).view(plan)["objectives"][0]
         self.assertEqual(objective["outcome"]["dueQuarter"], f"{today.year + 1}-Q1")
@@ -328,7 +312,7 @@ class OverviewPageTests(unittest.TestCase):
         plan = Planning(self.root).create_plan("Декабрь")
         goal = keys.create_objective("Подготовить поездку", plan_id=plan["id"], direction=direction)
         result = keys.create("Собрать вещи", objective_id=goal["id"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("okr?plan=" + plan["id"], profile, "okr-initiatives.mjs")
         initiative, = keys.show(result["id"])["tasks"]
         self.assertEqual(initiative["title"], "Собрать аптечку")
@@ -352,7 +336,7 @@ class OverviewPageTests(unittest.TestCase):
                 points.append({"taskId": mark["id"], "target": target})
             set_metric(self.root, plan, result["id"], metric["id"], owner="result", points=points,
                        short_label="Испытания", revision=Gantt(self.root).view(plan)["revision"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html(f"plan/{plan}?okr={goal['id']}&task={task['id']}", profile, "gantt-okr-layout.mjs")
 
     def test_gantt_initiative_members_in_chromium(self) -> None:
@@ -384,7 +368,7 @@ class OverviewPageTests(unittest.TestCase):
                                "field": "brief", "text": "Ручной итог"})
         another = planning.create_task("Уточнить протокол")
         planning.add_task(plan["id"], another["id"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("plan/" + plan["id"] + "?task=" + child["id"], profile, "gantt-members.mjs")
         self.assertEqual(journal.detail(row["id"])["revision"], manual["revision"])
         self.assertEqual({task["title"] for task in keys.show(kr["id"])["tasks"]},
@@ -408,7 +392,7 @@ class OverviewPageTests(unittest.TestCase):
                                     request_id="scent", revision=result["revision"])
         project = storage.read_record(storage.create(self.root, "project", "Зимние пробы", direction=direction))
         keys.context_project(result["id"], project["id"], present=True, revision=result["revision"])
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             self.browser_html("okr?plan=" + plan["id"], profile, "okr-checks.mjs")
         numeric, qualitative = keys.show(result["id"])["criteria"]
         self.assertEqual((numeric["measurement"]["value"], numeric["met"]), ("0", False))
@@ -418,7 +402,7 @@ class OverviewPageTests(unittest.TestCase):
 
     def test_one_planning_tab_for_bookmarks_filtered_catalog_and_chart(self):
         plan = Planning(self.root).create_plan("Зимние пробы")
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             for route in ("plans?q=пробы", "activity?view=plans", "plan/" + plan["id"]):
                 with self.subTest(route=route):
                     html = self.browser_html(route, profile)
@@ -432,7 +416,7 @@ class OverviewPageTests(unittest.TestCase):
         healthy = storage.read_record(storage.create(self.root, "project", "Здоровая карточка"))
         (self.root / "Notes/Правка.md").write_text("---\nid: unfinished\ntype: note\ntitle: В работе\n", encoding="utf-8")
         self.get("/api/workspace", expected=400)
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             for route, title in (("new/note", "Новая карточка"), ("edit/" + healthy["id"], "Редактировать карточку")):
                 with self.subTest(route=route):
                     html = self.browser_html(route, profile)
@@ -507,7 +491,7 @@ class OverviewPageTests(unittest.TestCase):
                 self.assertIn(old, full["body"])
                 self.assertIn("Решение 0.", full["body"])
 
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             route = "record/" + record["id"]
             compact = self.browser_html(route, profile)
             self.assertIn("Полный текст и история", compact)
@@ -542,7 +526,7 @@ class OverviewPageTests(unittest.TestCase):
         bookmark = self.get("/api/record", id=key, **old)
         self.assertEqual(bookmark["path"], read["path"])
         self.assertEqual(bookmark["raw"].splitlines()[bookmark["resolvedLine"] - 1], sentence)
-        with TemporaryDirectory() as profile:
+        with chromium() as profile:
             html = self.browser_html("record?" + urlencode({"path": archive["path"]}), profile)
             self.assertIn("Зимняя проба 1.", html)
             self.assertIn('href="#record/' + key + '"', html)

@@ -11,13 +11,16 @@ from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning
 from second_brain.reports import api as reports
 from second_brain.interfaces.web.webserver import server
 
+if __package__:
+    from .browser_runner import chromium
+else:
+    from browser_runner import chromium
+
 
 class MarkdownEditorBrowserTests(unittest.TestCase):
     def test_card_issue_and_selected_gantt_row_in_chromium(self):
-        chrome = (shutil.which("chromium") or shutil.which("google-chrome")
-                  or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         node = shutil.which("node")
-        if not node or not Path(chrome).is_file():
+        if not node:
             self.skipTest("Для проверки редактора нужны Chromium и Node.js.")
 
         with TemporaryDirectory() as directory:
@@ -54,32 +57,18 @@ class MarkdownEditorBrowserTests(unittest.TestCase):
                     "issue": issue["id"], "template": template["id"],
                     "plan": plan["id"], "task": task["id"], "predecessor": predecessor["id"], "closed": closed["id"],
                     "issuePath": str(root / issue["path"])}
-            profile = Path(directory) / "chrome"
             httpd = server(root, 0, mode="work")
             thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
-                chrome_args = [chrome, "--headless", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-extensions",
-                               "--user-data-dir=" + str(profile), "--remote-debugging-port=0", "about:blank"]
-                with subprocess.Popen(chrome_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as browser:
-                    try:
-                        run = subprocess.run([node, str(Path(__file__).parent / "browser" / "markdown-editor.mjs"),
-                                              str(profile / "DevToolsActivePort"),
-                                              f"http://127.0.0.1:{httpd.server_port}/", json.dumps(data)],
-                                             capture_output=True, text=True, timeout=65)
-                        if run.returncode == 77:
-                            self.skipTest("Нужен Node.js со встроенным WebSocket.")
-                        self.assertEqual(run.returncode, 0, run.stderr)
-                    finally:
-                        # The CDP helper requests Browser.close. Let Chrome finish writing the profile.
-                        try:
-                            browser.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            browser.terminate()
-                            try:
-                                browser.wait(timeout=5)
-                            except subprocess.TimeoutExpired:
-                                browser.kill()
+                with chromium() as profile, profile.cdp() as port_file:
+                    run = subprocess.run([node, str(Path(__file__).parent / "browser" / "markdown-editor.mjs"),
+                                          str(port_file),
+                                          f"http://127.0.0.1:{httpd.server_port}/", json.dumps(data)],
+                                         capture_output=True, text=True, timeout=65)
+                    if run.returncode == 77:
+                        self.skipTest("Нужен Node.js со встроенным WebSocket.")
+                    self.assertEqual(run.returncode, 0, run.stderr)
             finally:
                 httpd.shutdown()
                 thread.join()

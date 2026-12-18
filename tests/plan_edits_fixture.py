@@ -1,11 +1,15 @@
 """A single existing task shared between an OKR plan, a future plan and an archive."""
 
 from datetime import date
-from tempfile import TemporaryDirectory
 
 from second_brain.core import storage
 from second_brain.okr.api import KeyResults, Progress
 from second_brain.planning.api import Cycles, Dependencies, Gantt, Planning, Schedule
+
+if __package__:
+    from .browser_runner import chromium
+else:
+    from browser_runner import chromium
 
 
 def check_plan_edits(case) -> None:
@@ -37,7 +41,7 @@ def check_plan_edits(case) -> None:
     progress.set_readiness(extra, value=0, date=date.today().isoformat(), kind="estimate", actor="manual",
                            reason="Ещё не начата", revision=work.task(extra)["revision"])
     work.create_task("Забрать посылку", direction=personal)
-    with TemporaryDirectory() as profile:
+    with chromium() as profile:
         case.browser_html("okr?plan=" + old, profile, "plan-edits.mjs")
     case.assertEqual([row["id"] for row in results.board(old)["items"]], [other])
     case.assertEqual(results.board(old)["progress"]["value"], "83")
