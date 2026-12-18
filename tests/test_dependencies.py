@@ -62,6 +62,18 @@ class DependencyTests(unittest.TestCase):
         self.assertTrue(self.links.links(self.mark)["predecessors"][0]["missing"])
         self.assertEqual(self.links.link(self.mark, self.origin, remove=True)["predecessors"], [])
 
+    def test_dependency_changes_preserve_alternate_section_and_manual_annotation(self):
+        path = self.root / self.plans.task(self.mark)["path"]
+        text = path.read_text().replace("## Предшественники", "## Зависимости")
+        path.write_text(text.replace("- [Проверка]", "- По договорённости [Проверка]"))
+        other = self.task("Отгрузка")
+        self.link(other, self.mark)
+        self.assertEqual([p["id"] for p in self.links.links(self.mark)["predecessors"]], [self.origin, other])
+        self.links.link(self.mark, self.origin, remove=True)
+        self.assertEqual([p["id"] for p in self.links.links(self.mark)["predecessors"]], [other])
+        self.assertIn("По договорённости", path.read_text())
+        self.assertNotIn("## Предшественники", path.read_text())
+
     def test_simulation_is_read_only_updates_two_plans_and_preserves_agreements(self):
         plans = [self.plans.create_plan(title) for title in ("Запуск", "Неделя")]
         for p in plans:

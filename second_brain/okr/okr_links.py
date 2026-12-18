@@ -209,9 +209,8 @@ def prepare_connection(
         extra_paths[linked_id] = linked["path"]
         link = storage.markdown_link(linked["title"], service.root / linked["path"], path.parent)
         if task:
-            if is_legacy:
-                plan_core.strip_legacy_member_markers(lines)
-            link_sections.insert_clean_link(lines, _TASKS_HEADING, f"- {link}", newline)
+            plan_core.insert_task(lines, end, linked, service.root / linked["path"], path, newline,
+                                  heading=_TASKS_HEADING)
         else:
             if is_legacy:
                 strip_legacy_project_markers(lines, _PROJECTS)

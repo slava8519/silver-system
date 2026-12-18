@@ -559,6 +559,8 @@
   "Проверьте границы полей Ганта, строка {0}.": "Check the Gantt field delimiters on line {0}.",
   "Проверьте границы раздела связей в Markdown.": "Check the delimiters around the relationships section in Markdown.",
   "Проверьте границы списка задач в файле плана.": "Check the task list delimiters in the plan file.",
+  "Проверьте раздел предшественников. Изменение скроет прежние связи.": "Check the predecessors section. This edit would hide existing links.",
+  "Проверьте список работ в плане или КР. Изменение скроет прежние связи.": "Check the task list in the plan or key result. This edit would hide existing links.",
   "Проверьте границы списка связанных работ в карточке КР.": "Check the linked work list delimiters in the key result card.",
   "Проверьте границы списка связанных работ в карточке.": "Check the linked work list delimiters in the card.",
   "Проверьте границы текста в разделе «{0}», строка {1}.": "Check the text delimiters in the “{0}” section on line {1}.",

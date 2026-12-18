@@ -158,6 +158,48 @@ class ActiveMembership(unittest.TestCase):
     def test_move_previously_unlinked_excluded_task(self):
         self.quarter(partial=True)
 
+    def test_target_kr_only_keeps_its_own_scope_and_no_direct_duplicate(self):
+        self.planning.add_task(self.old, self.task)
+        kr = self.result(self.new, [self.task])
+        set_scope(self.root, self.new, "task", self.task, "Проверка решения", self.revision(self.new))
+        revision = self.revision(self.new)
+        preview = self.move()
+        self.assertTrue(preview["targetAlreadyPresent"])
+        self.move(token=preview["token"])
+        self.assertEqual(self.revision(self.new), revision)
+        self.assertEqual(self.planning.view(self.old)["items"], [])
+        target = self.kr.board(self.new)
+        self.assertEqual([r["id"] for r in target["items"]].count(self.task), 1)
+        self.assertEqual(target["plan"]["exclusions"][0]["reason"], "Проверка решения")
+        self.kr.unlink(kr, self.task, self.kr.show(kr)["revision"])
+        self.assertEqual([r["id"] for r in self.planning.view(self.new)["items"]], [self.pickup])
+
+    def test_move_and_link_reuse_existing_alternate_headings(self):
+        self.planning.add_task(self.old, self.task)
+        kr = self.result(self.new, [self.pickup])
+        for key, original, alternate in ((self.new, "## Задачи", "## Связанные работы"),
+                                         (kr, "## Связанные работы", "## Задачи")):
+            path = self.planning.find("plan", key)[0] if key == self.new else self.root / self.kr.show(key)["path"]
+            body = path.read_text(encoding="utf-8")
+            self.assertIn(original, body)
+            path.write_text(body.replace(original, alternate), encoding="utf-8")
+        self.move(token=self.move()["token"])
+        self.assertEqual([r["id"] for r in Planning(self.root).view(self.new)["items"]], [self.pickup, self.task])
+        self.assertNotIn("## Задачи", self.planning.find("plan", self.new)[0].read_text(encoding="utf-8"))
+        self.kr.link(kr, self.task, self.kr.show(kr)["revision"])
+        self.assertEqual([t["id"] for t in KeyResults(self.root).show(kr)["tasks"]], [self.pickup, self.task])
+        self.assertNotIn("## Связанные работы", (self.root / self.kr.show(kr)["path"]).read_text(encoding="utf-8"))
+
+    def test_missing_target_section_cannot_hide_previous_members(self):
+        self.planning.add_task(self.old, self.task)
+        path = self.planning.find("plan", self.new)[0]
+        path.write_text(path.read_text(encoding="utf-8").replace("## Задачи", "## Мои записи"), encoding="utf-8")
+        self.assertEqual([r["id"] for r in self.planning.view(self.new)["items"]], [self.pickup])
+        before = self.files()
+        with self.assertRaises(storage.ConflictError):
+            self.move(token=self.move()["token"])
+        self.assertEqual(before, self.files())
+
     def test_only_kr_links_multiple_results_and_detached_children(self):
         ids = [self.result(self.old, [self.task], label) for label in ("А", "Б")]
         child = self.planning.create_task("Деталь")["id"]

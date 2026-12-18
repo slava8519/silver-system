@@ -116,12 +116,13 @@ def membership(
 
 def remove_member_line(
     root: Path, path: Path, lines: list[str], index: int, *, legacy: bool, newline: str,
+    marker_prefix: str = "<!-- task-id:",
 ) -> None:
-    """Unlink one task in a plan or KR, retaining prose and other legacy ID markers."""
+    """Unlink one task reference, retaining prose and other legacy ID markers."""
     raw = lines[index]
     if legacy:
-        # membership_lines has already validated this marker and decoded the ID.
-        marker = raw.rindex("<!-- task-id:")
+        # The relationship reader has validated the marker and decoded the ID.
+        marker = raw.rindex(marker_prefix)
         ending = raw[len(raw.rstrip("\r\n")):]
         lines[index] = raw[:marker].rstrip() + (ending or newline)
     links = [norm for _, _, norm in link_sections.extract_line_links(root, path.parent, lines[index])
@@ -142,6 +143,11 @@ def strip_legacy_member_markers(lines: list[str]) -> None:
         cleaned = re.sub(r"\s+<!-- task-id: [A-Za-z0-9._~%\-]+ -->\s*$", "", stripped)
         out.append(cleaned + ending)
     lines[:] = out
+
+
+def _member_heading(lines: list[str], fallback: str) -> str:
+    # Use the same priority as membership_lines, including older plans and KRs.
+    return next((h for h in MEMBER_HEADINGS if link_sections.section_window(lines, h) is not None), fallback)
 
 
 def build_members_state(
@@ -170,6 +176,15 @@ def build_members_state(
         if tid in path_by_id:
             entry["path"] = path_by_id[tid]
         result.append(entry)
+    if extra_paths:
+        # A new Markdown section takes precedence over state-only or legacy
+        # membership. Refuse publication if any earlier work would disappear.
+        rows, _ = link_sections.read_clean_bullet_links(
+            root_p, card_path, lines, _member_heading(lines, MEMBER_HEADINGS[0]),
+            allowed_kinds=("task",), target_prefixes=("Tasks/",), state_items=result, location="плане или КР",
+        )
+        if list(rows) != [item["id"] for item in result]:
+            raise storage.ConflictError("Проверьте список работ в плане или КР. Изменение скроет прежние связи.")
     return result
 
 
@@ -181,4 +196,4 @@ def insert_task(
     member = f"- {link}"
     if end is not None or any(l.rstrip("\r\n") in (MEMBERS_BEGIN, MEMBERS_END) or "<!-- task-id:" in l for l in lines):
         strip_legacy_member_markers(lines)
-    link_sections.insert_clean_link(lines, heading, member, newline)
+    link_sections.insert_clean_link(lines, _member_heading(lines, heading), member, newline)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Collection, Mapping
-from ..work.api import CardEntry, FileChange
+from ..work.api import CardEntry, FileChange, remove_member_line
 
 from collections import defaultdict, deque
 from datetime import date, datetime, timezone
@@ -369,7 +369,8 @@ class Dependencies:
             if remove:
                 idx = edges[predecessor_id]
                 if idx >= 0:
-                    del lines[idx]
+                    remove_member_line(self.root, path, lines, idx, legacy=is_legacy,
+                                       newline=newline, marker_prefix="<!-- predecessor-id:")
                 if is_legacy:
                     _strip_legacy_predecessor_markers(lines)
                 new_ids = [pid for pid in edges if pid != predecessor_id]
@@ -381,8 +382,12 @@ class Dependencies:
                 if is_legacy:
                     _strip_legacy_predecessor_markers(lines)
                 link = storage.markdown_link(parent_record["title"], parent, path.parent)
-                link_sections.insert_clean_link(lines, _HEADINGS[0], f"- {link}", newline)
+                heading = next((h for h in _HEADINGS if link_sections.section_window(lines, h)), _HEADINGS[0])
+                link_sections.insert_clean_link(lines, heading, f"- {link}", newline)
                 new_ids = [*edges.keys(), predecessor_id]
+                staged = {**record, "body": "".join(lines)}
+                if predecessor_ids(staged, root=self.root) != new_ids:
+                    raise storage.ConflictError("Проверьте раздел предшественников. Изменение скроет прежние связи.")
             predecessor = graph.describe(predecessor_id)
             change = {"action": "remove" if remove else "add", "actor": actor,
                       "updated": datetime.now(timezone.utc).isoformat(),

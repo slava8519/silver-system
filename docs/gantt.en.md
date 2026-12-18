@@ -223,6 +223,8 @@ In the fresh example ask Codex to **move the database recovery test forecast usi
 
 A milestone is an event with zero duration. In **Запуск Маяка**, **Готовность к переключению** is a milestone with its own card and agreed date. On that card specify which tasks must finish first. The same dependency applies in other plans using those work items.
 
+In Gateway, read `task_manage(action="dependency", id=B)` and check both predecessors and successors. If B depends on A, use `task_manage(action="dependency", id=B, predecessor=A, revision=REV_B)`. Add `remove=true` to drop the link. Both edits require the revision you read for B. Links apply across active plans and leave current dates intact.
+
 Select a predecessor and choose **What if…**. Enter a proposed finish date. For each affected row, the calculation shows the previous and proposed forecast, the plans that include it, and any calendar days of slack or delay against a known due date. A milestone with several predecessors can occur on the latest predecessor’s finish date. Its own later estimate is retained. A missing finish date or task duration is explained in the preview.
 
 Close the preview to try another date. Confirm it to save the calculated forecast changes. The agreed date and actual completion remain separately editable. If a link would create a cycle, the message lists the chain back to the original task. [Dependency commands](../.agents/skills/brain-plan/references/dependencies.md)

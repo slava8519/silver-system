@@ -193,6 +193,8 @@ def tool_task_manage() -> dict[str, Any]:
             "the exact primary original source of a new work event on this task. No owner_confirmed. "
             "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
             "from the TARGET plan, after checking existing membership. Stop on conflict. "
+            "For dependency read id alone first, then include its revision and predecessor to add a link "
+            "or also remove=true to drop it. Links apply to the shared task in every active plan. "
             "For schedule, send id, field and value without revision to preview. "
             "For start and baseline use actor='ai' and dated sources. To replace a manual date or clear it, "
             "supply reason and owner_confirmed=true only after owner consent. Review plans and dependencies. "

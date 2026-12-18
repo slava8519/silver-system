@@ -14,7 +14,7 @@ from .policy import digest
 
 Json = dict[str, Any]
 # Hash of the complete direct tools/list, including field types, defaults and descriptions.
-CONTRACT = "3d80a4c6ce0e0eeb9720e4aa75fe697e7d659febcc1b520bd174cd5ec50970cb"
+CONTRACT = "04120526902bb38094c44dc056a3030b9c3b8aa59dd95520c4b6c87d27cc4a8e"
 _BASIC = {"vault_overview": "read", "vault_search": "read", "read_lines": "read",
           "record_get": "read", "open_web": "web"}
 _PEOPLE = "list show teams team_show org_tree org_chain evidence review_packet"
@@ -131,7 +131,7 @@ def _target(args: Json, *keys: str) -> None:
 def requires_approval(name: str, args: Json) -> bool:
     """Only for writes. Model-provided authorship and consent flags are untrusted."""
     action = args.get("action")
-    if name == "task_manage" and action == "add_to_plan":
+    if name == "task_manage" and action in ("add_to_plan", "dependency"):
         revision = args.get("revision")
         if not isinstance(revision, str) or not revision.strip():
             raise InputError("missing_field", "revision", code="revision_required")

@@ -49,6 +49,26 @@ class GanttMetrics(unittest.TestCase):
         plan_tree.add_commands(parser.add_subparsers(dest="command"))
         return plan_tree.run(self.root, parser.parse_args(args))
 
+    def test_move_milestone_removes_just_its_point_and_preserves_metric_settings(self) -> None:
+        original = self.assign(owner="objective", short_label="Циклы")
+        target = self.work.create_plan("Следующий квартал")
+        key = self.events[1]["id"]
+        before = self.work.task(key)
+        args = {"id": self.plan, "taskId": key, "revision": original["revision"], "present": False,
+                "targetPlanId": target["id"], "targetRevision": target["revision"]}
+        route = "/api/plan/membership"
+        preview = planning_request(self.root, route, args, post=True)
+        self.assertEqual(preview["metricPoints"], [{"resultId": self.kr["id"], "criterionId": "primary", "target": "7"}])
+        self.assertIn(key, metric_task_ids(self.root, self.plan))
+        planning_request(self.root, route, {**args, "token": preview["token"]}, post=True)
+        self.assertEqual(metric_task_ids(self.root, self.plan), {self.events[i]["id"] for i in (0, 2)})
+        self.assertEqual(metric_task_ids(self.root, target["id"]), set())
+        binding, = self.okr.board(self.plan, metric_history=True)["metricBindings"]
+        self.assertEqual((binding["shortLabel"], binding["owner"]), ("Циклы", "objective"))
+        self.assertEqual(self.work.task(key), before)
+        self.assertEqual([r["id"] for r in self.chart.view(target["id"])["items"]], [key])
+        self.assertNotIn(key, [r["id"] for r in self.chart.view(self.plan)["items"]])
+
     def test_calendar_links_use_one_criterion_without_altering_work_or_weights(self) -> None:
         initial = self.chart.view(self.plan)
         self.assertEqual(len(initial["metrics"]), 2)
