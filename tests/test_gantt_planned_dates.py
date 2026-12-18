@@ -144,6 +144,22 @@ class PlannedDates(unittest.TestCase):
         self.error(**dict(args, action="gantt_edit", revision=self.planning.task(self.item)["revision"]))
         self.assertIsNone(self.planning.task(self.item)["start"])
 
+    def test_planned_dates_cannot_be_inferred_from_the_forecast_or_dateline(self) -> None:
+        note = storage.create(self.root, "note", "Сроки",
+                              "2027-01-21. Прогноз сдачи 2027-02-03.\n"
+                              "Плановое начало 2027-01-21, плановое окончание 2027-02-02.")
+        first = storage.read_record(note)["body_start"]
+        ref = {"path": note.relative_to(self.root).as_posix(), "line": first}
+        for field in ("start", "baseline"):
+            args = dict(action="schedule", id=self.item, field=field)
+            for value in ("2027-01-21", "2027-02-03"):
+                self.error(**args, value=value, sources=[ref])
+            planned = dict(ref, line=first + 1)
+            value, wrong = ("2027-01-21", "2027-02-02") if field == "start" else ("2027-02-02", "2027-01-21")
+            self.error(**args, value=wrong, sources=[planned])
+            self.error(**args, value=value, source=planned)
+            self.assertTrue(self.call("task_manage", **args, value=value, sources=[planned])["changed"])
+
     def test_invalid_selector_omits_unrelated_changes_hint(self) -> None:
         message = self.error("plan_read", action="task_show", id=self.item, plan_id="plan-id")
         self.assertIn("Invalid argument plan_id", message)

@@ -219,6 +219,7 @@ class OriginalMeasurementTests(unittest.TestCase):
 
     def test_schedule_rechecks_original_access_including_retries(self) -> None:
         from second_brain.planning.api import Schedule
+        from second_brain.reports.weekly_evidence import build_weekly_evidence
 
         task = Planning(self.root).create_task("Сверить акт")
         schedule = Schedule(self.root)
@@ -231,13 +232,85 @@ class OriginalMeasurementTests(unittest.TestCase):
         token = schedule.preview(*args, **opts)["revision"]
         saved = schedule.apply(*args, token, **opts)
         self.assertIn("ConfidentialExcerpt", str(saved["change"]))
+        Planning(self.root).add_task(self.plan, task["id"])
+        cycles = Cycles(self.root)
+        cycles.close(self.plan, cycles.preview(self.plan)["revision"])
+        self.assertEqual(build_weekly_evidence(self.root, self.plan, start=DAY, end=DAY)["eventCount"], 1)
         self.archive(text, actions=[dict(kind="context", line=1, quote=text, personal=True)])
+        hidden = build_weekly_evidence(self.root, self.plan, start=DAY, end=DAY)
+        self.assertEqual(hidden["eventCount"], 0)
+        self.assertNotIn("ConfidentialExcerpt", str(hidden))
         with self.assertRaises(ValueError):
             schedule.preview(*args, **opts)
         replay = schedule.apply(*args, token, **opts)
         self.assertTrue(replay["replayed"])
         self.assertNotIn("ConfidentialExcerpt", str(replay))
         self.assertNotIn("ConfidentialExcerpt", str(schedule.history(task["id"])))
+
+    def test_mcp_planned_dates_recheck_original_access_on_read_and_replay(self) -> None:
+        task = Planning(self.root).create_task("Согласование замен", due="2027-02-03")
+        server = SecondBrainMCPServer(self.root)
+        self.addCleanup(server.close)
+        marker = "ConfidentialExcerpt"
+        lines = ["Прогноз сдачи 2027-02-03.", f"Плановое начало 2027-01-21. {marker}.",
+                 f"Плановое окончание 2027-02-02. {marker}."]
+        path = self.root / "Sources/Extracted/import/transcript.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes("\r\n".join(lines).encode("utf-8-sig"))
+
+        def call(tool: str, **args: Any) -> Row:
+            response = server.call_tool(tool, dict(id=task["id"], **args))
+            self.assertFalse(response["isError"], response)
+            return response["structuredContent"]
+
+        requests: dict[str, Row] = {}
+        for number, (field, value) in enumerate(
+            (("forecast", "2027-02-03"), ("start", "2027-01-21"), ("baseline", "2027-02-02")), 1
+        ):
+            ref = dict(path=path.relative_to(self.root).as_posix(), line=number)
+            args: Row = dict(action="schedule", field=field, value=value, sources=[ref], reason=lines[number - 1])
+            preview = call("task_manage", **args)
+            requests[field] = dict(args, revision=preview["revision"])
+            call("task_manage", **requests[field])
+            event, = call("plan_read", action="task_history", field=field)["items"]
+            self.assertEqual(event["sources"][0]["quote"], lines[number - 1])
+            self.assertIn("href", event["sources"][0])
+
+        before = call("plan_read", action="task_show")
+        self.assertIn(marker, str(before["history"]))
+        original = self.archive(*lines, actions=[
+            dict(kind="context", line=i, quote=line, personal=i > 1) for i, line in enumerate(lines, 1)
+        ])
+        detail = call("plan_read", action="task_show")
+        self.assertNotIn(marker, str(detail))
+        self.assertEqual(detail["revision"], before["revision"])
+        self.assertEqual((detail["due"], detail["forecast"], detail["completed"]), ("2027-02-03", "2027-02-03", None))
+        self.assertEqual(detail["scheduleHistory"], before["scheduleHistory"])
+        self.assertEqual(detail["scheduleHistory"][0]["sources"][0]["quote"], lines[0])
+        journal = {entry["field"]: entry for entry in detail["history"]}
+        for field in ("start", "baseline"):
+            with self.subTest(field=field):
+                request = requests[field]
+                retry = {k: v for k, v in request.items() if k != "revision"}
+                refused = server.call_tool("task_manage", dict(id=task["id"], **retry))
+                self.assertTrue(refused["isError"])
+                self.assertNotIn(marker, str(refused))
+                replay = call("task_manage", **request)
+                self.assertTrue(replay["replayed"])
+                self.assertNotIn(marker, str(replay))
+                self.assertEqual(replay["taskRevision"], before["revision"])
+                event, = call("plan_read", action="task_history", field=field)["items"]
+                self.assertEqual(event["domain"], "ganttHistory")
+                self.assertEqual(detail[field], request["value"])
+                for entry in (journal[field], event, replay["change"]):
+                    self.assertEqual((entry["actor"], entry["revision"], entry["after"]),
+                                     ("ai", request["revision"], request["value"]))
+                    self.assertFalse(entry.get("reason"))
+                    source, = entry["sources"]
+                    self.assertEqual(source["id"], original["id"])
+                    self.assertTrue(source["unavailable"])
+                    self.assertNotIn("quote", source)
+                    self.assertNotIn("href", source)
 
     def test_restricted_original_covers_live_and_frozen_tasks_resolutions_and_metrics(self) -> None:
         from second_brain.interfaces.web.intake_web import show_source_document

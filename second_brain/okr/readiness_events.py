@@ -9,7 +9,7 @@ from typing import Any, Mapping, Optional, Sequence
 from ..core import evidence, linked_facts, originals, receipts, state_store, storage
 from ..core.project_layout import MAX_STREAM_SOURCES
 from ..core.text_utils import normalize, stem_normalized_word, word_stems
-from ..inbox.rules_api import zero_estimate_permission
+from ..core.intake_rules import zero_estimate_permission
 from ..people.visibility_api import require_shared_sources
 from ..work.api import task_is_inactive
 from .okr_core import dated_observation, measured_date
@@ -198,9 +198,11 @@ def validate_estimate(
         decision["workEventId"] = work_event(root, record, readings, prior, decision, line)
         return
     date = decision["date"]
-    dated_observation(date, line, source["quote"])
+    statement, quote, _ = dated_observation(date, line, source["quote"])
     if value == "0":
         _initial_zero(root, record, decision, line)
+    elif not prior and evidence.no_progress_report(statement, quote, date):
+        raise storage.ConflictError("Сверьте дату и новый результат перед изменением готовности.")
     elif prior and (date < prior["date"] or not evidence.reports_work(line, source["quote"], date)):
         raise storage.ConflictError("Сверьте дату и новый результат перед изменением готовности.")
     _check_novelty((), source, readings, line)

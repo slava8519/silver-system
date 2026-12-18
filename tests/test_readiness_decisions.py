@@ -167,6 +167,7 @@ class ReadinessDecisions(unittest.TestCase):
         refs = [dict(date=day, sources=[dict(path=note.relative_to(self.root).as_posix(), line=first + i)])
                 for i, day in enumerate((DAY, LATER, LATER, LATER))]
         self.decide(task, refs[3], 0, reject=True)
+        self.decide(task, refs[1], 100, reject=True)
         self.decide(task, refs[0], 40)
         self.decide(task, refs[0], 95, reject=True)
         self.decide(task, refs[1], 70, reject=True)
@@ -192,7 +193,10 @@ class ReadinessDecisions(unittest.TestCase):
     def test_initial_zero_needs_current_permission_and_the_tasks_own_project(self) -> None:
         allow = "Пустую строку без фактов о начале допустимо оценивать в ноль по датированной карточке проекта."
         for area, rule, permitted in (("ИТ", allow, True), ("Дом", "Не ставить ноль без подтверждения.", False),
-                                      ("Ароматы", None, False), ("Отдых", allow + " Ноль запрещён.", False)):
+                                      ("Ароматы", None, False), ("Отдых", allow + " Ноль запрещён.", False),
+                                      ("Ноль", allow.replace("ноль", "0.00%"), True),
+                                      ("Дробь с точкой", allow.replace("ноль", "0.5%"), False),
+                                      ("Дробь с запятой", allow.replace("ноль", "0,5%"), False)):
             with self.subTest(area=area):
                 task = self.task(area)
                 event = self.event(task, "Работа включена в план квартала.")
@@ -200,6 +204,7 @@ class ReadinessDecisions(unittest.TestCase):
                 source = dict(path=project["path"], line=project["events"][0]["line"], quote=event["sources"][0]["quote"])
                 if rule:
                     policy = Routing(self.root).save_rule(dict(direction=task["direction"], instructions=rule))
+                self.decide(task, event, 100, reject=True, source=source)
                 self.decide(task, event, 0, reject=True, source={**source, "quote": "Работа включена в план квартала."})
                 result = self.decide(task, event, 0, reject=not permitted, source=source, reason="Без фактов о начале.")
                 if permitted:

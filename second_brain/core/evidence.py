@@ -324,6 +324,12 @@ def confirmed_not_started(line: str, quote: str) -> bool:
                           r"(?<![\w.,])0(?:[.,]0+)?\s*%", quote, re.I))
 
 
+def no_progress_report(line: str, quote: str, day: str) -> bool:
+    """Reject explicit non-starts, retractions and planning-only updates as positive estimates."""
+    return bool(_RETRACTION.search(line) or confirmed_not_started(line, quote)
+                or (_NOT_WORK.search(line) and not reports_work(line, quote, day)))
+
+
 def _performed_clause(statement: str, left: int, right: int, day: str) -> bool:
     """Require the result verb inside the quote, retaining the surrounding clause for negatives."""
     if re.search(r"\?|\b(?:если|бы|if|unless|пересказ|повторяю|цитирую|quoted|forwarded|"
@@ -377,13 +383,18 @@ def _schedule_dates(date: str, line: str) -> dict[tuple[int, int], str]:
     return dates
 
 
-_FORECAST = re.compile(r"\b(?:прогноз\w*|ожида\w*|ориентир\w*|рассчитыва\w*|завершим|планируем|forecast\w*|expect\w*|eta)\b", re.I)
+_FORECAST = re.compile(r"\b(?:прогноз\w*|ожида\w*|ориентир\w*|рассчитыва\w*|завершим|планируем|"
+                       r"по (?:первой |новой )?оценке|forecast\w*|expect\w*|eta)\b", re.I)
 _AGREED = re.compile(r"\b(?:согласован\w*|договорил\w*|дедлайн\w*|deadline|agreed|due)\b", re.I)
+_START = re.compile(r"\b(?:начал[оа]|начинаем|начн[её]м|старт\w*|start(?:ing)?)\b", re.I)
+_BASELINE = re.compile(r"\b(?:планов\w+ (?:конец|окончание|завершение)|базов\w+ дат\w*|"
+                       r"(?:окончание|завершение) по плану|baseline|planned (?:end|finish))\b", re.I)
 
 
-def _forecast_in_quote(date: str, quote: str, line: str) -> set[str]:
+def _schedule_claims(field: str, date: str, quote: str, line: str) -> set[str]:
     """Collect explicit targets, excluding a report dateline, a deadline and a clipped year."""
-    dates = _schedule_dates(date, line)
+    dates = _schedule_dates(date, line) if field == "forecast" else date_spans(line)
+    cues = {"forecast": _FORECAST, "start": _START, "baseline": _BASELINE}
     if _RETRACTION.search(line) or _WITHDRAWAL.search(line):
         return set()
     claims = set()
@@ -394,15 +405,25 @@ def _forecast_in_quote(date: str, quote: str, line: str) -> set[str]:
             continue
         for match in re.finditer(r"[^,;]+", sentence):
             clause = match[0]
-            cue = _FORECAST.search(clause)
-            if not cue or _AGREED.search(clause) or re.search(r"\b(?:не|отмен\w*|not|cancelled)\b", clause, re.I):
+            cue = cues[field].search(clause)
+            if not cue or re.search(r"\b(?:не|отмен\w*|not|cancelled)\b", clause, re.I):
+                continue
+            if field == "forecast" and _AGREED.search(clause):
+                continue
+            if (field != "start" and _START.search(clause)) or (field != "baseline" and _BASELINE.search(clause)):
+                continue
+            if field != "forecast" and re.search(r"\b(?:прогноз\w*|forecast\w*|eta)\b", clause, re.I):
                 continue
             start, end = left + match.start(), left + match.end()
             for (a, b), target in dates.items():
                 if not (start <= a and b <= end):
                     continue
-                if b <= start + cue.start() and not line[start:a].strip(" -*#\t") and line[b:].startswith("."):
-                    continue
+                # A leading dateline can be followed by "года" or plain text,
+                # without a full stop. Only an explicit date-as-label can precede the cue.
+                if b <= start + cue.start():
+                    if (line[b:start + cue.start()].strip() not in ("—", "–", "-")
+                            or any(start + cue.end() <= x < end for x, _ in dates)):
+                        continue
                 if any(m.start() <= a and b <= m.end() for m in quoted):
                     claims.add(target)
     return claims
@@ -449,6 +470,7 @@ def verify_sources(
     allow_originals: bool = False,
     completion_date: str | None = None,
     forecast_date: str | None = None,
+    planned_date: tuple[str, str] | None = None,
     clear_completion: bool = False,
     max_sources: int = 8,
 ) -> list[EvidenceRef]:
@@ -457,19 +479,22 @@ def verify_sources(
                          else f"Укажите до {max_sources} ссылок на отдельные строки.")
     sources: list[EvidenceRef] = []
     confirmed_date = False
-    forecasts: set[str] = set()
+    claim = ("forecast", forecast_date) if forecast_date else planned_date
+    targets: set[str] = set()
     withdrawn = False
     for item in provided:
         source, line = verify_source_line(root, item, allow_originals=allow_originals)
-        if forecast_date:
-            forecasts.update(_forecast_in_quote(forecast_date, source["quote"], line))
+        if claim:
+            targets.update(_schedule_claims(*claim, source["quote"], line))
         if completion_date and _completion_date_in_quote(completion_date, source["quote"], line):
             confirmed_date = True
         if clear_completion and _withdrawal_in_quote(source["quote"], line):
             withdrawn = True
         if source not in sources:
             sources.append(source)
-    if forecast_date and forecasts != {forecast_date}:
+    if planned_date and targets != {planned_date[1]}:
+        raise ValueError("Для плановой даты укажите источник с датой или owner_confirmed=true и reason.")
+    if forecast_date and targets != {forecast_date}:
         raise ValueError("Укажите строку с датой прогноза. Для расчётного прогноза укажите обоснование без цитаты.")
     if completion_date and not confirmed_date:
         raise ValueError("Укажите цитату с подтверждённым результатом и однозначной датой завершения "

@@ -44,7 +44,7 @@ task_manage(action="schedule", id=TASK_ID, field="start", value="2027-01-21", ac
 
 Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with the preview's `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
 
-Agent edits retain `actor="ai"`. For a new date you can supply `sources` with a dated quote. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and a `reason`. Daily Gateway also requires owner approval for that write. Verify the result with `plan_read(action="task_history", task_id=TASK_ID, field="start")` or `field="baseline"`. These entries stay in the Gantt journal. The `field="all"` query continues to group the three separate histories for deadline, forecast and completion.
+Agent edits retain `actor="ai"`. For a new date you can supply `sources` with a quote that identifies the planned start or finish and gives its full date. A report date or forecast alone cannot establish the plan. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and a `reason`. Daily Gateway also requires owner approval for that write. Verify the result with `plan_read(action="task_history", task_id=TASK_ID, field="start")` or `field="baseline"`. These entries stay in the Gantt journal. The `field="all"` query continues to group the three separate histories for deadline, forecast and completion.
 
 ### Changing dates and checking their history
 

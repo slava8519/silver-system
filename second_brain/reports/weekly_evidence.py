@@ -328,7 +328,7 @@ def _events(row: SnapshotRow, current: TaskLocation | None, cutoff: Cutoff, star
     try:
         sources = _sources(root, change["sources"])
         if not confirmed:
-            verify_sources(root, sources, completion_date=completion)
+            verify_sources(root, sources, allow_originals=True, completion_date=completion)
         completion_sources.extend(sources)
     except (ValueError, OSError):
         # A manual reason can quote the unavailable original verbatim.

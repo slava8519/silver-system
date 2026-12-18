@@ -13,6 +13,7 @@ from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
 from ..okr.api import current_readiness, newer_event, visible_snapshot
 from .planning import Planning
+from .schedule_entries import PLAN_DATES
 
 
 DirectionEvents = dict[str, list[tuple[str, int, str, str]]]
@@ -61,12 +62,12 @@ def _direction_event_index(root: Path, direction_ids: set[str]) -> DirectionEven
 
 
 def _last_review_day(root: Path, record: Mapping[str, Any]) -> str | None:
-    """Latest ISO date recorded in the task's Gantt history, if any."""
+    """A change to planned dates does not review the task's evidence."""
     changes = changes_for(record, record["body"].splitlines(keepends=True), root=root)
     dates = [
         str(change.get("updated") or "")[:10]
         for change in changes
-        if isinstance(change, dict) and len(str(change.get("updated") or "")) >= 10
+        if change.get("field") not in PLAN_DATES and len(str(change.get("updated") or "")) >= 10
     ]
     valid = [d for d in dates if storage.iso_date(d) is not None]
     return max(valid) if valid else None

@@ -192,6 +192,15 @@ class PeriodAnalyticsTests(Stage3AnalyticsFixture):
             revision=rev_perf,
         )
 
+        # A later edit to either planned date must leave the unrated task's direction event visible.
+        schedule = planning.Schedule(self.root)
+        with patch("second_brain.planning.schedule.datetime") as clock:
+            clock.now.return_value.isoformat.return_value = "2026-10-14T12:00:00+00:00"
+            for field, day in (("start", "2026-10-16"), ("baseline", "2026-10-24")):
+                preview = schedule.preview(t_unrated["id"], field, day, actor="manual")
+                saved = schedule.apply(t_unrated["id"], field, day, preview["revision"], actor="manual")
+                self.assertTrue(saved["changed"])
+
         # Verify task read count stays == 1 (no N+1 regression!)
         calls = []
         orig_read_entries = planning.Planning.read_entries

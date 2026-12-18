@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
-from typing import Any, Collection, Mapping
+from typing import Any, Mapping
 
 from ..core import state_store, storage
 from ..core.originals import bytes_digest
-from ..core.types import Record
+from ..core.intake_rules import (
+    DEFAULT_DIRECTION_FIELDS, DEFAULT_PROJECT_FIELDS, IntakeRules, direction_permissions, validate_permissions,
+    parse_rule_parts as parse_rule_parts, project_permissions, validate_instructions,
+)
 from .inbox import Inbox, KINDS, VISIBILITY
 from .event_sources import event_sources, verify_event_visibility
 from .inbox_markers import (
@@ -21,13 +24,6 @@ from ..people.api import is_single_line
 from ..project_records.api import append_field_change, next_brief_history, prepare_inbox_update
 
 
-_RULE_FIELDS = ("direction", "project_fields", "direction_fields", "person_visibilities")
-_PROJECT_PERMISSIONS = (*storage.STATE_FIELDS, "event", "summary")
-_DEFAULT_PROJECT_FIELDS = ("event", "summary")
-_DIRECTION_PERMISSIONS = ("event", "summary", "desk", "next_step")
-_DEFAULT_DIRECTION_FIELDS = ("event", "summary", "desk")
-_DEFAULT_INSTRUCTIONS = ("Для однозначно названного проекта сохраняй подтверждённые общедоступные события. "
-                         "Обновляй «Коротко», когда новый факт меняет положение проекта.")
 _UNSET = object()
 _LABELS = {"status": "Статус", "due": "Срок", "next_step": "Следующий шаг"}
 _NEGATED_PREFIX = re.compile(
@@ -89,107 +85,7 @@ def _check_field_excerpt(value: str, quote: str, line: str, field: str) -> bool:
     return needs_confirmation
 
 
-def _permissions(values: object, allowed: Collection[str]) -> list[str]:
-    if not isinstance(values, list) or not all(isinstance(v, str) and v in allowed for v in values):
-        raise ValueError("В правиле указаны неизвестные поля проекта или области видимости.")
-    return list(dict.fromkeys(values))
-
-
-def _project_permissions(values: object) -> list[str]:
-    fields = _permissions(values, _PROJECT_PERMISSIONS)
-    if "summary" in fields and "event" not in fields:
-        raise ValueError("Для «Коротко по событиям проекта» (summary) включите «События проекта» (event).")
-    return fields
-
-
-def _direction_permissions(values: object) -> list[str]:
-    fields = _permissions(values, _DIRECTION_PERMISSIONS)
-    if "summary" in fields and "event" not in fields:
-        raise ValueError("Для «Коротко по событиям направления» (summary) включите «События направления» (event).")
-    return fields
-
-
-def _instructions(text: object) -> str:
-    if not isinstance(text, str) or not text.strip() or "\0" in text:
-        raise ValueError("Напишите, какие входящие относятся к направлению и как с ними поступать.")
-    return text.strip()
-
-
-def parse_rule_parts(data: bytes) -> tuple[dict[str, str | list[str]], bytes, dict[str, int]]:
-    lines = data.splitlines(keepends=True)
-    end = next((n for n in range(1, len(lines)) if lines[n].rstrip(b"\r\n") in (b"---", b"...")), None)
-    if not lines or lines[0].rstrip(b"\r\n") != b"---" or end is None:
-        raise ValueError("Проверьте YAML-шапку правила разбора.")
-    fields: dict[str, str | list[str]] = {}
-    numbers: dict[str, int] = {}
-    for n, raw in enumerate(lines[1:end], 2):
-        key, sep, value = raw.decode("utf-8").partition(":")
-        if not sep or key not in _RULE_FIELDS:
-            continue
-        if key in fields:
-            raise ValueError("Повтор поля в правиле разбора.")
-        numbers[key] = n
-        fields[key] = storage.parse_scalar(value) if key == "direction" else storage.parse_aliases(value)
-        # A flow list, including an explicit empty list, defines each permission set.
-        if key != "direction" and not value.lstrip().startswith("["):
-            raise ValueError("Запишите разрешения правила списком в квадратных скобках.")
-    if not {"direction", "person_visibilities"} <= fields.keys():
-        raise ValueError("В правиле нужны direction и person_visibilities.")
-    fields.setdefault("project_fields", list(_DEFAULT_PROJECT_FIELDS))
-    fields["project_fields"] = _project_permissions(fields["project_fields"])
-    fields.setdefault("direction_fields", list(_DEFAULT_DIRECTION_FIELDS))
-    fields["direction_fields"] = _direction_permissions(fields["direction_fields"])
-    fields["person_visibilities"] = _permissions(fields["person_visibilities"], VISIBILITY)
-    fields["instructions"] = _instructions(b"".join(lines[end + 1:]).decode("utf-8"))
-    return fields, b"".join(lines[:end + 1]), numbers
-
-
-class Routing:
-    def __init__(self, root: Path | str) -> None:
-        self.root = Path(root).expanduser().resolve()
-
-    def rule_path(self, direction: str) -> Path:
-        # IDs in older vaults can contain punctuation unsafe in filenames.
-        name = direction if re.fullmatch(r"[\w-]{1,90}", direction, re.ASCII) else "_" + bytes_digest(direction.encode())
-        return storage.inside_vault(self.root, Path("Settings/Intake") / (name + ".md"))
-
-    def direction(self, direction: str) -> Record:
-        if not is_single_line(direction):
-            raise ValueError("Укажите ID существующего направления.")
-        record = storage.read_record(storage.find_record(self.root, direction))
-        if record["type"] != "direction" or record["id"] != direction:
-            raise ValueError("Укажите ID существующего направления.")
-        return record
-
-    def rule(self, record: Record) -> dict[str, Any]:
-        direction = record["id"]
-        path = self.rule_path(direction)
-        row: dict[str, Any] = {"direction": direction, "title": record["title"], "aliases": record["aliases"],
-               "instructions": "", "project_fields": [], "direction_fields": [], "person_visibilities": [],
-               "revision": None, "path": None}
-        if path.exists():
-            data = path.read_bytes()
-            row["revision"] = bytes_digest(data)
-            row["path"] = path.relative_to(self.root).as_posix()
-            try:
-                fields, _, _ = parse_rule_parts(data)
-                if fields["direction"] != direction:
-                    raise ValueError("ID в правиле не совпадает с направлением.")
-                row.update(fields)
-            except ValueError as error:
-                row["error"] = str(error)
-        else:
-            row.update(
-                instructions=_DEFAULT_INSTRUCTIONS,
-                project_fields=list(_DEFAULT_PROJECT_FIELDS),
-                direction_fields=list(_DEFAULT_DIRECTION_FIELDS),
-            )
-        return row
-
-    def rules(self) -> list[dict[str, Any]]:
-        rows = (self.rule(record) for record in storage.direction_headers(self.root))
-        return sorted(rows, key=lambda row: (row["title"].casefold(), row["direction"]))
-
+class Routing(IntakeRules):
     def save_rule(self, data: Mapping[str, Any]) -> dict[str, Any]:
         required = {"direction", "instructions"}
         allowed = required | {"project_fields", "direction_fields", "person_visibilities", "expected_revision"}
@@ -201,7 +97,7 @@ class Routing:
         self, direction: str, instructions: str, project_fields: object = _UNSET, person_visibilities: object = _UNSET,
         expected_revision: str | None = None, *, direction_fields: object = _UNSET,
     ) -> dict[str, Any]:
-        content = _instructions(instructions)
+        content = validate_instructions(instructions)
         with storage.write_lock(self.root):
             record = self.direction(direction)
             path = self.rule_path(direction)
@@ -211,8 +107,8 @@ class Routing:
                 raise storage.ConflictError("Правила направления изменились. Перечитайте их.")
             if before is None:
                 previous: dict[str, str | list[str]] = {
-                    "project_fields": list(_DEFAULT_PROJECT_FIELDS),
-                    "direction_fields": list(_DEFAULT_DIRECTION_FIELDS),
+                    "project_fields": list(DEFAULT_PROJECT_FIELDS),
+                    "direction_fields": list(DEFAULT_DIRECTION_FIELDS),
                     "person_visibilities": [],
                 }
             else:
@@ -220,10 +116,10 @@ class Routing:
                 if previous["direction"] != direction:
                     raise storage.ConflictError("Сверьте владельца файла правила в Markdown.")
             permissions = {
-                "project_fields": previous["project_fields"] if project_fields is _UNSET else _project_permissions(project_fields),
-                "direction_fields": previous["direction_fields"] if direction_fields is _UNSET else _direction_permissions(direction_fields),
+                "project_fields": previous["project_fields"] if project_fields is _UNSET else project_permissions(project_fields),
+                "direction_fields": previous["direction_fields"] if direction_fields is _UNSET else direction_permissions(direction_fields),
                 "person_visibilities": previous["person_visibilities"] if person_visibilities is _UNSET
-                                       else _permissions(person_visibilities, VISIBILITY),
+                                       else validate_permissions(person_visibilities, VISIBILITY),
             }
             if before is None:
                 fields = {"direction": direction, **permissions}

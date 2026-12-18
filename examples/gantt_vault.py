@@ -87,8 +87,7 @@ def seed_milestone_practice(root):
         if task["forecast"] and not card["forecast"] and not any(
             change["field"] == "forecast" for change in schedule.history(identifier)
         ):
-            options = {"actor": "ai", "reason": f"Первый прогноз по работе «{before}»",
-                       "sources": [source(agreement)]}
+            options = {"actor": "ai", "reason": f"Первый прогноз по работе «{before}»"}
             baseline = schedule.preview(identifier, "forecast", task["forecast"], **options)
             schedule.apply(identifier, "forecast", task["forecast"], baseline["revision"], **options)
 

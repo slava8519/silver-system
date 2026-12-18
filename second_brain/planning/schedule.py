@@ -8,7 +8,7 @@ import re
 from typing import Any, Iterable, Iterator, Mapping
 
 from ..core import plan_transaction, state_store, storage
-from ..core.evidence import dated_quote, verify_sources
+from ..core.evidence import verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
 from ..people.visibility_api import require_shared_sources
 from .dependencies import date_impact
@@ -85,7 +85,7 @@ def _check_plan_date(
     if (last and (last.get("after") != before or last.get("actor") != "ai" or last.get("ownerConfirmed"))
             or not last and before is not None):
         raise ValueError("Для изменения ручной даты нужны owner_confirmed=true и пояснение в reason.")
-    if not value or not dated_quote(value, request["sources"]):
+    if not value or not request["sources"]:
         raise ValueError("Для плановой даты укажите источник с датой или owner_confirmed=true и reason.")
 
 
@@ -113,8 +113,11 @@ class Schedule:
         before = current_field(record, header, request["field"])
         check_completion = request["field"] == "completed" and not owner_basis(request)
         cited_forecast = request["field"] == "forecast" and request["sources"] and request["actor"] == "ai"
+        cited_plan = (request["field"] in PLAN_DATES and request["after"] and request["after"] != before
+                      and request["actor"] == "ai" and not owner_basis(request) and request["sources"])
         sources = verify_sources(self.root, request["sources"], allow_originals=True,
                                  forecast_date=request["after"] if cited_forecast else None,
+                                 planned_date=(request["field"], request["after"]) if cited_plan else None,
                                  completion_date=request["after"] if check_completion else None,
                                  clear_completion=check_completion and before is not None and request["after"] is None)
         require_shared_sources(self.root, sources)

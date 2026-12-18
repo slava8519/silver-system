@@ -67,7 +67,8 @@ class MCPToolsTests(MCPServerFixture):
                 "type": "note",
                 "title": "Lab Log",
                 "direction": direction["id"],
-                "body": "2026-12-01 Labdanum tincture filtered at 15% concentration.\nSee [Amber Accord](../Projects/Amber%20Accord.md).\n",
+                "body": "2026-12-01 Labdanum tincture filtered at 15% concentration.\n"
+                        "Blend forecast 2026-12-12.\nSee [Amber Accord](../Projects/Amber%20Accord.md).\n",
                 "request_id": "note-req-1",
             },
         )
@@ -243,6 +244,7 @@ class MCPToolsTests(MCPServerFixture):
         self.assertEqual(t1_show["id"], t1["id"])
 
         # Schedule preview + apply forecast, dependency link + scenario preview, readiness, gantt_edit
+        forecast_source = {"path": ren_ok["to"], "line": note_line + 1, "quote": "Blend forecast 2026-12-12."}
         prev_fc = call(
             "task_manage",
             {
@@ -251,7 +253,7 @@ class MCPToolsTests(MCPServerFixture):
                 "field": "forecast",
                 "value": "2026-12-12",
                 "reason": "Extra maceration",
-                "sources": [{"path": ren_ok["to"], "line": note_line, "quote": note_quote}],
+                "sources": [forecast_source],
             },
         )
         app_fc = call(
@@ -263,7 +265,7 @@ class MCPToolsTests(MCPServerFixture):
                 "value": "2026-12-12",
                 "revision": prev_fc["revision"],
                 "reason": "Extra maceration",
-                "sources": [{"path": ren_ok["to"], "line": note_line, "quote": note_quote}],
+                "sources": [forecast_source],
             },
         )
         self.assertEqual(app_fc["forecast"], "2026-12-12")
