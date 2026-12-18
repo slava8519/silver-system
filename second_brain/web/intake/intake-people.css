@@ -181,6 +181,24 @@ a.inbox-material:hover { background: var(--surface-subtle); }
 .batch-reply { margin-top: 18px; padding: 12px 16px; background: var(--surface-subtle); border-radius: var(--radius-md); }
 .batch-reply p { margin: 0; }
 .batch-reply p + p { margin-top: 6px; }
+.card-question { min-width: 0; overflow-wrap: anywhere; }
+.card-question-sources {
+  display: grid; gap: 16px; margin-top: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.card-question-source { min-width: 0; }
+.card-question-source .record-path { margin-top: 4px; }
+.card-question-source .intake-quote { margin: 8px 0 0; }
+.card-question .batch-reply { display: grid; gap: 10px; }
+.card-question .batch-reply > .button { justify-self: start; }
+.card-question .batch-answer, .card-question .work-field, .card-question select { min-width: 0; max-width: 100%; }
+.card-question-value:empty { display: none; }
+.card-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.card-question > .card-question-actions { margin-top: 12px; }
+.card-question-history { margin-top: 16px; font-size: 14px; }
+.card-question-history ol { padding-left: 20px; }
+.card-question-history li { margin-top: 10px; }
+.card-question-history p { margin: 4px 0 0; }
 .history-lookup-panel { color: var(--muted); font-size: 14px; }
 .history-lookup { align-items: end; margin-top: 10px; }
 .history-lookup .work-field { flex: 1 1 18rem; max-width: 35rem; min-width: 0; }

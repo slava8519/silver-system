@@ -39,7 +39,7 @@ export async function openInboxView(helpers, state, batch, openIntakeForm, view,
   if (mode === "history") return showIntakeHistory(helpers, view, vault, binding, params);
   if (mode === "triage" || mode === "questions" || mode === "rules") {
     await batch.page(view, vault, mode === "questions" ? "triage" : mode, params);
-    if (mode !== "rules" && binding) await proposalInbox(view, api, binding);
+    if (mode !== "rules" && params.get("resolved") !== "1" && binding) await proposalInbox(view, api, binding);
     return;
   }
 

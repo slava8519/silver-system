@@ -91,15 +91,19 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     rules = commands.add_parser("inbox-rules", help="прочитать правила разбора по направлениям")
     rules.add_argument("--direction", help="ID одного направления")
     triage = commands.add_parser("inbox-triage", help="показать вопросы владельцу со строками источников")
+    mode = triage.add_mutually_exclusive_group()
+    mode.add_argument("--ask", action="store_true", help="задать вопрос о двух карточках из JSON на stdin")
+    mode.add_argument("--resolved", action="store_true", help="итоги сверки карточек")
     for parser in (pending, rules, triage):
         _page_options(parser)
     history = commands.add_parser("inbox-history", help="сверка, применение и отмена поправок из JSON на stdin")
     retry = commands.add_parser("inbox-retry", help="техническое продолжение разбора по id и actions из JSON на stdin")
-    apply = commands.add_parser("inbox-apply", help="применить разбор одного источника из JSON на stdin")
+    apply = commands.add_parser("inbox-apply", help="применить разбор материала или ответ по карточкам из JSON на stdin")
     resolve = commands.add_parser("inbox-resolve", help="вернуть один вопрос в работу с ответом владельца")
     resolve.add_argument("id")
     resolve.add_argument("clarification")
-    resolve.add_argument("--revision", help="прочитанная clarification_revision для исправления ответа")
+    resolve.add_argument("--owner-confirmed", action="store_true", help="передать дословный ответ владельца по карточкам")
+    resolve.add_argument("--revision", help="revision вопроса по карточкам или clarification_revision ответа по материалу")
     rule = commands.add_parser("inbox-rule", help="сохранить правило направления из JSON на stdin")
     for parser in (capture_text, capture_file, inbox, archive, preview, original, process, people, person, correct, evidence,
                    pending, rules, triage, apply, resolve, rule, history, retry):
@@ -163,7 +167,7 @@ def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...inbox.api import (
-        Batch,
+        Batch, CardQuestions,
         Capture,
         Inbox,
         import_file,
@@ -200,16 +204,27 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             rules = Routing(root).rules()
             return brief.page((r for r in rules if not args.direction or r["direction"] == args.direction),
                               args.limit, args.offset)
-        if args.command in {"inbox-rule", "inbox-apply"}:
+        if args.command in {"inbox-rule", "inbox-apply"} or (args.command == "inbox-triage" and args.ask):
             data = json.load(sys.stdin)
             if not isinstance(data, dict):
                 raise ValueError("Ожидался объект JSON на stdin.")
             if args.command == "inbox-rule":
                 return Routing(root).save_rule(data)
+            if args.command == "inbox-triage":
+                return CardQuestions(root).ask(data)
+            if "card_question" in data:
+                return CardQuestions(root).apply(data)
             return Batch(root).apply(data)
         batch = Batch(root)
         if args.command == "inbox-resolve":
+            if args.id.startswith("card-"):
+                if not args.owner_confirmed:
+                    raise ValueError("Передайте только явный ответ владельца с --owner-confirmed.")
+                return CardQuestions(root).owner(dict(id=args.id, action="answer", revision=args.revision,
+                                                      clarification=args.clarification))
             return batch.resolve(args.id, args.clarification, revision=args.revision)
+        if args.command == "inbox-triage" and args.resolved:
+            return brief.page(CardQuestions(root).items(resolved=True), args.limit, args.offset)
         rows = batch.pending() if args.command == "inbox-new" else batch.triage()
         return brief.page(rows, args.limit, args.offset)
     if args.command == "inbox":

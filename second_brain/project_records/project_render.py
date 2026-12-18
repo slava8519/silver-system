@@ -112,6 +112,7 @@ class StreamEdit:
     date_basis: Mapping[str, Any] | None = None
     reported_on: str | None = None
     reported_basis: Mapping[str, Any] | None = None
+    owner_question: str | None = None
 
     def _block(self, field: str, value: str, next_entries: dict[str, Any]) -> list[str]:
         entry_id = _new_entry_id(field, next_entries)
@@ -128,7 +129,7 @@ class StreamEdit:
         if self.promotion is not None:
             meta.update(provenance=dict(self.promotion),
                         protected=field == "brief" or self.actor == "manual" or bool(self.promotion.get("protected")))
-        if self.accepted and field == "brief":
+        if (self.accepted or self.owner_question) and field == "brief":
             meta["acceptedByOwner"] = True
         next_entries[entry_id] = meta
         block = ["- " + value if field == "desk" else value]

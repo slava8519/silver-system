@@ -398,6 +398,10 @@ Open **Inbox → Materials**, paste your text, optionally enter a title, then ch
 
 Search by filename or choose **To review**, **Reviewed** or **Attachments**. Material with lines still awaiting review stays under **To review**. Open **Questions for the owner** for clarifications and personalization proposals. If you visit that tab or **Area rules** and return to **Materials**, the form keeps the title and text you typed.
 
+When two existing records disagree, open **Inbox → Questions for the owner**. In **Card review**, follow the two titles to the quoted lines. You can defer and resume the question or close it without changes. To request an edit, choose **Action for the next review** and specify the exact value. The default saves only the answer. You can correct it before review.
+
+Ask **“Process everything new in my Inbox”** even when there are no new files. The assistant checks both sources, then makes the selected edit or returns the question for clarification. Open **Completed questions** for the history and result. If the records change or become unavailable, earlier quotes and answers are hidden. Add **“and review my Gantt edits”** to include the separate Gantt queue.
+
 For a long meeting, try **“Review the whole transcript in large blocks.”** The assistant can change the number of lines between blocks. The default is up to 40 lines per block. If the requested block exceeds the response budget, the command returns the part that fits. After saving, the assistant continues from the first unreviewed line without asking you to approve the block size.
 
 Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.

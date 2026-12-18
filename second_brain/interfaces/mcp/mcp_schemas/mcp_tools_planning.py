@@ -197,7 +197,8 @@ def tool_task_manage() -> dict[str, Any]:
             "For dependency read id alone first, then include its revision and predecessor to add a link "
             "or also remove=true to drop it. Links apply to the shared task in every active plan. "
             "For schedule, send id, field and value without revision to preview. "
-            "For start and baseline use actor='ai' and dated sources. To replace a manual date or clear it, "
+            "Use actor='ai' for start, baseline, forecast and scenario. For start and baseline cite dated sources. "
+            "Scenarios with protectedTotal>0 are preview-only. To change a manual date (including a clear) via schedule, "
             "supply reason and owner_confirmed=true only after owner consent. Review plans and dependencies. "
             "Apply only with the revision from that preview. For date history use plan_read(action='task_history')."
         ),

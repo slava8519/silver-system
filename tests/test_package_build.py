@@ -114,6 +114,21 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertIn(f"(references/{reference}", main.decode())
                     self.assertTrue((folder / "references" / reference).is_file())
 
+    def test_installed_inbox_review_covers_answers_without_files_and_separate_gantt_queue(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            vault = storage.initialize(Path(temporary) / "vault")
+            install_skills(vault)
+            skills = vault / ".agents/skills"
+            inbox = (skills / "brain-intake/SKILL.md").read_text()
+            queue = (skills / "brain-intake/references/queue.md").read_text()
+            plan = skills / "brain-plan/references"
+            for word in ("inbox-new", "kind=card_question", "gantt-feedback"):
+                self.assertIn(word, inbox)
+            for word in ("inbox-triage --ask", "inbox-triage --resolved", "inbox-apply", "review", "stale"):
+                self.assertIn(word, queue)
+            self.assertIn("protectedTotal", (plan / "dependencies.md").read_text())
+            self.assertIn("--owner-confirmed", (plan / "schedule.md").read_text())
+
     def test_distributed_skills_zip_matches_current_sources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "rebuilt.zip"

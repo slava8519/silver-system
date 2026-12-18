@@ -5,17 +5,19 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from pathlib import Path
 import re
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from ..core import plan_transaction, state_store, storage
 from ..core.evidence import verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
 from ..people.visibility_api import require_shared_sources
+from ..work.api import FileChange
 from .dependencies import date_impact
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 from .schedule_entries import (
-    PLAN_DATES, entry_to_state as entry_to_state, payload_hash as payload_hash, plan_date_entries,
+    PLAN_DATES, entry_to_state as entry_to_state, latest_forecast, owner_date_protected,
+    payload_hash as payload_hash, plan_date_entries,
     prepare_change as prepare_change, read_entries as read_entries, schedule_history as schedule_history,
 )
 
@@ -81,9 +83,7 @@ def _check_plan_date(
         return
     entries = plan_date_entries(root, record, field)
     last = entries[-1] if entries else None
-    # Protect owner decisions, including an explicit clear and edits made directly in Markdown.
-    if (last and (last.get("after") != before or last.get("actor") != "ai" or last.get("ownerConfirmed"))
-            or not last and before is not None):
+    if owner_date_protected(before, last):
         raise ValueError("Для изменения ручной даты нужны owner_confirmed=true и пояснение в reason.")
     if not value or not request["sources"]:
         raise ValueError("Для плановой даты укажите источник с датой или owner_confirmed=true и reason.")
@@ -109,6 +109,7 @@ class Schedule:
 
     def _preview(
         self, context: Mapping[str, Any], record: Mapping[str, Any], header: bytes, request: Mapping[str, Any],
+        *, entries: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         before = current_field(record, header, request["field"])
         check_completion = request["field"] == "completed" and not owner_basis(request)
@@ -124,6 +125,12 @@ class Schedule:
         verified = {**request, "sources": sources}
         if request["field"] in PLAN_DATES:
             _check_plan_date(self.root, record, before, verified)
+        elif (request["field"] == "forecast" and request["after"] != before
+              and request["actor"] == "ai" and not owner_basis(request)):
+            if entries is None:
+                entries = read_entries(record, context["path"], root=self.root)
+            if owner_date_protected(before, latest_forecast(entries)):
+                raise ValueError("Для изменения ручного прогноза нужны owner_confirmed=true и пояснение в reason.")
         impact = date_impact(self.planning, record, request["field"], request["after"])
         revision = payload_hash(["schedule", record["id"], record["revision"], verified,
                                  sorted(p["id"] for p in context["plans"]), impact])
@@ -141,6 +148,7 @@ class Schedule:
     def apply(
         self, task_id: str, field: str, value: str | None, revision: str, *, actor: str,
         reason: str | None = None, sources: list[dict[str, Any]] | None = None, owner_confirmed: bool = False,
+        receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")
@@ -158,7 +166,7 @@ class Schedule:
                 return {**context, "field": field, "revision": revision, "changed": False, "replayed": True,
                         "before": change["before"], "after": value, "change": change}
             try:
-                proposal = self._preview(context, record, header, request)
+                proposal = self._preview(context, record, header, request, entries=entries)
             except (ValueError, FileNotFoundError) as error:
                 raise storage.ConflictError("Карточка или основание изменились. Повторите предпросмотр.") from error
             if revision != proposal["revision"]:
@@ -170,7 +178,10 @@ class Schedule:
             updated, (s_path, s_before, s_after) = prepare_change(self.root, record, header, change, entries)
             saved, _ = storage.parse_record(path, updated, kinds=("task",), optional_scalars=TASK_SCALARS)
             state_store.apply_revision(self.root, saved, state_bytes=s_after)
-            plan_transaction.publish(self.root, [(path, data, updated), (s_path, s_before, s_after, path)])
+            changes: list[FileChange] = [(path, data, updated), (s_path, s_before, s_after, path)]
+            if receipt is not None:
+                changes.append(receipt(saved["revision"]))
+            plan_transaction.publish(self.root, changes)
             entry = ({k: v for k, v in change.items() if k != "requestHash"} if field in PLAN_DATES
                      else schedule_history(saved, context["path"], root=self.root)[-1])
             return {**proposal, field: value, "taskRevision": saved["revision"], "replayed": False, "change": entry}

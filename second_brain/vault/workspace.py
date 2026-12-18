@@ -8,7 +8,8 @@ from pathlib import Path
 import unicodedata
 
 from ..core import state_store, storage
-from ..core.api import NOTE_MARKERS, prose_lines
+from ..core.api import NOTE_MARKERS
+from ..core.note_paragraph import append_paragraph
 from ..project_records.api import checked_body, redact_card
 from ..projects.card_api import CardReader, FIELDS as FIELDS
 from .environments import add_environment_context
@@ -45,30 +46,6 @@ class CardInput(TypedDict, total=False):
 
 
 _LINKED_KINDS = {"People": ("person",), "Plans": ("plan",), "Reports": ("report_issue", "weekly_review")}
-
-
-def _append_paragraph(body: str, header: bytes, text: str) -> tuple[str, int]:
-    """Return the unchanged prefix plus one visible paragraph, and its zero-based body line."""
-    if not text.strip() or text.splitlines() != [text] or text.startswith(("    ", "\t")):
-        raise ValueError("Для добавления нужен непустой абзац обычного текста в одну строку.")
-    newline = storage.markdown_newline(body, header)
-    prefix = body
-    if body and not body.endswith(("\r", "\n")):
-        prefix += newline
-    lines = prefix.splitlines()
-    if lines and lines[-1].strip():
-        # A final lone CR in a mixed file would absorb a new LF into CRLF.
-        prefix += "\r\n" if prefix.endswith("\r") and newline == "\n" else newline
-        lines.append("")
-    # Look for the exact line in prose, including the candidate. A matching
-    # example inside a code block or hidden comment is not a previous edit.
-    lines.append(text)
-    for index, visible in prose_lines(lines):
-        if visible == text == lines[index]:
-            if index < len(lines) - 1:
-                return body, index
-            return prefix + text + newline, index
-    raise ValueError("Абзац скрыт кодом или комментарием. Проверьте разметку заметки.")
 
 
 class Workspace(CardReader):
@@ -221,7 +198,7 @@ class Workspace(CardReader):
                 if (current["type"] != "note" or path.relative_to(self.root).parts[0] != "Notes"
                         or set(NOTE_MARKERS).intersection(current["aliases"])):
                     raise ValueError("Добавить абзац можно только в обычную заметку.")
-                changes["body"], offset = _append_paragraph(current["body"], header, append)
+                changes["body"], offset = append_paragraph(current["body"], header, append)
             if "body" in changes:
                 changes["body"] = checked_body(self.root, current, changes["body"])
             edited = storage.edit(

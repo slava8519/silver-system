@@ -290,18 +290,12 @@ def _slack(due: str | None, finish: str | None) -> int | None:
 
 
 def _independent_forecast(
-    record: Mapping[str, Any], path: str, before: str | None, *, root: Path | None = None,
+    task_id: str, before: str | None, last: Mapping[str, Any] | None,
 ) -> str | None:
     """A prior calculation is not an independent lower bound on the next one."""
-    if not before or ('"scenarioRevision"' not in record["body"] and (root is None or not state_store.has_state(root, "task", record["id"]))):
-        return before
-    for change in reversed(schedule.schedule_history(record, path, root=root)):
-        if change["field"] != "forecast":
-            continue
-        if (change["after"] == before and change.get("scenarioRevision")
-                and change.get("scenarioRoot") != record["id"]):
-            return validate_due(change.get("independentForecast", change["before"]))
-        break
+    if (before and last and last["after"] == before and last.get("scenarioRevision")
+            and last.get("scenarioRoot") != task_id):
+        return validate_due(last.get("independentForecast", last["before"]))
     return before
 
 
@@ -437,7 +431,8 @@ class Dependencies:
             _, _, record, header = graph.card(key)
             info = graph.describe(key)
             before = plan_core.current_field(record, header, "forecast")
-            floor = _independent_forecast(record, info["path"], before, root=self.root)
+            last = schedule.latest_forecast(schedule.read_entries(record, info["path"], root=self.root))
+            floor = _independent_forecast(key, before, last)
             completed = plan_core.current_field(record, header, "completed")
             due = validate_due(record.get("due"))
             parents = graph.parents[key]
@@ -466,9 +461,12 @@ class Dependencies:
                          "after": before if status == "blocked" else result,
                          "slackDays": _slack(due, ends[key]), "status": status,
                          "reason": reason, "independentForecast": floor, "plans": plans[key]})
+            if status == "changed" and actor == "ai" and schedule.owner_date_protected(before, last):
+                rows[-1]["protected"] = True
         versions = [(k, graph.card(k)[2]["revision"] if k in graph.cards else None) for k in sorted(inputs)]
         revision = schedule.payload_hash(["finish-to-start-v1", task_id, forecast, actor, versions, rows])
         return {"id": task_id, "forecast": forecast, "revision": revision, "rows": rows,
+                "protectedTotal": sum(1 for row in rows if row.get("protected")),
                 "changed": sum(row["status"] == "changed" for row in rows)}
 
     @staticmethod
@@ -528,6 +526,8 @@ class Dependencies:
                 raise storage.ConflictError("Условия изменились. Повторите расчёт сценария.") from error
             if proposal["revision"] != revision:
                 raise storage.ConflictError("Работы, связи или планы изменились. Повторите расчёт сценария.")
+            if proposal["protectedTotal"]:
+                raise ValueError("Сценарий затрагивает ручной прогноз. Нужна отдельная правка по решению владельца.")
             changes: list[FileChange] = []
             stamp = datetime.now(timezone.utc).isoformat()
             for row in proposal["rows"]:

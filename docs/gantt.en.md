@@ -221,6 +221,8 @@ Store `baseline` as `YYYY-MM-DD` to compare with the original schedule. Gantt sh
 
 Suppose an April 15 Inbox original forecasts delivery on April 25 and keeps the agreed April 20 deadline. The assistant can cite it for the April 25 forecast. An independent calculation carries its own explanation. Finishing one stage leaves the completion date for the entire task open.
 
+If you set or clear a forecast yourself, a new date in meeting notes cannot override your decision. The same protection applies to decisions you confirmed through the assistant and to Markdown values that differ from the recorded history. Check the latest entry with `task-history ID --field forecast --limit 1`. To change or clear a protected forecast through the assistant, state the specific decision. The assistant then includes `--owner-confirmed --reason "owner decision"` in both the preview and the write. History records `ai` as the author and `ownerConfirmed=true`. You can still edit the date yourself in Gantt.
+
 A personal task can have only a forecast. Every date is independent. The date-evidence section below a task’s dates shows corresponding Markdown lines and the history of forecasts and completion recorded through the chart or skill. Confirming completion retains the last forecast and current due date. Changing the agreement requires a separate rescheduling action. [Schedule commands](../.agents/skills/brain-plan/references/schedule.md)
 
 ## Practice walkthrough
@@ -245,6 +247,8 @@ Run `task-dependency B` and check both predecessors and successors. If B depends
 Select a predecessor and choose **What if…**. Enter a proposed finish date. For each affected row, the calculation shows the previous and proposed forecast, the plans that include it, and any calendar days of slack or delay against a known due date. A milestone with several predecessors can occur on the latest predecessor’s finish date. Its own later estimate is retained. A missing finish date or task duration is explained in the preview.
 
 Close the preview to try another date. Confirm it to save the calculated forecast changes. The agreed date and actual completion remain separately editable. If a link would create a cycle, the message lists the chain back to the original task. [Dependency commands](../.agents/skills/brain-plan/references/dependencies.md)
+
+In a `task-scenario ID --forecast DATE` preview, `protected=true` marks rows where the proposed change would override your decision. If `protectedTotal > 0`, applying the scenario through the CLI leaves all cards unchanged. You can confirm an individual forecast and recalculate, or review and save the full scenario yourself through **What if…**.
 
 ## Close a cycle
 

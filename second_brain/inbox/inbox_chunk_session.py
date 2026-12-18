@@ -139,7 +139,7 @@ def select_target(root: Path, path: str | None) -> dict[str, Any]:
     """Locate target text file and its current lines/digest/remaining lines."""
     batch_svc = batch.Batch(root)
     inbox_svc = batch_svc.inbox
-    pending = batch_svc.pending()
+    pending = batch_svc.pending(include_cards=False)
 
     selected_item = None
     if path is None:

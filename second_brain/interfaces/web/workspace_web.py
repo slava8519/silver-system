@@ -216,6 +216,8 @@ def post_inbox_or_person_route(
             root, cast("str", data.get("path")), force=force, max_pages=max_pages, language=language,
         )
     if path == "/api/inbox/resolve":
+        if isinstance(data.get("id"), str) and data["id"].startswith("card-"):
+            return 200, extract_text.CardQuestions(root).owner(dict(data))
         return 200, Batch(root).resolve(data.get("id", ""), data.get("clarification", ""), revision=data.get("revision"))
     if path == "/api/inbox/rule":
         return 200, Routing(root).save_rule(data)

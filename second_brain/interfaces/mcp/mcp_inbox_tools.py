@@ -187,7 +187,7 @@ def tool_inbox_manage(
     if action == "list":
         return brief.page(Inbox(root).list_items(), limit, offset)
     if action == "new":
-        return brief.page(Batch(root).pending(), limit, offset)
+        return brief.page(Batch(root).pending(include_cards=False), limit, offset)
     if action in ("read", "original"):
         start = int_arg(args, "start", 1, minimum=1)
         column = int_arg(args, "column", 1, minimum=1)
@@ -209,7 +209,7 @@ def tool_inbox_manage(
     if action in ("process", "apply", "save_rule"):
         return inbox_process_or_apply(root, action, args)
     if action == "triage":
-        return brief.page(Batch(root).triage(), limit, offset)
+        return brief.page(Batch(root).triage(include_cards=False), limit, offset)
     if action == "resolve":
         resolved: dict[str, Any] = Batch(root).resolve(
             require_str(args, "id"),

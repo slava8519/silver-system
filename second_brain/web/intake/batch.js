@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {renderPager} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
+import {cardQuestion} from "./card-question.js";
 import {inboxNavigation} from "./inbox-nav.js";
 
 const projectFields = {
@@ -15,7 +16,6 @@ const directionFields = {
 const personScopes = {shared: uiText("Для общего поиска"), personal: uiText("Личные сведения")};
 const titles = {triage: uiText("Вопросы и технические проверки"), rules: uiText("Правила направлений")};
 const pageSize = 10;
-const queueURL = (mode, offset = 0) => "#inbox?view=" + mode + (offset ? "&offset=" + offset : "");
 
 function describeRule(helpers, rule) {
   const {node, notice} = helpers;
@@ -222,17 +222,31 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
   const {node, link, section, api, pageHead} = helpers;
   const raw = Number(params.get("offset"));
   const offset = Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
-  view.append(pageHead(vault + uiText(" · Входящие"), titles[mode]), inboxNavigation(helpers, mode));
-  const {items, total, truncated} = await api("inbox/" + mode + "?offset=" + offset + "&limit=" + pageSize);
-  if (mode === "triage" && items.some(item => !item.retryable && item.status !== "damaged")) {
+  const archive = mode === "triage" && params.get("resolved") === "1";
+  const filter = archive ? "&resolved=1" : "";
+  const queueURL = (start = 0) => "#inbox?view=" + mode + filter + (start ? "&offset=" + start : "");
+  const title = archive ? uiText("Завершённые вопросы") : titles[mode];
+  view.append(pageHead(vault + uiText(" · Входящие"), title), inboxNavigation(helpers, mode));
+  const {items, total, truncated, resolvedTotal} = await api("inbox/" + mode + "?offset=" + offset + "&limit=" + pageSize + filter);
+  const completed = link(uiText("Завершённые вопросы"), "#inbox?view=triage&resolved=1", "text-link");
+  if (archive) view.append(link(uiText("К текущим вопросам"), "#inbox?view=triage", "text-link"));
+  else if (mode === "triage" && (resolvedTotal || items.some(item => item.kind === "card_question"))) {
+    completed.hidden = !resolvedTotal;
+    view.append(completed);
+  }
+  if (mode === "triage" && items.some(item => item.kind !== "card_question" && !item.retryable && item.status !== "damaged")) {
     view.append(node("p", "batch-lede", uiText("Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.")));
   }
-  for (const item of items) view.append(mode === "triage" ? triageCard(helpers, item) : ruleCard(helpers, item, offset));
+  for (const item of items) {
+    if (item.kind === "card_question") view.append(cardQuestion(helpers, item, () => { completed.hidden = false; }));
+    else view.append(mode === "triage" ? triageCard(helpers, item) : ruleCard(helpers, item, offset));
+  }
   if (!items.length) {
-    const empty = section(offset ? uiText("Страница пуста") : mode === "triage" ? uiText("Нет открытых вопросов по материалам") : uiText("Пока нет направлений"));
-    if (offset) empty.append(link(uiText("К началу списка"), queueURL(mode), "text-link"));
-    else if (mode === "triage") empty.append(node("p", "muted", uiText("Здесь появятся фрагменты входящих, для которых Codex запросит уточнение.")));
-    else empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
+    const empty = section(offset ? uiText("Страница пуста") : archive ? uiText("Нет завершённых вопросов")
+      : mode === "triage" ? uiText("Нет открытых вопросов по материалам") : uiText("Пока нет направлений"));
+    if (offset) empty.append(link(uiText("К началу списка"), queueURL(), "text-link"));
+    else if (mode === "rules") empty.append(link(uiText("Создать направление"), "#new/direction", "text-link"));
+    else if (!archive) empty.append(node("p", "muted", uiText("Здесь появятся вопросы по входящим материалам и расхождениям между карточками.")));
     view.append(empty);
   }
   if (items.length && (offset || truncated)) {
@@ -245,8 +259,8 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
       hasNext: truncated,
       prevLabel: uiText("Предыдущая страница"),
       nextLabel: uiText("Следующая страница"),
-      prevHref: queueURL(mode, Math.max(0, offset - pageSize)),
-      nextHref: queueURL(mode, offset + items.length),
+      prevHref: queueURL(Math.max(0, offset - pageSize)),
+      nextHref: queueURL(offset + items.length),
       rangeText: (offset + 1) + "–" + (offset + items.length) + uiText(" из ") + total,
       navClass: "pager",
       buttonClass: "text-link",

@@ -78,6 +78,17 @@ def read_entries(record: Mapping[str, Any], path: str, *, root: Path | None = No
     return _legacy_entries(record, path)
 
 
+def latest_forecast(entries: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next((entry for entry in reversed(entries) if entry["field"] == "forecast"), None)
+
+
+def owner_date_protected(before: str | None, last: Mapping[str, Any] | None) -> bool:
+    """Only an untouched AI estimate or a never-set field can be changed autonomously."""
+    if last is None:
+        return before is not None
+    return last.get("after") != before or last.get("actor") != "ai" or bool(last.get("ownerConfirmed"))
+
+
 def schedule_history(record: Mapping[str, Any], relative_path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
     """Return authored changes, oldest first, with clickable original evidence."""
     return [{k: v for k, v in entry.items() if k != "requestHash"}

@@ -592,7 +592,9 @@ def editable_scalar(record: Mapping[str, Any], header: bytes, field: str) -> Any
     return value
 
 
-def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, Any], *, preserve_newlines: bool = False, with_content: bool = False) -> Path | tuple[Path, bytes]:
+def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, Any], *,
+         preserve_newlines: bool = False, with_content: bool = False,
+         receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None) -> Path | tuple[Path, bytes]:
     """Return the edited path, optionally with the exact bytes committed by this operation."""
     root = Path(root).resolve()
     if changes.keys() - (EDITABLE | {"body"}):
@@ -628,6 +630,9 @@ def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, 
         if body and not header.endswith((b"\r", b"\n")):
             header += b"\n"
         updated = header + body.encode("utf-8")
+        if receipt is not None:
+            publish_transaction(root, [(path, data, updated), receipt(hashlib.sha256(updated).hexdigest())])
+            return (path, updated) if with_content else path
         with staged_write(path, updated) as staged:
             staged.chmod(stat.S_IMODE(path.stat().st_mode))
             if path.is_symlink() or path.read_bytes() != data:

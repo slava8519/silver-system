@@ -460,6 +460,9 @@ def _check_state_files(root: Path, report: Any, identities: Mapping[str, Sequenc
             report.unreadable("state.unreadable", state_path, 0, "Не удалось прочитать файл структурированного состояния.")
             continue
         try:
+            if kind == "card_question":
+                routing.parse_card_question(root, state_path, raw)
+                continue
             data = state_store.parse_state(root, state_path, raw, expected_kind=kind)
             if "linkedFacts" in data:
                 linked_facts.validate_bindings(data["linkedFacts"])
@@ -471,8 +474,7 @@ def _check_state_files(root: Path, report: Any, identities: Mapping[str, Sequenc
             if data["id"] != "profile" or not owner_file.is_file():
                 report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
             continue
-        if kind == "capture":
-            # A request outlives its Inbox path, including a manual rename or removal.
+        if kind == "capture":  # A request outlives its Inbox path.
             continue
         if kind == "receipt":
             receipt_file = storage.inside_vault(root, f"Sources/Processed/{data['id']}.md")

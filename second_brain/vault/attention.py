@@ -33,7 +33,7 @@ def _inbox_attention(vault_root: Path, incomplete: set[str]) -> tuple[int | None
         incomplete.add("inboxNew")
     try:
         questions = batch.triage()
-        inbox_questions = sum(1 for item in questions if item.get("status") in ("open", "damaged"))
+        inbox_questions = sum(1 for item in questions if item.get("status") in ("open", "damaged", "stale"))
         if any(item.get("status") == "damaged" for item in questions):
             incomplete.update(("inboxNew", "inboxQuestions"))
     except (OSError, ValueError):

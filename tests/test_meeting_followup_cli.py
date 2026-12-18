@@ -165,6 +165,10 @@ class MeetingFollowupCLI(unittest.TestCase):
         question, = self.cli("inbox-triage")["items"]
         self.assertEqual((question["quote"], question["source_path"]), (conflict, saved["source"]["path"]))
         self.assertIn(reason, question["reason"])
+        # The verified original is evidence, not consent to overrule the owner.
+        with self.assertRaisesRegex(ValueError, "ручного прогноза"):
+            self.cli("task-schedule", card["id"], "--forecast", "2026-11-27",
+                     "--source", saved["source"]["path"], "--line", "1", "--quote", conflict)
         work = self.cli("gantt-row", card["id"])
         self.assertEqual((work["brief"]["text"], work["forecast"], work["due"]), (summary, card["forecast"], task["due"]))
         self.assertEqual(self.cli(*history), before)

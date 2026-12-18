@@ -365,7 +365,8 @@ def _summary_status(
     newest = max((e["date"] for e in events if e["date"]), default=None)
     if inbox and current and newest and (edit.date or "") < newest:
         return "older_event"
-    if current and _same(edit.root, current, summary, edit.actor, edit.date, edit.sources):
+    if current and (not edit.owner_question or current.get("acceptedByOwner")) and _same(
+            edit.root, current, summary, edit.actor, edit.date, edit.sources):
         return "unchanged"
     return "updated"
 
@@ -393,7 +394,7 @@ def _validate_promotion(
 def apply_changes(
     root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
     date: str | None = None, text: str | None = None, summary: str | None = None,
-    desk: str | None = None, inbox: bool = False, accepted: bool = False,
+    desk: str | None = None, inbox: bool = False, accepted: bool = False, owner_question: str | None = None,
     promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
@@ -411,7 +412,7 @@ def apply_changes(
                      and origin.get("recordId") == record.get("direction") and bool(origin.get("entryId")))
     return _apply_verified_changes(
         root, path, record, actor=actor, sources=_sources(root, sources, actor, inherited=inherited),
-        date=date, text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted,
+        date=date, text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted, owner_question=owner_question,
         promotion=promotion, date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis, distinct=distinct,
     )
 
@@ -419,7 +420,7 @@ def apply_changes(
 def _apply_verified_changes(
     root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
     date: str | None = None, text: str | None = None, summary: str | None = None,
-    desk: str | None = None, inbox: bool = False, accepted: bool = False,
+    desk: str | None = None, inbox: bool = False, accepted: bool = False, owner_question: str | None = None,
     promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
@@ -447,7 +448,7 @@ def _apply_verified_changes(
     status = "unchanged"
     stamp = datetime.now(timezone.utc).isoformat()
     edit = StreamEdit(root, path, actor, date, sources, accepted, stamp, newline, promotion, date_basis,
-                      reported_on, reported_basis)
+                      reported_on, reported_basis, owner_question)
     changes = {}
     if summary is not None:
         summary = validate_entry_text(summary)
@@ -479,19 +480,11 @@ def _apply_verified_changes(
         brief_change = {"before": previous, "after": summary, "actor": actor, "updated": stamp}
         if promotion:
             brief_change.update(provenance=dict(promotion), protected=True)
+        if owner_question:
+            brief_change.update(acceptedByOwner=True, ownerQuestion=owner_question)
         if accepted:
             brief_change.update(acceptedByOwner=True, acceptedManualRevision=record["revision"])
     return body, status, brief_change, next_entries
-
-
-def _apply(
-    root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
-    date: str | None = None, text: str | None = None, summary: str | None = None, desk: str | None = None,
-    inbox: bool = False, accepted: bool = False,
-) -> tuple[str, str]:
-    body, status, _, _ = apply_changes(root, path, record, actor=actor, sources=sources, date=date,
-                                        text=text, summary=summary, desk=desk, inbox=inbox, accepted=accepted)
-    return body, status
 
 
 def prepare_inbox_update(
@@ -520,6 +513,7 @@ def inbox_update(
 def _publish_stream_write(
     root: Path, path: Path, before: bytes, header: bytes, record: Record, body: str, *,
     brief_change: dict[str, Any] | None = None, entries_state: dict[str, Any] | None = None,
+    receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None,
 ) -> dict[str, Any]:
     if not header.endswith((b"\n", b"\r")):
         header += b"\n"
@@ -535,8 +529,11 @@ def _publish_stream_write(
         s_path, s_before, s_after = state_store.prepare_domains(
             root, record["type"], record["id"], state_updates
         )
-        storage.publish_transaction(root, [(path, before, after), (s_path, s_before, s_after, path)])
         state_store.apply_revision(root, saved, state_bytes=s_after)
+        changes: list[tuple[Any, ...]] = [(path, before, after), (s_path, s_before, s_after, path)]
+        if receipt is not None:
+            changes.append(receipt(saved["revision"]))
+        storage.publish_transaction(root, changes)
     else:
         storage.replace_bytes(path, before, after)
         state_store.apply_revision(root, saved)
@@ -549,20 +546,23 @@ def write_update(
     accepted_manual_revision: str | None = None, promotion: Mapping[str, Any] | None = None,
     date_basis: Mapping[str, Any] | None = None,
     reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
-    distinct: bool = False,
+    distinct: bool = False, owner_question: str | None = None,
+    receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None,
 ) -> dict[str, Any]:
     if field not in SECTION_HEADINGS or (field == "brief" and date is not None):
         raise ValueError("Выберите brief, desk или event. Дата указывается для события или пункта «На столе».")
     root = Path(root).resolve()
     with storage.write_lock(root):
         path, before, record, header = load_stream_card(root, card_id)
+        if owner_question and (not receipt or field != "brief" or actor != "ai" or record["revision"] != revision):
+            raise storage.ConflictError("Решение владельца требует актуальной сводки и записи итога.")
         accepted = accepted_manual_revision is not None
         if accepted and (field != "brief" or actor != "ai" or accepted_manual_revision != revision
                          or record["revision"] != revision):
             raise storage.ConflictError("Согласие владельца должно относиться к актуальной версии ручной сводки.")
         body, _, brief_change, entries_state = apply_changes(
             root, path, record, actor=actor, sources=[] if sources is None else sources,
-            date=date, accepted=accepted, summary=text if field == "brief" else None,
+            date=date, accepted=accepted, owner_question=owner_question, summary=text if field == "brief" else None,
             desk=text if field == "desk" else None, text=text if field == "event" else None, promotion=promotion,
             date_basis=date_basis, reported_on=reported_on, reported_basis=reported_basis, distinct=distinct,
         )
@@ -572,7 +572,7 @@ def write_update(
             raise storage.ConflictError("Карточка изменилась. Перечитайте её и сверьте правку.")
         return _publish_stream_write(
             root, path, before, header, record, body,
-            brief_change=brief_change, entries_state=entries_state,
+            brief_change=brief_change, entries_state=entries_state, receipt=receipt,
         )
 
 

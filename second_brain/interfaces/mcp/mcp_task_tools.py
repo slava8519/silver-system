@@ -273,8 +273,8 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         )
         return due_result
     if field in ("start", "baseline", "forecast", "completed"):
-        if field in ("start", "baseline") and optional_str(args, "actor") not in (None, "ai"):
-            raise ValueError("Use actor='ai' for planned dates through MCP. Manual edits belong in the Gantt editor.")
+        if field in ("start", "baseline", "forecast") and optional_str(args, "actor") not in (None, "ai"):
+            raise ValueError("Use actor='ai' for planned dates and forecasts through MCP. Manual edits belong in the Gantt editor.")
         if args.get("source"):
             raise ValueError("Для изменения даты передайте список sources.")
         svc = Schedule(root)
@@ -457,12 +457,13 @@ def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool 
         task_id = pick_id(args, "id", "task_id")
         forecast = require_str(args, "forecast")
         revision = optional_str(args, "revision")
-        actor = optional_str(args, "actor") or "ai"
+        if optional_str(args, "actor") not in (None, "ai"):
+            raise ValueError("Use actor='ai' for forecast scenarios through MCP. Manual edits belong in the Gantt editor.")
         svc = Dependencies(root)
         scenario_out: dict[str, Any] = (
-            svc.apply(task_id, forecast, revision, actor=actor)
+            svc.apply(task_id, forecast, revision, actor="ai")
             if revision is not None
-            else svc.preview(task_id, forecast, actor=actor)
+            else svc.preview(task_id, forecast, actor="ai")
         )
         return scenario_out
     if action == "readiness":

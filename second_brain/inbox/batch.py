@@ -20,6 +20,7 @@ from .inbox_core import (
     question_id,
 )
 from .routing import Routing
+from .card_questions import CardQuestions
 from .intake_history import stage_shared_event, remember_projections
 from .linked_targets import needs_joint_write
 from .receipt_visibility import private_excerpts, private_source_lines, response_mask, visible_step
@@ -118,7 +119,7 @@ class Batch:
                                "clarification_revision": item["clarification_revision"]})
         return result
 
-    def pending(self) -> list[dict[str, Any]]:
+    def pending(self, *, include_cards: bool = True) -> list[dict[str, Any]]:
         result, seen = [], set()
         for digest, jobs, questions, remainder in self.receipts():
             seen.add(digest)
@@ -148,11 +149,12 @@ class Batch:
                 except ValueError as error:
                     item.update(status="unreadable", reason=str(error))
             result.append(item)
-        return result
+        return result + CardQuestions(self.root).items(ready=True) if include_cards else result
 
-    def triage(self) -> list[dict[str, Any]]:
-        return [{**item, "applying": True} if item["id"] in jobs else item
+    def triage(self, *, include_cards: bool = True) -> list[dict[str, Any]]:
+        result = [{**item, "applying": True} if item["id"] in jobs else item
                 for _, jobs, questions, _ in self.receipts() for item in questions.values()]
+        return result + CardQuestions(self.root).items() if include_cards else result
 
     def _append(self, path: Path, digest: str, event: Mapping[str, Any], label: str = "") -> None:
         self.inbox.append_review_locked(path, digest, [(event, label)])

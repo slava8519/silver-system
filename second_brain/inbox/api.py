@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .batch import Batch as Batch
+from .card_questions import CardQuestions as CardQuestions, parse_card_question as parse_card_question
 from . import recovery_store as recovery_store
 from .intake_history import (
     EVENTS as HISTORY_EVENTS, completed_steps as completed_steps, evidence_rows as evidence_rows,
@@ -56,7 +57,7 @@ from .routing import validate_applied_inbox_events as validate_applied_inbox_eve
 
 __all__ = [
     "BATCH_MARKER",
-    "Batch",
+    "Batch", "CardQuestions", "parse_card_question",
     "HISTORY_EVENTS", "completed_steps", "evidence_rows", "recover_fact", "history_field", "recovery_store",
     "Capture",
     "CaptureTooLarge",
