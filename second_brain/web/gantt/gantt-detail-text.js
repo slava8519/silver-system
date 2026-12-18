@@ -1,6 +1,17 @@
 import {uiText} from "../shared/i18n.js";
 import {dateText, progressText} from "./gantt-axis.js";
+import {kindPrefix} from "./gantt-tree.js";
 import {updateByline, updateDocument} from "../shared/update-document.js";
+
+export function okrTitle(group, title) {
+  if (!group) return uiText("Инициатива") + " " + title;
+  return [kindPrefix(group.label, title), title].filter(Boolean).join(" · ");
+}
+
+export function progressCaption(value, estimate) {
+  if (value == null) return uiText("Готовность не указана");
+  return uiText("Готовность") + " " + (estimate ? "≈" : "") + progressText(value);
+}
 
 export function authorText(entry) {
   return updateByline(entry, {compact:true});

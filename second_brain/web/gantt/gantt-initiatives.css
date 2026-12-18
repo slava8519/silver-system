@@ -151,8 +151,23 @@
 .gantt-initiative-caption .gantt-member-status { color: var(--muted); }
 .gantt-member-status.is-complete { white-space: nowrap; color: var(--ok); }
 .gantt-member-title { overflow-wrap: anywhere; }
-.gantt-initiative-members > .work-tools { gap: 3px 14px; margin: 5px 0 0; }
-.gantt-initiative-members > .work-tools > .gantt-action, .gantt-member-open { padding-inline: 0; }
+:is(.gantt-initiative-members, .gantt-group-work) > .work-tools { gap: 3px 14px; margin: 5px 0 0; }
+:is(.gantt-initiative-members, .gantt-group-work) > .work-tools > .gantt-action, .gantt-member-open { padding-inline: 0; }
+.gantt-group-work > .gantt-members { margin: 0; }
+.gantt-group-work > .gantt-members > summary {
+  width: fit-content;
+  padding-block: 4px;
+  color: var(--muted);
+  font-weight: 550;
+  cursor: pointer;
+}
+.gantt-group-work > .work-tools > .text-link {
+  color: var(--info-fill);
+  font-weight: 550;
+  text-decoration: none;
+}
+.gantt-group-work > .work-tools > .text-link:hover { text-decoration: underline; }
+.gantt-group-work .gantt-facts:empty { display: none; }
 .gantt-work-context .gantt-action, .gantt-member-back {
   text-align: start;
   white-space: normal;

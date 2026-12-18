@@ -25,6 +25,36 @@ import {snapshotInspector} from "../second_brain/web/gantt/gantt-snapshot.js";
 import {cyclePreview} from "../second_brain/web/gantt/gantt-cycle.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
+test("OKR panels distinguish zero from missing progress and keep the selected tab on a snapshot", t => {
+  const {doc, cleanup} = installDOM();
+  t.after(cleanup);
+  const ui = makeUI(doc);
+  const plan = {id: "p", objectives: [{id: "o", results: [{id: "r", taskIds: []}]}]};
+  for (const [kind, label, id, title, value, caption] of [
+    ["objective", "Цель", "o", "Objective 1 · Сократить время", 0, "Готовность 0%"],
+    ["key_result", "КР", "r", "Ключевой результат 1.1 · Проверка", null, "Готовность не указана"],
+  ]) {
+    const group = {kind, label, id, rows: [], progress: {value}};
+    const task = {id, title, path: "Plans/Period.md", latest: [], latestTotal: 0};
+    const settings = {group, task, plan, root: "/vault", addInitiative: () => {}};
+    const live = rowInspector(ui, settings).element;
+    assert.equal(live.querySelector("h2").textContent, title);
+    assert.equal(live.querySelector(".gantt-member-status").textContent, caption);
+    assert.equal(live.dataset.pane, "work");
+    assert.equal(live.querySelector(".gantt-identity-body .gantt-context").textContent, "В составе нет отдельных работ.");
+    assert.ok(live.querySelector(".gantt-edit-outcome"));
+    assert.equal(Boolean(live.querySelector(".gantt-add-initiative")), kind === "key_result");
+    const frozen = rowInspector(ui, {...settings, pane: "history", task: {...task, readOnly: true}}).element;
+    assert.equal(frozen.dataset.pane, "history");
+    assert.equal(frozen.querySelector("h2").textContent, title + " · снимок плана");
+    assert.equal(frozen.querySelector(".gantt-member-status").textContent, caption);
+    assert.ok(frozen.querySelector(".gantt-initiative-more a").href.startsWith("obsidian://"));
+    for (const selector of [".gantt-edit-outcome", ".gantt-add-initiative", ".gantt-brief button", ".gantt-history button"]) {
+      assert.equal(frozen.querySelector(selector), null);
+    }
+  }
+});
+
 test("gantt-detail-text and gantt-detail-facts format prose, semicolons, evidence links, and task/group facts", async () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/pl1"});
   try {

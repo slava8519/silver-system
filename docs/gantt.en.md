@@ -62,7 +62,9 @@ Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history
 
 ## Selecting a row
 
-Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The panel stays in place while you scroll the table. On a wide screen, use **View** to dock it on the right or at the bottom. For an initiative in an OKR plan the panel opens below the chart by default. Switch between work, summary and history using the tabs under the title. For other rows the bottom panel places all three sections side by side. The item title and each summary field use their full column width. In a narrow browser window or on a phone, use the buttons under the title to switch sections.
+Before selecting a row, expand **Plan overview** under the chart to see the next agreed date and work with no dates. Select a work item’s title or bar for details. The panel stays in place while you scroll the table. On a wide screen, use **View** to dock it on the right or at the bottom.
+
+Objectives, KRs and initiatives show the same three tabs under the title and progress indicator. **Work item** opens first. Select **Summary** or **History** to read the journal. For other rows, the bottom panel shows three columns on wide screens and section buttons on narrow screens.
 
 Focus a row title and press **Enter** or **Space** to move to its detail heading. **Esc** in the panel returns focus to the row. Use **↑** and **↓** on row titles to inspect adjacent rows.
 
@@ -72,7 +74,11 @@ Each history entry shows its recorded date, author and evidence. When the body s
 
 ### Summaries and history for an objective or KR
 
-In both chart and table, objectives have purple labels and nested KRs have blue labels. The label includes the number if the title supplies one. Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work. On the left of the pinned panel are the work items, their dates and any known progress. A KR also links to its criteria and measurements. The middle column holds the selected row’s own summary. On the right, **History** shows its own dated and sourced entries with authors. Expand child-work events separately to open a task.
+In both chart and table, objectives have purple labels and nested KRs have blue labels. The label includes the number if the title supplies one. Select the **name of the objective or KR** without expanding its branch. The adjacent arrow toggles child work.
+
+On the **Work item** tab, expand **Included work items** to open a task. For a KR, you can also open **Criteria and measurements** here. Expand **Dates, links and editing** to check how progress was calculated, review dates or open the card in Obsidian.
+
+**Summary** shows the selected row’s own summary. **History** lists its entries with dates, authors and sources. Expand **Events from nested work items** separately to open a related task.
 
 Plans and plan-specific groups can also have their own summaries and events. Ask Codex to **update the quarter’s objective and KR summaries and histories from the meeting record**. The assistant checks each row’s sources and saves confirmed changes on that row’s card. The result, completed work, next steps, blockers, risks, dates and decisions can be read separately. Edit a summary, add an event or correct an entry in the panel. Closed plans preserve the journals as they stood at closure. [How Codex maintains a row’s journal](../.agents/skills/brain-plan/references/gantt.md#сводки-и-истории-строк-плана)
 

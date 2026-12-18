@@ -134,11 +134,14 @@ test("selecting an off-plan result reads the row journal and opens its inspector
   assert.equal(route, "plan/row");
   assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {kind:"key_result", id:"speed", limit:"5"});
   drawOffplanInspector(ctx);
-  assert.equal(ctx.detailPlace.querySelector(".gantt-inspector h2").textContent, detail.title);
+  assert.equal(ctx.detailPlace.querySelector(".gantt-inspector h2").textContent, "КР · " + detail.title);
+  assert.equal(ctx.detailPlace.querySelector(".gantt-inspector").dataset.pane, "work");
+  assert.equal(ctx.detailPlace.querySelector(".gantt-inspector-head .gantt-member-status").textContent, "Готовность ≈40%");
   assert.equal(ctx.detailPlace.querySelector(".gantt-summary-text").textContent, detail.brief.text);
   assert.equal(ctx.detailPlace.querySelector(".gantt-event-text").textContent, detail.latest[0].text);
   assert.ok([...ctx.detailPlace.querySelectorAll("a")].some(link => link.href === "#okr/speed"));
   const members = ctx.detailPlace.querySelector(".gantt-members");
+  assert.equal(members.querySelector("summary").textContent, "Работы в составе · 2");
   members.open = true;
   members.dispatch("toggle");
   assert.equal(members.querySelectorAll("button").length, 2);

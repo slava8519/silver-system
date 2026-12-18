@@ -1,7 +1,53 @@
 import assert from "node:assert/strict";
 import {assertViewportWidth, connectPage} from "./chromium.mjs";
 
-async function exercise() {
+async function checkInspector(wait, kind, title, progress) {
+  (await wait(`.gantt-group-select[data-selection^='${kind}/']`)).click();
+  const heading = await wait(".gantt-inspector-head h2", title);
+  const panel = heading.closest(".gantt-inspector");
+  const check = (value, message) => { if (!value) throw Error(title + " — " + message); };
+  const visible = selector => panel.querySelector(selector)?.checkVisibility() ?? false;
+  if (innerWidth >= 1201) {
+    const board = document.querySelector(".gantt-board");
+    check(panel.getBoundingClientRect().left >= board.getBoundingClientRect().right - 1, "Inspector is not on the right");
+  }
+  check(heading.textContent === title && !visible(".gantt-kind"), "Duplicate row type");
+  const status = ".gantt-inspector-head .gantt-member-status";
+  check(visible(status) && panel.querySelector(status).innerText.includes(progress), "Missing readiness " + progress);
+  const tabs = [...panel.querySelectorAll(".gantt-inspector-tab")];
+  const labels = document.documentElement.lang === "en" ? "Work item|Summary|History" : "Работа|Коротко|История";
+  check(tabs.map(tab => tab.textContent).join("|") === labels && tabs.every(tab => tab.offsetWidth), "Missing tabs");
+  const panels = [".gantt-identity-body", ".gantt-brief", ".gantt-history"];
+  function checkPane(active) {
+    check(tabs.every((tab, i) => tab.getAttribute("aria-pressed") === String(i === active)
+      && visible(panels[i]) === (i === active)), "Wrong pane for " + tabs[active].textContent);
+    if (active) check(visible(panels[active] + " > .gantt-pane-heading .gantt-action"), "Missing journal action");
+    if (active === 2) check(visible(".gantt-work-events"), "Missing events from linked work");
+    check(panel.scrollWidth <= panel.clientWidth, "Inspector overflow");
+  }
+  checkPane(0);
+  for (const active of [1, 2, 0]) {
+    tabs[active].click();
+    checkPane(active);
+  }
+  check(visible(".gantt-edit-outcome"), "Missing outcome editor");
+  if (kind === "result") {
+    check(visible(".gantt-add-initiative") && visible("a[href^='#okr/']:not([href*='section='])")
+      && visible("a[href*='section=initiatives']"), "Missing KR actions");
+  }
+  const members = panel.querySelector(".gantt-members > summary");
+  check(members?.offsetWidth && members.textContent.endsWith(" · 1"), "Missing work count");
+  members.click();
+  await wait(".gantt-members li button", "Контрольная проверка");
+  const more = panel.querySelector(".gantt-initiative-more");
+  check(more && !more.open && !visible(".gantt-facts"), "Details should start collapsed");
+  more.querySelector("summary").click();
+  check(visible(".gantt-facts") && visible(".gantt-obsidian-chip[href^='obsidian://']") && visible("a[href^='#map?']")
+    && visible(".gantt-scope-action"), "Missing details or editing actions");
+  check(panel.scrollWidth <= panel.clientWidth, "Expanded details overflow");
+}
+
+async function exercise(checkInspector) {
   const wait = async (selector, text = "") => {
     for (let n = 0; n < 120; n++) {
       const match = document.querySelector(selector);
@@ -46,7 +92,11 @@ async function exercise() {
   require(band.querySelector(".gantt-fill")?.style.width === "100%", "Expected a filled one-day KR bar");
   require(!document.querySelector(".gantt-result.gantt-outcome-row"), "Deadline took an extra row");
   require((await wait(".gantt-result .gantt-percent")).textContent === "100%", "The Gantt result disagrees with the report");
-  (await wait(".gantt-group-select[data-selection^='result/']")).click();
+  const display = await wait(".gantt-layer-trigger");
+  display.click();
+  (await wait(".gantt-dock-option[data-dock=side]")).click();
+  display.click();
+  await checkInspector(wait, "result", "КР 1.1 · Отчёт", "100%");
   await wait(".gantt-pending-initiatives","Контрольная проверка");
   await wait(".gantt-facts","≈65%");
   (await wait(kr,"Выполнено в срок")).click();
@@ -59,8 +109,7 @@ async function exercise() {
   second.requestSubmit();
   await wait(kr,"→ I квартал " + year);
   await wait(".gantt-result .gantt-metric[data-criterion]");
-  (await wait(".gantt-group-select[data-selection^='objective/']")).click();
-  await wait(".gantt-identity", "Восстановление");
+  await checkInspector(wait, "objective", "Цель 1 · Восстановление", "≈65%");
   (await wait(".gantt-edit-outcome")).click();
   const goal = await wait(form);
   set(goal,"mode","deadline");
@@ -96,9 +145,10 @@ async function exercise() {
 const [portFile, url] = process.argv.slice(2);
 const {command, diagnostics, close} = await connectPage(portFile);
 try {
-  await command("Emulation.setDeviceMetricsOverride", {width:1180,height:855,deviceScaleFactor:1,mobile:false});
+  await command("Emulation.setDeviceMetricsOverride", {width:1366,height:855,deviceScaleFactor:1,mobile:false});
   await command("Page.navigate", {url});
-  const result = await command("Runtime.evaluate", {expression:"(" + exercise + ")()",awaitPromise:true});
+  await assertViewportWidth(command, 1366);
+  const result = await command("Runtime.evaluate", {expression:`(${exercise})(${checkInspector})`,awaitPromise:true});
   assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
   await command("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
   await assertViewportWidth(command, 390);
@@ -115,11 +165,11 @@ try {
   const english = new URL(url);
   english.searchParams.set("lang", "en");
   await command("Page.navigate", {url:english.href});
-  const verifyEnglish = async () => {
-    const wait = async selector => {
+  const verifyEnglish = async checkInspector => {
+    const wait = async (selector, text = "") => {
       for (let n = 0; n < 120; n++) {
         const el = document.querySelector("html[lang=en] " + selector);
-        if (el) return el;
+        if (el?.textContent.includes(text)) return el;
         await new Promise(resolve => setTimeout(resolve, 40));
       }
       throw Error("Missing " + selector + "\n" + document.body.innerText);
@@ -131,10 +181,12 @@ try {
     const moved = await wait(".period-result .outcome-line");
     (await wait("[data-control=chart]")).click();
     const metric = await wait(".gantt-result [data-criterion] .gantt-metric-label");
+    await checkInspector(wait, "result", "КР 1.1 · Отчёт", "≈65%");
+    await checkInspector(wait, "objective", "Цель 1 · Восстановление", "≈65%");
     return [collapsed, kr.textContent, moved.textContent, metric.textContent, document.documentElement.scrollWidth <= innerWidth];
   };
   const englishCheck = await command("Runtime.evaluate", {
-    expression:"(" + verifyEnglish + ")()", awaitPromise:true, returnByValue:true,
+    expression:`(${verifyEnglish})(${checkInspector})`, awaitPromise:true, returnByValue:true,
   });
   assert.ok(!englishCheck.exceptionDetails, englishCheck.exceptionDetails?.exception?.description);
   const [collapsed, progress, transfer, metricLabel, fits] = englishCheck.result.value;

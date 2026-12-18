@@ -72,7 +72,7 @@ function appendResultFacts(ui, measures, group, settings) {
   fact(result ? uiText("По инициативам") : uiText("По ключевым результатам"),
     display(progress.childValue, progress.childHasEstimates));
   if (!result || progressValue(progress.value) !== 100 || progressValue(progress.childValue) === 100) return;
-  const taskIds = settings.plan.objectives.flatMap(goal => goal.results).find(row => row.id === group.id)?.taskIds || [];
+  const taskIds = settings.plan.objectives?.flatMap(goal => goal.results).find(row => row.id === group.id)?.taskIds || [];
   const pending = group.rows.filter(row => row.kind === "task" && taskIds.includes(row.id) &&
     !row.exclusion && !terminalState(row) && (progressValue(row.readiness?.value) ?? 100) < 100);
   if (!pending.length) return;
@@ -84,22 +84,23 @@ function appendResultFacts(ui, measures, group, settings) {
   measures.append(node("dt", "", uiText("Инициативы ниже 100%")), list);
 }
 
-export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, settings}) {
+export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, settings, work = null}) {
   const {node, button, link} = ui;
   const measures = node("dl", "gantt-facts");
   appendResultFacts(ui, measures, group, settings);
-  measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
+  if (!work) measures.append(node("dt", "", uiText("Работ в составе")), node("dd", "", String(group.rows.length)));
   const span = recordedSpan(group.rows);
   if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateRangeText(span.start, span.end)));
+  const actions = work ? node("div", "work-tools") : cardActions;
   if (group.kind === "key_result") {
-    cardActions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
-    if (!readOnly && !settings.presenting) cardActions.append(link(uiText("Инициативы и веса"),
+    actions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
+    if (!readOnly && !settings.presenting) actions.append(link(uiText("Инициативы и веса"),
       resultURL(group.id, settings.plan.id, "initiatives"), "text-link"));
   }
   facts.append(measures, cardActions);
   if (group.rows.length) {
     const members = node("details", "gantt-members");
-    members.append(node("summary", "", uiText("Работы в составе")));
+    members.append(node("summary", "", uiText("Работы в составе") + (work ? " · " + group.rows.length : "")));
     members.addEventListener("toggle", () => {
       if (!members.open || members.querySelector("ul")) return;
       const list = node("ul");
@@ -111,8 +112,10 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
       }
       members.append(list);
     });
-    facts.append(members);
-  }
+    (work || facts).append(members);
+  } else if (work) work.append(node("p", "gantt-context", uiText("В составе нет отдельных работ.")));
+  if (work) work.append(actions);
+  return actions;
 }
 
 function appendScheduleHistory(ui, facts, {task, detailLabels, root}) {

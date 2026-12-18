@@ -3,7 +3,7 @@ import {createRequest} from "../shared/api.js";
 import {formatUtcDate} from "../shared/date-format.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {dateText, progressText, terminalState} from "./gantt-axis.js";
-import {inspectorText} from "./gantt-detail-text.js";
+import {inspectorText, progressCaption} from "./gantt-detail-text.js";
 import {initiativeIndex, workWarning, taskDueText} from "./gantt-initiatives.js";
 import {eventCard} from "./gantt-work-events.js";
 
@@ -94,10 +94,9 @@ export function memberStatus(ui, row, initiative = false) {
     date.title = dateText(row.completed);
     return date;
   }
-  const value = percentage(row);
-  const progress = value ? uiText("Готовность") + " " + value : uiText("Готовность не указана");
-  const pending = [value, taskDueText(row) || uiText("Нет даты завершения")].filter(Boolean).join(" · ");
-  return ui.node("span", "gantt-member-status", state?.text || (initiative ? progress : pending));
+  const pending = initiative ? progressCaption(row.readiness?.value, row.readiness?.kind === "estimate")
+    : [percentage(row), taskDueText(row) || uiText("Нет даты завершения")].filter(Boolean).join(" · ");
+  return ui.node("span", "gantt-member-status", state?.text || pending);
 }
 
 function memberSummary(row) {
