@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import unittest
@@ -19,6 +20,7 @@ from second_brain_gateway.policy import digest
 from test_binding import profile
 
 Json = dict[str, Any]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def alias(*, target: str = "record_get", source: str = "notes", context: bool = True) -> Json:
@@ -53,7 +55,9 @@ class ExternalOnlyTests(unittest.IsolatedAsyncioTestCase):
         code = ("import sys; import second_brain_gateway.cli; "
                 "assert not any(k.startswith(('second_brain.interfaces.mcp', 'second_brain.mcp_server')) "
                 "for k in sys.modules)")
-        subprocess.run([sys.executable, "-I", "-c", code], check=True, timeout=15)
+        subprocess.run([sys.executable, "-s", "-c", code], check=True, timeout=15,
+                       env={**os.environ, "PYTHONSAFEPATH": "1",
+                            "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")])})
 
     async def test_old_local_and_mixed_locks_rejected_even_when_marked_active(self) -> None:
         change = self.home / "changes.json"

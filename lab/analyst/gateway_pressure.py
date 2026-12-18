@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -25,6 +26,7 @@ from second_brain_gateway.defaults import group_limits, tool_limits
 from second_brain.gateway import api
 
 Json = dict[str, Any]
+ROOT = Path(__file__).resolve().parents[2]
 LOG = '{service="assembly"} |= "failed"'
 METRIC = 'sum(rate(orders_total{service="assembly"}[1m]))'
 WINDOW = {"start": "2026-01-03T10:00:00Z", "end": "2026-01-03T10:01:00Z"}
@@ -290,10 +292,13 @@ async def measure() -> Json:
         async with asyncio.timeout(60), AsyncExitStack() as stack:
             sessions = []
             for _ in range(3):
-                params = StdioServerParameters(command=sys.executable, args=[
-                    "-I", "-m", "second_brain_gateway", "serve", "--home", str(bench.home),
-                    "--revision", snapshot.revision, "--environment", "pressure",
-                ], cwd=bench.root)
+                params = StdioServerParameters(
+                    command=sys.executable,
+                    args=["-s", "-m", "second_brain_gateway", "serve", "--home", str(bench.home),
+                          "--revision", snapshot.revision, "--environment", "pressure"],
+                    cwd=bench.root,
+                    env={"PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]), "PYTHONSAFEPATH": "1"},
+                )
                 streams = await stack.enter_async_context(stdio_client(params))
                 client = await stack.enter_async_context(ClientSession(*streams))
                 await client.initialize()

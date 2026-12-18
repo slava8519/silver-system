@@ -73,12 +73,13 @@ def select_dashboard(context: Json, note_id: str) -> Json:
 
 def local_dashboard(lab: Lab) -> Json:
     """Finish the scoped CLI read before discovering or connecting to any upstream."""
-    command = [sys.executable, "-I", "-m", "second_brain", "--vault", str(lab.vault_path())]
-    notes = json.loads(execute([*command, "list", "--type", "note", "--match", "delivery-lab", "--limit", "2"]))
+    command = [sys.executable, "-s", "-m", "second_brain", "--vault", str(lab.vault_path())]
+    env = {"PATH": os.environ.get("PATH", os.defpath), "PYTHONPATH": str(ROOT), "PYTHONSAFEPATH": "1"}
+    notes = json.loads(execute([*command, "list", "--type", "note", "--match", "delivery-lab", "--limit", "2"], env=env))
     if len(notes["items"]) != 1 or notes.get("truncated"):
         raise ValueError("Missing or ambiguous environment")
     note_id = notes["items"][0]["id"]
-    context = json.loads(execute([*command, "source-context", note_id, "metrics-lab", "--limit", "5"]))
+    context = json.loads(execute([*command, "source-context", note_id, "metrics-lab", "--limit", "5"], env=env))
     return select_dashboard(context, note_id)
 
 
@@ -156,9 +157,10 @@ async def smoke(name: str) -> Json:
         snapshot.install(home, root, "")
         server = StdioServerParameters(
             command=sys.executable, cwd=str(ROOT),
-            args=["-I", "-m", "second_brain_gateway", "serve", "--home", str(home),
+            args=["-s", "-m", "second_brain_gateway", "serve", "--home", str(home),
                   "--revision", snapshot.revision, "--environment", "delivery-lab"],
-            env={k: os.environ[k] for k in VARIABLES if k in os.environ},
+            env={"PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "gateway")]), "PYTHONSAFEPATH": "1",
+                 **{k: os.environ[k] for k in VARIABLES if k in os.environ}},
         )
         async with asyncio.timeout(120), stdio_client(server) as streams:
             async with ClientSession(*streams) as proxy:
