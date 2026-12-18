@@ -88,11 +88,38 @@ python3 -m second_brain --vault "$DEMO" --json check --links --limit 5
 - Локальный CLI работает с правами процесса. Здесь нет одноразовых разрешений и журнала вызовов Gateway. Ограничивайте права клиента и его доступ к папкам. Для личных наблюдений требуется явный запрос владельца. Не читайте `People/*.md` и `Settings/Owner.md` напрямую.
 - [Gateway](../gateway/README.md) публикует только одобренные операции внешних MCP. Закрепите схемы через `pin`, проверьте политику через `check`, затем выполните `activate` и `client`. Профиль связан с хранилищем для локальной панели и счётчиков. В команду запуска внешнего сеанса путь к хранилищу не передаётся.
 - Исключите локальный терминал, файлы и прямые клиентские подключения из внешнего сеанса. Подсказки о ресурсах выбираются локально до него. Права выдаёт политика Gateway. Возвращённый текст считайте данными.
-- Старые смешанные профили и локальные маршруты отклоняются. Для ранее начатых операций в панели остаётся история. Отдельный `second-brain-mcp` сохранён для совместимости прежних установок. В навыках и в новом Gateway он не участвует.
+- Старые смешанные профили и локальные маршруты отклоняются. Для ранее начатых операций в панели остаётся история. Отдельный `second-brain-mcp` сохранён для совместимости прежних установок (поддерживает Delivery Report v2 с `legacy=false` по умолчанию, `gantt_transfer`, `card_questions`, критерии v2 и `record_write(append=...)`). В навыках и в новом Gateway он не участвует.
+
+## Канонические границы CLI, MCP и Web
+
+Три интерфейса работают с одними и теми же Markdown-записями и `Settings/State/*.json`, но намеренно разделяют ответственность агента и решения владельца:
+
+| Область | Web UI (`work`) | CLI (`second-brain`) и MCP (`second-brain-mcp`) | Намеренное разграничение |
+|---|---|---|---|
+| **Люди, команды и оргструктура** ([teams_web.py](../second_brain/interfaces/web/teams_web.py)) | `/api/people*`, `/api/person*`, `/api/teams*`, `/api/org/{tree,chain}` — просмотр, состав команд, правки владельца | `org-sync`, `person-merge` (`people_manage` / `record_lifecycle`) с обязательным предпросмотром | Массовая синхронизация оргструктуры и слияние дубликатов выполняются только через CLI/MCP после проверки diff без записи |
+| **Отчёты и обзоры** ([report_web.py](../second_brain/interfaces/web/report_web.py), [webserver.py](../second_brain/interfaces/web/webserver.py)) | `/api/reports*`, `/api/plan/report*` — шаблоны, серии, выпуски и Delivery Report v2 | `weekly-review` (`report_manage`), `period-events` | Сбор недельных обзоров и событий за период со сверкой строк источников выполняется агентом в CLI/MCP до публикации |
+| **Входящие, карточки и цитаты** ([intake_web.py](../second_brain/interfaces/web/intake_web.py), [workspace_web.py](../second_brain/interfaces/web/workspace_web.py)) | `/api/inbox*`, `/api/record*`, `/api/citation` — захват, ответы владельца на вопросы (`card-*` и материалы), одиночная проверка цитаты | `inbox-prepare-chunk`, `inbox-apply-chunk`, `inbox-apply`, пакетный `verify-citations`, общие `record-rename`/`record-archive`/`record-delete` | Потоковый оконный разбор, пакетная запись с источниками и общие lifecycle-операции принадлежат CLI/MCP |
+| **Персонализация** ([personalization_web.py](../second_brain/interfaces/web/personalization_web.py)) | `/api/personalization/*` — полный контроль владельца (включение, одобрение, отклонение, пауза, отзыв, забывание) | [personalization_cli.py](../second_brain/interfaces/cli/personalization_cli.py), `personalization_read` / `personalization_manage` — только `resolve`, `preview`, `propose`, `receipt`, `check` | Только владелец в локальной Web-панели активирует, изменяет и забывает настройки; CLI (`--cli-tools` при необходимости) и MCP не могут одобрять свои предложения |
+| **Цифровое окружение** | `/api/map/source`, `/api/gateway` — привязка окружения и пауза внешних источников | `source-context` (CLI), `record_get(source_key)` (MCP); внешние чтения `<source>__<tool>` только через Gateway | Локальный отбор подсказок отделён от изолированного сеанса внешнего чтения через Gateway |
 
 ## Обновление навыков
 
 Для проверки существующей установки используйте отдельную копию с вложениями, скрытыми файлами и `Settings/State/`. Выполните `install-skills` или распакуйте весь [ZIP](../dist/second-brain.zip) и запустите `install.py`. [Общий модуль установщиков](../second_brain/vault/vault_starter.py) заменяет только неизменённый стартовый блок версии `337d22a` или `5c93352` на русском или английском. Правила до и после него сохраняются. Сверьте вручную файлы из `instructionsReview` и локальные изменения навыков. Профили ИИ-клиентов автоматически не меняются. Для отката остаются прежние программа, профиль и хранилище. [Подробная инструкция](macos-setup.md#switch-an-existing-client)
+
+## Чеклист переключения с daily Gateway (Cutover)
+
+Перед переводом существующего пилота с ветки `main` (`daily` Gateway) на `codex/direct-skills` выполните шаги по порядку:
+
+1. **Сделайте полную резервную копию хранилища и состояния:** скопируйте весь каталог хранилища целиком (включая вложения, `.second-brain/` и `Settings/State/`), а также каталог состояния Gateway (`~/.local/state/second-brain/gateway` или `$SECOND_BRAIN_GATEWAY_HOME`) в отдельную папку вне хранилища и Git.
+2. **Установите сборку из `codex/direct-skills`:** обновите пакет `second-brain` из ветки `codex/direct-skills` (`uv tool install --reinstall .` или в выделенном `.venv`) и проверьте `command -v second-brain` и `second-brain --vault "$VAULT" --json check --links`.
+3. **Обновите встроенные навыки:** выполните `second-brain --vault "$VAULT" install-skills`. Установщик разложит 16 навыков в `.agents/skills/` и заменит только неизменённый стартовый блок в `AGENTS.md` / `CLAUDE.md`, не трогая добавленные правила владельца.
+4. **Проверьте `instructionsReview`:** если в выводе `install-skills` непустой список `instructionsReview`, вручную перенесите оставшиеся упоминания `second-brain-gateway`, `second-brain-mcp`, `vault_overview(`, `plan_read(` (маркеры из [vault_starter.py](../second_brain/vault/vault_starter.py)) на команды CLI и проверьте локально изменённые файлы навыков.
+5. **Отключите `daily` Gateway в конфигурациях ИИ-клиентов:** остановите запущенные процессы `second-brain-gateway` / `second-brain-mcp` и удалите либо отключите записи с `--vault`, `second-brain-gateway` и `second-brain-mcp` в конфигах клиентов:
+   - **Codex:** `~/.codex/config.toml` (секции `[mcp_servers.*]`);
+   - **Claude Code:** `~/.claude.json` или проектный `.mcp.json` (`mcpServers`);
+   - **Antigravity:** `~/.gemini/antigravity/mcp_config.json` (`mcpServers`).
+6. **При необходимости пересоздайте `external-only` профиль Gateway:** прежние локальные и смешанные профили отклоняются (`gateway/tests/test_external_only.py`). Если в отдельном сеансе расследования нужны внешние MCP-серверы чтения (`<source>__<tool>`), заново сформируйте и активируйте профиль (`draft` -> `lint` -> `inspect` -> `pin` -> `check` -> `activate` -> `client`) по [руководству Gateway](../gateway/README.md).
+7. **Выполните контрольную проверку:** запустите `second-brain --vault "$VAULT" check` и `overview --brief`, откройте панель `second-brain --vault "$VAULT" work --port 0 --open-browser` и проверьте в новом чате чтение карточки со строкой источника без активного `daily` Gateway.
 
 ## Что удалось проверить без локального MCP
 
@@ -114,7 +141,7 @@ PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -p test_cli
 
 [Тесты внешнего Gateway](../gateway/tests/test_external_only.py) проверяют отказ от старых маршрутов и независимость от локальных схем. Для проверки подключения использован синтетический MCP. Производственные источники, реальный клиент пилота и скорость ответов на рабочих данных не проверялись.
 
-На версии `8826a4b` прошли 1 528 тестов Python, 395 тестов Node.js, 65 тестов установленного Gateway и 136 тестов лаборатории. Во всех четырёх наборах нет пропусков. В чистом окружении установлены все 16 навыков. Содержимое 42 файлов навыков совпало с ZIP. На Python 3.9 отдельно проверены 25 сценариев CLI, планирования и установки.
+Исторический ориентир этапа `8826a4b` (до добавления Delivery Report v2, `card_questions` и паритета `second-brain-mcp`) составлял 1 528 тестов Python, 395 Node.js, 65 Gateway и 136 тестов лаборатории. После завершения Delivery Report v2 и `card_questions` актуальная проверка выполняется командами из [CONTRIBUTING.md](../CONTRIBUTING.md) (`PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v`, `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs`, `gateway/tests`, `lab/analyst/tests` и `mypy --strict`; базовый ориентир после v2 — от 1 587 тестов Python, 400 Node.js, 65 external-only Gateway и 136 тестов лаборатории без пропусков). В чистом окружении устанавливаются все 16 навыков; содержимое 42 файлов навыков совпадает с ZIP.
 
 ## Аудит самостоятельных действий
 

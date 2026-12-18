@@ -9,7 +9,7 @@ status: candidate
 
 > **История проверок.** Сценарии с локальным MCP за Gateway относятся к прежнему режиму `daily`. В этой ветке агент работает с хранилищем [через навыки и CLI](direct-skills.md). [Gateway](../gateway/README.md) подключает только внешние MCP.
 
-[Дорожная карта](../ROADMAP.md) · [Стабилизация](stabilization-plan.md) · [Условия выпуска](stabilization-acceptance.md#оценка) · [Проверки Gateway](gateway-daily-acceptance.md)
+[Дорожная карта](../ROADMAP.md) · [Стабилизация](stabilization-plan.md) · [Условия выпуска](stabilization-acceptance.md#оценка) · [Проверки Gateway](archive/gateway-daily-acceptance.md)
 
 **Статус — кандидат на проверку.** Реализованы операции чтения И1–И4. Ниже сохранены исходные требования и критерии И5. Проверка на синтетических данных не закрывает приёмку выпуска.
 

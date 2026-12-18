@@ -178,7 +178,7 @@ The standalone guided demo was retired on 4 December 2026 in favor of the clean 
 
 ### Manage a working vault
 
-Open an existing vault’s dashboard in a browser with the `second-brain --vault ... work` command or the `open_web` MCP tool. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS & MCP setup](macos-setup.md)
+Open an existing vault’s dashboard in a browser with `second-brain --vault ... work --port 0 --open-browser`. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS setup](macos-setup.md) · [Direct skills and CLI (RU)](direct-skills.md)
 
 In WorkshopVault, select **Городская типография** (City Print Shop), open its two projects and put the meeting minutes in Inbox. Ask Codex what was decided about the projects. The `search` command returns excerpts with source lines and works with the dashboard closed. A new read picks up edits made in Obsidian. Before changing a card, the dashboard and CLI check the file version they originally read. [Working vault instructions](guide.en.md#open-a-working-vault) · [Workshop data](../examples/working_vault.py)
 
@@ -207,7 +207,7 @@ An owner can write a recipe or a list directly as a note. A separate Evidence do
 
 ## 8. How the assistant works with the system
 
-The `brain-plan` skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and uses MCP or the CLI. The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
+The `brain-plan` skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and runs the CLI (`second-brain --vault ... --json ...`; `second-brain-mcp` remains available for legacy setups). The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
 
 For a weekly review, the skill reads the closed plan, events for its work items within the selected dates and the exact lines that support them. The owner configures the format in `Settings/Formats/Weekly.md`. The completed issue lives in `Reports/`. If a work item appears in two issues, its ID lets the owner compare the dates. [Weekly review](guide.en.md#weekly-review) · [Weekly review skill](../.agents/skills/brain-weekly-review/SKILL.md)
 
