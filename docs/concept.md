@@ -235,6 +235,17 @@ flowchart TD
 
 Python-пакет содержит CLI, MCP-сервер, веб-оболочку и навыки. В хранилище находятся записи и установленные для него навыки.
 
+### Канонические границы CLI, MCP и веб-оболочки
+
+Три интерфейса работают с одними и теми же Markdown-записями и `Settings/State/*.json`, но намеренно разделяют работу агента и решения владельца:
+
+| Область | Локальная веб-оболочка (`work`) | CLI (`second-brain`) и MCP (`second-brain-mcp`) | Намеренное разграничение |
+|---|---|---|---|
+| **Люди, команды и оргструктура** ([teams_web.py](../second_brain/interfaces/web/teams_web.py)) | `/api/people*`, `/api/person*`, `/api/teams*`, `/api/org/{tree,chain}` — просмотр, состав команд и правки владельца | CLI `org-sync`, MCP `people_manage(action="org_sync" / "person_merge")` и `record_lifecycle` с обязательным предпросмотром | Массовая синхронизация оргструктуры и слияние карточек выполняются только через CLI/MCP после проверки diff без записи |
+| **Отчёты и обзоры** ([report_web.py](../second_brain/interfaces/web/report_web.py), [webserver.py](../second_brain/interfaces/web/webserver.py)) | `/api/reports*`, `/api/plan/report*` — шаблоны, серии, выпуски и помесячный отчёт | `weekly-review` (`report_manage`), `period-events` (`report_read`) | Сбор недельных обзоров и событий за период со сверкой строк источников выполняется агентом в CLI/MCP до публикации |
+| **Входящие, карточки и цитаты** ([intake_web.py](../second_brain/interfaces/web/intake_web.py), [workspace_web.py](../second_brain/interfaces/web/workspace_web.py)) | `/api/inbox*`, `/api/record*`, `/api/citation` — захват материалов, ответы владельца и одиночная проверка цитаты | MCP `inbox_read(action="prepare_chunk")`, `inbox_manage(action="apply_chunk")`, `vault_inspect(action="verify_citations")` (в CLI выделяются в `codex/direct-skills`) | Оконный разбор, пакетная запись с источниками и пакетная проверка цитат принадлежат MCP/CLI |
+| **Персонализация** ([personalization_web.py](../second_brain/interfaces/web/personalization_web.py)) | `/api/personalization/*` — полный контроль владельца (включение, одобрение, отклонение, пауза, отзыв, забывание) | [personalization_cli.py](../second_brain/interfaces/cli/personalization_cli.py), `personalization_read` / `personalization_manage` — только `resolve`, `preview`, `propose`, `receipt`, `check` | Только владелец в локальной веб-оболочке активирует, изменяет и забывает настройки; CLI и MCP не могут одобрять свои предложения |
+
 Проект распространяется по [лицензии MIT](../LICENSE). Рабочее хранилище владельца остаётся закрытым. Для примеров и тестов используются вымышленные данные. В поставку нельзя включать секреты, настройки корпоративных подключений и личные наблюдения.
 
 Первый релиз должен указывать испытанные ОС и ИИ-клиенты. Реальная цель — работа на macOS и Windows; готовность каждой платформы подтверждается установкой на ней. Git удобен для разработчиков и истории, но от обычного пользователя не требуется знание Git: доступная отмена и резервная копия должны иметь понятный путь.

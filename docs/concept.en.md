@@ -237,6 +237,17 @@ The repository separates the following responsibilities.
 
 The Python package supplies the CLI, MCP server, dashboard and skills. The vault contains its own records and any skills installed for the owner.
 
+### Canonical CLI, MCP, and dashboard boundaries
+
+All three interfaces read and write the same Markdown records and `Settings/State/*.json` files, while deliberately separating agent workflows from owner decisions:
+
+| Area | Local dashboard (`work`) | CLI (`second-brain`) and MCP (`second-brain-mcp`) | Intentional boundary |
+|---|---|---|---|
+| **People, teams, and org chart** ([teams_web.py](../second_brain/interfaces/web/teams_web.py)) | `/api/people*`, `/api/person*`, `/api/teams*`, `/api/org/{tree,chain}` — browsing, team membership, and owner edits | CLI `org-sync`, MCP `people_manage(action="org_sync" / "person_merge")` and `record_lifecycle` with mandatory preview | Bulk org-chart synchronization and duplicate merges run only via CLI/MCP after inspecting a dry-run diff |
+| **Reports and reviews** ([report_web.py](../second_brain/interfaces/web/report_web.py), [webserver.py](../second_brain/interfaces/web/webserver.py)) | `/api/reports*`, `/api/plan/report*` — templates, series, issues, and Gantt monthly reports | `weekly-review` (`report_manage`), `period-events` (`report_read`) | Weekly review assembly and period-event collection with source-line verification run in CLI/MCP before publication |
+| **Inbox, cards, and citations** ([intake_web.py](../second_brain/interfaces/web/intake_web.py), [workspace_web.py](../second_brain/interfaces/web/workspace_web.py)) | `/api/inbox*`, `/api/record*`, `/api/citation` — capture, owner clarifications, and single citation check | MCP `inbox_read(action="prepare_chunk")`, `inbox_manage(action="apply_chunk")`, `vault_inspect(action="verify_citations")` (exposed as CLI subcommands in `codex/direct-skills`) | Chunked transcript intake, batch writes with sources, and batch citation verification belong to MCP/CLI |
+| **Personalization** ([personalization_web.py](../second_brain/interfaces/web/personalization_web.py)) | `/api/personalization/*` — full owner governance (enable, approve, reject, pause, revoke, forget) | [personalization_cli.py](../second_brain/interfaces/cli/personalization_cli.py), `personalization_read` / `personalization_manage` — `resolve`, `preview`, `propose`, `receipt`, `check` only | Only the owner in the local dashboard activates, modifies, or forgets preferences; CLI and MCP cannot approve their own proposals |
+
 The project uses the [MIT license](../LICENSE). Keep the owner’s vault private. Use fictional examples and test data. Exclude credentials, corporate settings and personal observations from distributions.
 
 The first release should identify the operating systems and AI clients actually tested. The targets are macOS and Windows. Each needs a successful installation on that platform. Developers may use Git for version history. Owners need an accessible way to undo a change or restore a backup without learning Git.

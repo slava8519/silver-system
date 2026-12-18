@@ -10,3 +10,4 @@ __pycache__/
 build/
 .venv/
 .mypy_cache/
+.ruff_cache/

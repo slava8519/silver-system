@@ -7,7 +7,7 @@ status: active
 
 # Приёмка единого Gateway
 
-[План и архитектура](gateway-daily-plan.md) · [Прямой MCP](../second_brain/interfaces/mcp/mcp_server.py) · [Gateway](../gateway/README.md) · [Учебный стенд](../lab/analyst/CALIBRATION.md#повторение)
+[План и архитектура](archive/gateway-daily-plan.md) · [Прямой MCP](../second_brain/interfaces/mcp/mcp_server.py) · [Gateway](../gateway/README.md) · [Учебный стенд](../lab/analyst/CALIBRATION.md#повторение)
 
 Это программа приёмки. Результаты конкретной установки фиксируйте в её локальном отчёте. Состав проверяемой поставки приведён в [таблице инструментов](#инструменты-второго-мозга). Для [персонализации](personalization-acceptance.md) есть отдельные сценарии. Успех старого шлюза на узких операциях чтения не подтверждает готовность нового маршрута к повседневной записи.
 

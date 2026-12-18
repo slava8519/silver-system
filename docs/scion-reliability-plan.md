@@ -200,7 +200,7 @@ status: proposed
 
 ### Матрица оркестрации по моделям (`swarm` / `/teamwork`)
 
-Как и в [плане упрощения кодовой базы](codebase-simplification-plan.md), адресный выбор `Gemini 4 Neon (XHigh)` и `Gemini 4 Carbon (High)` выполняется через координатора `swarm` (`/teamwork`), а не через обычный `invoke_subagent`:
+Как и в [плане упрощения кодовой базы](archive/codebase-simplification-plan.md), адресный выбор `Gemini 4 Neon (XHigh)` и `Gemini 4 Carbon (High)` выполняется через координатора `swarm` (`/teamwork`), а не через обычный `invoke_subagent`:
 
 | Этап | Архитектура, инварианты и ревью | Механическая протяжка, миграция вызовов и массовые тесты |
 |---|---|---|
