@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
 from second_brain.core import storage
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class BriefCommandTests(unittest.TestCase):
@@ -20,8 +23,7 @@ class BriefCommandTests(unittest.TestCase):
         return storage.read_record(storage.create(self.vault, kind, title, body, **options))["id"]
 
     def call(self, *args, ok=True):
-        result = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.vault), *args],
-                                cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=10)
+        result = run_cli(self.vault, *args)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout

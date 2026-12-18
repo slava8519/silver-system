@@ -329,11 +329,6 @@ def rebuild(root: Path) -> None:
         pass
 
 
-def unified_rebuild(root: Path) -> None:
-    """Force-rebuild the unified multi-scope FTS5 index from vault files."""
-    rebuild(root)
-
-
 @contextmanager
 def _current(root: Path, database: Path, *, allow_sync: bool) -> Iterator[tuple[sqlite3.Connection | None, bool]]:
     with _stable_generation(root):
@@ -358,9 +353,6 @@ def current(root: Path, *, allow_sync: bool) -> AbstractContextManager[tuple[sql
 def current(root: Path, *, allow_sync: bool = True) -> AbstractContextManager[tuple[sqlite3.Connection | None, bool]]:
     """Pin one SQLite read transaction on the unified catalogue and FTS5 index."""
     return _current(root, catalog.database_path(root), allow_sync=allow_sync)
-
-
-unified_current = current
 
 
 @contextmanager

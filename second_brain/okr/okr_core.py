@@ -11,9 +11,8 @@ import re
 from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 import uuid
 
-from ..core.card_fields import KR_FIELDS as KR_FIELDS
 from ..core.entry_dates import validate_due
-from ..core.types import EvidenceRef, Record
+from ..core.types import EvidenceRef, KR_FIELDS as KR_FIELDS, Record
 from ..core.text_utils import require_line as require_line
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources, resolve_event_source

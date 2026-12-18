@@ -14,7 +14,7 @@ from ..people import api as people
 from ..project_records.api import redact_card
 from ..core.citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
 from ..core.markdown_sections import quote_is_visible
-from .search_sections import visible_body_lines
+from ..core.source_lines import visible_body_lines
 
 
 SourceKey = tuple[str, str, str, int, Optional[str], Optional[str]]

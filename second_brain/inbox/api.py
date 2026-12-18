@@ -13,6 +13,7 @@ from .capture import Capture as Capture
 from .capture import CaptureTooLarge as CaptureTooLarge
 from .capture import MAX_FILE_BYTES as MAX_FILE_BYTES
 from .capture import MAX_TEXT_BYTES as MAX_TEXT_BYTES
+from .capture import import_file as import_file
 from .event_sources import event_sources as event_sources
 from .event_sources import confirmed_message_basis as confirmed_message_basis
 from .fragments import register_fragment_refs as register_fragment_refs
@@ -28,7 +29,6 @@ from .extract_text import DEFAULT_MAX_PAGES as DEFAULT_MAX_PAGES
 from .extract_text import MAX_PAGES_LIMIT as MAX_PAGES_LIMIT
 from .extract_text import extract_inbox_text as extract_inbox_text
 from .extract_text import is_extractable as is_extractable
-from .file_import import import_file as import_file
 from .inbox import Inbox as Inbox
 from .inbox import review_lines as review_lines
 from .inbox_activity import inbox_activity as inbox_activity

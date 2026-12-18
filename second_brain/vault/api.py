@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .history_recovery import history_operation as history_operation
 from .attention import overview_attention as overview_attention
-from .check_sources import check_after_intake as check_after_intake
+from ..inbox.receipts_api import check_after_intake as check_after_intake
 from .environments import source_contexts as source_contexts
 from .history_archive import rotate as rotate
 from .lifecycle import archive_record as archive_record

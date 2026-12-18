@@ -11,7 +11,7 @@ from . import card_names, query_parser, search_index
 from .candidate_visibility import register_line_filter
 from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
 from .search_index import rebuild as rebuild
-from .search_sections import visible_body_lines as visible_body_lines
+from ..core.source_lines import visible_body_lines as visible_body_lines
 from ..core.types import SearchHit
 from ..core.storage import KINDS
 from ..core.text_utils import word_stems
@@ -527,11 +527,11 @@ def unified_search_page(
         return result
 
     try:
-        with search_index.unified_current(root) as (db, _):
+        with search_index.current(root) as (db, _):
             return run_query(db)
     except sqlite3.DatabaseError:
-        search_index.unified_rebuild(root)
-    with search_index.unified_current(root) as (db, _):
+        search_index.rebuild(root)
+    with search_index.current(root) as (db, _):
         return run_query(db)
 
 

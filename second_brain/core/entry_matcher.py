@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 
@@ -161,34 +161,17 @@ def _stored_links(stored: dict[str, Any]) -> tuple[str, ...]:
     return ()
 
 
-def match_visible_entries(
-    visible_items: list[dict[str, Any]],
-    stored_entries: list[dict[str, Any]],
-    *,
-    jaccard_threshold: float = 0.6,
-) -> tuple[list[tuple[int, dict[str, Any] | None, bool]], list[dict[str, Any]]]:
-    """Deterministic greedy 3-pass 1-to-1 matcher between visible Markdown items and Settings/State entries.
+class _EntryMeta(NamedTuple):
+    field: str | None
+    date: str | None
+    links: tuple[str, ...]
+    digests: set[str]
+    text: str
 
-    Each visible item should provide:
-      - field: str ("brief" | "desk" | "event" | "latest" | "shared" | "personal" | ...)
-      - text: str
-      - footer: str (optional, default "")
-      - date: str | None (optional; extracted from text if omitted)
-      - footerLinks: list[str] (optional; extracted from text + footer if omitted)
-      - digest / textDigest: str (optional; computed if omitted)
 
-    Returns:
-      (matches, disappeared_stored)
-      where matches[i] = (i, matched_stored_dict_or_None, manually_edited_bool)
-    """
-    n_vis = len(visible_items)
-    n_sto = len(stored_entries)
-    matched_vis: dict[int, tuple[int, bool]] = {}  # vis_idx -> (sto_idx, manually_edited)
-    used_sto: set[int] = set()
-
-    # Precompute visible attributes once.
-    vis_meta = []
-    for idx, item in enumerate(visible_items):
+def _build_vis_meta(visible_items: list[dict[str, Any]]) -> list[_EntryMeta]:
+    vis_meta: list[_EntryMeta] = []
+    for item in visible_items:
         field = item.get("field")
         text = item.get("text", "")
         footer = item.get("footer", "") or ""
@@ -203,28 +186,39 @@ def match_visible_entries(
             digests.add(item["digest"])
         if item.get("textDigest"):
             digests.add(item["textDigest"])
-        vis_meta.append((field, date, links, digests, text))
+        vis_meta.append(_EntryMeta(field, date, links, digests, text))
+    return vis_meta
 
-    sto_meta = []
-    for s_idx, sto in enumerate(stored_entries):
-        sto_meta.append((
+
+def _build_sto_meta(stored_entries: list[dict[str, Any]]) -> list[_EntryMeta]:
+    return [
+        _EntryMeta(
             sto.get("field"),
             sto.get("date"),
             _stored_links(sto),
             _stored_digests(sto),
             sto.get("textSnapshot") or "",
-        ))
+        )
+        for sto in stored_entries
+    ]
 
-    # --- Pass 1: exact textDigest / digest within the same field (O(1) lookup, manual=False) ---
+
+def _match_by_digest(
+    vis_meta: list[_EntryMeta],
+    sto_meta: list[_EntryMeta],
+    matched_vis: dict[int, tuple[int, bool]],
+    used_sto: set[int],
+) -> None:
+    """Pass 1: exact textDigest / digest within the same field (manual=False)."""
     by_field_digest: dict[tuple[str | None, str], list[int]] = {}
     for s_idx, (s_field, _, _, s_digests, _) in enumerate(sto_meta):
-        for d in s_digests:
-            by_field_digest.setdefault((s_field, d), []).append(s_idx)
+        for digest in s_digests:
+            by_field_digest.setdefault((s_field, digest), []).append(s_idx)
 
     for v_idx, (v_field, _, _, v_digests, _) in enumerate(vis_meta):
         hit = None
-        for d in v_digests:
-            candidates = by_field_digest.get((v_field, d))
+        for digest in v_digests:
+            candidates = by_field_digest.get((v_field, digest))
             if not candidates:
                 continue
             for s_idx in candidates:
@@ -237,17 +231,28 @@ def match_visible_entries(
             matched_vis[v_idx] = (hit, False)
             used_sto.add(hit)
 
-    # --- Pass 2: unique (field, date, sorted(footerLinks)) among remaining items (manual=True) ---
-    vis_by_key: dict[tuple[str | None, str | None, tuple[str, ...]], list[int]] = {}
-    sto_by_key: dict[tuple[str | None, str | None, tuple[str, ...]], list[int]] = {}
+
+def _match_unique_by_links(
+    vis_meta: list[_EntryMeta],
+    sto_meta: list[_EntryMeta],
+    matched_vis: dict[int, tuple[int, bool]],
+    used_sto: set[int],
+    *,
+    include_date: bool,
+) -> None:
+    """Pass 2a / 2b: unique (field[, date], sorted(footerLinks)) among remaining items (manual=True)."""
+    vis_by_key: dict[tuple[Any, ...], list[int]] = {}
+    sto_by_key: dict[tuple[Any, ...], list[int]] = {}
     for v_idx, (v_field, v_date, v_links, _, _) in enumerate(vis_meta):
         if v_idx in matched_vis or not v_links:
             continue
-        vis_by_key.setdefault((v_field, v_date, v_links), []).append(v_idx)
+        key = (v_field, v_date, v_links) if include_date else (v_field, v_links)
+        vis_by_key.setdefault(key, []).append(v_idx)
     for s_idx, (s_field, s_date, s_links, _, _) in enumerate(sto_meta):
         if s_idx in used_sto or not s_links:
             continue
-        sto_by_key.setdefault((s_field, s_date, s_links), []).append(s_idx)
+        key = (s_field, s_date, s_links) if include_date else (s_field, s_links)
+        sto_by_key.setdefault(key, []).append(s_idx)
 
     for key, v_list in vis_by_key.items():
         s_list = sto_by_key.get(key)
@@ -256,26 +261,15 @@ def match_visible_entries(
             matched_vis[v_idx] = (s_idx, True)
             used_sto.add(s_idx)
 
-    # Also allow Pass 2b: unique (field, sorted(footerLinks)) when date was edited or omitted on one side
-    # (only if remaining links are non-empty and strictly unique across both sides).
-    vis_by_fl: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
-    sto_by_fl: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
-    for v_idx, (v_field, _, v_links, _, _) in enumerate(vis_meta):
-        if v_idx in matched_vis or not v_links:
-            continue
-        vis_by_fl.setdefault((v_field, v_links), []).append(v_idx)
-    for s_idx, (s_field, _, s_links, _, _) in enumerate(sto_meta):
-        if s_idx in used_sto or not s_links:
-            continue
-        sto_by_fl.setdefault((s_field, s_links), []).append(s_idx)
-    for field_links, v_list in vis_by_fl.items():
-        s_list = sto_by_fl.get(field_links)
-        if s_list and len(v_list) == 1 and len(s_list) == 1:
-            v_idx, s_idx = v_list[0], s_list[0]
-            matched_vis[v_idx] = (s_idx, True)
-            used_sto.add(s_idx)
 
-    # --- Pass 3: Jaccard >= threshold on stems within same (field, date) (manual=True) ---
+def _match_by_jaccard(
+    vis_meta: list[_EntryMeta],
+    sto_meta: list[_EntryMeta],
+    matched_vis: dict[int, tuple[int, bool]],
+    used_sto: set[int],
+    jaccard_threshold: float,
+) -> None:
+    """Pass 3: Jaccard >= threshold on stems within same (field, date) (manual=True)."""
     scored_pairs: list[tuple[float, int, int]] = []
     vis_stems_cache: dict[int, set[str]] = {}
     sto_stems_cache: dict[int, set[str]] = {}
@@ -300,13 +294,45 @@ def match_visible_entries(
         matched_vis[v_idx] = (s_idx, True)
         used_sto.add(s_idx)
 
+
+def match_visible_entries(
+    visible_items: list[dict[str, Any]],
+    stored_entries: list[dict[str, Any]],
+    *,
+    jaccard_threshold: float = 0.6,
+) -> tuple[list[tuple[int, dict[str, Any] | None, bool]], list[dict[str, Any]]]:
+    """Deterministic greedy 3-pass 1-to-1 matcher between visible Markdown items and Settings/State entries.
+
+    Each visible item should provide:
+      - field: str ("brief" | "desk" | "event" | "latest" | "shared" | "personal" | ...)
+      - text: str
+      - footer: str (optional, default "")
+      - date: str | None (optional; extracted from text if omitted)
+      - footerLinks: list[str] (optional; extracted from text + footer if omitted)
+      - digest / textDigest: str (optional; computed if omitted)
+
+    Returns:
+      (matches, disappeared_stored)
+      where matches[i] = (i, matched_stored_dict_or_None, manually_edited_bool)
+    """
+    matched_vis: dict[int, tuple[int, bool]] = {}  # vis_idx -> (sto_idx, manually_edited)
+    used_sto: set[int] = set()
+
+    vis_meta = _build_vis_meta(visible_items)
+    sto_meta = _build_sto_meta(stored_entries)
+
+    _match_by_digest(vis_meta, sto_meta, matched_vis, used_sto)
+    _match_unique_by_links(vis_meta, sto_meta, matched_vis, used_sto, include_date=True)
+    _match_unique_by_links(vis_meta, sto_meta, matched_vis, used_sto, include_date=False)
+    _match_by_jaccard(vis_meta, sto_meta, matched_vis, used_sto, jaccard_threshold)
+
     matches: list[tuple[int, dict[str, Any] | None, bool]] = []
-    for v_idx in range(n_vis):
+    for v_idx in range(len(visible_items)):
         if v_idx in matched_vis:
             s_idx, edited = matched_vis[v_idx]
             matches.append((v_idx, stored_entries[s_idx], edited))
         else:
             matches.append((v_idx, None, False))
 
-    disappeared = [stored_entries[s_idx] for s_idx in range(n_sto) if s_idx not in used_sto]
+    disappeared = [stored_entries[s_idx] for s_idx in range(len(stored_entries)) if s_idx not in used_sto]
     return matches, disappeared

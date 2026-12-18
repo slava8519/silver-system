@@ -4,13 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from ..work.api import CardEntry, FileChange
-
-from datetime import datetime, timezone
-import re
-
-from ..core import state_store, storage
-from .cycle_snapshots import (
+from ..work.api import (
     CYCLE_SEAL as CYCLE_SEAL,
     SNAPSHOT_DATES,
     SNAPSHOT_DIVIDER,
@@ -18,13 +12,20 @@ from .cycle_snapshots import (
     SNAPSHOT_META,
     SNAPSHOT_ROW,
     SNAPSHOT_TABLE,
-    row_cells,
-    snapshot_digest,
-    okr_lines,
-    project_lines,
+    CardEntry,
+    FileChange,
     closed_metadata as closed_metadata,
     frozen_rows as frozen_rows,
+    okr_lines,
+    project_lines,
+    row_cells,
+    snapshot_digest,
 )
+
+from datetime import datetime, timezone
+import re
+
+from ..core import state_store, storage
 from .cycle_facts import freeze_event_links
 from .gantt_groups import GanttGroups
 from .gantt_report import freeze_report_edits, freeze_report_fragments

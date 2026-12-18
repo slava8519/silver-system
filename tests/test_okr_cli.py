@@ -1,11 +1,14 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
 from second_brain.__main__ import command_line, run
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class OkrCLI(unittest.TestCase):
@@ -75,9 +78,8 @@ class OkrCLI(unittest.TestCase):
         other = self.cli("create", "direction", "Дом")
         self.assertEqual(self.cli("okr-list", "--direction", other["id"])["total"], 0)
         self.assertEqual(self.cli("okr-list", "--match", "ОТКАТА")["total"], 1)
-        command = [sys.executable, "-m", "second_brain", "--vault", str(self.vault), "okr-list",
-                   "--match", "СЕРВИС", "--direction", self.direction, "--limit", "1"]
-        result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=15)
+        result = run_cli(self.vault, "okr-list", "--match", "СЕРВИС", "--direction", self.direction, "--limit", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 1)
         page = json.loads(result.stdout)
         self.assertEqual((len(page["items"]), page["total"], page["truncated"]), (1, 2, True))

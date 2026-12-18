@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 from typing import Any
 import unittest
 
 from examples import gantt_vault, okr_vault
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class DirectPlanningCLI(unittest.TestCase):
@@ -20,12 +23,7 @@ class DirectPlanningCLI(unittest.TestCase):
         self.root = Path(directory.name) / "Учебный план"
 
     def cli(self, *args: str, stdin: str | None = None) -> dict[str, Any]:
-        result = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), "--json", *args],
-            input=stdin, capture_output=True, text=True, timeout=20,
-        )
-        self.assertEqual(result.returncode, 0, (args[0], result.stderr))
-        return json.loads(result.stdout)
+        return run_cli_json(self.root, *args, stdin=stdin, json_flag=True)
 
     def test_forecast_in_two_plans_for_each_direction(self) -> None:
         gantt_vault.generate(self.root)

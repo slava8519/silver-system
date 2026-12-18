@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sqlite3
@@ -448,7 +449,7 @@ class LocalGatewayTests(TestCase):
         }), encoding="utf-8")
         state = api.project_checks(self.home, self.root)
         self.assertEqual(state["project"], {
-            "Codex": "legacy" if sys.version_info >= (3, 11) else "unchecked",
+            "Codex": "legacy",
             "Claude Code": "direct", "Antigravity": "stale",
         })
         for value in (str(self.root), "PASSWORD", "do-not-export", FINGERPRINT, REV):
@@ -485,3 +486,42 @@ class LocalGatewayTests(TestCase):
             args = ["-I", "-m", "second_brain_gateway", "serve", "--revision", rev, "--environment", "demo", *flags]
             path.write_text(json.dumps({"mcpServers": {"custom": {"command": sys.executable, "args": args}}}))
             self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)
+
+    def test_project_file_hints_parse_toml_without_tomllib(self) -> None:
+        codex = self.root / ".codex"
+        codex.mkdir()
+        config = codex / "config.toml"
+        config.write_text(
+            '# Codex config\n'
+            'model = "gpt-5"\n'
+            '[features]\n'
+            'shell_snapshot = true\n'
+            '[[rules]]\n'
+            'name = "example"\n'
+            '[mcp_servers.second-brain-gateway]\n'
+            'command = "python3"\n'
+            'args = [\n'
+            '  "-m",\n'
+            '  "second_brain_gateway",\n'
+            '  "--revision", # inline comment\n'
+            f'  "{REV}",\n'
+            ']\n'
+            'env = { TOKEN = "do-not-leak" }\n'
+            '[mcp_servers."second-brain.disabled"]\n'
+            'disabled = true\n'
+            'command = "second-brain-mcp"\n',
+            encoding="utf-8",
+        )
+        real_import = importlib.import_module
+
+        def without_tomllib(name: str, package: str | None = None) -> Any:
+            if name == "tomllib":
+                raise ModuleNotFoundError("No module named 'tomllib'")
+            return real_import(name, package)
+
+        with patch.object(importlib, "import_module", side_effect=without_tomllib):
+            state = api.project_checks(self.home, self.root)
+            self.assertEqual(state["project"]["Codex"], "legacy")
+            self.assertNotIn("do-not-leak", json.dumps(state))
+            config.write_text('[mcp_servers.broken\ncommand = "python"\n', encoding="utf-8")
+            self.assertEqual(api.project_checks(self.home, self.root)["project"]["Codex"], "unchecked")

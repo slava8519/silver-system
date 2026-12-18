@@ -11,9 +11,8 @@ from ..core import plan_transaction, state_store, storage
 from ..core.evidence import verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
 from ..people.visibility_api import require_shared_sources
-from ..work.api import FileChange
+from ..work.api import FileChange, TASK_SCALARS, current_field, validate_due
 from .dependencies import date_impact
-from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 from .schedule_entries import (
     PLAN_DATES, entry_to_state as entry_to_state, latest_forecast, owner_date_protected,

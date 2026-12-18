@@ -9,6 +9,11 @@ from second_brain.inbox.api import Batch, link_existing_route, receipt_routes
 from second_brain.projects.api import read_updates, refresh_projects, write_update
 from second_brain.vault.api import history_operation, rotate
 
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
+
 
 class ReceiptRoutesTests(unittest.TestCase):
     def setUp(self):
@@ -54,7 +59,7 @@ class ReceiptRoutesTests(unittest.TestCase):
     def remove_old(self):
         # Simulate the original repair outside Inbox. No old marker remains to suppress refresh.
         self.old_path.write_bytes(self.original)
-        state_store.delete_state(self.root, "project", self.old["id"])
+        delete_state(self.root, "project", self.old["id"])
 
     def refresh(self):
         with storage.write_lock(self.root):

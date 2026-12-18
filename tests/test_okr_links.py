@@ -8,6 +8,10 @@ from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.okr.api import KeyResults, Progress, weighted_progress
 from second_brain.planning.api import Cycles, Planning
+if __package__:
+    from .vault_test_helpers import create_card
+else:
+    from vault_test_helpers import create_card
 
 
 class ResultRelations(unittest.TestCase):
@@ -24,7 +28,7 @@ class ResultRelations(unittest.TestCase):
         self.parser = command_line()
 
     def card(self, kind, title, **options):
-        return storage.read_record(storage.create(self.root, kind, title, **options))["id"]
+        return create_card(self.root, kind, title, **options)
 
     def cli(self, *args):
         return run(self.parser.parse_args(["--vault", str(self.root), *args]))

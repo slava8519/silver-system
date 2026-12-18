@@ -269,17 +269,6 @@ def write_domain(root: Path, kind: str, entity_id: str, domain: str, value: Any)
     return write_domains(root, kind, entity_id, {domain: value})
 
 
-def delete_state(root: Path, kind: str, entity_id: str) -> bool:
-    if kind not in BUCKETS or not entity_id:
-        return False
-    path = state_path(root, kind, entity_id)
-    if not path.exists():
-        return False
-    parse_state(root, path, path.read_bytes(), expected_kind=kind, expected_id=entity_id)
-    path.unlink()
-    return True
-
-
 def archive_destination(root: Path, kind: str, entity_id: str) -> Path:
     """Reserve no files during preview. Publication creates the selected path exclusively."""
     base = f"{ARCHIVE_STATE_DIR}/{BUCKETS[_validate_kind(kind)]}"
@@ -289,20 +278,6 @@ def archive_destination(root: Path, kind: str, entity_id: str) -> Path:
     while dst.exists():
         dst = storage.inside_vault(root, f"{base}/{Path(name).stem}-{index}.json")
         index += 1
-    return dst
-
-
-def archive_state(root: Path, kind: str, entity_id: str) -> Path | None:
-    """Move state alone when its card is managed by a separate workflow."""
-    if kind not in BUCKETS or not entity_id:
-        return None
-    src = state_path(root, kind, entity_id)
-    if not src.is_file() or src.is_symlink():
-        return None
-    raw = src.read_bytes()
-    parse_state(root, src, raw, expected_kind=kind, expected_id=entity_id)
-    dst = archive_destination(root, kind, entity_id)
-    storage.publish_transaction(root, [(dst, None, raw), (src, raw, None)])
     return dst
 
 
@@ -416,20 +391,3 @@ def prepare_archive_state(
         ordered[k] = merged[k]
     after = (json.dumps(ordered, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     return path, before, after
-
-
-def iter_archive_state_files(root: Path, bucket_kind: str | None = None) -> Iterator[tuple[str, Path]]:
-    base = storage.inside_vault(Path(root), ARCHIVE_STATE_DIR)
-    if not base.is_dir() or base.is_symlink():
-        return
-    items = [(bucket_kind, ARCHIVE_BUCKETS[bucket_kind])] if bucket_kind is not None else list(ARCHIVE_BUCKETS.items())
-    for kind_key, folder_name in items:
-        folder = base / folder_name
-        if not folder.is_dir() or folder.is_symlink():
-            continue
-        for entry in sorted(folder.iterdir()):
-            if entry.name.startswith(".") or entry.is_symlink() or not entry.is_file():
-                continue
-            if entry.suffix.lower() != ".json":
-                continue
-            yield kind_key, entry

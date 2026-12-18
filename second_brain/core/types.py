@@ -36,6 +36,9 @@ RESOLUTIONS = ("measured", "accepted_by_stakeholder", "cancelled")
 PERSON_STATUSES = ("active", "inactive")
 TEAM_STATUSES = ("active", "archived")
 GROUP_KINDS = ("company", "division", "department", "team", "group")
+TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
+CYCLE_SEAL = "brain_cycle_snapshot"
+KR_FIELDS = ("objective", "objective_id", "unit", "target")
 
 
 def validate_resolution(value: object) -> Resolution | None:
@@ -106,10 +109,6 @@ class _SearchHitBase(TypedDict):
     start: int
     end: int
     text: str
-
-
-class LegacySearchHit(_SearchHitBase):
-    id: str
 
 
 class SearchHit(_SearchHitBase):

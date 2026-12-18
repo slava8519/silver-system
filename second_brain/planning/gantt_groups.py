@@ -12,11 +12,9 @@ from urllib.parse import quote, unquote
 
 from ..core import brief, plan_transaction, state_store, storage
 from ..okr.api import KeyResults, manual_wording, visible_snapshot
-from ..work.api import CardEntry, GroupEntry
-from .cycle_snapshots import closed_metadata, frozen_rows
+from ..work.api import CardEntry, GroupEntry, closed_metadata, frozen_rows, group_title, outline
 from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
-from .plan_tree_core import group_title, outline
 
 _KINDS = {"plan", "objective", "key_result", "group"}
 _PREFIX = "gantt-group:"

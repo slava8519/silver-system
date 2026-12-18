@@ -10,6 +10,7 @@ import uuid
 from ..core import storage
 from ..core.text_utils import normalize
 from . import people, teams
+from .contracts import ExistingPersonState, ExistingTeamState
 
 
 UNIT_PATH_SPLIT = "/"
@@ -82,7 +83,7 @@ def record_ambiguity(
     state.ambiguous.append(entry)
 
 
-def existing_unit_path(tid: str, existing_teams: dict[str, dict[str, Any]]) -> str:
+def existing_unit_path(tid: str, existing_teams: dict[str, ExistingTeamState]) -> str:
     parts: list[str] = []
     seen: set[str] = set()
     cur: str | None = tid
@@ -100,8 +101,8 @@ class OrgSyncState:
     root: Path
     all_ids: set[str]
     reserved_paths: set[str]
-    existing_people: dict[str, dict[str, Any]]
-    existing_teams: dict[str, dict[str, Any]]
+    existing_people: dict[str, ExistingPersonState]
+    existing_teams: dict[str, ExistingTeamState]
     planned_units: dict[str, dict[str, Any]]
     planned_people: dict[str, dict[str, Any]]
     planned_unit_by_path: dict[str, str]
@@ -120,8 +121,8 @@ class OrgSyncState:
 
 def init_sync_state(
     root: Path,
-    existing_people: dict[str, dict[str, Any]],
-    existing_teams: dict[str, dict[str, Any]],
+    existing_people: dict[str, ExistingPersonState],
+    existing_teams: dict[str, ExistingTeamState],
     reserved_paths: set[str],
 ) -> OrgSyncState:
     all_ids = set(existing_people) | set(existing_teams)
@@ -605,8 +606,8 @@ def finalize_sync_invariants(state: OrgSyncState, mode: str) -> None:
 
 def plan_org_sync(
     root: Path,
-    existing_people: dict[str, dict[str, Any]],
-    existing_teams: dict[str, dict[str, Any]],
+    existing_people: dict[str, ExistingPersonState],
+    existing_teams: dict[str, ExistingTeamState],
     reserved_paths: set[str],
     unit_specs: list[dict[str, Any]],
     person_specs: list[dict[str, Any]],

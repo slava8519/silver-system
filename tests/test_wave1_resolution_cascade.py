@@ -19,6 +19,11 @@ from second_brain.projects import api as cascade_close
 from second_brain.projects import api as direction_overview
 from second_brain.okr import okr, okr_links, okr_progress
 
+if __package__:
+    from .vault_test_helpers import call_mcp
+else:
+    from vault_test_helpers import call_mcp
+
 
 class Wave1ResolutionAndCascadeTests(unittest.TestCase):
     def setUp(self):
@@ -36,9 +41,7 @@ class Wave1ResolutionAndCascadeTests(unittest.TestCase):
         return {"path": path.relative_to(self.root).as_posix(), "line": line, "quote": quote}
 
     def _mcp(self, name: str, args: dict) -> dict:
-        resp = self.mcp.call_tool(name, args)
-        self.assertFalse(resp.get("isError"), f"MCP tool {name} failed: {resp}")
-        return resp["structuredContent"]
+        return call_mcp(self.mcp, name, args)
 
     def _http(self, server, method: str, path: str, payload: dict | None = None, headers: dict[str, str] | None = None):
         conn = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)

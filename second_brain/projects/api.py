@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from ..core.project_layout import COMPACT_ENTRY_MARKER as COMPACT_ENTRY_MARKER
+from ..core.project_layout import ENTRY_MARKER as ENTRY_MARKER
+from ..core.project_layout import entry_digest as entry_digest
+from ..core.project_layout import parse_layout as parse_layout
+from ..project_records.api import ProjectFeedback as ProjectFeedback
 from ..project_records.api import redact_card as redact_card
 from .cascade_close import close_with_cascade as close_with_cascade
 from .cascade_close import resolve_item as resolve_item
@@ -15,12 +20,7 @@ from .direction_overview import project_status_group as project_status_group
 from .event_dates import set_event_date as set_event_date
 from .event_split import split_event as split_event
 from .project_activity import ProjectActivity as ProjectActivity
-from .project_feedback import ProjectFeedback as ProjectFeedback
 from .project_gantt import ProjectGantt as ProjectGantt
-from .project_layout import COMPACT_ENTRY_MARKER as COMPACT_ENTRY_MARKER
-from .project_layout import ENTRY_MARKER as ENTRY_MARKER
-from .project_layout import entry_digest as entry_digest
-from .project_layout import parse_layout as parse_layout
 from .project_membership import ProjectMembership as ProjectMembership
 from .project_membership import read_members as read_members
 from .project_updates import archived_events as archived_events

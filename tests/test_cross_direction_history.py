@@ -11,8 +11,10 @@ from second_brain.planning.api import Cycles, GanttGroups
 
 if __package__:
     from .mcp_server_fixture import MCPServerFixture
+    from .state_test_helpers import delete_state
 else:
     from mcp_server_fixture import MCPServerFixture
+    from state_test_helpers import delete_state
 
 
 class ContextResultTests(MCPServerFixture):
@@ -163,7 +165,7 @@ class ContextResultTests(MCPServerFixture):
                                                   field="event", date=self.day, text=self.text, sources=[source]))
         # Model a pre-existing reassignment in the fixture, as in test_receipt_routes.
         old.write_bytes(prior)
-        state_store.delete_state(self.root, "project", self.project)
+        delete_state(self.root, "project", self.project)
         fact = self.fact(receipt)
         route = dict(kind="route", card_id=moved["id"], entry_id=entry["events"][0]["entryId"],
                      source_id=fact["source_id"], event_id=fact["event_id"], reason="Уточнение проекта.")

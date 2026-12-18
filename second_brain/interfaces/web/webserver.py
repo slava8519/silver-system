@@ -336,7 +336,10 @@ class Handler(BaseHTTPRequestHandler):
         restricted = self.server.gateway is not None and self.server.gateway.restricted
         settings = path.startswith("/api/personalization/")
         private = params.get("personal") == "1" or (post and (
-            settings or self.server.gateway is not None or path in ("/api/gateway", "/api/person/correct")
+            settings
+            or self.server.gateway is not None
+            or (self.server.dashboard is not None and path != "/api/work/stop")
+            or path in ("/api/gateway", "/api/person/correct", "/api/inbox/resolve", "/api/people/update")
         ))
         if (restricted or (settings and (not post or url.query)) or
                 (post and path != "/api/work/stop" and (binding != self.server.vault_binding

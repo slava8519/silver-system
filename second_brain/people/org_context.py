@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
+
+from .contracts import (
+    EntityBrief,
+    MissingEntity,
+    OrgPathNode,
+    OwnerAnchor,
+    OwnerAnchorManager,
+    OwnerAnchorMember,
+    OwnerAnchorOwner,
+    OwnerAnchorTeam,
+    PersonSnapshotRow,
+    SubTeamNode,
+    TeamSnapshotRow,
+)
+
+PeopleSnapshotMap = Mapping[str, PersonSnapshotRow]
+TeamsSnapshotMap = Mapping[str, TeamSnapshotRow]
 
 
-DirectoryMap = Mapping[str, dict[str, Any]]
-
-
-def missing_entity(identifier: str) -> dict[str, Any]:
+def missing_entity(identifier: str) -> MissingEntity:
     return {"id": identifier, "name": None, "path": None, "missing": True}
 
 
@@ -21,21 +35,21 @@ def _short_focus(value: object, max_len: int = 80) -> str | None:
     return text[: max_len - 1].rstrip(" ,;:-") + "…"
 
 
-def lead_brief(lead_id: str, people_map: DirectoryMap) -> dict[str, Any]:
+def lead_brief(lead_id: str, people_map: PeopleSnapshotMap) -> EntityBrief:
     person = people_map.get(lead_id)
     if person is None:
-        return missing_entity(lead_id)
-    row = {"id": person["id"], "name": person["name"], "path": person["path"]}
-    if person.get("role"):
+        return cast(EntityBrief, missing_entity(lead_id))
+    row: EntityBrief = {"id": person["id"], "name": person["name"], "path": person["path"]}
+    if "role" in person:
         row["role"] = person["role"]
-    if person.get("status"):
+    if "status" in person:
         row["status"] = person["status"]
     return row
 
 
 def resolve_manager(
-    person_id: str, people_map: DirectoryMap, teams_map: DirectoryMap, *, primary_team_id: str | None = None
-) -> dict[str, Any] | None:
+    person_id: str, people_map: PeopleSnapshotMap, teams_map: TeamsSnapshotMap, *, primary_team_id: str | None = None
+) -> EntityBrief | None:
     """Resolve direct manager: explicit ## Руководитель > group lead > ancestor unit lead."""
     person = people_map.get(person_id)
     if person is None:
@@ -44,42 +58,46 @@ def resolve_manager(
     if explicit_id and explicit_id != person_id:
         target = people_map.get(explicit_id)
         if target is None:
-            return {**missing_entity(explicit_id), "via": "explicit"}
-        return {
+            return cast(EntityBrief, {**missing_entity(explicit_id), "via": "explicit"})
+        explicit: EntityBrief = {
             "id": target["id"],
             "name": target["name"],
-            **({"role": target["role"]} if target.get("role") else {}),
             "path": target["path"],
             "via": "explicit",
         }
+        if "role" in target:
+            explicit["role"] = target["role"]
+        return explicit
 
-    def _pick_lead(unit_id: str) -> dict[str, Any] | None:
+    def _pick_lead(unit_id: str) -> EntityBrief | None:
         unit = teams_map.get(unit_id)
         if not unit:
             return None
         leads = [lid for lid in unit.get("leadIds", ()) if lid != person_id]
         if not leads:
             return None
-        active = [lid for lid in leads if (people_map.get(lid) or {}).get("status", "active") == "active"]
+        active = [lid for lid in leads if (p := people_map.get(lid)) is None or p.get("status", "active") == "active"]
         chosen_id = active[0] if active else leads[0]
         target = people_map.get(chosen_id)
         if target is None:
-            return missing_entity(chosen_id)
-        return {
+            return cast(EntityBrief, missing_entity(chosen_id))
+        brief_row: EntityBrief = {
             "id": target["id"],
             "name": target["name"],
-            **({"role": target["role"]} if target.get("role") else {}),
             "path": target["path"],
         }
+        if "role" in target:
+            brief_row["role"] = target["role"]
+        return brief_row
 
-    candidate_teams = []
+    candidate_teams: list[str] = []
     if primary_team_id and primary_team_id in teams_map:
         unit = teams_map[primary_team_id]
         if person_id in unit.get("memberIds", ()) or person_id in unit.get("leadIds", ()):
             candidate_teams.append(primary_team_id)
-    active_member = []
-    active_lead = []
-    archived_other = []
+    active_member: list[str] = []
+    active_lead: list[str] = []
+    archived_other: list[str] = []
     for tid, unit in sorted(teams_map.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
         if tid in candidate_teams:
             continue
@@ -115,31 +133,33 @@ def resolve_manager(
     return None
 
 
-def build_org_path(team_id: str | None, teams_map: DirectoryMap, people_map: DirectoryMap) -> list[dict[str, Any]]:
+def build_org_path(team_id: str | None, teams_map: TeamsSnapshotMap, people_map: PeopleSnapshotMap) -> list[OrgPathNode]:
     """Return chain of org units from root down to team_id, each with its leads."""
     if not team_id or team_id not in teams_map:
         return []
-    chain = []
-    seen = set()
+    chain: list[OrgPathNode] = []
+    seen: set[str] = set()
     cur: str | None = team_id
     while cur and cur not in seen and cur in teams_map:
         seen.add(cur)
         unit = teams_map[cur]
-        chain.append({
+        node: OrgPathNode = {
             "id": unit["id"],
             "name": unit["name"],
             "path": unit["path"],
-            **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
             "leads": [lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
-        })
+        }
+        if "groupKind" in unit:
+            node["groupKind"] = unit["groupKind"]
+        chain.append(node)
         cur = unit.get("parentId")
     chain.reverse()
     return chain
 
 
 def build_sub_teams(
-    owner_id: str | None, primary_team_id: str | None, teams_map: DirectoryMap, people_map: DirectoryMap
-) -> list[dict[str, Any]]:
+    owner_id: str | None, primary_team_id: str | None, teams_map: TeamsSnapshotMap, people_map: PeopleSnapshotMap
+) -> list[SubTeamNode]:
     """Return direct active child units for any active unit led by owner_id."""
     if not owner_id:
         return []
@@ -149,36 +169,38 @@ def build_sub_teams(
     }
     if not led_ids:
         return []
-    children = []
+    children: list[SubTeamNode] = []
     for tid, unit in sorted(teams_map.items(), key=lambda kv: (kv[1]["name"].casefold(), kv[0])):
         if unit.get("status", "active") == "archived":
             continue
         if unit.get("parentId") in led_ids and tid not in led_ids:
-            children.append({
+            sub: SubTeamNode = {
                 "id": unit["id"],
                 "name": unit["name"],
                 "path": unit["path"],
-                **({"groupKind": unit["groupKind"]} if unit.get("groupKind") else {}),
                 "memberCount": len(unit.get("memberIds", ())),
                 "leads": [lead_brief(lid, people_map) for lid in unit.get("leadIds", ())],
-            })
+            }
+            if "groupKind" in unit:
+                sub["groupKind"] = unit["groupKind"]
+            children.append(sub)
     return children
 
 
 def build_owner_anchor(
-    context_view: Mapping[str, Any], *, people_map: DirectoryMap | None = None, teams_map: DirectoryMap | None = None
-) -> dict[str, Any] | None:
+    context_view: Mapping[str, Any], *, people_map: PeopleSnapshotMap | None = None, teams_map: TeamsSnapshotMap | None = None
+) -> OwnerAnchor | None:
     """Build compact strictly-shared Turn-0 owner anchor dict (or None when unconfigured)."""
     owner = context_view.get("owner")
     team = context_view.get("team")
-    anchor: dict[str, Any] = {}
+    anchor: OwnerAnchor = {}
     if isinstance(owner, dict) and not owner.get("missing") and owner.get("id"):
-        o_entry = {"id": owner["id"], "name": owner["name"], "path": owner["path"]}
+        o_entry: OwnerAnchorOwner = {"id": owner["id"], "name": owner["name"], "path": owner["path"]}
         if owner.get("role"):
             o_entry["role"] = owner["role"]
         anchor["owner"] = o_entry
     if isinstance(team, dict) and not team.get("missing") and team.get("id"):
-        t_entry = {"id": team["id"], "name": team["name"], "path": team["path"]}
+        t_entry: OwnerAnchorTeam = {"id": team["id"], "name": team["name"], "path": team["path"]}
         if team.get("groupKind"):
             t_entry["groupKind"] = team["groupKind"]
         anchor["team"] = t_entry
@@ -189,20 +211,20 @@ def build_owner_anchor(
         anchor["orgPath"] = [node["name"] for node in org_path if node.get("name")]
     manager = context_view.get("manager")
     if isinstance(manager, dict) and not manager.get("missing") and manager.get("name"):
-        m_entry = {"id": manager["id"], "name": manager["name"], "via": manager.get("via")}
+        m_entry: OwnerAnchorManager = {"id": manager["id"], "name": manager["name"], "via": manager.get("via")}
         if manager.get("role"):
             m_entry["role"] = manager["role"]
         anchor["manager"] = m_entry
     # Build active member list up to 15 from full team snapshot if available, else context_view["members"].
-    active_members = []
+    active_members: list[OwnerAnchorMember] = []
     team_id = anchor.get("team", {}).get("id")
     if team_id and teams_map is not None and people_map is not None and team_id in teams_map:
         for mid in teams_map[team_id].get("memberIds", ()):
             p = people_map.get(mid)
             if p is None or p.get("status", "active") == "inactive":
                 continue
-            row = {"id": p["id"], "name": p["name"]}
-            if p.get("role"):
+            row: OwnerAnchorMember = {"id": p["id"], "name": p["name"]}
+            if "role" in p:
                 row["role"] = p["role"]
             sf = _short_focus(p.get("focus"), 80)
             if sf:
@@ -231,7 +253,7 @@ def build_owner_anchor(
     return anchor
 
 
-def format_owner_anchor_block(anchor: Mapping[str, Any] | None, *, max_chars: int = 1200) -> str:
+def format_owner_anchor_block(anchor: OwnerAnchor | Mapping[str, Any] | None, *, max_chars: int = 1200) -> str:
     """Render compact strictly-shared owner anchor for MCP initialize instructions (<= max_chars)."""
     if not anchor:
         return ""

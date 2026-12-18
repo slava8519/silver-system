@@ -7,6 +7,7 @@ from typing import Any, Iterable, Iterator
 
 from ..core import link_sections, state_store, storage
 from . import team_links
+from .contracts import IndexOrgMeta
 from .people import MANAGER_HEADING, People, person_placement, read_person_manager
 
 
@@ -82,8 +83,8 @@ def index_record(
             if idx >= 0:
                 link_lines.append(("Участники", base + idx))
         team_rec["raw"] = raw_bytes.decode("utf-8")
-        team = dict(team_rec)
-        team["_org_meta"] = {
+        team: dict[str, Any] = dict(team_rec)
+        org_meta: IndexOrgMeta = {
             "summary": summary_text,
             "parentId": parent_id,
             "leadIds": list(leads.keys()),
@@ -91,6 +92,7 @@ def index_record(
             "summaryLines": summary_lines,
             "linkLines": link_lines,
         }
+        team["_org_meta"] = org_meta
         return team, ()
     card = next(People(root).fact_cards((path,), skipped=skipped.append), None)
     if card is None:

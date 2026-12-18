@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import unquote
 
 from ..core import link_sections, state_store, storage
-from ..core.card_fields import TASK_SCALARS as TASK_SCALARS
+from ..core.types import TASK_SCALARS as TASK_SCALARS
 from ..core.entry_dates import validate_due as validate_due
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from second_brain.core import state_store, storage
-from second_brain.planning import cycle_snapshots
+from second_brain.work import cycle_snapshots
 from second_brain.planning.api import Cycles, Gantt, Planning, Schedule
 from second_brain.reports.weekly_evidence import build_weekly_evidence, _recorded
 

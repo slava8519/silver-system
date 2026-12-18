@@ -1,8 +1,6 @@
 from collections import Counter
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -15,6 +13,11 @@ from second_brain.projects import api as project_updates
 from second_brain.vault.api import refresh_all
 from second_brain.search import api as search
 
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
+
 
 class RefreshAllTests(unittest.TestCase):
     def setUp(self):
@@ -23,10 +26,7 @@ class RefreshAllTests(unittest.TestCase):
         self.root = Path(directory.name).resolve() / "Practice"
 
     def cli(self, *arguments):
-        output = subprocess.check_output(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), "refresh-all", *arguments],
-            cwd=Path(__file__).resolve().parents[1], text=True)
-        return json.loads(output)
+        return run_cli_json(self.root, "refresh-all", *arguments)
 
     def markdown(self):
         return {p.relative_to(self.root): (p.read_bytes(), p.stat().st_mtime_ns)

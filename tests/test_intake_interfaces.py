@@ -1,8 +1,6 @@
 import http.client
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -11,6 +9,11 @@ from examples.working_vault import generate
 from second_brain.people.api import People
 from second_brain.search.api import WorkspaceQuery
 from second_brain.interfaces.web.webserver import server
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class IntakeInterfaces(unittest.TestCase):
@@ -22,9 +25,7 @@ class IntakeInterfaces(unittest.TestCase):
         self.person, = self.people.candidates()
 
     def cli(self, *args):
-        result = subprocess.check_output([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                                         cwd=Path(__file__).resolve().parents[1], text=True, timeout=10)
-        return json.loads(result)
+        return run_cli_json(self.root, *args)
 
     def test_role_evidence_checks_the_original_after_indexing_and_preserves_the_card(self):
         self.cli("rebuild")

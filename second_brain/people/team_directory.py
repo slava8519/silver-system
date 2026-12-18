@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path, PurePath
-from typing import Any, Iterable, Iterator, Mapping, Optional, Union
+from typing import Any, Iterable, Iterator, Mapping, Optional, Union, cast
 
 from ..core import brief, link_sections, plan_transaction, state_store, storage
 from ..core.types import Record
 from . import people
+from .contracts import (
+    GroupDetailResult,
+    GroupSummaryRow,
+    PersonSnapshotRow,
+    TeamParentInfo,
+    TeamSnapshotRow,
+)
 from .org_context import build_org_path, build_sub_teams, missing_entity, resolve_manager
 from .team_links import (
     OWNER_PROFILE_PATH, SUMMARY_HEADING, TEAM_HEADER_SHARED_KEYS, TEAM_KINDS, Bounds, Links, Window,
@@ -17,7 +24,7 @@ from .team_links import (
 )
 
 
-Snapshot = tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]
+Snapshot = tuple[dict[str, PersonSnapshotRow], dict[str, TeamSnapshotRow]]
 Group = tuple[Path, bytes, Record, bytes]
 OwnerProfile = tuple[Path, Optional[bytes], list[str], Links, Union[Window, Bounds, None]]
 
@@ -69,21 +76,21 @@ class TeamDirectory:
         path, _, record = self.people.locate(identifier)
         return self.people.summary(path, record)
 
-    def _group_summary(self, path: Path, record: Record) -> dict[str, Any]:
+    def _group_summary(self, path: Path, record: Record) -> GroupSummaryRow:
         summary_text, _ = read_group_summary(self.root, record)
-        row: dict[str, Any] = {
+        row: GroupSummaryRow = {
             "id": record["id"],
             "name": record["title"],
             "path": path.relative_to(self.root).as_posix(),
             "status": storage.validate_team_status(record.get("status")) or "active",
         }
-        if record.get("group_kind"):
+        if "group_kind" in record:
             row["groupKind"] = record["group_kind"]
         if summary_text:
             row["summary"] = summary_text
         if record.get("aliases"):
             row["aliases"] = list(record["aliases"])
-        if record.get("external_id"):
+        if "external_id" in record:
             row["externalId"] = record["external_id"]
         return row
 
@@ -146,7 +153,7 @@ class TeamDirectory:
                    for key, i in page["items"]]
         leads = [{**people_by_id.get(key, missing_entity(key)), "line": record["body_start"] + max(i, 0)}
                  for key, i in leads_map.values()]
-        parent_info = None
+        parent_info: TeamParentInfo | None = None
         if parent_id is not None:
             p_line = (record["body_start"] + parent_idx) if parent_idx is not None and parent_idx >= 0 else None
             try:
@@ -155,12 +162,24 @@ class TeamDirectory:
                     "id": p_rec["id"],
                     "name": p_rec["title"],
                     "path": p_path.relative_to(self.root).as_posix(),
-                    **({"line": p_line} if p_line is not None else {}),
                 }
+                if p_line is not None:
+                    parent_info["line"] = p_line
             except FileNotFoundError:
-                parent_info = {**missing_entity(parent_id), **({"line": p_line} if p_line is not None else {})}
-        return {
-            **self._group_summary(path, record),
+                parent_info = {
+                    "id": parent_id,
+                    "name": None,
+                    "path": None,
+                    "missing": True,
+                }
+                if p_line is not None:
+                    parent_info["line"] = p_line
+        base_summary = self._group_summary(path, record)
+        detail: GroupDetailResult = {
+            "id": base_summary["id"],
+            "name": base_summary["name"],
+            "path": base_summary["path"],
+            "status": base_summary["status"],
             "parent": parent_info,
             "leads": leads,
             "revision": record["revision"],
@@ -168,6 +187,15 @@ class TeamDirectory:
             "total": page["total"],
             "truncated": page["truncated"],
         }
+        if "groupKind" in base_summary:
+            detail["groupKind"] = base_summary["groupKind"]
+        if "summary" in base_summary:
+            detail["summary"] = base_summary["summary"]
+        if "aliases" in base_summary:
+            detail["aliases"] = base_summary["aliases"]
+        if "externalId" in base_summary:
+            detail["externalId"] = base_summary["externalId"]
+        return cast("dict[str, Any]", detail)
 
     def member_link(self, row: Mapping[str, Any], directory: Path) -> str:
         return storage.markdown_link(row["name"], self.root / row["path"], directory)
@@ -272,18 +300,18 @@ class TeamDirectory:
     def snapshot_from_disk(self) -> Snapshot:
         """Read lightweight shared-only people_map and teams_map from disk (no facts or personal notes)."""
         paths = tuple(self.people.paths())
-        person_paths = set()
-        people_map = {}
+        person_paths: set[Path] = set()
+        people_map: dict[str, PersonSnapshotRow] = {}
         for path, _, record in self.people.cards(paths, warnings=[]):
             person_paths.add(path)
             mgr_id, _, _ = people.read_person_manager(self.root, path, record)
             summary = self.people.summary(path, record)
-            people_map[record["id"]] = {
+            people_map[record["id"]] = cast(PersonSnapshotRow, {
                 **summary,
                 "aliases": list(record.get("aliases") or ()),
                 "managerId": mgr_id,
-            }
-        teams_map = {}
+            })
+        teams_map: dict[str, TeamSnapshotRow] = {}
         # A pending transaction can restore a different card at the same path.
         if (self.root / storage.PENDING_JOURNAL).exists():
             person_paths.clear()
@@ -292,14 +320,14 @@ class TeamDirectory:
                 parent_id, _, _, _ = read_group_parent(self.root, path, record)
                 leads, _ = read_group_leads(self.root, path, record)
                 members, _ = read_group_links(self.root, path, record)
-                summary = self._group_summary(path, record)
-            teams_map[record["id"]] = {
-                **summary,
+                group_sum = self._group_summary(path, record)
+            teams_map[record["id"]] = cast(TeamSnapshotRow, {
+                **group_sum,
                 "aliases": list(record.get("aliases") or ()),
                 "parentId": parent_id,
                 "leadIds": list(leads.keys()),
                 "memberIds": list(members.keys()),
-            }
+            })
         return people_map, teams_map
 
     def context(self, *, limit: int = 10, offset: int = 0, snapshot: Snapshot | None = None) -> dict[str, Any]:
@@ -335,7 +363,7 @@ class TeamDirectory:
             try:
                 if key == "owner":
                     if snapshot is not None and identifier in snapshot[0]:
-                        p = snapshot[0][identifier]
+                        p = dict(snapshot[0][identifier])
                         result[key] = {k: p[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "externalId") if k in p}
                     else:
                         result[key] = self.person_summary(identifier)

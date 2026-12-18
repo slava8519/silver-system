@@ -1,12 +1,15 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from second_brain.__main__ import command_line, run
 from second_brain.core.brief import EXCERPT_LENGTH
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class TeamsCLI(unittest.TestCase):
@@ -40,8 +43,8 @@ class TeamsCLI(unittest.TestCase):
         selected = self.cli("owner-context", "--team", team["id"], "--revision", selected["revision"])
         self.assertEqual(selected["owner"]["id"], owner["id"])
         self.assertNotIn("members", selected)
-        command = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "owner-context", "--limit", "1"]
-        process = subprocess.run(command, capture_output=True, text=True, check=True, timeout=15)
+        process = run_cli(self.root, "owner-context", "--limit", "1")
+        self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(len(process.stdout.splitlines()), 1)
         self.assertNotIn("Личная заметка", process.stdout)
         first = json.loads(process.stdout)

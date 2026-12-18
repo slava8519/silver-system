@@ -8,6 +8,10 @@ import unittest
 from second_brain.core import storage
 from second_brain.__main__ import command_line, run
 from second_brain.interfaces.web.webserver import server
+if __package__:
+    from .vault_test_helpers import http_json_request
+else:
+    from vault_test_helpers import http_json_request
 
 
 class DependencyInterfaces(unittest.TestCase):
@@ -28,18 +32,7 @@ class DependencyInterfaces(unittest.TestCase):
         return run(self.parser.parse_args(["--vault", str(self.root), *args]))
 
     def request(self, path, body=None, status=200):
-        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
-        try:
-            conn.request("GET" if body is None else "POST", "/api/plan" + path,
-                         body=None if body is None else json.dumps(body),
-                         headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
-                                  "X-Brain-Vault": self.httpd.vault_binding})
-            response = conn.getresponse()
-            payload = json.loads(response.read())
-            self.assertEqual(response.status, status, payload)
-            return payload
-        finally:
-            conn.close()
+        return http_json_request(self.httpd, "/api/plan" + path, body, expected_status=status)
 
     def test_shared_milestone_scenario_and_bounded_cli(self):
         plans = [self.cli("plan-create", title) for title in ("Поставка", "Неделя")]

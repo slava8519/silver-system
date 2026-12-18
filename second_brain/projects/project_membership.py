@@ -18,13 +18,13 @@ from ..okr.api import (
     strip_legacy_project_markers,
 )
 from ..people.api import check_revision, require_revision
+from ..project_records import api as project_feedback
 from ..project_records.api import (
     PROJECTS_HEADING,
     PROJECTS_MARKERS,
     included_projects as included_projects,
     read_members as read_members,
 )
-from . import project_feedback
 
 
 class ProjectMembership:

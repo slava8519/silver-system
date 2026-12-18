@@ -13,6 +13,11 @@ from second_brain.people import people, teams
 from second_brain.planning import api as planning
 from second_brain.projects import api as project_updates
 
+if __package__:
+    from .vault_test_helpers import call_mcp
+else:
+    from vault_test_helpers import call_mcp
+
 
 class InboxChunksStage4Tests(unittest.TestCase):
     def setUp(self):
@@ -68,9 +73,7 @@ class InboxChunksStage4Tests(unittest.TestCase):
         self.mcp = mcp_server.SecondBrainMCPServer(self.root)
 
     def _mcp(self, name: str, args: dict) -> dict:
-        resp = self.mcp.call_tool(name, args)
-        self.assertFalse(resp.get("isError"), f"MCP {name} failed: {resp}")
-        return resp["structuredContent"]
+        return call_mcp(self.mcp, name, args)
 
     def test_multi_window_prepare_and_apply_chunk_end_to_end(self):
         # Build a 55-line synthetic meeting transcript across 3 directions

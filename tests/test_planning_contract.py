@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 from typing import Any
 import unittest
@@ -14,6 +12,11 @@ from examples.planning_vault import generate
 from second_brain.mcp_server import SecondBrainMCPServer, tool_definitions
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import set_scope
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class PlanningContractTests(unittest.TestCase):
@@ -25,12 +28,7 @@ class PlanningContractTests(unittest.TestCase):
         self.addCleanup(self.server.close)
 
     def cli(self, *args: str) -> dict[str, Any]:
-        result = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-            text=True, capture_output=True, timeout=15,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+        return run_cli_json(self.root, *args)
 
     def call(self, action: str, *, tool: str = "plan_read", **args: Any) -> dict[str, Any]:
         reply = self.server.call_tool(tool, {"action": action, **args})

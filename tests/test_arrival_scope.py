@@ -7,8 +7,6 @@ import hashlib
 from http.client import HTTPConnection
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -20,6 +18,13 @@ from second_brain.inbox.api import BATCH_MARKER, Batch, inbox_activity, record_a
 from second_brain.interfaces.web.webserver import server
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.people.api import format_marker
+
+if __package__:
+    from .cli_test_helpers import run_cli, run_cli_json
+    from .vault_test_helpers import create_card
+else:
+    from cli_test_helpers import run_cli, run_cli_json
+    from vault_test_helpers import create_card
 
 
 class ScopedArrivalsTests(unittest.TestCase):
@@ -35,8 +40,7 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.batch = Batch(self.root)
 
     def card(self, kind, title, direction=None):
-        path = storage.create(self.root, kind, title, direction=direction)
-        return storage.read_record(path)["id"]
+        return create_card(self.root, kind, title, direction=direction)
 
     def action(self, target, quote):
         path = storage.find_record(self.root, target)
@@ -246,13 +250,12 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.material("Общий максимум", self.home, event=21)
         query = {"direction": self.it, "project_id": self.beacon, "kind": "meeting", "day": "2026-05-08"}
         expected = inbox_activity(self.root, **query)
-        cli = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "overview"]
         for flag in ("--project", "--project-id"):
-            raw = subprocess.check_output(cli + ["--arrivals", flag, self.beacon, "--kind", "meeting",
-                                                 "--direction", self.it, "--day", query["day"]])
-            self.assertEqual(json.loads(raw), expected)
+            raw = run_cli_json(self.root, "overview", "--arrivals", flag, self.beacon, "--kind", "meeting",
+                               "--direction", self.it, "--day", query["day"])
+            self.assertEqual(raw, expected)
         for args in (["--project", self.beacon], ["--arrivals", "--direction", ""], ["--arrivals", "--project", ""]):
-            self.assertNotEqual(subprocess.run(cli + args, capture_output=True).returncode, 0)
+            self.assertNotEqual(run_cli(self.root, "overview", *args).returncode, 0)
         mcp = SecondBrainMCPServer(self.root)
         self.addCleanup(mcp.close)
         http = server(self.root, 0, mode="work")
@@ -561,12 +564,11 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.material("Осмотр", self.home)
         query = {"materials": True, "direction": self.home, "as_of": "2026-05-04T10:00:00+03:00"}
         expected = inbox_activity(self.root, **query)
-        cli = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "overview"]
-        result = subprocess.check_output(cli + ["--arrivals", "--materials", "--direction", self.home,
-                                                "--as-of", query["as_of"]])
-        self.assertEqual(json.loads(result), expected)
+        result = run_cli_json(self.root, "overview", "--arrivals", "--materials", "--direction", self.home,
+                              "--as-of", query["as_of"])
+        self.assertEqual(result, expected)
         for args in (["--materials"], ["--arrivals", "--as-of", query["as_of"]]):
-            self.assertNotEqual(subprocess.run(cli + args, capture_output=True).returncode, 0)
+            self.assertNotEqual(run_cli(self.root, "overview", *args).returncode, 0)
         mcp = SecondBrainMCPServer(self.root)
         self.addCleanup(mcp.close)
         http = server(self.root, 0, mode="work")
@@ -599,9 +601,9 @@ class ScopedArrivalsTests(unittest.TestCase):
                  "--as-of", query["as_of"], "--meeting-from", "2026-05-06", "--meeting-to", "2026-05-06",
                  "--received-from", "2026-05-01", "--received-to", "2026-05-08"]
         limited = inbox_activity(self.root, **ranges)
-        self.assertEqual(json.loads(subprocess.check_output(cli + flags)), limited)
+        self.assertEqual(run_cli_json(self.root, "overview", *flags), limited)
         for bad_flags in (["--resume"], ["--meeting-to", "2026-05-08"], [*flags, "--day", "2026-05-08"]):
-            self.assertNotEqual(subprocess.run(cli + bad_flags, capture_output=True).returncode, 0)
+            self.assertNotEqual(run_cli(self.root, "overview", *bad_flags).returncode, 0)
         for lang in ("ru", "en"):
             client = SecondBrainMCPServer(self.root, lang=lang)
             self.addCleanup(client.close)
@@ -630,7 +632,7 @@ class ScopedArrivalsTests(unittest.TestCase):
             expected = inbox_activity(self.root, **query)
             self.assertEqual(expected["scope"]["matched"], 2)
             self.assertEqual(expected["items"][0]["scopeLine"], 2)
-            self.assertEqual(json.loads(subprocess.check_output(cli + flags)), expected)
+            self.assertEqual(run_cli_json(self.root, "overview", *flags), expected)
             for lang in ("ru", "en"):
                 client = SecondBrainMCPServer(self.root, lang=lang)
                 self.addCleanup(client.close)

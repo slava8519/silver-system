@@ -17,6 +17,11 @@ from second_brain.planning import api as planning_api
 from second_brain.projects import api as projects_api
 from second_brain.vault import api as vault_api
 
+if __package__:
+    from .vault_test_helpers import call_mcp
+else:
+    from vault_test_helpers import call_mcp
+
 
 class InboxAndPlanBudgetsTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -29,9 +34,7 @@ class InboxAndPlanBudgetsTests(unittest.TestCase):
         self.srv = mcp_server.SecondBrainMCPServer(self.root)
 
     def _mcp(self, name: str, args: dict) -> dict:
-        res = self.srv.call_tool(name, args)
-        self.assertFalse(res.get("isError"), f"{name}({args}) failed: {res}")
-        return json.loads(res["content"][0]["text"])
+        return call_mcp(self.srv, name, args, from_text=True)
 
     def _bytes(self, payload: dict) -> int:
         return mcp_budgets.json_utf8_bytes(payload)

@@ -10,8 +10,8 @@ from typing import Any, Mapping
 
 from ..core import state_store, storage
 from ..core.evidence import linked_source
+from ..work.api import validate_due
 from .gantt_core import changes_for, prepare_history
-from .plan_core import validate_due
 
 PLAN_DATES = ("start", "baseline")
 _LABELS = {"forecast": "Прогноз", "completed": "Факт завершения"}

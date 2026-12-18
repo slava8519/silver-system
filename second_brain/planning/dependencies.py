@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from typing import Any, Collection, Mapping
-from ..work.api import CardEntry, FileChange, remove_member_line
+from ..work import api as plan_core
+from ..work.api import CardEntry, FileChange, remove_member_line, validate_due
 
 from collections import defaultdict, deque
 from datetime import date, datetime, timezone
@@ -14,8 +15,7 @@ import re
 from urllib.parse import unquote
 
 from ..core import link_sections, plan_transaction, state_store, storage
-from . import plan_core, schedule_entries as schedule
-from .plan_core import validate_due
+from . import schedule_entries as schedule
 from .planning import Planning
 
 

@@ -10,6 +10,11 @@ import sys
 import tempfile
 import unittest
 
+if __package__:
+    from .annotation_guard_helpers import collect_pep585_aliases, is_pep585_subscript
+else:
+    from annotation_guard_helpers import collect_pep585_aliases, is_pep585_subscript
+
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "second_brain"
 BASELINE_PATH = Path(__file__).resolve().with_name("architecture_baseline.json")
@@ -291,11 +296,11 @@ def find_root_python_files(package_dir: Path = PACKAGE_DIR) -> list[str]:
 
 
 def missing_future_annotations(tree: ast.Module) -> int | None:
-    """Find the first PEP 585 built-in or PEP 604 union in an unpostponed annotation."""
+    """Find the first PEP 585 generic or PEP 604 union in an unpostponed annotation."""
     if any(isinstance(node, ast.ImportFrom) and node.module == "__future__"
            and any(alias.name == "annotations" for alias in node.names) for node in tree.body):
         return None
-    generics = {"list", "dict", "tuple", "set", "frozenset", "type"}
+    mod_aliases, sym_aliases = collect_pep585_aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, (ast.arg, ast.AnnAssign)):
             annotation = node.annotation
@@ -306,10 +311,9 @@ def missing_future_annotations(tree: ast.Module) -> int | None:
         if annotation is None:
             continue
         for expr in ast.walk(annotation):
-            union = isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr)
-            generic = (isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Name)
-                       and expr.value.id in generics)
-            if union or generic:
+            if (isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr)) or (
+                isinstance(expr, ast.Subscript) and is_pep585_subscript(expr, mod_aliases, sym_aliases)
+            ):
                 return expr.lineno
     return None
 

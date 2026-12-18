@@ -10,7 +10,7 @@ from typing import Any
 from ..core import evidence, storage
 from ..okr.api import observation_reference, visible_snapshot
 from ..people.visibility_api import require_shared_sources
-from .cycle_snapshots import snapshot_digest
+from ..work.api import snapshot_digest
 
 Row = dict[str, Any]
 _FIELDS = ("summary", "escalation")

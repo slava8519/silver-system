@@ -5,8 +5,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 from unittest.mock import patch
-import subprocess
-import sys
 
 from second_brain.core import storage
 from second_brain.inbox.api import Batch, Routing, prepare_chunk, apply_chunk
@@ -17,8 +15,10 @@ from second_brain.projects.api import read_updates, period_events, write_update
 from second_brain.vault.api import history_operation
 
 if __package__:
+    from .cli_test_helpers import run_cli_json
     from .mcp_server_fixture import MCPServerFixture
 else:
+    from cli_test_helpers import run_cli_json
     from mcp_server_fixture import MCPServerFixture
 
 
@@ -388,7 +388,5 @@ class HistoryRecoveryTests(MCPServerFixture):
 
     def test_cli_inspects_unchanged_sources(self):
         self.old()
-        proc = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), "inbox-history"],
-                              input=json.dumps({"action": "history_sources"}), text=True, capture_output=True)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(json.loads(proc.stdout)["total"], 1)
+        result = run_cli_json(self.root, "inbox-history", data={"action": "history_sources"})
+        self.assertEqual(result["total"], 1)

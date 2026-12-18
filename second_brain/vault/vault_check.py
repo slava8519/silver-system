@@ -11,7 +11,7 @@ import re
 from . import check_snapshots
 from .lifecycle.navigation import check_navigation
 from .check_records import check_records
-from .check_sources import Finding, QuoteRequest, SourceFindings, check_after_intake, check_quotes, check_sources
+from ..inbox.receipts_api import Finding, QuoteRequest, SourceFindings, check_after_intake, check_quotes, check_sources
 from ..core import brief, storage
 from ..reports.api import report_coverage
 from ..inbox import api as inbox_core

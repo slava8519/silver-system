@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 import unittest
 
 from second_brain.core import state_store, storage
@@ -16,8 +14,10 @@ from second_brain.project_records import api as streams
 from second_brain.inbox.linked_history import sync_fact
 
 if __package__:
+    from .cli_test_helpers import run_cli_json
     from .mcp_server_fixture import MCPServerFixture
 else:
+    from cli_test_helpers import run_cli_json
     from mcp_server_fixture import MCPServerFixture
 
 
@@ -265,10 +265,7 @@ class LinkedHistoryTests(MCPServerFixture):
         self.assertLess(len(json.dumps(updated, ensure_ascii=False).encode()), 8800)
 
         def cli(*args, data=None):
-            value = subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                                   input=json.dumps(data) if data else None, text=True, capture_output=True, timeout=15)
-            self.assertEqual(value.returncode, 0, value.stderr)
-            return json.loads(value.stdout)
+            return run_cli_json(self.root, *args, data=data)
 
         row = cli("gantt-row", self.independent, "--kind", "key_result")
         self.assertEqual(row["revision"], updated["revision"])

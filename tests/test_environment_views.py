@@ -369,7 +369,7 @@ By reference
     def test_palette_splits_names_from_real_lines_in_the_same_search_transaction(self) -> None:
         legacy = self.api("search", q="Сверка")
         self.assertNotIn("cards", legacy)
-        with patch.object(search_index, "unified_current", wraps=search_index.unified_current) as transactions, \
+        with patch.object(search_index, "current", wraps=search_index.current) as transactions, \
                 patch.object(storage, "read_record", side_effect=AssertionError("unexpected full scan")):
             result = self.api("search", q="Сверка", cards="1")
         self.assertEqual(transactions.call_count, 1)

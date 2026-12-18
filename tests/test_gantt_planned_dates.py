@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 from typing import Any
 import unittest
@@ -15,6 +13,11 @@ from second_brain.interfaces.web.planning_web import plan_task_write
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.planning.api import Cycles, Dependencies, Gantt, GanttFeedback, Planning
 from second_brain.vault.api import check_vault
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 
 class PlannedDates(unittest.TestCase):
@@ -171,8 +174,7 @@ class PlannedDates(unittest.TestCase):
 
     def test_cli_and_mcp_share_a_baseline_and_manual_feedback(self) -> None:
         def cli(*args: str) -> dict[str, Any]:
-            command = [sys.executable, "-m", "second_brain", "--vault", str(self.root), *args]
-            return json.loads(subprocess.check_output(command, timeout=15))
+            return run_cli_json(self.root, *args)
 
         args = ("task-schedule", self.item, "--baseline", "2027-01-10", "--owner-confirmed", "--reason", "Согласовано")
         preview = cli(*args)

@@ -11,6 +11,11 @@ from second_brain.projects import api as project_updates
 from second_brain.projects.api import refresh_projects
 from second_brain.vault.api import Workspace
 
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
+
 
 class RefreshProjectsTests(unittest.TestCase):
     def setUp(self):
@@ -274,7 +279,7 @@ class RefreshProjectsTests(unittest.TestCase):
                     from second_brain.core import state_store
                     saved_state = state_store.read_state(self.root, "project", key)
                     state = saved_state["refreshState"]
-                    state_store.delete_state(self.root, "project", key)
+                    delete_state(self.root, "project", key)
                     if "entries" in saved_state:
                         state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
                     marks = ["# project-refresh-event " + k for k in state["events"]]
@@ -332,7 +337,7 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertNotIn("<!-- brain-project-refresh:", raw)
         saved_state = state_store.read_state(self.root, "project", key)
         state = saved_state["refreshState"]
-        state_store.delete_state(self.root, "project", key)
+        delete_state(self.root, "project", key)
         if "entries" in saved_state:
             state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
         marks = ["# project-refresh-event " + k for k in state["events"]] + ["# project-refresh-brief " + state["brief"]]

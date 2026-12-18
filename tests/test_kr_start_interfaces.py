@@ -1,9 +1,5 @@
 """The planned start belongs to the KR's outcome, independently of any tasks."""
 
-import json
-import subprocess
-import sys
-
 from second_brain import mcp_server
 from second_brain.core import storage
 from second_brain.interfaces.web.planning_web import planning_request
@@ -11,8 +7,10 @@ from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Planning
 
 if __package__:
+    from .cli_test_helpers import run_cli_json
     from .mcp_server_fixture import MCPServerFixture
 else:
+    from cli_test_helpers import run_cli_json
     from mcp_server_fixture import MCPServerFixture
 
 
@@ -45,13 +43,12 @@ class KRStartInterfaces(MCPServerFixture):
                 self.assertIsNone(clear["outcome"]["start"])
                 revision = clear["revision"]
 
-        cli = [sys.executable, "-m", "second_brain", "--vault", str(self.root), "gantt-outcome",
-               self.plan["id"], self.owners[0], "--mode", "deadline", "--due", "2027-03-19",
-               "--actor", "manual", "--reason", "Window", "--revision"]
-        saved = json.loads(subprocess.check_output([*cli, revision, "--start", "2027-03-12"]))
+        cli = ("gantt-outcome", self.plan["id"], self.owners[0], "--mode", "deadline", "--due", "2027-03-19",
+               "--actor", "manual", "--reason", "Window", "--revision")
+        saved = run_cli_json(self.root, *cli, revision, "--start", "2027-03-12")
         self.assertEqual(saved["outcome"]["start"], "2027-03-12")
-        self.assertFalse(json.loads(subprocess.check_output([*cli, saved["revision"]]))["changed"])
-        clear = json.loads(subprocess.check_output([*cli, saved["revision"], "--clear-start"]))
+        self.assertFalse(run_cli_json(self.root, *cli, saved["revision"])["changed"])
+        clear = run_cli_json(self.root, *cli, saved["revision"], "--clear-start")
         self.assertIsNone(clear["outcome"]["start"])
         self.assertEqual(clear["outcome"]["due"], "2027-03-19")
         self.assertEqual(clear["outcome"]["history"][-2]["start"], "2027-03-12")

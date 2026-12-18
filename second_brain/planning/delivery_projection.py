@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Mapping, Sequence, cast
 
-from .cycle_snapshots import snapshot_digest
+from ..work.api import snapshot_digest
+from .delivery_types import (
+    DeliveryComposition,
+    DeliveryGoal,
+    DeliveryMetric,
+    DeliveryReportContent,
+    DeliveryResult,
+    PlacementInfo,
+    WorkSummary,
+)
 from .gantt_metrics import metric_window
 from .gantt_outcomes import outcome_at
 
-Row = dict[str, Any]
 
-
-def placement(outcome: Row | None) -> Row:
+def placement(outcome: Mapping[str, Any] | None) -> PlacementInfo:
     decision = outcome or {}
     agreed = (decision.get("due") or "")[:7] or decision.get("dueMonth")
     month = agreed or decision.get("proposedMonth")
@@ -20,17 +27,19 @@ def placement(outcome: Row | None) -> Row:
     return {"deliveryMonth": month, "deliveryStatus": status}
 
 
-def work_summary(row: Row, tasks: dict[str, Row], today: str) -> Row:
+def work_summary(row: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]], today: str) -> WorkSummary:
     work = row.get("workProgress") or {}
-    result = {"workReadiness": work.get("value"), "workEstimated": bool(work.get("hasEstimates"))}
-    if result["workReadiness"] is not None:
-        return {**result, "planned": False}
+    value: str | None = work.get("value")
+    estimated = bool(work.get("hasEstimates"))
+    if value is not None:
+        return {"workReadiness": value, "workEstimated": estimated, "planned": False}
     children = [tasks.get(key, {}) for key in row.get("taskIds", ())]
     outcome = row.get("outcome") or {}
     start = outcome.get("start")
     planned = bool(start and start > today or children and all(
         t.get("start") and t["start"] > today and not t.get("completed") and not t.get("readiness") for t in children))
-    return {**result, "planned": planned and not (outcome.get("completed") or outcome.get("confirmedOnTime"))}
+    return {"workReadiness": value, "workEstimated": estimated,
+            "planned": planned and not (outcome.get("completed") or outcome.get("confirmedOnTime"))}
 
 
 def plan_day(title: str, today: str) -> str:
@@ -46,9 +55,15 @@ def plan_day(title: str, today: str) -> str:
     return min(max(today, start), end)
 
 
-def decisions_for(goals: list[Row], transfers: list[Row], plan_id: str, day: str, tasks: dict[str, Row]) -> list[Row]:
+def decisions_for(
+    goals: Sequence[Mapping[str, Any]],
+    transfers: Sequence[Mapping[str, Any]],
+    plan_id: str,
+    day: str,
+    tasks: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
     """Retain the decision independently from current membership and operator identity."""
-    rows = []
+    rows: list[dict[str, Any]] = []
     for transfer in transfers:
         if transfer["changedOn"] > day:
             continue
@@ -86,18 +101,18 @@ def decisions_for(goals: list[Row], transfers: list[Row], plan_id: str, day: str
     return rows
 
 
-def _metrics(rows: list[Row], cutoff: str, month: str) -> dict[str, list[Row]]:
-    grouped: dict[str, list[Row]] = {}
+def _metrics(rows: Sequence[Mapping[str, Any]], cutoff: str, month: str) -> dict[str, list[DeliveryMetric]]:
+    grouped: dict[str, list[DeliveryMetric]] = {}
     seen: set[tuple[str, str]] = set()
-    for metric in metric_window(rows, cutoff, month, keep_proof=True):
+    for metric in metric_window([dict(r) for r in rows], cutoff, month, keep_proof=True):
         key = (metric["resultId"], "primary" if metric.get("primary") else metric["id"])
         if key in seen:
             continue
         seen.add(key)
-        resolution: Row = metric.get("resolution") or {}
+        resolution: dict[str, Any] = metric.get("resolution") or {}
         if resolution.get("status") == "cancelled":
             continue
-        record = {k: v for k, v in metric.items() if not k.endswith("History") and k not in (
+        record: dict[str, Any] = {k: v for k, v in metric.items() if not k.endswith("History") and k not in (
             "history", "points", "resolution", "excluded")}
         end_month = min(month, cutoff[:7])
         if metric["period"] == "quarter":
@@ -111,21 +126,27 @@ def _metrics(rows: list[Row], cutoff: str, month: str) -> dict[str, list[Row]]:
                 record["acceptedOn"] = resolution["date"]
         if record.get("measurement") and record["measurement"].get("source"):
             record["measurement"] = {**record["measurement"], "sources": [record["measurement"]["source"]]}
-        grouped.setdefault(key[0], []).append(record)
+        grouped.setdefault(key[0], []).append(cast(DeliveryMetric, record))
     return grouped
 
 
-def _summary(row: Row, node: Row, day: str) -> Row:
+def _summary(row: Mapping[str, Any], node: Mapping[str, Any], day: str) -> dict[str, Any]:
     outcome = outcome_at(row.get("outcome"), day)
     fields = ("readiness", "readinessBasis", "hasEstimates", "awaitingAcceptance")
-    result = {k: row[k] for k in ("id", "title", "workReadiness", "workEstimated", "planned") if k in row}
+    result: dict[str, Any] = {k: row[k] for k in ("id", "title", "workReadiness", "workEstimated", "planned") if k in row}
     result.update({k: node.get(k) for k in fields})
     if outcome:
         result["outcome"] = {k: v for k, v in outcome.items() if k != "history"}
     return result
 
 
-def delivery_report(view: Row, day: str, months: list[str], readiness_day: str, month: str | None) -> Row:
+def delivery_report(
+    view: Mapping[str, Any],
+    day: str,
+    months: list[str],
+    readiness_day: str,
+    month: str | None,
+) -> DeliveryReportContent:
     cutoff = min(day, readiness_day)
     selected = month if month is not None else day[:7]
     metrics = _metrics(view["metrics"], cutoff, selected)
@@ -134,11 +155,11 @@ def delivery_report(view: Row, day: str, months: list[str], readiness_day: str, 
     tasks = {t["id"]: [t.get(k) for k in ("id", "title", "start", "due", "forecast", "completed",
                                           "status", "readiness")] for t in view["items"]}
     nodes = {row["key"]: row for row in view["tree"] if row["kind"] in ("objective", "result")}
-    goals = []
+    goals: list[DeliveryGoal] = []
     for goal in view["objectives"]:
         if goal.get("exclusion") and goal["exclusion"].get("kind") != "children":
             continue
-        results = []
+        results: list[DeliveryResult] = []
         for kr in goal["results"]:
             if kr.get("exclusion"):
                 continue
@@ -147,11 +168,22 @@ def delivery_report(view: Row, day: str, months: list[str], readiness_day: str, 
             row["metrics"] = metrics.get(kr["id"], [])
             row["briefBasis"] = snapshot_digest([facts.get(kr["id"], []),
                                                  [tasks.get(t) for t in kr.get("taskIds", [])]])
-            results.append(row)
+            results.append(cast(DeliveryResult, row))
         summary = _summary(goal, nodes.get("objective/" + goal["id"], {}), cutoff)
-        goals.append({**summary, "results": results, "metrics": [], "composition": goal["composition"]})
-    return {"formatVersion": 2, "id": view["id"], "title": view["title"], "asOf": day, "months": months,
-            "objectives": goals, "metricMonth": selected, "transfers": [],
-            "decisions": [r for r in view["decisions"] if r["changedOn"] <= cutoff],
-            "readinessAsOf": readiness_day, "readOnly": view["status"] == "closed",
-            "snapshotId": None, "planRevision": view["revision"]}
+        comp: DeliveryComposition = goal["composition"]
+        goals.append(cast(DeliveryGoal, {**summary, "results": results, "metrics": [], "composition": comp}))
+    return {
+        "formatVersion": 2,
+        "id": view["id"],
+        "title": view["title"],
+        "asOf": day,
+        "months": months,
+        "objectives": goals,
+        "metricMonth": selected,
+        "transfers": [],
+        "decisions": [r for r in view["decisions"] if r["changedOn"] <= cutoff],
+        "readinessAsOf": readiness_day,
+        "readOnly": view["status"] == "closed",
+        "snapshotId": None,
+        "planRevision": view["revision"],
+    }

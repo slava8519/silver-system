@@ -6,8 +6,6 @@ from datetime import date, datetime
 from hashlib import sha256
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -19,7 +17,12 @@ from second_brain.okr.api import KeyResults, Progress
 from second_brain.planning.api import (
     Cycles, Deadlines, Gantt, GanttGroups, GanttReport, Planning, Schedule, set_metric, set_outcome, set_scope,
 )
-from second_brain.planning.cycle_snapshots import snapshot_digest
+from second_brain.work.api import snapshot_digest
+
+if __package__:
+    from .cli_test_helpers import run_cli_json
+else:
+    from cli_test_helpers import run_cli_json
 
 AS_OF = "2024-11-18"
 
@@ -68,9 +71,7 @@ class GanttReportTests(unittest.TestCase):
         return self.report.edit(self.plan, before["asOf"], before["revision"], list(cells), actor=actor)
 
     def cli(self, *arguments, stdin=None):
-        data = subprocess.check_output([sys.executable, "-m", "second_brain", "--vault", str(self.root),
-                                        "gantt-report", self.plan, "--legacy", *arguments], text=True, input=stdin)
-        return json.loads(data)
+        return run_cli_json(self.root, "gantt-report", self.plan, "--legacy", *arguments, stdin=stdin)
 
     def readiness(self, result, task, value, kind):
         progress = Progress(self.root)

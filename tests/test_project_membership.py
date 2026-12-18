@@ -7,6 +7,10 @@ from second_brain.core import storage
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import Cycles
 from second_brain.projects.api import ProjectActivity, ProjectFeedback, ProjectMembership
+if __package__:
+    from .vault_test_helpers import create_card
+else:
+    from vault_test_helpers import create_card
 
 
 class ProjectMembershipTests(unittest.TestCase):
@@ -19,7 +23,7 @@ class ProjectMembershipTests(unittest.TestCase):
         self.plan = self.planning.create_plan("План года")
 
     def card(self, kind, title, **fields):
-        return storage.read_record(storage.create(self.root, kind, title, **fields))["id"]
+        return create_card(self.root, kind, title, **fields)
 
     def change(self, project, present=True, plan=None):
         plan = plan or self.plan
@@ -81,7 +85,7 @@ class ProjectMembershipTests(unittest.TestCase):
             choose(wrong, added["revision"])
         with self.assertRaises(storage.ConflictError):
             choose(first, self.plan["revision"])
-        with patch("second_brain.projects.project_feedback.append_event", side_effect=ValueError("Ошибка записи истории")):
+        with patch("second_brain.project_records.api.append_event", side_effect=ValueError("Ошибка записи истории")):
             with self.assertRaises(ValueError):
                 choose(first, added["revision"])
         self.assertEqual(path.read_bytes(), before)

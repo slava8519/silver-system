@@ -11,6 +11,11 @@ from second_brain.core import state_store, storage
 from second_brain.reports import api as reports
 from second_brain.vault import api as vault
 
+if __package__:
+    from .state_test_helpers import delete_state
+else:
+    from state_test_helpers import delete_state
+
 
 class ReportIntegrity(unittest.TestCase):
     def setUp(self):
@@ -119,7 +124,7 @@ class ReportIntegrity(unittest.TestCase):
         data = path.read_bytes()
         legacy = b"".join(line for line in data.splitlines(True) if not line.startswith(b"evidence_hash:"))
         path.write_bytes(legacy)
-        state_store.delete_state(self.root, "report_issue", issue["id"])
+        delete_state(self.root, "report_issue", issue["id"])
         shown = reports.get_issue(self.root, issue["id"])
         self.assertIn("evidenceWarning", shown)
         with self.assertRaises(storage.ConflictError):

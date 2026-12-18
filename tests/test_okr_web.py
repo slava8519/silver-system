@@ -10,6 +10,10 @@ from second_brain.vault import api as history_archive
 from second_brain.okr.api import KeyResults, progress_page
 from second_brain.planning.api import Cycles, Planning
 from second_brain.interfaces.web.webserver import server
+if __package__:
+    from .vault_test_helpers import http_json_request
+else:
+    from vault_test_helpers import http_json_request
 
 
 class KeyResultWebTests(unittest.TestCase):
@@ -57,17 +61,7 @@ class KeyResultWebTests(unittest.TestCase):
         self.addCleanup(self.httpd.shutdown)
 
     def request(self, path, status=200, *, data=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
-        try:
-            conn.request("GET" if data is None else "POST", path,
-                         body=None if data is None else json.dumps(data), headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.httpd.server_port}",
-                                                                                   "X-Brain-Vault": self.httpd.vault_binding})
-            response = conn.getresponse()
-            text = response.read().decode()
-            self.assertEqual(response.status, status, text)
-            return json.loads(text) if "json" in response.getheader("Content-Type") else text
-        finally:
-            conn.close()
+        return http_json_request(self.httpd, path, data, expected_status=status)
 
     def test_edit_goal_result_and_new_project_initiative_from_period(self):
         area = storage.read_record(storage.create(self.root, "direction", "Личное"))["id"]

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -22,8 +20,12 @@ from second_brain.planning import api as planning
 from second_brain.projects import api as direction_analytics
 from second_brain.projects import api as project_updates
 
-
-REPO = Path(__file__).resolve().parents[1]
+if __package__:
+    from .cli_test_helpers import CLIResult, run_cli
+    from .vault_test_helpers import call_mcp
+else:
+    from cli_test_helpers import CLIResult, run_cli
+    from vault_test_helpers import call_mcp
 
 
 class BenchmarkImprovementsTests(unittest.TestCase):
@@ -41,17 +43,10 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         self.addCleanup(self.srv.close)
 
     def _mcp(self, name: str, args: dict) -> dict:
-        res = self.srv.call_tool(name, args)
-        self.assertFalse(res["isError"], f"MCP {name}({args}) failed: {res}")
-        return res["structuredContent"]
+        return call_mcp(self.srv, name, args)
 
-    def _cli(self, *args: str, check: bool = True):
-        proc = subprocess.run(
-            [sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-        )
+    def _cli(self, *args: str, check: bool = True) -> CLIResult:
+        proc = run_cli(self.root, *args)
         if check and proc.returncode != 0:
             raise AssertionError(f"CLI {args} failed ({proc.returncode}): {proc.stderr or proc.stdout}")
         return proc

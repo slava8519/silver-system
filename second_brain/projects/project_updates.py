@@ -23,7 +23,7 @@ from ..project_records.api import (
     close_desk as close_desk,
     update_source_labels as update_source_labels,
 )
-from .project_layout import (
+from ..core.project_layout import (
     COMPACT_ENTRY_MARKER as COMPACT_ENTRY_MARKER,
     ENTRY_END_MARKER as ENTRY_END_MARKER,
     ENTRY_MARKER as ENTRY_MARKER,

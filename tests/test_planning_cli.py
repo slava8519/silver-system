@@ -1,9 +1,12 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
+
+if __package__:
+    from .cli_test_helpers import run_cli
+else:
+    from cli_test_helpers import run_cli
 
 
 class PlanningCLI(unittest.TestCase):
@@ -14,8 +17,7 @@ class PlanningCLI(unittest.TestCase):
         self.cli("init")
 
     def run_cli(self, *args):
-        return subprocess.run([sys.executable, "-m", "second_brain", "--vault", str(self.root), *args],
-                              capture_output=True, text=True, timeout=12)
+        return run_cli(self.root, *args)
 
     def cli(self, *args):
         result = self.run_cli(*args)
