@@ -45,6 +45,17 @@ class BrowserRunnerTests(unittest.TestCase):
             with chromium() as other:
                 self.assertNotEqual(other.port_file.parent, port.parent)
 
+    def test_ubuntu_runner_keeps_ci_launch_mode_for_non_root_only_in_ci(self) -> None:
+        with patch.dict(os.environ, SECOND_BRAIN_SKIP_BROWSER_TESTS="0", RUNNER_OS="Linux"), \
+                patch("sys.platform", "linux"), patch("os.geteuid", return_value=1000, create=True), \
+                patch("shutil.which", return_value=sys.executable), patch("subprocess.Popen") as launch:
+            for mode in ("true", "false"):
+                with patch.dict(os.environ, GITHUB_ACTIONS=mode), chromium() as browser, browser.cdp() as port:
+                    flags = launch.call_args.args[0]
+                    self.assertEqual("--no-sandbox" in flags, mode == "true")
+                    self.assertIn("--password-store=basic", flags)
+                    self.assertIn("--user-data-dir=" + str(port.parent), flags)
+
     def test_linux_test_store_and_driver_failure_cleanup(self) -> None:
         with patch.dict(os.environ, SECOND_BRAIN_SKIP_BROWSER_TESTS="0"), patch("sys.platform", "linux"), \
                 patch("os.geteuid", return_value=1000, create=True), patch("shutil.which", return_value=sys.executable), \

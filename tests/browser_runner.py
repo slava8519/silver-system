@@ -38,7 +38,10 @@ class Browser:
             self.command.append("--use-mock-keychain")
         elif sys.platform.startswith("linux"):
             self.command.append("--password-store=basic")
-            if os.geteuid() == 0:
+            # Keep the pre-existing CI launch mode on the Ubuntu runner, where
+            # the non-root test account can also lack user namespace support.
+            linux_ci = os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Linux"
+            if os.geteuid() == 0 or linux_ci:
                 self.command.append("--no-sandbox")
 
     @contextmanager
