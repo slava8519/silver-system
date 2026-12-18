@@ -13,6 +13,7 @@ import re
 from ..core import plan_transaction, state_store, storage
 from ..core.evidence import linked_source, verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
+from ..people.visibility_api import require_shared_sources
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
 
@@ -161,9 +162,12 @@ class Schedule:
     ) -> dict[str, Any]:
         before = current_field(record, header, request["field"])
         check_completion = request["field"] == "completed" and not owner_basis(request)
-        sources = verify_sources(self.root, request["sources"],
+        cited_forecast = request["field"] == "forecast" and request["sources"] and request["actor"] == "ai"
+        sources = verify_sources(self.root, request["sources"], allow_originals=True,
+                                 forecast_date=request["after"] if cited_forecast else None,
                                  completion_date=request["after"] if check_completion else None,
                                  clear_completion=check_completion and before is not None and request["after"] is None)
+        require_shared_sources(self.root, sources)
         verified = {**request, "sources": sources}
         revision = payload_hash(["schedule", record["id"], record["revision"], verified,
                           sorted(p["id"] for p in context["plans"])])
@@ -192,7 +196,7 @@ class Schedule:
             if existing:
                 if existing["requestHash"] != payload_hash(request):
                     raise storage.ConflictError("Для этого предпросмотра уже сохранено другое изменение.")
-                change = {k: v for k, v in existing.items() if k != "requestHash"}
+                change = next(resolved_history(self.root, [{k: v for k, v in existing.items() if k != "requestHash"}]))
                 return {**context, "field": field, "revision": revision, "changed": False, "replayed": True,
                         "before": change["before"], "after": value, "change": change}
             try:

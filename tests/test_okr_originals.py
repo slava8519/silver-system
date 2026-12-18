@@ -217,6 +217,28 @@ class OriginalMeasurementTests(unittest.TestCase):
             self.assertEqual(sum(r["code"] == "okr.source_unavailable" for r in issues), 2)
             self.assertEqual(self.state(kr), before)
 
+    def test_schedule_rechecks_original_access_including_retries(self) -> None:
+        from second_brain.planning.api import Schedule
+
+        task = Planning(self.root).create_task("Сверить акт")
+        schedule = Schedule(self.root)
+        text = f"{DAY}. Акт принят. ConfidentialExcerpt."
+        path = self.root / "Sources/Extracted/import/transcript.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8-sig"))
+        opts = dict(actor="ai", sources=[dict(path=path.relative_to(self.root).as_posix(), line=1)], reason=text)
+        args = (task["id"], "completed", DAY)
+        token = schedule.preview(*args, **opts)["revision"]
+        saved = schedule.apply(*args, token, **opts)
+        self.assertIn("ConfidentialExcerpt", str(saved["change"]))
+        self.archive(text, actions=[dict(kind="context", line=1, quote=text, personal=True)])
+        with self.assertRaises(ValueError):
+            schedule.preview(*args, **opts)
+        replay = schedule.apply(*args, token, **opts)
+        self.assertTrue(replay["replayed"])
+        self.assertNotIn("ConfidentialExcerpt", str(replay))
+        self.assertNotIn("ConfidentialExcerpt", str(schedule.history(task["id"])))
+
     def test_restricted_original_covers_live_and_frozen_tasks_resolutions_and_metrics(self) -> None:
         from second_brain.interfaces.web.intake_web import show_source_document
         from second_brain.interfaces.web.planning_web import plan_detail_read, plan_overview_read

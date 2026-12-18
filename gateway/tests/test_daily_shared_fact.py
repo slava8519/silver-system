@@ -176,6 +176,12 @@ class DailySharedFact(DailyHarness):
         sources = [primary, dict(second["source"], line=1, quote=_CONFIRMATION)]
         self.assertEqual(await self.check_cards(sources), entries)
         before = self.records()
+        row = await self.read_card(self.compare_task)
+        for source in row["latest"][0]["sources"]:
+            rejected = await self.error("task_manage", action="readiness", id=self.compare_task, actor="ai",
+                                        revision=row["revision"], value=80, kind="estimate", date=_DAY,
+                                        source=source, reason="Другая формулировка того же результата.")
+            self.assertNotIn("gateway/confirmation_required", rejected)
         self.assertEqual(await self.call("inbox_manage", **confirmation), second)
         self.assertEqual(await self.call("inbox_manage", **request), first)
         self.assertEqual(self.records(), before)
