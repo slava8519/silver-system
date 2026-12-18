@@ -168,3 +168,30 @@ class DailyWorkEstimates(DailyHarness):
         again = await self.call("task_manage", action="readiness", id=self.task)
         self.assertEqual([r["value"] for r in again["items"]], ["45", "15"])
         self.assertEqual(again["revision"], changed["revision"])
+
+    async def test_two_results_already_in_inbox_keep_manual_history_without_a_prompt(self) -> None:
+        first = await self.review("Испытания прошли, завтра обсудим отчёт.")
+        last = await self.review("Сопоставили результаты, подписали протокол.", "2026-04-16")
+        step = await self.write(dict(first, revision=last["revision"], value=65))
+        final = await self.write(dict(last, revision=step["revision"], value=90))
+        await self.refuse(dict(first, revision=final["revision"], value=95))
+        self.assertNotEqual(step["readiness"]["workEventId"], final["readiness"]["workEventId"])
+        history = await self.call("plan_read", action="task_readiness", task_id=self.task)
+        self.assertEqual([(r["value"], r["actor"]) for r in history["items"]],
+                         [("90", "ai"), ("65", "ai"), ("50", "manual")])
+
+    async def test_original_supports_only_the_date_and_result_it_reports(self) -> None:
+        partial = (await self.review("Завершили первую проверку. Осталось ещё две."))["source"]
+        args = dict(action="schedule", id=self.task, field="completed", value=_DAY)
+        await self.refuse(dict(args, sources=[partial]))
+        await self.refuse(dict(args, field="forecast", sources=[partial]))
+        await self.refuse(dict(args, field="due", sources=[partial]))
+        await self.refuse(dict(args, field="forecast", source=partial))
+        full = (await self.review("Сравнение кластеров завершено."))["source"]
+        await self.refuse(dict(args, value="2026-04-16", sources=[full]))
+        preview = await self.call("task_manage", **args, sources=[full])
+        changed = await self.call("task_manage", **args, sources=[full], revision=preview["revision"])
+        self.assertEqual(changed["change"]["sources"][0]["quote"], full["quote"])
+        current = await self.call("task_manage", action="show", id=self.task)
+        self.assertEqual((current["completed"], current["forecast"], current["due"]), (_DAY, None, None))
+        self.assertEqual((await self.call("vault_inspect", action="check"))["issues"]["total"], 0)

@@ -11,7 +11,7 @@ from ..core import project_layout
 from .cycles import closed_metadata, frozen_rows
 from .gantt_core import changes_for, row_fields
 from .gantt_feedback import pending_task
-from ..okr.api import current_readiness, visible_snapshot
+from ..okr.api import current_readiness, newer_event, visible_snapshot
 from .planning import Planning
 
 
@@ -89,8 +89,13 @@ def _active_row(
         if (reading.get("source") or {}).get("unavailable"):
             flags.append("unavailableSource")
         # An event date establishes the order of recorded events, not when an editor changed a file.
+        history = None
         for event in fields["latest"]:
-            if event.get("sources") and event.get("date") and event["date"] > reading["date"]:
+            if not event.get("sources") or not event.get("date") or event["date"] < reading["date"]:
+                continue
+            if event["date"] == reading["date"] and history is None:
+                history = changes_for(record, record["body"].splitlines(keepends=True), root=root)
+            if event["date"] > reading["date"] or newer_event(root, history or (), event, reading):
                 flags.append("laterCitedEvent")
                 row["eventDate"] = event["date"]
                 row["eventLine"] = event["line"]

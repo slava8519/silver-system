@@ -10,6 +10,7 @@ from typing import Any, Iterable, Iterator, Mapping
 from ..core import plan_transaction, state_store, storage
 from ..core.evidence import dated_quote, verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
+from ..people.visibility_api import require_shared_sources
 from .dependencies import date_impact
 from .plan_core import TASK_SCALARS, current_field, validate_due
 from .planning import Planning
@@ -111,9 +112,12 @@ class Schedule:
     ) -> dict[str, Any]:
         before = current_field(record, header, request["field"])
         check_completion = request["field"] == "completed" and not owner_basis(request)
-        sources = verify_sources(self.root, request["sources"],
+        cited_forecast = request["field"] == "forecast" and request["sources"] and request["actor"] == "ai"
+        sources = verify_sources(self.root, request["sources"], allow_originals=True,
+                                 forecast_date=request["after"] if cited_forecast else None,
                                  completion_date=request["after"] if check_completion else None,
                                  clear_completion=check_completion and before is not None and request["after"] is None)
+        require_shared_sources(self.root, sources)
         verified = {**request, "sources": sources}
         if request["field"] in PLAN_DATES:
             _check_plan_date(self.root, record, before, verified)

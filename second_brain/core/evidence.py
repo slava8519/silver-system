@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import chain
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -280,8 +281,68 @@ def _completion_statements(line: str, dates: Mapping[tuple[int, int], str]) -> I
 # in context without requiring any particular vocabulary for the work itself.
 _NOT_WORK = re.compile(
     r"\b(?:план(?= на|\s*[:—-])|будем|буду|намерен\w*|предстоит|завтра|собираемся|надо|нужно|пересказ|повторяю|цитирую|"
-    r"обсудили|созвон|состоялась встреча|прошла встреча|готов[аы]?\s+\w+ть|оценка готовности|"
+    r"обсудили|обсуждали|без новостей|ничего нового|остал[аио]?с[ья] прежн\w*|неизмен\w*|план работ\w*|"
+    r"созвон|состоялась встреча|прошла встреча|готов[аы]?\s+\w+ть|оценка готовности|"
+    r"тишина|по-прежнему|без изменений|нет новостей|пока неизвест\w*|вариант(?:ы)?\s+[а-яa-z0-9]|"
+    r"(?:включен[аоы]?|включил[аи]?|добавлен[аоы]?|добавил[аи]?) в план|added to (?:the )?plan|"
     r"plan(?:ned)?|tomorrow|discussed|meeting held|forwarded|quoted|withdrawn|estimated|ready to)\b", re.I)
+_RETRACTION = re.compile(
+    r"\b(?:ошибочно|это ошибка|опроверг\w*|отзываю|оспарива\w*|(?:уточнение|поправка|исправление)\s*:\s*"
+    r"(?:.{0,80}\bне\b|ошиб\w*)|сообщение (?:отозвано|ошибочное)|retracted|reported in error)\b", re.I)
+_PARTIAL = re.compile(
+    r"\b(?:только (?:од\w+|перв\w+|часть)|частичн\w*|наполовину|почти|"
+    r"(?:перв\w+|очередн\w+|промежуточн\w+)\s+(?:этап\w*|част\w*|шаг\w*)|"
+    r"оста(?:лся|л[аои]сь|[её]тся|ются)(?!\s+(?:0\b|ноль\b))|"
+    r"(?:требуется|нужна) доработ\w*|(?:выполн\w*|готов[аоы]?|заверш\w*) (?:только )?часть|половин[ау]|"
+    r"(?:од\w+|дв[ае]|три|четыре|перв\w+)\s+из\s+\w+|ещ[её] не|предстоит|"
+    r"завтра (?:ещ[её] )?\w+(?:им|ем|ём)|"
+    r"partially|only (?:one|the first)|remaining|still to (?:do|go))\b", re.I)
+_PERFORMED = re.compile(
+    r"\b(?:[а-яё]{2,}(?:[аиыуеяо]л[аио]?|[аеё]н[аоы]?|лись|лся|лась|лось|[сзш]ли)|"
+    r"прош(?:ли|ла|ло|[её]л)|принимаю|[a-z]{3,}ed|built|ran|sent|done)\b", re.I)
+_CLAUSE = re.compile(r",\s+|\s+(?:и|но|а|and|but)\s+", re.I)
+
+
+def partial_result(line: str) -> bool:
+    """A remainder or incomplete counter cannot establish the entire deliverable."""
+    if _PARTIAL.search(line):
+        return True
+    # A standalone readiness measurement can coexist with a separately confirmed
+    # milestone. A percentage qualifying the result itself limits its extent.
+    if re.search(r"\b(?:готов|выполнен|сделан|заверш[её]н)[аоы]?\s+(?:на\s+)?\d{1,2}(?:[.,]\d+)?\s*%", line, re.I):
+        return True
+    return any(int(m[1]) < int(m[2]) for m in re.finditer(
+        r"(?<![\w./-])(\d{1,9})(?:\s+(?:из|of|out of)\s+|\s*/\s*)(\d{1,9})(?![\w/-]|\.\d)", line, re.I))
+
+
+def confirmed_not_started(line: str, quote: str) -> bool:
+    """Distinguish a dated zero or explicit non-start from a lack of news."""
+    if ("?" in line or _RETRACTION.search(line) or _NOT_WORK.search(line)
+            or re.search(r"\b(?:не|not)\s+0|\b(?:если|if|планиру\w*)\b", line, re.I)):
+        return False
+    return bool(re.search(r"\b(?:не (?:начинал[аи]?|приступал[аи]?|начат[аоы]?)|not (?:yet )?started)\b|"
+                          r"(?<![\w.,])0(?:[.,]0+)?\s*%", quote, re.I))
+
+
+def _performed_clause(statement: str, left: int, right: int, day: str) -> bool:
+    """Require the result verb inside the quote, retaining the surrounding clause for negatives."""
+    if re.search(r"\?|\b(?:если|бы|if|unless|пересказ|повторяю|цитирую|quoted|forwarded|"
+                 r"в (?:прошлом|предыдущем|старом) (?:письме|сообщении|отч[её]те))\b", statement, re.I):
+        return False
+    start = 0
+    for stop in chain(_CLAUSE.finditer(statement), (None,)):
+        end = stop.start() if stop else len(statement)
+        clause = statement[start:end]
+        excerpt = statement[max(start, left):min(end, right)] if left < end and right > start else ""
+        if (len(re.findall(r"[^\W\d_]+", excerpt)) >= 2
+                and (_RESULT.search(excerpt) or _PERFORMED.search(excerpt))
+                and not _NOT_WORK.search(clause) and not set(date_spans(clause).values()) - {day}
+                and all(re.fullmatch(r"частичн\w*|наполовину|partially", m[0], re.I)
+                        for m in _TENTATIVE_RESULT.finditer(clause))):
+            return True
+        if stop:
+            start = stop.end()
+    return False
 
 
 def reports_work(line: str, quote: str, day: str) -> bool:
@@ -290,7 +351,7 @@ def reports_work(line: str, quote: str, day: str) -> bool:
     pos = line.find(quote)
     stop = pos + len(quote)
     if (pos < 0 or line.find(quote, pos + 1) >= 0 or line.lstrip().startswith(">")
-            or _WITHDRAWAL.search(line) or set(dates.values()) - {day}
+            or _WITHDRAWAL.search(line) or _RETRACTION.search(line)
             or (pos and line[pos - 1].isalnum() and quote[0].isalnum())
             or (stop < len(line) and line[stop].isalnum() and quote[-1].isalnum())):
         return False
@@ -302,21 +363,56 @@ def reports_work(line: str, quote: str, day: str) -> bool:
             continue
         # The primary quote should start with the result itself. Work still to
         # do in later sentences neither proves nor negates that result.
-        return not _NOT_WORK.search(line, start, end) and all(
-            re.fullmatch(r"частичн\w*|наполовину|partially", m[0], re.I)
-            for m in _TENTATIVE_RESULT.finditer(line, start, end)
-        )
+        return _performed_clause(line[start:end], pos-start, stop-start, day)
     return False
 
 
-def _completion_date_in_quote(date: str, quote: str, line: str) -> bool:
-    """Check the result and its date together, including the context outside a shortened quote."""
+def _schedule_dates(date: str, line: str) -> dict[tuple[int, int], str]:
     dates = date_spans(line)
     for match in _DAY_MONTH.finditer(line):
         # A quotation ending before the year cannot discard a contradictory year in the source.
         if not any(start <= match.start() < end for start, end in dates):
             month = _MONTHS.index(match[2].lower()) + 1
             dates[match.span()] = f"{date[:4]}-{month:02}-{int(match[1]):02}"
+    return dates
+
+
+_FORECAST = re.compile(r"\b(?:прогноз\w*|ожида\w*|ориентир\w*|рассчитыва\w*|завершим|планируем|forecast\w*|expect\w*|eta)\b", re.I)
+_AGREED = re.compile(r"\b(?:согласован\w*|договорил\w*|дедлайн\w*|deadline|agreed|due)\b", re.I)
+
+
+def _forecast_in_quote(date: str, quote: str, line: str) -> set[str]:
+    """Collect explicit targets, excluding a report dateline, a deadline and a clipped year."""
+    dates = _schedule_dates(date, line)
+    if _RETRACTION.search(line) or _WITHDRAWAL.search(line):
+        return set()
+    claims = set()
+    quoted = list(re.finditer(re.escape(quote), line))
+    for left, right in _completion_statements(line, dates):
+        sentence = line[left:right]
+        if "?" in sentence or re.search(r"\b(?:если|if)\b", sentence, re.I):
+            continue
+        for match in re.finditer(r"[^,;]+", sentence):
+            clause = match[0]
+            cue = _FORECAST.search(clause)
+            if not cue or _AGREED.search(clause) or re.search(r"\b(?:не|отмен\w*|not|cancelled)\b", clause, re.I):
+                continue
+            start, end = left + match.start(), left + match.end()
+            for (a, b), target in dates.items():
+                if not (start <= a and b <= end):
+                    continue
+                if b <= start + cue.start() and not line[start:a].strip(" -*#\t") and line[b:].startswith("."):
+                    continue
+                if any(m.start() <= a and b <= m.end() for m in quoted):
+                    claims.add(target)
+    return claims
+
+
+def _completion_date_in_quote(date: str, quote: str, line: str) -> bool:
+    """Check the result and its date together, including the context outside a shortened quote."""
+    if partial_result(line) or _RETRACTION.search(line) or _WITHDRAWAL.search(line):
+        return False
+    dates = _schedule_dates(date, line)
     for quoted in re.finditer(re.escape(quote), line):
         claimed = {(a, b): v for (a, b), v in dates.items() if quoted.start() <= a and b <= quoted.end()}
         if date not in claimed.values():
@@ -352,6 +448,7 @@ def verify_sources(
     *,
     allow_originals: bool = False,
     completion_date: str | None = None,
+    forecast_date: str | None = None,
     clear_completion: bool = False,
     max_sources: int = 8,
 ) -> list[EvidenceRef]:
@@ -360,15 +457,20 @@ def verify_sources(
                          else f"Укажите до {max_sources} ссылок на отдельные строки.")
     sources: list[EvidenceRef] = []
     confirmed_date = False
+    forecasts: set[str] = set()
     withdrawn = False
     for item in provided:
         source, line = verify_source_line(root, item, allow_originals=allow_originals)
+        if forecast_date:
+            forecasts.update(_forecast_in_quote(forecast_date, source["quote"], line))
         if completion_date and _completion_date_in_quote(completion_date, source["quote"], line):
             confirmed_date = True
         if clear_completion and _withdrawal_in_quote(source["quote"], line):
             withdrawn = True
         if source not in sources:
             sources.append(source)
+    if forecast_date and forecasts != {forecast_date}:
+        raise ValueError("Укажите строку с датой прогноза. Для расчётного прогноза укажите обоснование без цитаты.")
     if completion_date and not confirmed_date:
         raise ValueError("Укажите цитату с подтверждённым результатом и однозначной датой завершения "
                          "или явное подтверждение владельца.")

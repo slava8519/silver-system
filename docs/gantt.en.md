@@ -107,6 +107,8 @@ For example, you entered 30% for a fragrance comparison. A chat message confirms
 
 If access to the original changes, progress readings, acceptance decisions and measurements hide its quotation even in closed plans. The history retains the date, author and recorded percentage.
 
+When several messages concern the same task ID, the assistant reviews their results together and records the latest justified estimate. The journal orders same-day results. A second source can corroborate an event without changing progress again. A recorded measurement stands until the next measurement. Silence never resets progress. Estimating ≈0% on an empty row without evidence of a start requires explicit permission in the area rules and a dated line on the task’s own project.
+
 For a quarterly review, `plan-readiness ID --review-on YYYY-MM-DD --limit 20` pages through recorded progress across the plan. Add `--candidates` for selected review items. Each gives a reason, such as missing progress, an elapsed forecast or a card event later than the estimate. Review new meeting notes and transcripts separately. [Select work and read its evidence](../.agents/skills/brain-plan/references/readiness-estimates.md#найти-что-изменилось)
 
 With **View → Status labels and symbols** enabled, a check mark identifies confirmed completion. ↗ means the forecast is later than the due date or baseline. An exclamation mark appears when the agreed date or forecast has passed without recorded completion. Closed plans compare against their snapshot date.
@@ -203,6 +205,8 @@ Store `baseline` as `YYYY-MM-DD` to compare with the original schedule. Gantt sh
 | ◆ Agreed due date | The agreed date for delivery, stored in the existing `due` field. | Reschedule it when the agreement changes. |
 | ▲ Forecast | The current estimate, which can fall before or after the agreed date. | Enable **View → Forecast** and drag the triangle or use **Edit dates → Forecast**. Review the new estimate and affected plans before saving. |
 | ✓ Confirmed completion | The actual completion date, empty until confirmed. | Select completion and supply evidence. In Codex, cite a supporting line or the owner’s direct confirmation of the result and date. |
+
+Suppose an April 15 Inbox original forecasts delivery on April 25 and keeps the agreed April 20 deadline. The assistant can cite it for the April 25 forecast. An independent calculation carries its own explanation. Finishing one stage leaves the completion date for the entire task open.
 
 A personal task can have only a forecast. Every date is independent. The date-evidence section below a task’s dates shows corresponding Markdown lines and the history of forecasts and completion recorded through the chart or skill. Confirming completion retains the last forecast and current due date. Changing the agreement requires a separate rescheduling action. [Schedule commands](../.agents/skills/brain-plan/references/schedule.md)
 

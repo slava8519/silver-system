@@ -262,6 +262,8 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         raise ValueError("Provide 'value' (YYYY-MM-DD or null) to preview or apply a date change.")
     revision = optional_str(args, "revision")
     if field == "due":
+        if args.get("sources") or args.get("source"):
+            raise ValueError("Для согласованного срока укажите основание в reason. Прогноз задаётся отдельно.")
         deadlines = Deadlines(root)
         reason, correction = optional_str(args, "reason"), optional_bool(args, "correction")
         due_result: dict[str, Any] = (
@@ -273,6 +275,8 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
     if field in ("start", "baseline", "forecast", "completed"):
         if field in ("start", "baseline") and optional_str(args, "actor") not in (None, "ai"):
             raise ValueError("Use actor='ai' for planned dates through MCP. Manual edits belong in the Gantt editor.")
+        if args.get("source"):
+            raise ValueError("Для изменения даты передайте список sources.")
         svc = Schedule(root)
         evidence: ScheduleEvidence = {
             "actor": optional_str(args, "actor") or "ai",

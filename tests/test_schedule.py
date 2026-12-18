@@ -55,6 +55,41 @@ class ScheduleTests(unittest.TestCase):
         self.put("completed", None, reason="Исправлена ошибочная отметка")
         self.assertEqual(self.planning.task(self.identifier)["due"], "2020-04-30")
 
+    def test_forecast_uses_only_the_claimed_target_not_the_deadline_or_reporting_date(self) -> None:
+        lines = [
+            "2020-04-15. Прогноз сдачи 25 апреля 2020, согласованный срок 2020-04-24.",
+            "Согласованный срок 2020-04-25.", "Сверка завершена 2020-04-25.",
+            "Прогноз 25 апреля 2021.", "Прогноз сдачи 2020-04-30.",
+            "Прогноз сдачи 2020-04-25 отменён.", "Письмо от 2020-04-25.",
+        ]
+        note = storage.create(self.root, "note", "Ожидаемая дата", "\n".join(lines))
+        first = storage.read_record(note)["body_start"]
+        refs = [dict(path=note.relative_to(self.root).as_posix(), line=first + i) for i in range(len(lines))]
+        target = "2020-04-25"
+        for day, sources in [
+            ("2020-04-15", [refs[0]]), ("2020-04-30", [refs[0]]), ("2020-04-24", [refs[0]]),
+            (target, [refs[1]]), (target, [refs[2]]), (target, [dict(refs[3], quote="Прогноз 25 апреля")]),
+            (target, [refs[0], refs[4]]), (target, [refs[5]]), (target, [refs[6]]),
+        ]:
+            with self.subTest(day=day, sources=sources), self.assertRaises(ValueError):
+                self.put("forecast", day, actor="ai", sources=sources)
+        self.assertEqual(self.schedule.history(self.identifier), [])
+        result = self.put("forecast", target, actor="ai", sources=[refs[0]])
+        self.assertEqual((result["due"], result["forecast"], result["completed"]), ("2020-04-24", target, None))
+        calculated = self.put("forecast", "2020-04-26", actor="ai", reason="На контроль нужен ещё один день.")
+        self.assertEqual(calculated["change"]["sources"], [])
+
+    def test_short_quote_cannot_hide_a_remainder_or_retraction(self) -> None:
+        phrase = "2020-04-25. Проверка завершена."
+        for rest in ("Осталось ещё три.", "Готовы 3 из 4.", "Уточнение: это ошибка.", "Приёмка отозвана."):
+            with self.subTest(rest=rest):
+                path = storage.create(self.root, "note", rest, phrase + " " + rest)
+                source = dict(path=path.relative_to(self.root).as_posix(), line=storage.read_record(path)["body_start"],
+                              quote=phrase)
+                with self.assertRaises(ValueError):
+                    self.put("completed", "2020-04-25", actor="ai", sources=[source])
+        self.assertEqual(self.schedule.history(self.identifier), [])
+
     def test_completion_requires_a_result_and_can_be_earlier_than_planned(self):
         gantt = Gantt(self.root)
         gantt.edit({"id": self.identifier, "revision": self.planning.task(self.identifier)["revision"],

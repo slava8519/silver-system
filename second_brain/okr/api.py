@@ -50,6 +50,7 @@ from .okr_readiness import weight_fields as weight_fields
 from .okr_readiness import weighted_progress as weighted_progress
 from .progress_view import progress_page as progress_page
 from .progress_view import validate_progress_scope as validate_progress_scope
+from .readiness_events import newer_event as newer_event
 from .weight_history import project_task_link as project_task_link
 
 __all__ = [
@@ -71,6 +72,7 @@ __all__ = [
     "event_to_state",
     "manual_wording",
     "measured_date",
+    "newer_event",
     "observation_reference",
     "metric_bindings",
     "metric_task_ids",

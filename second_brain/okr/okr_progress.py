@@ -12,7 +12,7 @@ from ..core import brief, evidence, state_store, storage
 from ..work import api as plan_core
 from ..work.api import closed_metadata
 from .okr import KeyResults
-from .readiness_events import work_event
+from .readiness_events import validate_estimate
 from .okr_core import check_write_base, latest_observation, measured_date, require_line, valid_revision
 from .weight_history import link_history
 from .okr_readiness import (
@@ -206,7 +206,7 @@ class Progress:
     ) -> dict[str, Any]:
         valid_revision(revision)
         value = bounded_number(value, 100)
-        date = measured_date(date, observed=kind == "fact")
+        date = measured_date(date, observed=kind == "fact" or (actor == "ai" and not owner_confirmed))
         if kind not in ("fact", "estimate") or actor not in ("ai", "manual") or type(owner_confirmed) is not bool:
             raise ValueError("Проверьте вид готовности, автора и подтверждение владельца.")
         if reason is not None:
@@ -242,10 +242,9 @@ class Progress:
             if revision != record["revision"]:
                 raise storage.ConflictError("Карточка задачи изменилась. Перечитайте её готовность.")
             protected = same_day or (latest if latest and date >= latest["date"] else None)
-            if latest and kind == "estimate" and not manual and (
-                    latest["actor"] == "manual" or latest["ownerConfirmed"] or latest.get("workEventId")):
-                decision["workEventId"] = work_event(self.root, record, rows, latest, decision, full_line)
-                if value == latest["value"]:
+            if kind == "estimate" and not manual:
+                validate_estimate(self.root, record, rows, latest, decision, full_line)
+                if latest and value == latest["value"]:
                     return {**self.planning.summary(path, record), "readiness": resolve_reading(self.root, latest)}
             elif protected and not manual and (protected["actor"] == "manual" or protected["ownerConfirmed"]
                                                or (protected["kind"] == "fact" and kind == "estimate")):
