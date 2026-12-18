@@ -248,6 +248,24 @@ class GanttGroups:
         key = hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
         return storage.inside_vault(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
 
+    def _manual_decisions(self, plan_id: str, kind: str, identifier: str) -> list[list[str]]:
+        if not plan_id or kind == "group":
+            return []
+        state: Mapping[str, Any] = state_store.read_state(self.root, "plan", plan_id) or {}
+        events: list[dict[str, Any]] = []
+        if kind == "plan":
+            events = list(state.get("resultTransfers", []))
+        elif kind in ("objective", "key_result"):
+            key = ("result/" if kind == "key_result" else "objective/") + identifier
+            events = list(state.get("outcomeHistory", {}).get(key, []))
+            if kind == "objective":
+                events += [entry for entry in state.get("ganttReports", {}).get("fragments", [])
+                           if entry.get("objectiveId") == identifier]
+        # Never put private quotes or briefing text in the queue. The selected operation
+        # revalidates the evidence when the agent follows the row.
+        return [["decision", hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest()]
+                for e in events if e.get("recordedBy", e.get("actor")) == "manual"]
+
     def _review_state(
         self, plan_id: str, kind: str, identifier: str, record: Mapping[str, Any],
     ) -> tuple[str, str | None, int, list[tuple[int, str]]]:
@@ -260,6 +278,7 @@ class GanttGroups:
                 decisions.append([field, item.get("id"), item.get("date"), item["text"], refs, bool(item.get("deleted"))])
         wording = manual_wording(record, root=self.root)
         decisions.extend(["wording", text] for _, text in wording)
+        decisions.extend(self._manual_decisions(plan_id, kind, identifier))
         receipt = self._receipt(plan_id, kind, identifier)
         previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
         key = [plan_id, kind, identifier, decisions]
@@ -282,7 +301,7 @@ class GanttGroups:
         return None
 
     def pending(self, plan_id: str | None = None) -> list[dict[str, Any]]:
-        with storage.vault_lock(self.root, write=False):
+        with storage.vault_lock(self.root, write=False), state_store.read_snapshot():
             rows = []
             plans = [self.planning.find("plan", plan_id)] if plan_id is not None else self.planning.entries("plan")
             for plan_entry in plans:

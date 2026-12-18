@@ -125,3 +125,28 @@ test("fit includes a KR start even when it predates the first task", () => {
   assert.ok(period.start <= dayOf("2026-07-10"));
   assert.ok(period.start + period.size > dayOf(dates.due));
 });
+
+test("fitting the chart keeps entire month windows and does not invent a delivery day", t => {
+  const agreed = {mode:"metric", dueMonth:"2028-02", proposedMonth:"2028-04"};
+  const proposed = {mode:"deadline", proposedMonth:"2028-06"};
+  const period = fitWindow([], january.start, null, [{results:[{outcome:agreed}, {outcome:proposed}]}]);
+  assert.ok(period.start <= dayOf("2028-02-01"));
+  assert.ok(period.start + period.size > dayOf("2028-06-30"));
+  const {row} = render(t, agreed, {period});
+  assert.equal(row.querySelector(".outcome-tick"), null);
+  const window = row.querySelector(".delivery-window");
+  assert.equal(window.classList.contains("is-proposed"), false);
+  assert.equal(parseFloat(window.style.width), 100 * 29 / period.size);
+  assert.match(row.querySelector(".delivery-month").textContent, /февраль.*На подтверждении.*апрель/);
+  const {row:other} = render(t, proposed, {period});
+  assert.equal(other.querySelector(".delivery-window").classList.contains("is-proposed"), true);
+  assert.equal(other.querySelector(".outcome-tick"), null);
+});
+
+test("a proposed month never draws over the agreed exact-day interval", t => {
+  const {row} = render(t, {...dates, proposedMonth:"2027-03"});
+  assert.equal(row.querySelector(".delivery-window"), null);
+  assert.equal(row.querySelector(".gantt-result-date").textContent, "29.01");
+  assert.match(row.querySelector(".delivery-month").textContent, /На подтверждении/);
+  assert.equal(parseFloat(row.querySelector(".gantt-tree-span").style.width), 29 / 31 * 100);
+});

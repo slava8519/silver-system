@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -11,7 +11,8 @@ from typing import Any, Mapping
 import uuid
 
 from ..core import evidence, state_store, storage
-from .okr_core import (check_observation_date, check_quote, dated_observation, measured_date,
+from .metric_periods import PERIOD_FIELDS, options, observation_fields
+from .okr_core import (ratio_measurement, check_observation_date, check_quote, dated_observation, measured_date,
                        parse_number, require_line, verify_observation_source)
 
 Criteria = dict[str, dict[str, Any]]
@@ -82,12 +83,24 @@ def _validate_observation(
 
 
 def check_observation(
-    root: Path, criterion: dict[str, Any], value: object, date: object, source: object,
+    root: Path, criterion: dict[str, Any], value: object, date: object, source: object, *,
+    numerator: object = None, denominator: object = None, baseline: bool = False,
 ) -> dict[str, Any]:
-    value, date = _value(criterion, value), measured_date(date, observed=True)
+    day = measured_date(date, observed=True)
     checked, line = verify_observation_source(root, source)
-    _validate_observation(criterion, value, date, checked["quote"], line)
-    return {"value": value, "date": date, "source": checked}
+    details = observation_fields(criterion, day)
+    if "period" in details:
+        details["recordedAt"] = datetime.now(timezone.utc).isoformat()
+    if criterion.get("ratio") and not baseline:
+        if value is not None:
+            raise ValueError("Доля вычисляется из числителя и знаменателя. Не передавайте готовый процент.")
+        pair = ratio_measurement(numerator, denominator, day, checked["quote"], full_line=line)
+        return {**details, **pair, "date": day, "source": checked}
+    if numerator is not None or denominator is not None:
+        raise ValueError("Счёт числителя и знаменателя применим только к фактическому замеру доли.")
+    actual = _value(criterion, value)
+    _validate_observation(criterion, actual, day, checked["quote"], line)
+    return {**details, "value": actual, "date": day, "source": checked}
 
 
 def _visible(event: Mapping[str, Any], criterion: Mapping[str, Any]) -> str:
@@ -120,6 +133,21 @@ def event_to_state(event: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _basis(event: dict[str, Any], source_lines: SourceLines | None, line_number: int) -> dict[str, Any]:
+    basis = {k: event[k] for k in ("changedAt", "actor", "ownerConfirmed", "reason") if k in event}
+    if "changedAt" in basis and not datetime.fromisoformat(basis["changedAt"]).tzinfo:
+        raise ValueError
+    if (basis.get("actor") not in (None, "manual", "ai") or type(basis.get("ownerConfirmed", False)) is not bool):
+        raise ValueError
+    if "reason" in basis:
+        require_line(basis["reason"], "основание")
+    if "source" in event:
+        basis["source"] = evidence.linked_source(event["source"], allow_originals=True)
+        if source_lines is not None:
+            source_lines.append((line_number, basis["source"]))
+    return basis
+
+
 def replay_event(
     criteria: Criteria, event: dict[str, Any], *, line_number: int = 0, source_lines: SourceLines | None = None,
 ) -> dict[str, Any]:
@@ -147,6 +175,11 @@ def replay_event(
             weight=weight_value(event.get("weight")),
             requestHash=event["requestHash"],
         )
+        if "period" in event:
+            criterion.update(options(criterion["kind"], criterion["unit"], criterion["target"],
+                                     **{k: event[k] for k in PERIOD_FIELDS}))
+        if "changedAt" in event:
+            criterion["definition"] = _basis(event, source_lines, line_number)
         criteria[identifier] = criterion
         return criterion
     criterion = criteria[identifier]
@@ -154,9 +187,16 @@ def replay_event(
         if criterion["kind"] != "numeric" or not datetime.fromisoformat(event["changedAt"]).tzinfo:
             raise ValueError
         change = {k: event[k] for k in ("fromOperator", "fromTarget", "operator", "target", "changedAt")}
+        change.update(_basis(event, source_lines, line_number))
         _, change["target"] = check_comparison(change["operator"], change["target"])
         if change["fromTarget"] is not None:
             change["fromTarget"] = parse_number(change["fromTarget"])
+        if "period" in event:
+            change["unit"] = require_line(event["unit"], "единицу измерения")
+            change.update(options("numeric", change["unit"], change["target"], **{k: event[k] for k in PERIOD_FIELDS}))
+            for key, default in (("unit", None), ("period", "point"), ("mode", "once"), ("ratio", False)):
+                change["from" + key.title()] = criterion.get(key, default)
+                criterion[key] = change[key]
         criterion["targetHistory"].append(change)
         criterion.update(operator=change["operator"], target=change["target"])
     elif action == "weight":
@@ -201,12 +241,27 @@ def replay_event(
         if (action == "baseline" and criterion["kind"] != "numeric"
                 or action == "measure" and criterion["primary"]):
             raise ValueError
-        value = _value(criterion, event["value"])
         date = measured_date(event["date"])
         source = evidence.linked_source(event["source"], allow_originals=True)
-        _validate_observation(criterion, value, date, source["quote"])
+        details = observation_fields(criterion, date)
+        if "recordedAt" in event:
+            if not datetime.fromisoformat(event["recordedAt"]).tzinfo:
+                raise ValueError
+            details["recordedAt"] = event["recordedAt"]
+        if any(event.get(k) != expected for k, expected in details.items()
+               if not (k == "unit" and k not in event and not event.get("period"))):
+            raise ValueError
+        if criterion.get("ratio") and action == "measure":
+            pair = ratio_measurement(event["numerator"], event["denominator"], date, source["quote"])
+            if event["value"] != pair["value"]:
+                raise ValueError
+            details.update(pair)
+        else:
+            value = _value(criterion, event["value"])
+            _validate_observation(criterion, value, date, source["quote"])
+            details["value"] = value
         ledger = criterion["baselineHistory" if action == "baseline" else "history"]
-        ledger.append({"value": value, "date": date, "source": source})
+        ledger.append({**details, "date": date, "source": source})
         if source_lines is not None:
             source_lines.append((line_number, source))
     else:

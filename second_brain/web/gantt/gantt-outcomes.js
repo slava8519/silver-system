@@ -1,4 +1,4 @@
-import {english, uiText} from "../shared/i18n.js";
+import {english, uiLocale, uiText} from "../shared/i18n.js";
 import {formatUtcDate} from "../shared/date-format.js";
 import {dayOf, isoDay, progressValue, terminalState, todayDay} from "./gantt-axis.js";
 
@@ -20,6 +20,36 @@ export function quarterLabel(value) {
   return english ? part + " " + year : ["", "I", "II", "III", "IV"][Number(part[1])] + uiText(" квартал") + " " + year;
 }
 
+export function deliveryLabel(value, asOf = null) {
+  if (!value) return uiText("Срок не определён");
+  if (value.includes("-Q")) return quarterLabel(value);
+  if (value.length === 7) return new Intl.DateTimeFormat(uiLocale, {
+    month:"long", year:"numeric", timeZone:"UTC",
+  }).format(new Date(value + "-01T00:00:00Z"));
+  return dateLabel(value, asOf);
+}
+
+export function compositionText(row) {
+  const {originalCount, activeCount} = row?.composition || {};
+  if (originalCount == null || activeCount == null || originalCount === activeCount) return "";
+  return uiText("Исходный план — ") + originalCount + " " + uiText("КР") + uiText(", актуальный — ") + activeCount + " " + uiText("КР");
+}
+
+export function decisionText(row) {
+  return [row.customerDecision ? uiText("По решению заказчика") : uiText("Перенос"), row.title,
+    deliveryLabel(row.from) + " → " + deliveryLabel(row.to)].filter(Boolean).join(" · ");
+}
+
+export function monthCaption(row) {
+  const parts = [];
+  if (row?.dueMonth) parts.push(uiText("Срок") + " · " + deliveryLabel(row.dueMonth));
+  if (row?.proposedMonth) parts.push(uiText("На подтверждении") + " · " + deliveryLabel(row.proposedMonth));
+  if (!parts.length && !row?.due && !row?.completed && !row?.confirmedOnTime) {
+    parts.push(uiText("Требуется определить срок"));
+  }
+  return parts.join(" · ");
+}
+
 function dateLabel(date, asOf) {
   if (!date) return "";
   if (date.slice(0, 4) === asOf?.slice(0, 4)) return formatUtcDate(date, "numeric");
@@ -27,15 +57,18 @@ function dateLabel(date, asOf) {
 }
 
 export function agreedDates(row, asOf) {
-  const previous = dueMoved(row) && (quarterLabel(row.previousQuarter) || dateLabel(row.previousDue, asOf));
-  const current = quarterLabel(row.dueQuarter) || dateLabel(row.due, asOf);
+  const previous = dueMoved(row) && deliveryLabel(row.previousDue || row.previousMonth || row.previousQuarter, asOf);
+  const date = row.due || row.dueMonth || row.dueQuarter;
+  const current = date ? deliveryLabel(date, asOf) : "";
   return previous && current && previous !== current ? previous + " → " + current : current;
 }
 
 export function dueMoved(row) {
-  if (row.previousQuarter && row.due && quarterOf(row.due) === row.previousQuarter) return false;
-  return !row.dueCorrection && !!(row.due || row.dueQuarter) && !!(row.previousDue || row.previousQuarter) &&
-    (row.previousDue || row.previousQuarter) !== (row.due || row.dueQuarter);
+  const previous = row.previousDue || row.previousMonth || row.previousQuarter;
+  const current = row.due || row.dueMonth || row.dueQuarter;
+  if (!current || !previous || row.dueCorrection || previous === current) return false;
+  if (row.previousMonth && row.due?.startsWith(row.previousMonth)) return false;
+  return !(row.previousQuarter && !row.dueQuarter && quarterOf(current + (row.dueMonth ? "-01" : "")) === row.previousQuarter);
 }
 
 function quarterOf(date) {
@@ -49,7 +82,7 @@ export function outcomeParts(row, asOf, progress = null) {
   const deadline = dates ? (moved ? uiText("Перенос") : uiText("Срок")) + " " + dates : "";
   const label = [start, deadline].filter(Boolean).join(" · ");
   const done = row.completed;
-  const late = done && (row.due ? done > row.due : row.dueQuarter && quarterOf(done) > row.dueQuarter);
+  const late = done && (row.due ? done > row.due : row.dueMonth ? done.slice(0,7) > row.dueMonth : row.dueQuarter && quarterOf(done) > row.dueQuarter);
   const closed = Boolean(done || row.confirmedOnTime);
   const score = progressValue(progress);
   let status = "";

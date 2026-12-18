@@ -19,6 +19,7 @@ from ...planning.api import (
     parent_links,
     set_metric,
     set_outcome,
+    transfer_result,
     plan_edit,
     validate_state_parents,
 )
@@ -43,15 +44,39 @@ def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     due = write.add_mutually_exclusive_group()
     due.add_argument("--due", metavar="YYYY-MM-DD", help="согласованный срок")
     due.add_argument("--due-quarter", metavar="YYYY-QN", help="квартал без точной даты")
+    due.add_argument("--due-month", metavar="YYYY-MM", help="согласованный месяц без точного дня")
+    due.add_argument("--proposed-month", metavar="YYYY-MM", help="предложение на подтверждении")
+    due.add_argument("--clear-proposal", action="store_true", help="отозвать предложение")
+    due.add_argument("--clear-deadline", action="store_true", help="явно снять срок")
+    write.add_argument("--customer-decision", action="store_true", help="принятое решение заказчика с источником")
     done = write.add_mutually_exclusive_group()
-    done.add_argument("--completed", metavar="YYYY-MM-DD", help="подтверждённая дата завершения")
+    done.add_argument("--completed", default=SUPPRESS, metavar="YYYY-MM-DD", help="подтверждённая дата завершения")
+    done.add_argument("--clear-completed", dest="completed", default=SUPPRESS, action="store_const", const=None,
+                      help="снять подтверждение выполнения")
     done.add_argument("--confirmed-on-time", action="store_true", help="владелец подтвердил выполнение в срок без даты")
     write.add_argument("--actor", choices=("ai", "manual"), default="ai")
     write.add_argument("--reason", default="", help="основание изменения")
     write.add_argument("--source", action="append", default=[], metavar="ПУТЬ")
     write.add_argument("--line", action="append", default=[], type=int, metavar="N")
     write.add_argument("--quote", action="append", default=[], help="точная цитата из строки основания")
-    for parser in (read, write):
+    transfer = commands.add_parser("gantt-transfer", help="проверить или подтвердить перенос КР в другой план")
+    transfer.add_argument("id", metavar="PLAN")
+    transfer.add_argument("result", metavar="KR")
+    for option in ("target-plan", "target-objective", "revision", "target-revision", "reason"):
+        transfer.add_argument("--" + option, required=True)
+    transfer.add_argument("--source", action="append", required=True, metavar="ПУТЬ")
+    transfer.add_argument("--line", action="append", type=int, required=True, metavar="N")
+    transfer.add_argument("--quote", action="append")
+    transfer.add_argument("--customer-decision", action="store_true")
+    transfer.add_argument("--actor", choices=("ai", "manual"), default="ai")
+    delivery = transfer.add_mutually_exclusive_group()
+    delivery.add_argument("--due", metavar="YYYY-MM-DD")
+    delivery.add_argument("--due-month", metavar="YYYY-MM")
+    delivery.add_argument("--due-quarter", metavar="YYYY-QN")
+    confirm = transfer.add_mutually_exclusive_group(required=True)
+    confirm.add_argument("--preview", action="store_true")
+    confirm.add_argument("--token")
+    for parser in (read, write, transfer):
         parser.set_defaults(plan_tree=True)
 
 
@@ -87,10 +112,19 @@ def _outcome(root: Path, args: Namespace) -> dict[str, Any]:
         if args.quote:
             source["quote"] = args.quote[index]
         sources.append(source)
+    if args.command == "gantt-transfer":
+        return transfer_result(
+            root, args.id, args.result, target_plan_id=args.target_plan, target_objective_id=args.target_objective,
+            revision=args.revision, target_revision=args.target_revision, reason=args.reason, sources=sources,
+            customer_decision=args.customer_decision, actor=args.actor, due=args.due, due_month=args.due_month,
+            due_quarter=args.due_quarter, token=args.token,
+        )
     return set_outcome(root, args.id, args.owner_key, mode=args.mode, revision=args.revision, due=args.due,
-                       due_quarter=args.due_quarter, completed=args.completed, confirmed_on_time=args.confirmed_on_time,
+                       due_month=args.due_month, proposed_month=args.proposed_month, clear_proposal=args.clear_proposal,
+                       clear_deadline=args.clear_deadline, customer_decision=args.customer_decision,
+                       due_quarter=args.due_quarter, confirmed_on_time=args.confirmed_on_time,
                        reason=args.reason, actor=args.actor, sources=sources,
-                       **({"start": args.start} if hasattr(args, "start") else {}))
+                       **{k: vars(args)[k] for k in ("start", "completed") if k in vars(args)})
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -110,6 +144,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     preview_options(parent)
     metrics = commands.add_parser("gantt-metrics", help="показать метрики и контрольные точки плана")
     metrics.add_argument("id")
+    metrics.add_argument("--month", metavar="YYYY-MM", help="календарный месяц замера")
+    metrics.add_argument("--as-of", metavar="YYYY-MM-DD", help="дата среза замеров")
     selector = metrics.add_mutually_exclusive_group()
     selector.add_argument("--result")
     selector.add_argument("--objective")
@@ -141,10 +177,10 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "gantt-outcomes":
         return outcome_page(root, args.id, args.owner_key, limit=args.limit, offset=args.offset, compact=not args.full)
-    if args.command == "gantt-outcome":
+    if args.command in ("gantt-outcome", "gantt-transfer"):
         return _outcome(root, args)
     if args.command == "gantt-metrics":
-        view = Gantt(root).view(args.id)
+        view = Gantt(root).view(args.id, as_of=getattr(args, "as_of", None), metric_month=getattr(args, "month", None))
         metrics = [m for m in view["metrics"] if (args.result is None or m["resultId"] == args.result)
                    and (args.objective is None or m["objectiveId"] == args.objective)]
         page = brief.page(metrics, args.limit, args.offset)

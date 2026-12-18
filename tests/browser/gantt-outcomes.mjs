@@ -82,9 +82,9 @@ async function exercise(checkInspector) {
   set(first,"completed",today);
   first.requestSubmit();
   await wait(".period-result .outcome-line","Выполнено в срок");
-  require((await wait(".period-result-progress")).textContent === "100%", "Completion must override work progress");
-  require((await wait(".period-objective-progress")).textContent === "100%", "Completion must count towards goal");
-  require(!document.querySelector(".period-result .period-reading"), "Old criterion still visible");
+  require((await wait(".period-result-progress")).textContent === "≈65%", "Delivery cannot overwrite work progress");
+  require((await wait(".period-objective-progress")).textContent === "≈65%", "Goal must report work readiness");
+  require(document.querySelector(".period-result .period-reading"), "Missing KR metric when deadline selected");
   (await wait("[data-control=chart]")).click();
   const kr = ".gantt-result .gantt-outcome";
   await wait(".outcome-track .outcome-completed");
@@ -137,7 +137,7 @@ async function exercise(checkInspector) {
   await wait(".period-result .period-reading","3");
   await wait(".period-result-progress","≈65%");
   await wait(".period-objective-progress","≈65%");
-  await wait(".period-move","→ 21.01." + year);
+  require(!document.querySelector(".period-move"), "A task move changed the KR");
   await wait(".period-objective-content > .period-readings","I квартал " + year);
   (await wait("[data-control=present]")).click();
   require(!document.querySelector(".period-outcome-edit"), "Editor visible in presentation");
@@ -180,7 +180,7 @@ try {
     const kr = await wait(".period-result-progress");
     const moved = await wait(".period-result .outcome-line");
     (await wait("[data-control=chart]")).click();
-    const metric = await wait(".gantt-result [data-criterion] .gantt-metric-label");
+    const metric = await wait(".gantt-result [data-criterion] .metric-threshold");
     await checkInspector(wait, "result", "КР 1.1 · Отчёт", "≈65%");
     await checkInspector(wait, "objective", "Цель 1 · Восстановление", "≈65%");
     return [collapsed, kr.textContent, moved.textContent, metric.textContent, document.documentElement.scrollWidth <= innerWidth];
@@ -190,7 +190,7 @@ try {
   });
   assert.ok(!englishCheck.exceptionDetails, englishCheck.exceptionDetails?.exception?.description);
   const [collapsed, progress, transfer, metricLabel, fits] = englishCheck.result.value;
-  assert.deepEqual([collapsed, progress, metricLabel, fits], [true, "≈65%", "Metric", true]);
+  assert.deepEqual([collapsed, progress, metricLabel, fits], [true, "≈65%", "Target 3 шт.", true]);
   assert.match(transfer, /→ Q1/);
   assert.deepEqual(diagnostics, []);
 } finally {await close();}

@@ -22,7 +22,7 @@ class ReportProjectionTests(unittest.TestCase):
         self.root = storage.initialize(Path(temp.name) / "Vault", language="en")
         self.work = Planning(self.root)
         self.okr = KeyResults(self.root)
-        self.report = GanttReport(self.root)
+        self.report = GanttReport(self.root, legacy=True)
         self.plan = self.work.create_plan("Release")["id"]
         direction = storage.read_record(storage.create(self.root, "direction", "Workshop"))["id"]
         self.task = self.work.create_task_in_plan(self.plan, "Trial run", due="2024-12-01")

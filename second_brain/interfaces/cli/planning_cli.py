@@ -48,6 +48,24 @@ def _date_history(root: Path, args: Namespace, field: str | None) -> dict[str, A
         return page
 
 
+def _evidence_options(parser: ArgumentParser) -> None:
+    parser.add_argument("--source", metavar="ПУТЬ", help="путь к заметке, проекту или общему оригиналу Входящих")
+    parser.add_argument("--line", type=int, metavar="N", help="номер строки основания")
+    parser.add_argument("--quote", help="точная цитата из строки основания")
+
+
+def _evidence_sources(args: Namespace) -> list[dict[str, Any]]:
+    if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
+        raise ValueError("Для ссылки передайте --source ПУТЬ и --line N вместе.")
+    sources = []
+    if args.source is not None:
+        source = {"path": args.source, "line": args.line}
+        if args.quote is not None:
+            source["quote"] = args.quote
+        sources.append(source)
+    return sources
+
+
 def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     schedule = commands.add_parser("task-schedule", help="показать даты задачи, изменить плановые даты, прогноз или факт завершения")
     schedule.add_argument("task_id")
@@ -62,9 +80,7 @@ def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     schedule.add_argument("--apply", metavar="REV", help="применить версию из предпросмотра")
     schedule.add_argument("--reason", help="сохранить пояснение в истории правки")
     schedule.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил дату или её исправление")
-    schedule.add_argument("--source", metavar="ПУТЬ", help="путь к заметке, проекту или общему оригиналу Входящих")
-    schedule.add_argument("--line", type=int, metavar="N", help="номер строки основания")
-    schedule.add_argument("--quote", help="точная цитата из строки основания")
+    _evidence_options(schedule)
     _paging(schedule)
     schedule.set_defaults(planning=True)
 
@@ -82,14 +98,7 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
         row = planning.task(args.task_id)
         return {key: row[key] for key in ("id", "title", "path", "start", "startLine", "baseline", "baselineLine", "due", "dueLine",
                                           "forecast", "forecastLine", "completed", "completedLine") if key in row}
-    if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
-        raise ValueError("Для ссылки передайте --source ПУТЬ и --line N вместе.")
-    sources = []
-    if args.source is not None:
-        source = {"path": args.source, "line": args.line}
-        if args.quote is not None:
-            source["quote"] = args.quote
-        sources.append(source)
+    sources = _evidence_sources(args)
     evidence = {"actor": "ai", "sources": sources, "reason": args.reason, "owner_confirmed": args.owner_confirmed}
     value = getattr(args, field)
     if args.apply is None:
@@ -154,6 +163,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     move.add_argument("--apply", metavar="REV", help="применить изменение по ревизии из предпросмотра")
     move.add_argument("--reason", help="пояснение к изменению согласованного срока")
     move.add_argument("--correction", action="store_true", help="исправить ошибку в записи срока")
+    move.add_argument("--customer-decision", action="store_true", help="сдвиг реализации по решению заказчика")
+    _evidence_options(move)
     history = commands.add_parser("task-history", help="показать изменения выбранной даты задачи")
     history.add_argument("--field", choices=("start", "baseline", "due", "forecast", "completed", "all"), default="due",
                          help="начало, базовая дата, срок (по умолчанию), прогноз, факт завершения или последние три истории")
@@ -362,8 +373,10 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Deadlines
     deadlines = Deadlines(root)
     due = None if args.clear else args.date
+    options: dict[str, Any] = {"reason": args.reason, "correction": args.correction, "actor": "ai",
+                               "customer_decision": args.customer_decision, "sources": _evidence_sources(args)}
     if args.apply is None:
-        result = deadlines.preview(args.task_id, due, reason=args.reason, correction=args.correction)
+        result = deadlines.preview(args.task_id, due, **options)
     else:
-        result = deadlines.apply(args.task_id, due, args.apply, reason=args.reason, correction=args.correction)
+        result = deadlines.apply(args.task_id, due, args.apply, **options)
     return _plans_page(result, args)

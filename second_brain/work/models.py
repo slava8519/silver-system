@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Mapping, Optional, Protocol, Union
 
-from ..core.types import Record, TaskRecord
+from ..core.types import EvidenceRef, Record, TaskRecord
 
 FileChange = Union[tuple[Path, Optional[bytes], bytes], tuple[Path, Optional[bytes], bytes, Path]]
 TaskEntry = tuple[Path, bytes, TaskRecord, bytes]
@@ -27,6 +27,10 @@ class Readiness(Protocol):
     def plan_task_ids(self, root: Path, plan_ids: Collection[str]) -> dict[str, list[str]]: ...
 
     def visible_snapshot(self, root: Path, value: Any) -> Any: ...
+
+    def resolve_observation_source(
+        self, root: Path, source: Mapping[str, Any], *, records: dict[Path, Any],
+    ) -> EvidenceRef: ...
 
     def current_readiness(
         self, root: Path, record: Mapping[str, Any], *, sources: dict[Path, Any] | None = None,

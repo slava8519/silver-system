@@ -9,7 +9,7 @@ import {planScopeLabel} from "./gantt-scope.js";
 import {attachColResizer} from "./gantt-present.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 
-import {fitMetricLabels, outcomeOwner, readinessLabel, renderResultOutcome, renderRowMetrics} from "./gantt-metrics.js";
+import {outcomeOwner, readinessLabel, renderResultOutcome, renderRowMetrics} from "./gantt-metrics.js";
 
 export {appendGroupLabel, initialFolds, buildTimelineLane, renderTimeAxisHeader};
 
@@ -147,6 +147,12 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   const {ui, plan, rootKey, mode, period, today, cursorLabel, cursorVisible, onActivateRow, onChoose} = ctx;
   const {node, button} = ui;
   const goal = ctx.overview && kind === "objective";
+  const owner = (kind === "objective" || kind === "result") && outcomeOwner(plan, selection);
+  if (kind === "objective" && owner && "workReadiness" in owner) {
+    value = owner.workReadiness;
+    estimated = owner.workEstimated;
+    basis = "work";
+  }
   const tr = (goal && ctx.banner ? ctx.banner.createTBody() : body).insertRow();
   tr.className = kind === "result" ? "gantt-group gantt-result" : "gantt-group gantt-section";
   if (kind === "objective") tr.classList.add("gantt-objective");
@@ -178,7 +184,8 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
       pick.title = label + " · " + percent.title + " " + percent.textContent;
       fold.append(percent);
     }
-    renderRowMetrics(ctx, selection, body, label, metricLane, value);
+    if (!percent && owner?.planned) fold.append(node("span", "delivery-neutral", uiText("Запланировано")));
+    renderRowMetrics(ctx, selection, body, label, title, metricLane, value);
     return;
   }
   renderPercentageCell(ctx, tr, value, estimated, basis ? readinessLabel(basis) : "");
@@ -190,7 +197,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   if (planned) span = {start:result.start, end:result.due};
   if (mode === "list" && result) {
     renderResultOutcome(ctx, selection, label, tr, value);
-    renderRowMetrics(ctx, selection, body, label, metricLane, value);
+    renderRowMetrics(ctx, selection, body, label, title, metricLane, value);
     return;
   }
   const rest = tr.insertCell();
@@ -223,7 +230,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
     rest.textContent = dateRangeText(span.start, span.end);
     rest.title = uiText("Диапазон известных дат работ");
   }
-  if (kind === "result" || kind === "objective") renderRowMetrics(ctx, selection, body, label, metricLane, value);
+  if (kind === "result" || kind === "objective") renderRowMetrics(ctx, selection, body, label, title, metricLane, value);
 }
 
 function renderTaskRow(ctx, body, row, entry) {
@@ -294,6 +301,9 @@ function renderTaskRow(ctx, body, row, entry) {
     title.append(dates);
   }
   const measured = row.readiness?.value;
+  if (measured == null && !row.completed && !row.missing && dayOf(row.start) !== null && statusDay != null && dayOf(row.start) > statusDay) {
+    title.append(node("span", "delivery-neutral", uiText("Запланировано")));
+  }
   const state = scheduleState(row, statusDay);
   if (state.kind && !exclusion) tr.classList.add("has-" + state.kind);
   const progress = renderPercentageCell(ctx, tr, measured, row.readiness?.kind === "estimate", exclusion ? planScopeLabel(exclusion) : state.text, row, occurrence);
@@ -374,7 +384,7 @@ export function renderGanttBoard(ctx) {
     const fitAxis = renderTimeAxisHeader(ui, {
       axis, table, period, today, cursorLabel, cursorVisible, projectView, project: plan.project, monthsOnly,
     });
-    setFitTickLabels(() => { fitAxis(); fitMetricLabels(board); });
+    setFitTickLabels(fitAxis);
     head.append(axis);
   } else {
     setFitTickLabels(() => {});

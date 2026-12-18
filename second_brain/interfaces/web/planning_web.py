@@ -23,6 +23,7 @@ from ...planning.api import (
     plan_edit,
     set_metric,
     set_outcome,
+    transfer_result,
     set_parent,
     set_scope,
     work_events,
@@ -262,7 +263,8 @@ def plan_overview_read(
 def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, Any] | None:
     identifier = _text_field(data, "id")
     if path == "/api/plan":
-        result: dict[str, Any] = dict(Gantt(root).view(identifier))
+        result: dict[str, Any] = dict(Gantt(root).view(
+            identifier, as_of=data.get("asOf"), metric_month=data.get("metricMonth")))
         if result["status"] == "closed":
             try:
                 result["weeklyReviews"] = published_issues(root, identifier)
@@ -308,6 +310,35 @@ def plan_detail_read(root: Path, path: str, data: Mapping[str, Any]) -> dict[str
         rows = (item for item in card["latest"] if not item.get("deleted"))
         return {"revision": card["revision"], **core.page(rows, 12, offset)}
     return None
+
+
+def _delivery(root: Path, identifier: str, path: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    if path == "/api/plan/result-transfer":
+        required = {"id", "revision", "targetPlanId", "targetRevision", "targetObjectiveId", "resultId", "reason", "sources"}
+        if not required <= data.keys() <= required | {"due", "dueQuarter", "dueMonth", "customerDecision", "token"}:
+            raise ValueError("Укажите основание, КР, оба плана, их ревизии и целевую цель.")
+        return transfer_result(
+            root, identifier, data["resultId"], target_plan_id=data["targetPlanId"],
+            target_objective_id=data["targetObjectiveId"], revision=data["revision"],
+            target_revision=data["targetRevision"], reason=data["reason"], sources=data["sources"],
+            customer_decision=data.get("customerDecision", False), due=data.get("due"),
+            due_month=data.get("dueMonth"), due_quarter=data.get("dueQuarter"), actor="manual", token=data.get("token"),
+        )
+    if path == "/api/plan/outcome":
+        required = {"id", "ownerKey", "mode", "revision"}
+        allowed = {"start", "due", "completed", "confirmedOnTime", "dueQuarter", "reason", "dueMonth", "proposedMonth",
+                   "customerDecision", "sources", "clearProposal", "clearDeadline"}
+        if not required <= data.keys() <= required | allowed:
+            raise ValueError("Укажите план, цель или КР, режим и прочитанную версию плана.")
+        return set_outcome(root, identifier, data["ownerKey"], revision=data["revision"], mode=data["mode"],
+                           due=data.get("due"), due_quarter=data.get("dueQuarter"),
+                           **({"completed": data["completed"]} if "completed" in data else {}),
+                           due_month=data.get("dueMonth"), proposed_month=data.get("proposedMonth"),
+                           clear_proposal=data.get("clearProposal", False), clear_deadline=data.get("clearDeadline", False),
+                           sources=data.get("sources"), customer_decision=data.get("customerDecision", False),
+                           confirmed_on_time=data.get("confirmedOnTime", False), reason=data.get("reason", ""), actor="manual",
+                           **({"start": data["start"]} if "start" in data else {}))
+    raise ValueError("Укажите действие со сроком сдачи.")
 
 
 def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gantt_view: bool) -> dict[str, Any] | None:
@@ -437,14 +468,8 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             raise ValueError("Укажите план, КР, критерий, размещение, контрольные точки и версию плана.")
         return set_metric(root, identifier, data["resultId"], data["criterionId"], owner=data["owner"],
                           points=data["points"], revision=data["revision"], short_label=data.get("shortLabel"))
-    if path == "/api/plan/outcome":
-        required = {"id", "ownerKey", "mode", "revision"}
-        if not required <= data.keys() <= required | {"start", "due", "completed", "confirmedOnTime", "dueQuarter", "reason"}:
-            raise ValueError("Укажите план, цель или КР, режим и прочитанную версию плана.")
-        return set_outcome(root, identifier, data["ownerKey"], revision=data["revision"], mode=data["mode"],
-                           due=data.get("due"), due_quarter=data.get("dueQuarter"), completed=data.get("completed"),
-                           confirmed_on_time=data.get("confirmedOnTime", False), reason=data.get("reason", ""), actor="manual",
-                           **({"start": data["start"]} if "start" in data else {}))
+    if path in {"/api/plan/result-transfer", "/api/plan/outcome"}:
+        return _delivery(root, identifier, path, data)
     if path == "/api/plan/parent":
         if data.keys() != {"id", "taskId", "parentId", "revision"}:
             raise ValueError("Укажите план, работу, родителя и версию плана.")
@@ -513,11 +538,14 @@ def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str,
     if path in {"/api/plan/due/preview", "/api/plan/due/apply"}:
         if "due" not in data:
             raise ValueError("Укажите новый срок или передайте null, чтобы снять его.")
+        if data.keys() - {"id", "due", "reason", "correction", "revision", "customerDecision", "sources"}:
+            raise ValueError("Недопустимое поле при изменении даты задачи.")
         deadlines = Deadlines(root)
-        reason, correction = data.get("reason"), data.get("correction", False)
+        options: dict[str, Any] = {"reason": data.get("reason"), "correction": data.get("correction", False),
+                                   "customer_decision": data.get("customerDecision", False), "sources": data.get("sources")}
         if path.endswith("/preview"):
-            return deadlines.preview(identifier, data["due"], reason=reason, correction=correction)
-        return deadlines.apply(identifier, data["due"], _text_field(data, "revision"), reason=reason, correction=correction)
+            return deadlines.preview(identifier, data["due"], **options)
+        return deadlines.apply(identifier, data["due"], _text_field(data, "revision"), **options)
     return None
 
 

@@ -15,8 +15,11 @@ from .dependencies import dependency_history as dependency_history
 from .dependencies import predecessor_section as predecessor_section
 from .dependencies import project_predecessors as project_predecessors
 from .gantt import Gantt as Gantt
+from .gantt_metrics import metric_window as metric_window
 from .gantt_metrics import plan_metrics as plan_metrics
 from .gantt_metrics import set_metric as set_metric
+from .result_transfer import transfer_result as transfer_result
+from .gantt_outcomes import delivery_context as delivery_context
 from .gantt_outcomes import outcome_at as outcome_at
 from .gantt_outcomes import set_outcome as set_outcome
 from .gantt_outcomes import task_due_at as task_due_at
@@ -117,10 +120,13 @@ __all__ = [
     "membership",
     "membership_lines",
     "outline",
+    "transfer_result",
+    "delivery_context",
     "outcome_at",
     "owner_basis",
     "parent_links",
     "payload_hash",
+    "metric_window",
     "plan_metrics",
     "change_membership",
     "plan_edit",

@@ -27,74 +27,69 @@
   cursor: pointer;
 }
 .gantt-metric-label { font-size: 12px; font-weight: 550; color: var(--muted); overflow-wrap: anywhere; }
-.gantt-metric-name {
-  max-width: calc(100% - 66px);
-  overflow-wrap: anywhere;
-  text-decoration: underline dotted currentColor 1px;
-  text-underline-offset: .3em;
-  font-weight: 500;
-}
-.gantt-metric-date { white-space: nowrap; color: var(--muted); font-size: 12px; font-weight: 400; }
-.gantt-metric b { overflow-wrap: anywhere; font-weight: 650; }
-.gantt-metric.is-excluded { color: var(--muted); }
 .gantt-metric-track { position: absolute; inset: 0; }
-.gantt-metric-mark {
-  display: grid;
-  position: absolute;
-  justify-items: center;
-  gap: 2px;
-  top: 1px;
-  z-index: 2;
-  transform: translateX(-50%);
-  padding: 0;
-  border: none;
-  background: var(--gantt-group-bg);
-  color: var(--info-fill);
-  font: 600 11.5px/1.39 var(--sans);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  white-space: nowrap;
+.metric-caption {
+  display: grid; grid-template-columns: minmax(0,1.3fr) repeat(2,minmax(0,1fr));
+  align-items: baseline; gap: 2px 9px; overflow-wrap: anywhere;
+  font: 500 13px/1.35 var(--sans); color: var(--ink);
+  text-align: start; font-variant-numeric: tabular-nums;
 }
-.gantt-metric-mark::before { content: ""; width: 2px; height: 7px; background: currentColor; border-radius: 2px; }
-.gantt-metric-mark[data-edge="start"] { transform: none; }
-.gantt-metric-mark[data-edge="end"] { transform: translateX(-100%); }
-.gantt-metric-mark[data-edge="start"]::before { justify-self: start; }
-.gantt-metric-mark[data-edge="end"]::before { justify-self: end; }
-.gantt-metric:focus-visible, .gantt-metric-mark:focus-visible { outline: 2px solid var(--info-fill); outline-offset: -2px; }
+.gantt-result .gantt-metric.metric-caption {
+  margin-top: 5px; padding: 6px 8px; border-radius: 6px;
+  background: color-mix(in srgb,var(--card) 70%,var(--surface-tint));
+}
+.gantt-metric-name { font-weight: 550; }
+button.metric-caption .gantt-metric-name, summary.metric-caption .gantt-metric-name {
+  text-decoration: underline dotted var(--muted) 1px; text-underline-offset: .26em;
+}
+.metric-threshold { color: var(--muted); }
+.metric-caption .metric-fact { color: var(--info-fill); font: 650 13px/1.35 var(--sans); }
+.metric-fact small { display: block; font-size: 12px; }
+.metric-caption .metric-fact time { white-space: nowrap; color: var(--muted); font: 400 12px/1.3 var(--sans); }
+.metric-caption.is-excluded, .metric-caption.is-excluded .metric-fact { color: var(--muted); }
+.gantt-metric:focus-visible, .delivery-month:focus-visible { outline: 2px solid var(--info-fill); outline-offset: -2px; }
 @media (hover: hover) {
   .gantt-board tr.gantt-measure-row:hover { --gantt-group-bg: var(--surface-hover); }
-  .gantt-metric-mark:hover { text-decoration: underline; }
+  .gantt-result .gantt-metric.metric-caption:hover { background: var(--info-bg); }
+}
+.delivery-neutral, .delivery-composition {
+  display: block; margin: 4px 0 0; font: 500 13px/1.4 var(--sans); color: var(--muted); letter-spacing: normal;
+}
+.delivery-neutral { flex: 0 0 auto; margin: 0 0 0 auto; padding-inline-start: 4px; }
+.gantt-group .delivery-month, .gantt-group .delivery-composition { margin-inline: 8px; }
+.gantt-group .delivery-composition:last-child { margin-bottom: 7px; }
+.gantt-group .delivery-month:last-child { margin-bottom: 5px; }
+.delivery-month {
+  display: block; padding: 3px 0; border: 0; background: transparent; text-align: start;
+  color: var(--info-fill); font: 550 13px/1.4 var(--sans); overflow-wrap: anywhere;
+}
+button.delivery-month { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.delivery-window {
+  position: absolute; bottom: 3px; height: 5px; border-radius: 2px;
+  background: color-mix(in srgb, var(--info-fill) 55%, transparent);
+}
+.delivery-window.is-proposed { background: transparent; border-bottom: 2px dashed var(--warn); }
+.delivery-month.is-proposed, .delivery-due .is-proposed { color: var(--warn); }
+.delivery-proposal, .transfer-form .outcome-preview {
+  background: var(--surface-tint); padding: 10px 12px; border-radius: 8px; font-size: 14px;
+}
+.delivery-proposal > .button { margin-top: 8px; }
+.delivery-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
+.delivery-fields:not([hidden]) { display: grid; gap: 10px; }
+.metric-filter { display: flex; align-items: center; gap: 5px; color: var(--muted); font: 500 13px/1.35 var(--sans); }
+.metric-window {
+  color: var(--ink); background: var(--card); padding: 3px 6px; min-height: 31px; min-width: 0; max-width: 170px;
+  border: 1px solid var(--work-stroke); border-radius: 7px; font: inherit;
+}
+@container gantt-stage (max-width: 980px) {
+  .gantt-result .metric-caption { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .gantt-result .gantt-metric-name { grid-column: 1/-1; }
 }
 @container gantt-stage (max-width: 640px) {
   .gantt-metric { padding-left: 12px; gap: 4px 6px; }
-  .gantt-metric-mark { font-size: 11px; }
 }
 @container gantt-stage (max-width: 480px) {
   .gantt-measure-row :is(.gantt-now, .gantt-project-deadline) { display: none; }
-}
-.gantt-metric-dates {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-x: auto;
-  background: var(--surface-subtle);
-}
-.gantt-metric-dates .gantt-metric-mark {
-  position: static;
-  transform: none;
-  display: inline-flex;
-  flex: none;
-  margin-inline: auto;
-  background: transparent;
-  gap: 4px;
-}
-.gantt-metric-dates .gantt-metric-mark::before {
-  content: attr(data-date);
-  width: auto;
-  height: auto;
-  background: none;
-  color: var(--muted);
-  font-weight: 400;
 }
 @media print {
   .gantt-board tr:has(+ .gantt-measure-row) { break-after: avoid; }

@@ -134,50 +134,37 @@ In the sample **OKR на IV квартал**, database recovery, collecting the 
 
 ### Initiatives and metrics
 
-In an active OKR plan the chart and table stop at initiatives. Choose **+ Add → Initiative** and select a KR. Select the count under its title to see the list and confirmed completion dates. Expand a row to inspect the work item. From this tab you can create work with its own deadline, attach a task or remove a link. The task, its history and plan membership stay intact. The list belongs to this plan. Older chains appear as a flat list. The brief includes recent events and readiness discrepancies without overwriting the owner's summary, weights or progress.
+Expand a KR and its initiatives to see individual work items with their own dates. Open an initiative to create or link work. The link applies to this plan. A milestone previously linked to a metric remains an independent work item.
 
-A **Metric** has its own line below a KR or objective. It stays visible when you collapse initiatives. Select a metric to set a **Short label on the Gantt chart** for this plan. Its card and the report keep the full name. Select it to inspect evidence, place it on the objective or attach calendar milestones as checkpoints. For ten trials, attach thresholds of 3, 7 and 10. Leave the last threshold blank to follow the KR target. The chart shows one metric with three markers. Dates and dependencies stay on the original cards. A standalone milestone keeps its own row. A date or work progress alone cannot establish a measured value.
+**Metrics** appear below the KR title in the left cell. The timeline shows intervals and deadlines. A KR can have any number of criteria, including none. In the KR details open the criteria and readings. Each metric has a comparison, target, unit and reporting period. Examples include a quarterly count, minimum throughput or maximum response time during a load test, and a yes/no check. Expand a label to inspect the date, evidence and history.
+
+For a monthly ratio, use the same population and calendar month for both counts. For example, at least 60% of all runs must take place entirely through the UI without manual steps in one calendar month. Meeting a target once and maintaining it every month of a quarter are separate rules. A reading before period end is interim. The previous month appears separately. Missing data, zero, a negative answer and a zero denominator are distinct. [Recording measurements](../.agents/skills/brain-plan/references/okr-progress.md#замеры-за-период)
 
 ### Result type and deadline
 
-For a KR, enter **Planned start** and an exact **Agreed due date**. The progress bar spans both dates in the KR row even when there are no initiatives. Select the date at the end of the bar to edit the schedule. An empty bar with a dash means readiness is unknown. A recorded zero displays as 0%. The fill follows KR readiness independently of elapsed time.
+Select **Result type and deadline** on the KR in Gantt or select its deadline in the report. Both edit the same record. Choose a day, a month or a quarter. An exact date determines the month. Confirming a month leaves the day open. The chart retains the full known interval. Future work without an estimate shows **Planned**.
 
-A deadline on its own gets a date marker. A quarter-only commitment keeps its quarter label. Without both exact dates, KRs with initiatives retain the range of known work dates. Changing the planned start records a decision in this plan’s history and leaves task dates unchanged.
+During planning the agent can propose a month based on forecasts, tasks, dependencies and decision history. Open **Pending confirmation** in either view, review its evidence and accept or change the month. Any agreed date remains in force until confirmation. The proposal creates no overdue status. Without sufficient evidence, the result stays in a separate section for missing dates.
 
-On the Gantt chart, select an objective or KR title and choose **Result type and deadline**. In the **Report**, select **Edit**, expand the objective and use the same action on the relevant row. The choice applies to this plan. Work weights and progress stay the same.
-
-- **Metric** shows the measurement, its date and the target. You can also set an agreed deadline. To display a measure on an objective, set its type to **Metric**, open the KR metric on the chart and select **On the objective row**.
-- **Delivery by deadline** shows an agreed day or quarter and confirmed completion. Leave the date blank while the deadline is under discussion. If you only know that delivery was on time, select **On-time completion confirmed without exact dates** and record the reason. Measurement history remains on the KR card.
-
-Give a reason when changing an agreed objective or KR deadline. Both views show the change, for example **Q4 2026 → Q1 2027**. Choosing an exact day within the agreed quarter preserves the original change. The full report for the previous quarter lists a rescheduled objective excluded from that quarter once under **Agreed schedule changes**. Plan membership is managed separately.
-
-For a task or initiative, choose **Edit dates → Agreed due date**, enter the new day, preview the change and confirm it. For a typo, select **Correct a date entry error without rescheduling**. Forecasts are separate. Ongoing work shows its status and due date. The report shows a change in the original due month. Work continuing beyond its due date can appear under **In progress** in the current month. Handwritten cell text stays intact.
+**Delivery by deadline** uses confirmed completion, including an explicit on-time confirmation without a day. **Metric** uses the KR’s criteria. Both preserve readings. Agreed deadlines, forecasts and completion of work items are independent. Changing a task deadline leaves the KR in place.
 
 ### Objective and KR progress
 
-Gantt and Report show the same percentage. The row details show the calculation basis and the underlying initiative or KR progress separately. Updating an objective leaves the status of its tasks unchanged.
+The report heading shows work progress. The ≈ symbol indicates an estimate. A missing estimate differs from zero. The result score in the card may also use acceptance or achievement of criteria. Keep these scores separate from actual measurements. Open plans show current progress. Closed plans retain progress at closure. Viewing a past measurement period does not reconstruct past membership.
 
-- With **Delivery by deadline**, confirmed completion gives 100%, including late delivery. Timeliness is shown separately. Until confirmation, the weighted progress of the child rows applies. At 100% it is labelled **Awaiting acceptance**.
-- With **Metric**, active measures on the row use their normalized weights or equal shares when none are specified. Reaching a target or confirmed acceptance earns 100% for that measure. Two equally weighted scores of 100% and 90% give 95%. If any positive-weight measure lacks a usable score, the chart shows an estimate from the work or KRs marked ≈. If this also cannot be calculated, no percentage is shown.
-- An objective’s own result takes precedence over the weighted KR total. A metric placed on an objective contributes at that level. Otherwise each participating KR contributes its final score with its assigned weight. The plan total is the mean across participating objectives.
-
-Rows without an explicit type retain their existing calculation based on work or KRs. Previously closed plans and saved snapshots keep their original values.
+Excluding a KR with a recorded reason normalizes the remaining relative weights. For four equally weighted KRs at 100%, 100%, 0% and 0%, progress is 50%. After transferring the last KR, the three remaining KRs yield 66.7%. Zero total weight gives no score. Proposals and forecasts leave membership and weights in place.
 
 ### Monthly report
 
-In **All objectives and KRs**, the report opens with all objectives collapsed. Each heading shows the Gantt percentage when available. The ≈ symbol marks an estimate. Select a heading to show its metrics, KRs and months. This also works in presentation mode. Use **Expand objectives** or **Collapse objectives** to change all headings at once. A single objective or KR always opens in full. Returning to the full view restores your choices while the report stays open. Printing includes all details within the selected filter.
+Open **Report** beside Gantt. Opening and refreshing read the plan without writing or calling an AI model. Expand an objective. Each KR appears once in its scheduled delivery month, regardless of when work starts. A delivery outside the selected quarter links to its period. Changing the measurement month leaves deliveries in place. Expand a metric to check sources or follow the Gantt link to the KR.
 
-The Gantt chart shows current progress for an open plan and progress at closure for a closed plan. If this date differs from the report date, both appear in the header. New snapshots capture progress with the report. Earlier snapshots retain their original data.
+**Edit** shows the short briefing above the table and any issue beneath it. The agent updates these two pieces separately, with evidence. To qualify for escalation review, a confirmed unresolved problem must be outside the team’s control, affect an agreed deadline and require a specific external action. Check the impact again after a move. An unchecked state makes no claim about the absence of problems. Manual wording is protected. Nothing is sent automatically. Customer decisions are shown separately using the recorded change and evidence.
 
-Open **Report** beside **Gantt** and **Table**. The report date selects a calendar quarter. Past months show **Done**, the current month shows **Done** and **Plan**, and future months show **Plan**. Metrics include their observation dates. The draft uses confirmed completions, explicit outcomes, upcoming due dates, forecasts and checkpoints. Missing facts leave blank space. A past date filters available data. Save a snapshot to preserve a particular edition.
-
-Choose **Edit** and select a month to inspect sources or revise a cell. Clear the text to hide a part or restore automatic text. AI updates preserve manual edits. The filter narrows the display to an objective or KR. **Save snapshot** captures the entire quarterly report in `Reports/Gantt/` with its own read-only link. Presentation and printing hide editing controls and working evidence. Press Esc to return.
-
-If the vault check reports `gantt.source_unavailable`, inspect the decision history or the sources for the cell. Until the source line can be verified, the chart and draft omit the affected AI-supplied dates, delivery confirmation and cell text. Delivery progress falls back to work or KRs. Manual decisions and saved snapshots stay intact. Restore the original line or supply updated evidence.
+Presentation and print hide editing controls. **Save snapshot** stores the complete read-only edition in `Reports/Gantt/`. Earlier editions and wording remain available. Use `gantt-report PLAN --legacy` for previous cells and `--snapshot ID` to open an edition. If you see `gantt.source_unavailable`, check the cited line. When access is withdrawn the application hides restricted content while the local file stays unchanged. [Agent procedure](../.agents/skills/brain-plan/references/gantt.md#помесячный-отчёт)
 
 ### Defer a row to the next quarter
 
-Record the new agreed deadline in [result settings](#result-type-and-deadline) or the task dates. Decide separately whether the row still counts towards the previous plan. If an open plan is named for a future quarter, such as **OKR Q1 2027**, switching from the chart to the report selects that quarter’s first day. The header shows the date of the progress calculation separately.
+To move an entire KR, open **Result type and deadline** and choose the KR transfer action. Select an open destination plan and an objective in the same direction. Supply the decision, source and known deadline precision. Mark customer approval only when explicit. Preview membership, proposed weight and progress for both objectives before confirming. The KR keeps its ID, card, work links, history and metrics. The previous plan retains a transfer entry. Direct task membership remains independent.
 
 Open a task in the active plan’s Gantt chart or OKR board. Choose the action that matches where the row should remain.
 

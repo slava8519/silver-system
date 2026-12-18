@@ -87,7 +87,7 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
                            short_label=args.get("short_label"))
         return {key: value for key, value in saved.items() if key != "points"}
 
-    service = GanttReport(root)
+    service = GanttReport(root, legacy=True)
     if action == "report":
         data = service.view(identifier, optional_str(args, "date"), snapshot_id=optional_str(args, "snapshot_id"))
         return _report(data, result, objective, limit, offset, budget, compact)

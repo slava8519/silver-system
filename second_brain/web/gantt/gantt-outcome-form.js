@@ -2,9 +2,29 @@ import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {isoDay, todayDay, dateText} from "./gantt-axis.js";
-import {outcomeOwner, outcomeParts, quarterLabel, agreedDates, dueMoved} from "./gantt-outcomes.js";
+import {outcomeOwner, outcomeParts, quarterLabel, agreedDates, dueMoved, deliveryLabel} from "./gantt-outcomes.js";
 import {evidence} from "./gantt-detail-facts.js";
+import {customerFields, openTransfer} from "./delivery-transfer.js";
 import {resultURL} from "./gantt-okr-values.js";
+
+export function appendGroupOutcome(ui, facts, actions, group, settings, readOnly) {
+  if (!["objective", "key_result"].includes(group.kind)) return;
+  const key = (group.kind === "objective" ? "objective/" : "result/") + group.id;
+  const owner = outcomeOwner(settings.plan, key);
+  if (!owner) return;
+  const outcome = owner.outcome;
+  if (outcome) {
+    const {label, status} = outcomeParts({...outcome, awaitingAcceptance:group.progress?.awaitingAcceptance}, null);
+    const type = outcome.mode === "deadline" ? uiText("Сдача к сроку") : uiText("Метрика");
+    facts.querySelector(".gantt-facts").append(ui.node("dt", "", uiText("Результат")),
+      ui.node("dd", "", [type, label, status].filter(Boolean).join(" · ")));
+  }
+  if (readOnly || settings.presenting) return;
+  const edit = ui.button(uiText("Тип результата и срок"), "gantt-action gantt-edit-outcome",
+    () => openOutcome(ui, settings.plan, key, edit, settings.refresh));
+  edit.setAttribute("aria-haspopup", "dialog");
+  actions.prepend(edit);
+}
 
 function historyList(ui, form, outcome) {
   const rows = outcome.history || [];
@@ -37,7 +57,13 @@ function dueInputs(ui, form, current, isResult) {
   const kind = node("select");
   kind.name = "precision";
   kind.append(option("date", uiText("Точная дата")), option("quarter", uiText("Квартал")));
-  kind.value = current.dueQuarter ? "quarter" : "date";
+  if (isResult) kind.append(option("month", uiText("Месяц сдачи")));
+  kind.value = current.dueMonth ? "month" : current.dueQuarter ? "quarter" : "date";
+  const month = node("input");
+  month.type = "month";
+  month.name = "dueMonth";
+  month.value = current.dueMonth || current.proposedMonth || current.due?.slice(0,7) || "";
+  const monthBox = labelled(uiText("Месяц сдачи"), month);
   const due = node("input");
   due.type = "date";
   due.name = "due";
@@ -57,18 +83,25 @@ function dueInputs(ui, form, current, isResult) {
   const y = labelled(uiText("Год"), year);
   const q = labelled(uiText("Квартал"), quarter);
   fields.append(labelled(uiText("Срок"), kind), calendar, q, y);
+  if (isResult) fields.append(monthBox);
   form.append(fields);
   return () => {
     const period = kind.value === "quarter";
-    year.required = quarter.required = due.disabled = period;
-    calendar.hidden = period;
+    const byMonth = kind.value === "month";
+    month.disabled = monthBox.hidden = !byMonth;
+    month.required = byMonth;
+    year.required = quarter.required = period;
+    calendar.hidden = due.disabled = period || byMonth;
     y.hidden = q.hidden = year.disabled = quarter.disabled = !period;
     const dueQuarter = period && quarter.value ? year.value.padStart(4, "0") + "-" + quarter.value : null;
-    const dates = {due: period ? null : due.value || null, dueQuarter};
+    const dates = {due: due.disabled ? null : due.value || null, dueQuarter};
+    if (byMonth) dates.dueMonth = month.value;
+    else if (current.dueMonth && !dates.due && !dueQuarter) dates.clearDeadline = true;
     if (!start) return dates;
     const lastDay = {Q1:"03-31", Q2:"06-30", Q3:"09-30", Q4:"12-31"};
     start.max = dueQuarter ? dueQuarter.slice(0, 5) + lastDay[quarter.value] : dates.due || "";
     due.min = start.value;
+    month.min = start.value.slice(0,7);
     return {...dates, start:start.value || null};
   };
 }
@@ -80,6 +113,13 @@ function outcomeFields(ui, form, plan, key, current) {
   mode.append(option("metric", uiText("Метрика")), option("deadline", uiText("Сдача к сроку")));
   mode.value = current.mode || (plan.metrics?.some(m => m.ownerKey === key) ? "metric" : "deadline");
   const hint = node("p", "gantt-form-hint");
+  if (current.proposedMonth) {
+    const suggested = node("div", "delivery-proposal");
+    suggested.append(node("strong", "", uiText("На подтверждении") + " · " + deliveryLabel(current.proposedMonth)));
+    if (current.proposalReason) suggested.append(node("p", "", current.proposalReason));
+    if (current.proposalSources?.length) suggested.append(evidence(ui, null, {sources:current.proposalSources}));
+    form.append(suggested);
+  }
   form.append(labelled(uiText("Как оцениваем результат"), mode), hint);
   const readDue = dueInputs(ui, form, current, key.startsWith("result/"));
   const done = node("input");
@@ -102,34 +142,38 @@ function outcomeFields(ui, form, plan, key, current) {
   const reasonBox = labelled(uiText("Основание"), reason);
   const doneBox = labelled(uiText("Дата выполнения"), done);
   form.append(doneBox, confirm, preview, reasonBox);
+  const customer = key.startsWith("result/") ? customerFields(ui, form) : () => ({});
   function update() {
     const dates = readDue();
-    const from = current.due || current.dueQuarter;
-    const target = dates.due || dates.dueQuarter;
+    const from = current.due || current.dueMonth || current.dueQuarter;
+    const target = dates.due || dates.dueMonth || dates.dueQuarter;
     const shift = from && from !== target;
     const metric = mode.value === "metric";
     doneBox.hidden = done.disabled = metric;
     confirm.hidden = metric || Boolean(done.value);
     const values = {mode:mode.value, ...dates, completed:metric ? null : done.value || null,
       confirmedOnTime:!confirm.hidden && flag.checked};
-    const next = {...values, previousDue:current.due, previousQuarter:current.dueQuarter};
+    const next = {...values, previousDue:current.due, previousMonth:current.dueMonth, previousQuarter:current.dueQuarter};
     if (!dueMoved(next)) {
       next.previousDue = current.previousDue;
+      next.previousMonth = current.previousMonth;
       next.previousQuarter = current.previousQuarter;
     }
     const today = isoDay(todayDay());
-    hint.textContent = mode.value === "deadline" ? uiText("Замеры сохранятся в истории. Срок и факт задаются отдельно от готовности работ.")
+    hint.textContent = mode.value === "deadline" ? uiText("Срок и факт задаются отдельно от готовности работ. Замеры остаются видны.")
       : uiText("В отчёте видны замеры. Согласованный срок можно добавить отдельно.");
     if (metric && key.startsWith("objective/")) {
-      hint.textContent += " " + uiText("Чтобы показать метрику у цели, откройте метрику КР и выберите «В строке цели».");
+      hint.textContent += " " + uiText("Метрики отображаются под КР независимо от уровня расчёта.");
     }
-    reason.required = Boolean(shift || values.confirmedOnTime && !current.confirmedOnTime);
+    const decision = customer();
+    if (current.due && dates.dueMonth) hint.textContent += " " + uiText("Точная дата останется в истории. Новый срок будет известен до месяца.");
+    reason.required = Boolean(decision.customerDecision || (shift && !dates.dueMonth) || values.confirmedOnTime && !current.confirmedOnTime);
     reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения") : uiText("Основание (необязательно)");
     const display = outcomeParts(next, today);
     preview.hidden = !shift && !display.label && !display.status;
     preview.textContent = shift && !target ? uiText("Снять срок") + " · " + agreedDates({...current,previousDue:null,previousQuarter:null}, today)
       : [display.label, display.status].filter(Boolean).join(" · ");
-    return {...values, reason:reason.value.trim()};
+    return {...values, ...decision, reason:reason.value.trim()};
   }
   form.addEventListener("change", update);
   form.addEventListener("input", update);
@@ -144,7 +188,19 @@ export function openOutcome(ui, plan, key, trigger, onSave) {
   const form = node("form", "gantt-form dialog-form gantt-metric-form outcome-form");
   const current = owner.outcome || {};
   const values = outcomeFields(ui, form, plan, key, current);
+  if (current.proposedMonth) {
+    const accept = button(uiText("Подтвердить месяц"), "button button-secondary", () => {
+      form.elements.precision.value = "month";
+      form.elements.dueMonth.value = current.proposedMonth;
+      values();
+      form.requestSubmit();
+    });
+    accept.dataset.control = "confirm-month";
+    form.querySelector(".delivery-proposal").append(accept);
+  }
   if (key.startsWith("result/")) {
+    form.append(button(uiText("Перенести КР"), "gantt-action delivery-transfer", () =>
+      dialog.requestClose(() => openTransfer(ui, plan, owner, trigger, onSave))));
     form.append(button(uiText("Критерии и замеры"), "gantt-action", () =>
       dialog.requestClose(() => ui.go(resultURL(owner.id, plan.id, "criteria")))));
   }

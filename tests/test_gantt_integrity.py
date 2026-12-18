@@ -21,7 +21,7 @@ class GanttIntegrityTests(unittest.TestCase):
         keys = KeyResults(self.root)
         obj = keys.create_objective("Planting", plan_id=self.plan, direction=area)["id"]
         self.kr = keys.create("Prepare soil", objective_id=obj)["id"]
-        self.reports = GanttReport(self.root)
+        self.reports = GanttReport(self.root, legacy=True)
         self.day = "2024-06-02"
 
     def codes(self):

@@ -235,7 +235,10 @@ class KeyResults:
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
         measurement = latest_observation(history)
-        if not detailed and not metric_history:
+        if criteria is None:
+            criteria, _ = okr_criteria.read_criteria(record, root=self.root)
+        primary_calendar = any(c.get("primary") and c.get("period") in ("month", "quarter") for c in criteria.values())
+        if not detailed and not metric_history and not primary_calendar:
             history = [measurement] if measurement else []
         elif not detailed:
             history = okr_core.effective_history(history)
@@ -271,6 +274,9 @@ class KeyResults:
         result.update(okr_criteria.summarize(self.root, record, history, detailed, include_history=metric_history,
                                              records=records, criteria=criteria),
                       **okr_readiness.weight_fields(record, root=self.root))
+        primary = next((c for c in result["criteria"] if c.get("primary")), None)
+        if primary and primary.get("status"):
+            result["measurement"] = primary["measurement"]
         if metric_history and history and not any(c["primary"] for c in result["criteria"]):
             result["history"] = history
         return result
@@ -279,26 +285,34 @@ class KeyResults:
         self, identifier: str, *, title: str, kind: str, revision: str, request_id: str,
         unit: str | None = None, operator: str | None = None, target: object = None, primary: bool = False,
         baseline: dict[str, Any] | None = None, weight: str | int | float | None = None,
+        period: str = "point", mode: str = "once", ratio: bool = False,
+        actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
     ) -> dict[str, Any]:
         return okr_criteria.add_criterion(
             self, identifier, title=title, kind=kind, revision=revision, request_id=request_id, unit=unit,
             operator=operator, target=target, primary=primary, baseline=baseline, weight=weight,
+            period=period, mode=mode, ratio=ratio,
+            actor=actor, owner_confirmed=owner_confirmed, source=source, reason=reason,
         )
 
     def observe_criterion(
-        self, identifier: str, criterion_id: str, *, value: object, date: str, source: object,
-        revision: str, baseline: bool = False,
+        self, identifier: str, criterion_id: str, *, value: object = None, date: str, source: object,
+        revision: str, baseline: bool = False, numerator: object = None, denominator: object = None,
     ) -> dict[str, Any]:
         return okr_criteria.observe_criterion(
             self, identifier, criterion_id, value=value, date=date, source=source, revision=revision,
-            baseline=baseline,
+            baseline=baseline, numerator=numerator, denominator=denominator,
         )
 
     def set_criterion_target(
         self, identifier: str, criterion_id: str, *, operator: str, target: object, revision: str,
+        unit: str | None = None, period: str | None = None, mode: str | None = None, ratio: bool | None = None,
+        actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
     ) -> dict[str, Any]:
         return okr_criteria.set_criterion_target(
             self, identifier, criterion_id, operator=operator, target=target, revision=revision,
+            unit=unit, period=period, mode=mode, ratio=ratio,
+            actor=actor, owner_confirmed=owner_confirmed, source=source, reason=reason,
         )
 
     def set_criterion_weight(
@@ -513,22 +527,25 @@ class KeyResults:
         return okr_links.set_connection(self, identifier, project_id, kind="project", present=present, revision=revision)
 
     def measure(
-        self, identifier: str, *, value: object, date: str, source: object, revision: str,
+        self, identifier: str, *, value: object = None, date: str, source: object, revision: str,
+        numerator: object = None, denominator: object = None,
     ) -> dict[str, Any]:
         valid_revision(revision)
-        value, date = parse_number(value), measured_date(date, observed=True)
         with storage.write_lock(self.root):
             entry = self.find(identifier)
             path, _, record, _ = entry
             if not record["unit"]:
                 raise ValueError("У этого результата нет основной числовой метрики. Выберите критерий.")
-            checked, full_line = okr_core.verify_observation_source(self.root, source)
-            check_quote(value, record["unit"], date, checked["quote"], full_line=full_line, allow_counts=True)
-            # The journal must also be readable without the surrounding text. Clipping a
-            # longer identifier can turn its suffix into a different date in the saved excerpt.
-            check_quote(value, record["unit"], date, checked["quote"], allow_counts=True)
+            criteria, _ = okr_criteria.read_criteria(record, root=self.root)
+            primary = next((c for c in criteria.values() if c["primary"]), {"kind": "numeric", "unit": record["unit"]})
+            observation = okr_criteria.check_observation(self.root, primary, value, date, source,
+                                                         numerator=numerator, denominator=denominator)
+            # Replay must also verify the saved excerpt without the surrounding source.
+            if not primary.get("ratio"):
+                check_quote(observation["value"], record["unit"], date, observation["source"]["quote"], allow_counts=True)
+            else:
+                okr_core.ratio_measurement(numerator, denominator, date, observation["source"]["quote"])
             rows, _ = read_ledger(record, root=self.root)
-            observation = {"value": value, "date": date, "source": checked}
             if observation_replayed((past for _, past in rows), observation,
                                      fresh_revision=revision == record["revision"]):
                 return self.summarize(path, record, detailed=True)

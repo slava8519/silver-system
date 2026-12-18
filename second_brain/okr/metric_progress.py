@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from ..core.storage import iso_date
+from .metric_periods import meets_target
 from .okr_core import parse_number
 
 
@@ -47,8 +48,20 @@ def _score(criterion: dict[str, Any], today: date) -> Decimal | None:
     if decision and decision["status"] == "accepted_by_stakeholder":
         return Decimal(100) if _verified(decision, today) else None
 
-    measured = criterion.get("measurement")
     met = criterion.get("met")
+    if criterion.get("period") == "month" and type(met) is bool:
+        # A quarter-wide verdict is supported by its deciding month or all
+        # three completed months. A running value may have the opposite sign.
+        evidence = criterion.get("confirmation") or []
+        required = 1 if (criterion.get("mode") == "once") == met else 3
+        if criterion.get("confirmedMet") is not met or len(evidence) != required:
+            return None
+        for obs in evidence:
+            if not _verified(obs, today) or obs.get("value") is None or meets_target(criterion, obs) is not met:
+                return None
+        return Decimal(100 if met else 0)
+
+    measured = criterion.get("measurement")
     if not _verified(measured, today) or not measured or type(met) is not bool:
         return None
     score = _bounded(criterion.get("effectiveProgress"), 100)

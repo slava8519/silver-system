@@ -332,6 +332,18 @@ class Dependencies:
             raise ValueError("Укажите ID работы.")
         return _Graph(self.planning).links(task_id)
 
+    def edges_for(self, task_ids: Collection[str]) -> list[dict[str, Any]]:
+        """Read all edges touching a proposed selection, with one scan of the task graph."""
+        selected = set(task_ids)
+        if not selected:
+            return []
+        with storage.vault_lock(self.root, write=False):
+            graph = _Graph(self.planning)
+            edges = {(p, key) for key in selected for p in graph.parents.get(key, ())}
+            edges.update((key, s) for key in selected for s in graph.children.get(key, ()))
+            return [{"from": graph.describe(parent), "to": graph.describe(child)}
+                    for parent, child in sorted(edges)]
+
     def history(self, task_id: str) -> list[dict[str, Any]]:
         path, _, record, _ = self.planning.find("task", task_id)
         return dependency_history(record, path.relative_to(self.root).as_posix(), root=self.root)

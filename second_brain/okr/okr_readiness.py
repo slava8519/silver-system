@@ -14,6 +14,7 @@ from ..core import evidence, plan_transaction, state_store, storage
 from ..work import api as plan_core
 from ..core.markdown_sections import fenced_lines, has_marker
 from .contracts import WeightRows, ProgressPacket
+from .plan_outcomes import transfer_events
 from .metric_progress import rounded_progress
 from .result_readiness import apply_result_readiness, owned_criteria
 from .weight_history import link_history, normalize_after_removal
@@ -405,7 +406,8 @@ def add_board_shares(structure: Mapping[str, Any] | None) -> None:
             weights = {key: kr.get("taskWeights", {}).get(key) for key in kr["taskIds"]}
             add_edge_shares(kr.get("progress"), weights, TASK_FORMULA, normalize=kr.get("normalizeTaskWeights", False))
         weights = {kr["id"]: kr.get("weight") for kr in goal["results"]}
-        add_edge_shares(goal.get("progress"), weights, GOAL_FORMULA)
+        add_edge_shares(goal.get("progress"), weights, GOAL_FORMULA,
+                        normalize=goal.get("normalizeResultWeights", False))
     progress = structure.get("progress")
     if progress and progress["formula"] in (PLAN_FORMULA, INCLUDED_GOAL_MEAN):
         included = sum(not goal.get("exclusion") for goal in goals)
@@ -522,9 +524,11 @@ def task_progress(
     return weighted_progress(children, weights, TASK_FORMULA, excluded, normalize=normalize)
 
 
-def goal_progress(results: Sequence[Mapping[str, Any]], excluded: Collection[str] = ()) -> ProgressPacket:
+def goal_progress(
+    results: Sequence[Mapping[str, Any]], excluded: Collection[str] = (), *, normalize: bool = False,
+) -> ProgressPacket:
     children = [(kr["id"], kr["progress"]["value"], kr["progress"]["hasEstimates"]) for kr in results]
-    return weighted_progress(children, {kr["id"]: kr["weight"] for kr in results}, GOAL_FORMULA, excluded)
+    return weighted_progress(children, {kr["id"]: kr["weight"] for kr in results}, GOAL_FORMULA, excluded, normalize=normalize)
 
 
 def retained_progress(progress: ProgressPacket) -> ProgressPacket:
@@ -568,10 +572,16 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
     if view.get("exclusions"):
         plan_core.mark_rows(view, structure)
     excluded_tasks = {task["id"] for task in view["items"] if task.get("exclusion")} | cancelled_tasks
+    # A reassigned result is absent from the source tree, unlike a local exclusion.
+    # Preserve the source weights, normalising only for an explicitly recorded removal.
+    transfers = transfer_events(root, view["id"]) if view.get("id") else []
+    departed = {row["objectiveId"] for row in transfers if row["sourcePlanId"] == view["id"]}
     on_goal = {(m["resultId"], m["criterionId"]) for m in structure.get("metricBindings", ())
                if m["owner"] == "objective"}
     for goal in structure["objectives"]:
         results = goal["results"]
+        if goal["id"] in departed:
+            goal["normalizeResultWeights"] = True
         goal_metrics: list[dict[str, Any]] = []
         for result in results:
             excluded = excluded_tasks.intersection(result["taskIds"])
@@ -586,12 +596,18 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
                 result["progress"] = retained_progress(original)
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],
                                                 "reason": "Все инициативы исключены из расчёта"})
+            result["workProgress"] = {k: result["progress"][k] for k in ("value", "hasEstimates")}
             own, delegated = owned_criteria(result, on_goal)
-            apply_result_readiness(result, own, "work")
+            if not (result.get("outcome") or {}).get("proposalOnly"):
+                apply_result_readiness(result, own, "work")
             if not result.get("exclusion"):
                 goal_metrics.extend(delegated)
         excluded = {kr["id"] for kr in results if kr.get("exclusion")}
-        goal["progress"] = goal_progress(results, excluded)
+        # Keep the work rollup independent of acceptance or metric-based scoring at either level.
+        work = goal_progress([{**r, "progress": r["workProgress"]} for r in results], excluded,
+                             normalize=goal.get("normalizeResultWeights", False))
+        goal["workProgress"] = {"value": work["value"], "hasEstimates": work["hasEstimates"]}
+        goal["progress"] = goal_progress(results, excluded, normalize=goal.get("normalizeResultWeights", False))
         if excluded and len(excluded) == len(results):
             goal["progress"] = retained_progress(goal_progress(results))
             goal.setdefault("exclusion", {"kind": "children", "id": goal["id"],

@@ -26,7 +26,8 @@ export function threshold(row) {
 }
 export function reading(row) {
   const latest = primaryOf(row)?.measurement || row.measurement;
-  return latest ? quantity(latest.value, primaryOf(row)?.unit || row.unit) : "—";
+  if (latest?.value == null && latest?.denominator === 0) return uiText("Нет базы для расчёта");
+  return latest ? quantity(latest.value, latest.unit || primaryOf(row)?.unit || row.unit) : "—";
 }
 export function acceptedOn(criterion) {
   const resolution = criterion.resolution;

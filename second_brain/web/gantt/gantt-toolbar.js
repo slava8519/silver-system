@@ -373,6 +373,23 @@ export function buildGanttToolbar(ctx) {
 
   const {filter, scopeRows} = buildScopeSelect(ctx);
   if (filter) mainTools.append(filter);
+  if (!closed && !projectView && plan.metrics?.some(m => ["month","quarter"].includes(m.period))) {
+    const metric = node("input", "metric-window");
+    metric.type = "month";
+    metric.setAttribute("aria-label", uiText("Месяц замера"));
+    const [base, search] = ctx.chartURL(ctx.getSelected(), ctx.getScope()).split("?");
+    const params = new URLSearchParams(search);
+    metric.value = params.get("metricMonth") || plan.metricMonth || params.get("asOf")?.slice(0,7) || "";
+    metric.addEventListener("change", () => {
+      if (isBusy() || isDialogOpen()) return;
+      if (metric.value) params.set("metricMonth", metric.value);
+      else params.delete("metricMonth");
+      ui.go(base + (params.size ? "?" + params : ""));
+    });
+    const caption = node("label", "metric-filter", uiText("Замеры"));
+    caption.append(metric);
+    mainTools.append(caption);
+  }
   const depthToggle = buildTreeDepthToggle(ctx);
   if (depthToggle) mainTools.append(depthToggle);
 

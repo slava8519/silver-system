@@ -167,6 +167,17 @@ export function zoomPeriod(action, period, fitFn, today) {
   return {start: center - Math.floor(size / 2), size, zoom: String(size)};
 }
 
+// Exclusive calendar bounds for drawing only. Neither boundary is a due day.
+export function deliveryWindow(outcome) {
+  const month = outcome && !outcome.due && (outcome.dueMonth || outcome.proposedMonth);
+  if (!month) return null;
+  const start = dayOf(month + "-01");
+  if (start === null) return null;
+  const next = new Date(start * dayMs);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  return {start, end:next.getTime() / dayMs, proposed:!outcome.dueMonth};
+}
+
 export function fitWindow(rows, today, project, objectives = []) {
   let first = Infinity, last = -Infinity;
   if (project) {
@@ -185,6 +196,11 @@ export function fitWindow(rows, today, project, objectives = []) {
   // Include date markers for commitments even without any scheduled work.
   for (const goal of objectives) {
     for (const owner of [goal, ...goal.results]) {
+      const window = deliveryWindow(owner.outcome);
+      if (window) {
+        first = Math.min(first, window.start);
+        last = Math.max(last, window.end - 1);
+      }
       for (const field of ["start", "previousDue", "due", "completed"]) {
         const day = dayOf(owner.outcome?.[field]);
         if (day !== null) { first = Math.min(first, day); last = Math.max(last, day); }

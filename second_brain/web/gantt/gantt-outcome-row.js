@@ -1,9 +1,35 @@
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDate} from "../shared/date-format.js";
-import {dateText, dayOf, isoDay, timelineDates} from "./gantt-axis.js";
-import {agreedDates, outcomeOwner, outcomeParts, appendOutcome, dueMoved} from "./gantt-outcomes.js";
+import {dateText, dayOf, isoDay, timelineDates, deliveryWindow} from "./gantt-axis.js";
+import {agreedDates, outcomeOwner, outcomeParts, appendOutcome, dueMoved, monthCaption, compositionText, decisionText} from "./gantt-outcomes.js";
 import {openOutcome} from "./gantt-outcome-form.js";
 export {outcomeOwner};
+
+export function deliveryLine(ctx, key, title, lead) {
+  const owner = outcomeOwner(ctx.plan, key);
+  if (key.startsWith("objective/")) {
+    const note = compositionText(owner);
+    if (note) lead.append(ctx.ui.node("span", "delivery-composition", note));
+    for (const decision of ctx.plan.decisions || []) {
+      if (decision.objectiveId !== owner?.id) continue;
+      const line = ctx.ui.node("span", "delivery-composition", decisionText(decision));
+      if (decision.reason) line.title = decision.reason;
+      lead.append(line);
+    }
+    return;
+  }
+  if (!owner || !key.startsWith("result/") || owner.exclusion) return;
+  if (owner.planned) lead.append(ctx.ui.node("span", "delivery-neutral", uiText("Запланировано")));
+  const caption = monthCaption(owner.outcome);
+  if (!caption) return;
+  const control = outcomeControl(ctx, key, title, "delivery-month");
+  control.textContent = caption;
+  if (owner.outcome?.proposedMonth) {
+    control.classList.add("is-proposed");
+    if (owner.outcome.proposalReason) control.title = owner.outcome.proposalReason;
+  }
+  lead.append(control);
+}
 
 export function acceptsMetric(plan, key) {
   return outcomeOwner(plan, key)?.outcome?.mode !== "deadline";
@@ -58,7 +84,7 @@ export function renderResultOutcome(ctx, key, title, container, progress) {
     plan.tree?.find(item => item.key === key)?.awaitingAcceptance;
   const parts = outcomeParts({...row, awaitingAcceptance:waiting}, null, owner.exclusion ? null : progress);
   const control = outcomeControl(ctx, key, title, "gantt-outcome gantt-result-date");
-  const canSet = !row.due && !row.dueQuarter && !parts.closed && !waiting && !owner.exclusion &&
+  const canSet = !row.due && !row.dueMonth && !row.proposedMonth && !row.dueQuarter && !parts.closed && !waiting && !owner.exclusion &&
     row.mode === "deadline" && !ctx.closed && !ctx.presenting;
   if (canSet) control.classList.add("outcome-set");
   const description = [parts.label, parts.status].filter(Boolean).join(" · ");
@@ -75,7 +101,21 @@ export function renderResultOutcome(ctx, key, title, container, progress) {
     }
     return;
   }
-  if (!canSet && !parts.label && !parts.closed && !waiting) return;
+  if (!canSet && !parts.label && !parts.closed && !waiting && !row.proposedMonth) return;
+  const month = deliveryWindow(row);
+  if (month) {
+    const start = Math.max(period.start, month.start);
+    const end = Math.min(period.start + period.size, month.end);
+    if (end > start) {
+      const strip = ui.node("span", "delivery-window" + (month.proposed ? " is-proposed" : ""));
+      strip.style.left = 100 * (start - period.start) / period.size + "%";
+      strip.style.width = 100 * (end - start) / period.size + "%";
+      strip.title = monthCaption(row);
+      container.append(strip);
+    }
+    addDates(ctx, container, row, true);
+    return;
+  }
   const day = dayOf(row.due);
   const at = day === null ? null : (day - period.start + (row.start ? 1 : .5)) / period.size;
   const compact = at !== null && !parts.moved;

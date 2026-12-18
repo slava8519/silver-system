@@ -16,19 +16,16 @@ import {initiativeForm, initiativeTargets} from "./gantt-okr-forms.js";
 import {
   drawInspector, endpoint, hasSelection, journalFor, readDetail, renderCycleLinks, renderProjectContextFacts,
 } from "./gantt-inspector-host.js";
-
 function reportError(ctx, error) {
   if (ctx.view.isConnected) {
     ctx.liveStatus.textContent = "";
     ctx.feedback.replaceChildren(ctx.ui.notice(error.message));
   }
 }
-
 function setSelected(ctx, id) {
   ctx.selected = id;
   history.replaceState(history.state, "", ctx.chartURL(id, ctx.scope));
 }
-
 async function addInitiative(ctx, trigger, resultId) {
   if (ctx.closed || ctx.presenting || ctx.savedRefresh || editorDialogOpen() || trigger.disabled) return;
   const {ui, plan} = ctx;
@@ -54,7 +51,6 @@ async function addInitiative(ctx, trigger, resultId) {
   } catch (error) { reportError(ctx, error); }
   finally { trigger.disabled = false; }
 }
-
 function redrawChart(ctx) {
   const {ui, stage, layerController, introNodes} = ctx;
   const lastBoard = stage.querySelector(".gantt-board");
@@ -123,7 +119,6 @@ function redrawChart(ctx) {
   boardResult.board.scrollTop = scrollTop;
   boardResult.board.scrollLeft = scrollLeft;
 }
-
 function updateChart(ctx, action, control) {
   action();
   redrawChart(ctx);
@@ -137,7 +132,6 @@ function updateChart(ctx, action, control) {
   }
   if (control) ctx.view.querySelector('[data-control="' + control + '"]')?.focus({preventScroll: true});
 }
-
 async function refreshChartData(ctx, message = "") {
   const {ui, view, detailPlace, introNodes} = ctx;
   const sequence = ++ctx.refreshVersion;
@@ -174,7 +168,6 @@ async function refreshChartData(ctx, message = "") {
     detailPlace.querySelector(".gantt-inspector-head h2, .gantt-pane-heading h2")?.focus({preventScroll: true});
   }
 }
-
 async function refreshAfterEdit(ctx, message) {
   // The write has committed. Keep stale editors out of reach while the
   // chart reloads, and let row selections follow that reload.
@@ -357,7 +350,11 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   const {node, api} = ui;
   const projectView = page === "project-gantt";
   const planId = projectView ? null : id;
-  const source = endpoint(projectView ? "plan/project-gantt" : "plan", id);
+  const query = new URLSearchParams(globalThis.location?.hash.split("?")[1] || "");
+  let source = endpoint(projectView ? "plan/project-gantt" : "plan", id);
+  if (!projectView) for (const field of ["asOf","metricMonth"]) {
+    if (query.get(field)) source += "&" + field + "=" + encodeURIComponent(query.get(field));
+  }
   const life = new AbortController();
   life.signal.addEventListener("abort", () => {
     globalThis.document?.body?.classList?.remove("gantt-present", "gantt-resizing");
@@ -370,7 +367,6 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   if (!view.isConnected) return;
   view.classList.add("gantt-workspace");
   const {name: vault, root} = catalog || initial;
-  const query = new URLSearchParams(location.hash.split("?")[1] || "");
   const {closed, archive, today, hasStatusDay, cursorLabel} = resolvePlanClock(initial, projectView, todayDay);
   const okrLayout = Boolean(!projectView && !closed && initial.objectives?.length);
   view.classList.toggle("gantt-okr-layout", okrLayout);
@@ -413,7 +409,9 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     const hash = ganttHash({id, projectView, task: key, scope: nextScope, group, present});
     const params = new URLSearchParams();
     if (ctx.mode === "list" && !projectView) params.set("tab", "list");
-    if (!projectView && query.has("asOf")) params.set("asOf", query.get("asOf"));
+    if (!projectView) for (const field of ["asOf","metricMonth","legacy"]) {
+      if (query.get(field)) params.set(field, query.get(field));
+    }
     return params.size ? hash + (hash.includes("?") ? "&" : "?") + params : hash;
   };
   ctx.folded = initialFolds(ctx.plan, ctx.scope, ctx.selected);

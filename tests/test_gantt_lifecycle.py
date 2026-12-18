@@ -20,7 +20,7 @@ class GanttLifecycleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = storage.initialize(Path(temp.name) / "Vault", language="en")
         self.work = Planning(self.root)
-        self.report = GanttReport(self.root)
+        self.report = GanttReport(self.root, legacy=True)
         self.plan = self.work.create_plan("Project delivery")["id"]
         direction = storage.read_record(storage.create(self.root, "direction", "Workshop"))["id"]
         okr = KeyResults(self.root)

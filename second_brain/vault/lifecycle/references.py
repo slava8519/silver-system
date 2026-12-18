@@ -255,7 +255,7 @@ def _scan_state_references(
                         if isinstance(src, dict) and src.get("id") == record_id:
                             reasons.append("source citation")
                             break
-            for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",))):
+            for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",)), ("dueHistory", ("sources",))):
                 entries = state_data.get(list_domain)
                 if isinstance(entries, list):
                     found_hist = False
