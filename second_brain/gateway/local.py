@@ -27,6 +27,15 @@ _CONCURRENCY = 4
 _READBACK = "readback-"
 
 
+class ConfirmationRequired(ValueError):
+    """A committed pending request. Only its first delivery should open a browser."""
+
+    def __init__(self, request_id: str, *, created: bool) -> None:
+        super().__init__("confirmation_required:" + request_id)
+        self.request_id = request_id
+        self.created = created
+
+
 def _live_session(db: sqlite3.Connection, session: str, now: float) -> sqlite3.Row | None:
     row: sqlite3.Row | None = db.execute(
         "SELECT * FROM local_sessions WHERE session=? AND heartbeat>?", (session, now - SESSION_TTL),
@@ -197,7 +206,9 @@ def local_reject(home: Path, session: str, tool: str, effect: str, reason: str) 
         _block(db, owner, now, tool, effect, reason)
 
 
-def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, now: float) -> tuple[str, str]:
+def _confirmation(
+    db: sqlite3.Connection, session: str, tool: str, digest: str, now: float,
+) -> tuple[str, ConfirmationRequired | None]:
     row = db.execute(
         "SELECT id, approved FROM local_confirmations WHERE session=? AND tool=? AND digest=?",
         (session, tool, digest),
@@ -205,19 +216,19 @@ def _confirmation(db: sqlite3.Connection, session: str, tool: str, digest: str, 
     if row and row["approved"]:
         # This deletion and the durable send marker commit together.
         db.execute("DELETE FROM local_confirmations WHERE id=?", (row["id"],))
-        return "", ""
+        return "", None
     if row:
-        return "confirmation_required", str(row["id"])
+        return "confirmation_required", ConfirmationRequired(str(row["id"]), created=False)
     # Expired requests were removed by maintain_local in this transaction.
     # Never displace a visible intent or refuse consumption of its approval.
     total, current = db.execute(
         "SELECT COUNT(*), COUNT(CASE WHEN session=? THEN 1 END) FROM local_confirmations", (session,),
     ).fetchone()
     if total >= MAX_CONFIRMATIONS or current >= SESSION_CONFIRMATIONS:
-        return "confirmation_queue_full", ""
+        return "confirmation_queue_full", None
     token = secrets.token_hex(12)
     db.execute("INSERT INTO local_confirmations VALUES (?,?,?,?,?,0)", (token, session, tool, digest, now + CONFIRM_TTL))
-    return "confirmation_required", token
+    return "confirmation_required", ConfirmationRequired(token, created=True)
 
 
 def _capacity(
@@ -264,7 +275,7 @@ def local_send(
         owner = _admission(db, session, now, binding)
         maintain_local(db, now)
         reason = _guard(db, owner, tool, effect) or _capacity(db, session, fingerprint, effect, now, legacy_fingerprints)
-        request = ""
+        request = None
         if not reason and confirmation:
             reason, request = _confirmation(db, session, tool, confirmation, now)
         if reason:
@@ -276,7 +287,9 @@ def local_send(
                 (operation, session, owner["revision"], owner["mode"], tool, effect, fingerprint, now),
             )
             return operation
-    raise ValueError(reason + (":" + request if request else ""))
+    if request is not None:
+        raise request
+    raise ValueError(reason)
 
 
 def local_finish(home: Path, operation: str, outcome: str, reason: str = "") -> None:

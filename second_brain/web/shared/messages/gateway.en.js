@@ -29,6 +29,8 @@ export const gatewayMessages = {
   "Подключение проверено": "Connection confirmed",
   "Профиль готов": "Profile ready",
   "Локальное хранилище": "Local vault",
+  "Для сверки нужны права владельца. Они доступны во вкладке, открытой через помощника в системном браузере.": "Review requires owner access. The tab opened by the assistant in the system browser has this access.",
+  "Этот запрос уже рассмотрен или истёк.": "This request was already reviewed or has expired.",
   "Сверьте номер запроса, объект, ревизию и все изменения с предпросмотром. Разрешение действует один раз в этом сеансе.": "Compare the request number, object, revision and all changes with the preview. Approval is valid once in this session.",
   "Вставьте полную строку JSON для этого инструмента.": "Paste the full JSON line for this tool.",
   "Строка JSON из ответа Gateway": "JSON line from the Gateway response",

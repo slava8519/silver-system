@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections import OrderedDict
 from pathlib import Path
 from time import monotonic
@@ -101,7 +102,8 @@ class Runtime:
         if self.bundle.local is None:
             await wire.serve(self.tools, self.invoke)
             return
-        async with Daily(self.home, self.bundle, self.environment).open() as session:
+        auto_open = self.environment == "daily" and os.environ.get("SECOND_BRAIN_GATEWAY_NO_BROWSER") != "1"
+        async with Daily(self.home, self.bundle, self.environment, open_confirmations=auto_open).open() as session:
             self.daily = session
             await wire.serve(self.tools, self.invoke, daily=None if session.channel.restricted else session.channel,
                              check_access=session.check_extension, begin_access=session.begin_extension)

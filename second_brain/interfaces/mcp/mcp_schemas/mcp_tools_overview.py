@@ -340,12 +340,16 @@ def tool_open_web() -> dict[str, Any]:
             "Start, reuse, or restart (restart=true) the local Second Brain Web UI HTTP server "
             "in the background and return a URL for the requested view (including Gantt presentation "
             "mode via present=true). For Gateway connections, use view=gateway and optionally "
-            "an environment note id to filter by source keys. Pass open_browser=true to open it in the system browser."
+            "an environment note id to filter by source keys. To open a pending review for the owner, "
+            'use view="gateway", confirmation_id from Gateway and open_browser=true. Only the system '
+            "browser receives the private launch link. The returned URL is for navigation."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "view": {"type": "string", "enum": list(WEB_VIEWS), "default": "overview"},
+                "confirmation_id": {"type": "string", "pattern": "^[0-9a-f]{24}$",
+                                    "description": "Pending Gateway request ID. Use with view=gateway and no id."},
                 "id": {"type": "string"},
                 "present": {"type": "boolean", "default": False},
                 "lang": {"type": "string", "enum": ["ru", "en"]},

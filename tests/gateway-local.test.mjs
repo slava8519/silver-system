@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {installDOM} from "./helpers/dom-fake.mjs";
 import {localPanel} from "../second_brain/web/gateway/local.js";
+import {gatewayPage} from "../second_brain/web/gateway/dashboard.js";
 import {reviewQueue} from "../second_brain/web/gateway/review.js";
 import {checkButton} from "../second_brain/web/gateway/setup.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
@@ -10,6 +11,34 @@ const local = {
   paused:false, pending:[], unknown:[], unresolved:0, events:[], sessions:{}, operations:[],
   modes:["daily"], tools:["record_get", "record_write", "open_web"], latest:null
 };
+
+test("a review link selects only its pending request and never submits a decision", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const view = doc.createElement("main");
+    doc.body.append(view);
+    const pending = ["a", "b", "c"].map(key => ({
+      id:key.repeat(24), tool:"record_lifecycle", expires:"2026-04-04T22:52:15Z", approved:key === "c"
+    }));
+    const api = async (path, body) => {
+      assert.equal(body, undefined);
+      if (path === "planning-vault") return {name:"Test", binding:"vault"};
+      assert.equal(path, "gateway");
+      return {configured:true, profile:"demo", local:{...local, pending}};
+    };
+    const open = id => gatewayPage(view, new URLSearchParams({confirmation:id}), api);
+    for (const id of ["bad", "d".repeat(24), pending[2].id]) {
+      await open(id);
+      assert.equal(editorDialogOpen(), false);
+    }
+    await open(pending[1].id);
+    assert.ok(doc.querySelector(".editor-dialog-head").textContent.includes(pending[1].id));
+    assert.equal(doc.querySelector("dialog .button-primary").disabled, true);
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
+});
 
 test("Gateway confirmation accepts full-size input and only unlocks a definitive validation rejection", async () => {
   const {doc, cleanup} = installDOM();

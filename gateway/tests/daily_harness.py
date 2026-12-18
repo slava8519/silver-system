@@ -29,7 +29,8 @@ class Stdio:
     async def start(self, vault: Path, home: Path, snapshot: Bundle | None = None, mode: str = "daily") -> None:
         args = (changes(home, snapshot, mode, False)["changes"][0]["args"] if snapshot
                 else ["-I", "-m", "second_brain.mcp_server", "--vault", str(vault)])
-        env = {"HOME": str(home.parent), "PATH": os.defpath, "SECOND_BRAIN_GATEWAY_HOME": str(home)}
+        env = {"HOME": str(home.parent), "PATH": os.defpath, "SECOND_BRAIN_GATEWAY_HOME": str(home),
+               "SECOND_BRAIN_GATEWAY_NO_BROWSER": "1"}
         self.proc = await asyncio.create_subprocess_exec(
             sys.executable, *args, cwd=vault, env=env, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, limit=32 * 1024 * 1024,

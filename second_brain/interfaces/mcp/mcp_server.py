@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import errno
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -234,6 +235,11 @@ class SecondBrainMCPServer:
         restart = optional_bool(args, "restart", False)
 
         fragment = self._web_hash(view, record_id, present)
+        confirmation = optional_str(args, "confirmation_id")
+        if confirmation is not None:
+            if view != "gateway" or record_id is not None or not re.fullmatch("[0-9a-f]{24}", confirmation):
+                raise ValueError("Expected a Gateway confirmation ID with view=gateway and no id.")
+            fragment = f"#gateway?confirmation={confirmation}"
         launch = self._ensure_web_server(lang=lang, restart=restart)
         port = launch.port
         origin = f"http://127.0.0.1:{port}"

@@ -25,7 +25,7 @@ _FAILURES = {
 
 def failure(
     code: str, *, operation: str = "", intent: str = "", problem: InputError | None = None,
-    session_issue: str | None = None,
+    session_issue: str | None = None, browser: str = "disabled", review_url: str = "",
 ) -> Json:
     reason, action = code, "check_connections"
     if problem is not None:
@@ -56,7 +56,14 @@ def failure(
                   "Check the result by independent read only and review Connections. Do not retry.")
     elif code == "confirmation_required":
         action = "review_change"
-        advice = ("Review this exact change in Connections before applying. "
+        launch = {
+            "opened": f"Owner review sent to the system browser. Share this navigation link with the owner: {review_url}",
+            "pending": "This request is already pending. No new tab was opened.",
+            "disabled": "Automatic browser launch is disabled.",
+            "failed": "Could not confirm browser launch. Do not retry the write.",
+        }[browser]
+        advice = (f"{launch} Give the owner the request ID and exact JSON line below. "
+                  "Wait for owner approval before resending the same call in this session. "
                   "Request " + operation + "\n" + intent)
     elif code == "unknown":
         action = "reconcile"
@@ -80,6 +87,11 @@ def failure(
     if problem and problem.field:
         detail["field"] = problem.field
     labels = " ".join(f"{key}={value}" for key, value in detail.items() if key not in ("code", "operation"))
+    if code == "confirmation_required":
+        labels += f" browser={browser}"
+        detail.update(confirmationId=operation, browser=browser)
+        if review_url:
+            detail["reviewUrl"] = review_url
     message = f"gateway/{code}. {labels}. {advice}"
     return {"isError": True, "content": [{"type": "text", "text": message}],
             "_meta": {"second-brain/gateway": detail}}
@@ -116,10 +128,11 @@ def _accounting_warning(reply: Json, operation: str, effect: str) -> None:
 
 
 class Daily:
-    def __init__(self, home: Path, bundle: Bundle, mode: str) -> None:
+    def __init__(self, home: Path, bundle: Bundle, mode: str, *, open_confirmations: bool = False) -> None:
         self.home = home
         self.bundle = bundle
         self.mode = mode
+        self.open_confirmations = open_confirmations and mode == "daily"
         self.session = ""
         self.previews: OrderedDict[str, tuple[float, str]] = OrderedDict()
         self.root = api.local_root(home, bundle.revision)
@@ -246,6 +259,29 @@ class Daily:
             self.record_preview(name, args, reply)
         return reply
 
+    async def _review(self, request: api.ConfirmationRequired, intent: str) -> Json:
+        # The write has not been sent. Use the same session, admission checks and ledger as a normal web call.
+        key = request.request_id
+        if not self.open_confirmations or not request.created:
+            return failure("confirmation_required", operation=key, intent=intent,
+                           browser="pending" if not request.created else "disabled")
+        status, url = "failed", ""
+        diagnostic: Json = {}
+        try:
+            result = await self.invoke("open_web", {"view": "gateway", "confirmation_id": key, "open_browser": True})
+            diagnostic = result.get("_meta", {}).get("second-brain/gateway", {})
+            port = result.get("structuredContent", {}).get("port")
+            if not result.get("isError") and not diagnostic and type(port) is int and 0 < port <= 65535:
+                # Never copy a launch URL, arguments or exception text into the receipt.
+                status, url = "opened", f"http://127.0.0.1:{port}/#gateway?confirmation={key}"
+        except Exception:
+            # A browser failure cannot discard the pending request or approve it.
+            pass
+        reply = failure("confirmation_required", operation=key, intent=intent, browser=status, review_url=url)
+        if diagnostic:
+            reply["_meta"]["second-brain/gateway"]["web"] = diagnostic
+        return reply
+
     async def invoke(self, name: str, args: Json) -> Json:
         if self._disabled:
             return failure("stale_profile")
@@ -320,7 +356,7 @@ class Daily:
                 raise
             if reason == "stale_profile":
                 return self.stale_profile()
-            if approval and re.fullmatch("confirmation_required:[0-9a-f]{24}", raw):
-                return failure("confirmation_required", operation=raw.partition(":")[2], intent=compact(intent))
+            if approval and isinstance(exc, api.ConfirmationRequired) and re.fullmatch("[0-9a-f]{24}", exc.request_id):
+                return await self._review(exc, compact(intent))
             return failure(reason)
         return self.settle(name, args, effect, operation, reply)

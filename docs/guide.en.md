@@ -71,6 +71,8 @@ Open **Environments → Connections** in the dashboard. Ask [brain-gateway](../.
 
 If your profile includes both the vault and external sources, **Local vault** opens first. Select a source to see its limits and log. When the log has several outcomes, you can filter it to see just one, such as denied requests.
 
+When a change needs your approval, Gateway opens the matching request in the system browser with owner access. Check the request ID and target, paste the JSON line from the chat and review the change. Choose **Allow once** if you agree. The assistant can then submit that exact request in the same session. The link in the chat takes you to the request without granting owner access.
+
 Follow the [setup and rollback steps](macos-setup.md#one-gateway-for-the-vault) on a copy first. Check paths, project and user settings, and plugin connections. Keep the receipt after applying the plan. Start a fresh session and verify a single active `second-brain-gateway` route to this vault. Ask the assistant to read a line and open the dashboard. If a write has an unknown outcome, check its operation number, record ID and revision before considering a retry. The assistant must stop on refusal and avoid bypassing Gateway through direct MCP or CLI access.
 
 Launch a separate `investigation` session for scoped reads. It cannot write or open the editable dashboard. For strict isolation, also check the client’s independent access to files, programs and other connections. External sources on the same system can share a budget.

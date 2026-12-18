@@ -39,7 +39,21 @@ async function key(key) {
   for (const type of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", {type, key, code:key});
 }
 try {
+  const {origin, hash} = new URL(url);
+  const request = new URLSearchParams(hash.split("?")[1]).get("confirmation");
+  assert.match(request, /^[0-9a-f]{24}$/);
+  await command("Page.navigate", {url:origin + "/" + hash});
+  await until("document.querySelector('.gateway-review .gateway-warning')");
+  await until("document.querySelector('.gateway-review')?.textContent.includes('права владельца')");
+  assert.equal(await evaluate("document.querySelector('[data-action=approve], dialog textarea')"), null);
   await command("Page.navigate", {url});
+  await until("document.activeElement?.tagName === 'TEXTAREA'");
+  assert.equal(await evaluate("document.activeElement.closest('dialog').querySelector('.editor-dialog-head p').textContent"),
+    "task_manage · " + request);
+  assert.equal(await evaluate("document.activeElement.value"), "");
+  assert.ok(await evaluate("document.activeElement.closest('dialog').querySelector('.button-primary').disabled"));
+  await key("Escape");
+  await until("!document.querySelector('dialog[open]')");
   await until("document.querySelector('.gateway-local')");
   await viewport(1250, 960);
   await click(".theme-switch");

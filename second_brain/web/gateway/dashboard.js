@@ -197,4 +197,13 @@ export async function gatewayPage(view, params, api) {
     }
   }
   apply(initial.state);
+  const request = params.get("confirmation");
+  if (view.isConnected && /^[0-9a-f]{24}$/.test(request) && !params.has("source") && !params.has("environment")) {
+    // Only open the matching review. Never select a different pending request or submit a decision.
+    const trigger = view.querySelector('[data-action="approve"][data-confirmation="' + request + '"]');
+    if (trigger) trigger.click();
+    else if (!initial.state.local?.pending.some(item => item.id === request && !item.approved)) {
+      view.querySelector(".gateway-alert").append(notice(uiText("Этот запрос уже рассмотрен или истёк.")));
+    }
+  }
 }

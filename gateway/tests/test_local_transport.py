@@ -23,8 +23,9 @@ from pydantic import AnyUrl
 from second_brain.core.api import initialize
 from second_brain.gateway import api
 from second_brain.mcp_server import SecondBrainMCPServer, tool_definitions
-from second_brain_gateway import installation, local
+from second_brain_gateway import installation, local, wire
 from second_brain_gateway.bundle import prepare
+from second_brain_gateway.runtime import Runtime
 
 from daily_harness import Stdio
 
@@ -104,6 +105,59 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
 
     def connection(self, **kwargs: object) -> local.LocalSession:
         return local.LocalSession(self.home, self.vault, self.revision, self.tools, session=self.session, **kwargs)
+
+    async def test_daily_opens_the_exact_pending_request_in_the_owner_browser(self) -> None:
+        # Exercise the real child and owner redirect. Substitute only the OS browser handoff.
+        home = self.base / "review"
+        snapshot = prepare(self.vault, lang="ru")
+        snapshot.install(home, self.vault, "")
+        browser = """
+import sys, subprocess, webbrowser
+from http.client import HTTPConnection
+from urllib.parse import urlsplit
+from second_brain.mcp_server import main
+def visit(command, **kwargs):
+    url = urlsplit(command[-1] if isinstance(command, list) else command)
+    assert url.hostname == "127.0.0.1" and url.path.startswith("/owner/")
+    client = HTTPConnection(url.hostname, url.port, timeout=4)
+    client.request("GET", url.path)
+    response = client.getresponse()
+    assert response.status == 303 and "HttpOnly" in response.headers["Set-Cookie"]
+    response.read()
+    client.close()
+    with open("launches", "a") as out:
+        print(url.fragment, file=out)
+    return True
+subprocess.run = webbrowser.open = visit
+sys.exit(main())
+"""
+
+        def launch(params, **kwargs):
+            self.assertEqual(params.args[:3], ["-I", "-m", "second_brain.mcp_server"])
+            params.args[:3] = ["-I", "-c", browser]
+            return stdio_client(params, **kwargs)
+
+        async def serve(tools, invoke, **kwargs):
+            result = await invoke("record_write", dict(action="create", title="Пример", type="note"))
+            card = result["structuredContent"]
+            args = dict(action="delete", id=card["id"], revision=card["revision"])
+            reply = await invoke("record_lifecycle", args)
+            detail = reply["_meta"]["second-brain/gateway"]
+            self.assertEqual(detail["browser"], "opened")
+            self.assertNotIn("/owner/", json.dumps(reply))
+            key = detail["confirmationId"]
+            fragment = "gateway?confirmation=" + key
+            self.assertTrue(detail["reviewUrl"].endswith("/#" + fragment))
+            self.assertEqual(reply["content"][0]["text"].count(detail["reviewUrl"]), 1)
+            await invoke("record_lifecycle", args)
+            self.assertEqual((home / "launches").read_text().splitlines(), [fragment])
+            self.assertTrue((self.vault / card["path"]).exists())
+            pending = api.status(home, self.vault)["local"]["pending"]
+            self.assertEqual([(item["id"], item["approved"]) for item in pending], [(key, False)])
+
+        with patch.object(local, "stdio_client", launch), patch.object(wire, "serve", serve), \
+                patch.dict(os.environ, SECOND_BRAIN_GATEWAY_NO_BROWSER=""):
+            await Runtime(home, snapshot, "daily").serve()
 
     async def test_sdk_roundtrip_daily_extensions_and_pause(self) -> None:
         params = StdioServerParameters(

@@ -87,6 +87,7 @@ function review(trigger, item, approve, save, updated) {
 
 export function reviewQueue(local, save, updated) {
   const panel = node("div", "gateway-review");
+  const needsOwner = document.querySelector('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0";
   if (local.unresolved) {
     panel.append(node("h3", "gateway-warning", uiText("Исход записи неизвестен") + " · " + local.unresolved),
       node("p", "", uiText("Проверьте записи по номеру операции. Повторять запрос сейчас опасно.")));
@@ -100,13 +101,17 @@ export function reviewQueue(local, save, updated) {
     row.append(description);
     if (item.approved) {
       row.append(node("span", "", uiText("Разрешено на один вызов")));
-    } else {
+    } else if (!needsOwner) {
       const action = button(approve ? uiText("Сверить запрос") : uiText("Сверить результат"), secondary,
         () => review(action, item, approve, save, updated));
       action.dataset.action = approve ? "approve" : "reconcile";
+      if (approve) action.dataset.confirmation = item.id;
       row.append(action);
     }
     panel.append(row);
+  }
+  if (needsOwner && (local.unknown.length || local.pending.some(item => !item.approved))) {
+    panel.append(node("p", "gateway-warning", uiText("Для сверки нужны права владельца. Они доступны во вкладке, открытой через помощника в системном браузере.")));
   }
   for (const item of local.unknown) entry(item, false);
   if (local.pending.length) panel.append(node("h3", "", uiText("Запросы подтверждения")));

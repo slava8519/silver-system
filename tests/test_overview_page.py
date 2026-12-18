@@ -115,7 +115,8 @@ class OverviewPageTests(unittest.TestCase):
             gateway.local_send(home, session, "task_manage", "write", confirmation=digest)
         (self.root / ".mcp.json").write_text('{"mcpServers":{"second-brain":{"command":"second-brain-mcp"}}}')
         with patch.dict(os.environ, SECOND_BRAIN_GATEWAY_HOME=str(home)), chromium() as profile:
-            self.browser_html("gateway", profile, "gateway-local.mjs")
+            request_id = self.get("/api/gateway")["local"]["pending"][0]["id"]
+            self.browser_html("gateway?confirmation=" + request_id, profile, "gateway-local.mjs")
             state = self.get("/api/gateway")["local"]
         self.assertFalse(state["unknown"])
         self.assertFalse(state["paused"])

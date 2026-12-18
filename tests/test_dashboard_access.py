@@ -113,6 +113,23 @@ class DashboardAccess(unittest.TestCase):
                 self.assertEqual(url.fragment, "gateway")
                 self.assertNotIn(url.path, json.dumps(result))
                 self.assertNotIn(url.path, json.dumps(mcp.call_tool("vault_overview", {"mode": "attention"})))
+                request = "ab" * 12
+                with patch(launcher) as launch:
+                    targeted = mcp.call_tool("open_web", dict(view="gateway", open_browser=True,
+                                                              confirmation_id=request))
+                arg = launch.call_args.args[0]
+                review = urlsplit(arg[-1] if isinstance(arg, list) else arg)
+                self.assertEqual(review.fragment, "gateway?confirmation=" + request)
+                self.assertTrue(review.path.startswith("/owner/"))
+                self.assertNotEqual(review.path, url.path)
+                self.assertNotIn(review.path, json.dumps(targeted))
+                self.assertEqual(targeted["structuredContent"]["url"], f"http://{url.netloc}/#{review.fragment}")
+                with patch(launcher) as unexpected:
+                    for invalid in (dict(view="gateway", confirmation_id=request + "&source=logs"),
+                                    dict(view="gateway", confirmation_id=request, id="environment"),
+                                    dict(view="inbox", confirmation_id=request)):
+                        self.assertTrue(mcp.call_tool("open_web", dict(invalid, open_browser=True))["isError"])
+                    unexpected.assert_not_called()
                 browser = HTTPConnection(url.netloc, timeout=4)
                 try:
                     browser.request("GET", url.path)

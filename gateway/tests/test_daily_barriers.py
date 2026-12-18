@@ -13,6 +13,49 @@ from second_brain_gateway.policy import digest
 
 
 class DailyBarriers(DailyHarness):
+    async def test_owner_review_launch_is_once_per_request_and_never_approves(self) -> None:
+        card = await self.call("record_write", action="create", title="Проверка вкладки", type="note")
+        args = dict(action="delete", id=card["id"], revision=card["revision"])
+        launches = []
+        async with Daily(self.home, self.snapshot, "daily", open_confirmations=True).open() as session:
+            original = session.channel.call
+
+            async def intercept(name, params, before_send, **kwargs):
+                if name != "open_web":
+                    return await original(name, params, before_send, **kwargs)
+                before_send()
+                launches.append(params)
+                if len(launches) > 1:
+                    raise OSError("private launch failure")
+                return {"structuredContent": {"port": 8765, "url": "http://127.0.0.1:8765/owner/secret"}}
+
+            with patch.object(session.channel, "call", intercept):
+                blocked = await session.invoke("record_lifecycle", dict(args, revision=""))
+                self.assertTrue(blocked["isError"])
+                self.assertFalse(launches)
+                first = await session.invoke("record_lifecycle", args)
+                status = first["_meta"]["second-brain/gateway"]
+                key = status["confirmationId"]
+                self.assertEqual(launches, [dict(view="gateway", confirmation_id=key, open_browser=True)])
+                self.assertEqual(status["browser"], "opened")
+                self.assertEqual(status["reviewUrl"], f"http://127.0.0.1:8765/#gateway?confirmation={key}")
+                self.assertNotIn("/owner/", json.dumps(first))
+                duplicate = await session.invoke("record_lifecycle", args)
+                self.assertEqual(duplicate["_meta"]["second-brain/gateway"]["browser"], "pending")
+                self.assertEqual(len(launches), 1)
+                pending = api.status(self.home, self.vault)["local"]["pending"]
+                self.assertEqual([(p["id"], p["approved"]) for p in pending], [(key, False)])
+                changed = dict(args, force=False)
+                failed = await session.invoke("record_lifecycle", changed)
+                self.assertEqual(failed["_meta"]["second-brain/gateway"]["browser"], "failed")
+                self.assertNotIn("private launch failure", json.dumps(failed))
+                self.assertTrue((self.vault / card["path"]).exists())
+                self.approve("record_lifecycle", args, first["content"][0]["text"])
+                done = await session.invoke("record_lifecycle", args)
+                self.assertFalse(done.get("isError"), done)
+                self.assertFalse((self.vault / card["path"]).exists())
+                self.assertEqual(len(launches), 2)
+
     async def test_invalid_requests_neither_send_nor_consume_an_approval(self) -> None:
         for tool, args, field in (
             ("record_lifecycle", dict(action="delete", id="opaque"), "revision"),
@@ -58,6 +101,7 @@ class DailyBarriers(DailyHarness):
             requests.append((args, await self.client.invoke(tool, args)))
         for _, reply in requests[:10]:
             self.assertIn("gateway/confirmation_required", reply["content"][0]["text"])
+            self.assertEqual(reply["_meta"]["second-brain/gateway"]["browser"], "disabled")
         last, rejected = requests[-1]
         self.assertEqual(rejected["_meta"]["second-brain/gateway"], {
             "code": "queue_full", "reason": "confirmation_queue_full", "action": "review_confirmations",
