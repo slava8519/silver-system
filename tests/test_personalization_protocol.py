@@ -130,6 +130,11 @@ class PersonalizationProtocol(MCPServerFixture):
             workflow = self.call(READ, dict(query, operation="workflow", name="После отпуска"))
             self.assertEqual(workflow["selected"][0]["steps"], steps)
             self.assertEqual(workflow, self.cli(*args, "workflow", "--name", "После отпуска"))
+            cli_mapped = self.cli(*args, "workflow", "--name", "После отпуска", "--cli-tools")
+            self.assertEqual(
+                [c["tool"] for c in cli_mapped["selected"][0]["checks"]],
+                ["show", "overview", "search", "read", None],
+            )
             self.assertFalse(self.call(READ, dict(query, operation="ask"))["selected"])
 
     def test_restricted_child_does_not_advertise_preferences_or_accept_calls(self) -> None:

@@ -9,6 +9,7 @@ from ...core import api as brief
 from ...inbox.api import (
     Batch,
     Capture,
+    CardQuestions,
     DEFAULT_MAX_PAGES,
     DEFAULT_WINDOW_SIZE,
     Inbox,
@@ -105,6 +106,25 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
         processed: dict[str, Any] = Inbox(root).process(request)
         return processed
     if action == "apply":
+        if "card_question" in args:
+            if isinstance(args["card_question"], dict):
+                cq_req = dict(args["card_question"])
+                if "id" in cq_req and "card_question" not in cq_req:
+                    cq_req["card_question"] = cq_req.pop("id")
+                cq_applied: dict[str, Any] = CardQuestions(root).apply(cq_req)
+                return cq_applied
+            cq_req = {
+                "card_question": require_str(args, "card_question"),
+                "revision": require_str(args, "revision"),
+                "action": require_str(args, "card_action"),
+            }
+            for key in ("text", "target", "source"):
+                if key in args and args[key] is not None:
+                    cq_req[key] = args[key]
+            if "value" in args:
+                cq_req["value"] = args["value"]
+            cq_applied = CardQuestions(root).apply(cq_req)
+            return cq_applied
         actions = args.get("actions")
         if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
             raise ValueError("Parameter 'actions' must be an array of objects.")
@@ -187,7 +207,8 @@ def tool_inbox_manage(
     if action == "list":
         return brief.page(Inbox(root).list_items(), limit, offset)
     if action == "new":
-        return brief.page(Batch(root).pending(include_cards=False), limit, offset)
+        include_cards = optional_bool(args, "include_cards", True)
+        return brief.page(Batch(root).pending(include_cards=include_cards), limit, offset)
     if action in ("read", "original"):
         start = int_arg(args, "start", 1, minimum=1)
         column = int_arg(args, "column", 1, minimum=1)
@@ -209,10 +230,39 @@ def tool_inbox_manage(
     if action in ("process", "apply", "save_rule"):
         return inbox_process_or_apply(root, action, args)
     if action == "triage":
-        return brief.page(Batch(root).triage(include_cards=False), limit, offset)
+        ask = optional_bool(args, "ask", False)
+        resolved_flag = optional_bool(args, "resolved", False)
+        if ask and resolved_flag:
+            raise ValueError("Choose either ask or resolved.")
+        if ask:
+            sources = args.get("sources")
+            if not isinstance(sources, list):
+                raise ValueError("Укажите вопрос в reason и два основания в sources.")
+            asked: dict[str, Any] = CardQuestions(root).ask(
+                {"reason": require_str(args, "reason"), "sources": sources},
+            )
+            return asked
+        if resolved_flag:
+            return brief.page(CardQuestions(root).items(resolved=True), limit, offset)
+        include_cards = optional_bool(args, "include_cards", True)
+        return brief.page(Batch(root).triage(include_cards=include_cards), limit, offset)
     if action == "resolve":
+        item_id = require_str(args, "id")
+        if item_id.startswith("card-"):
+            if not optional_bool(args, "owner_confirmed", False):
+                raise ValueError("Передайте только явный ответ владельца с owner_confirmed=True.")
+            owner_req: dict[str, Any] = {
+                "id": item_id,
+                "action": "answer",
+                "revision": optional_str(args, "revision"),
+                "clarification": require_str(args, "clarification"),
+            }
+            if "change" in args and args["change"] is not None:
+                owner_req["change"] = require_dict(args["change"], "change")
+            card_resolved: dict[str, Any] = CardQuestions(root).owner(owner_req)
+            return card_resolved
         resolved: dict[str, Any] = Batch(root).resolve(
-            require_str(args, "id"),
+            item_id,
             require_str(args, "clarification"),
             revision=optional_str(args, "revision"),
         )
@@ -237,4 +287,6 @@ def tool_inbox_read(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
                "history_sources", "history_preview", "history_receipt"}
     if action not in allowed:
         raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
+    if "ask" in args and optional_bool(args, "ask", False):
+        raise ValueError("Asking a card question is not read-only; use inbox_manage for writes.")
     return tool_inbox_manage(root, args, lang=lang)

@@ -51,6 +51,7 @@ def tool_record_write() -> dict[str, Any]:
                 "type": {"type": "string", "enum": list(storage.KINDS)},
                 "title": {"type": "string"},
                 "body": {"type": "string"},
+                "append": {"type": "string", "description": "Edit only: append one single-line paragraph to a plain note. Mutually exclusive with body and other fields."},
                 "aliases": {"type": "array", "items": {"type": "string"}},
                 "direction": {"type": ["string", "null"]},
                 "status": {"type": ["string", "null"]},

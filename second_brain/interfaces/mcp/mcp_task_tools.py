@@ -459,12 +459,25 @@ def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool 
         revision = optional_str(args, "revision")
         if optional_str(args, "actor") not in (None, "ai"):
             raise ValueError("Use actor='ai' for forecast scenarios through MCP. Manual edits belong in the Gantt editor.")
+        if optional_bool(args, "owner_confirmed", False):
+            raise ValueError(
+                "Forecast scenarios do not accept owner_confirmed; use task_manage(action='schedule', "
+                "owner_confirmed=True, reason=...) per task or edit manually in the Gantt editor."
+            )
         svc = Dependencies(root)
-        scenario_out: dict[str, Any] = (
-            svc.apply(task_id, forecast, revision, actor="ai")
-            if revision is not None
-            else svc.preview(task_id, forecast, actor="ai")
-        )
+        try:
+            scenario_out: dict[str, Any] = (
+                svc.apply(task_id, forecast, revision, actor="ai")
+                if revision is not None
+                else svc.preview(task_id, forecast, actor="ai")
+            )
+        except ValueError as err:
+            if "ручной прогноз" in str(err):
+                raise ValueError(
+                    f"{err} Use task_manage(action='schedule', owner_confirmed=True, reason=...) "
+                    "per task or edit manually in the Gantt editor."
+                ) from None
+            raise
         return scenario_out
     if action == "readiness":
         return task_readiness(root, args, limit=limit, offset=offset, compact=compact, max_chars=max_chars)

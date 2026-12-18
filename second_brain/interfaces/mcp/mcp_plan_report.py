@@ -17,14 +17,15 @@ Row = dict[str, Any]
 
 
 def _metrics(root: Path, identifier: str, result: str | None, objective: str | None, limit: int, offset: int,
-             budget: int, compact: bool) -> Row:
-    view = Gantt(root).view(identifier)
+             budget: int, compact: bool, *, as_of: str | None = None, metric_month: str | None = None) -> Row:
+    view = Gantt(root).view(identifier, as_of=as_of, metric_month=metric_month)
     rows = [r for r in view["metrics"] if (not result or r["resultId"] == result)
             and (not objective or r["objectiveId"] == objective)]
     if compact:
         histories = {"history", "baselineHistory", "targetHistory", "resolutionHistory"}
         rows = [{k: v for k, v in r.items() if k not in histories} for r in rows]
     data = {"id": identifier, "revision": view["revision"], "historical": view["status"] == "closed",
+            **({"metricMonth": view["metricMonth"]} if "metricMonth" in view else {}),
             **core.page(rows, limit, offset)}
     return mcp_plan_budgets.budget_paged_list(data, offset=offset, max_chars=budget)
 
@@ -43,14 +44,16 @@ def _report(data: Row, result: str | None, objective: str | None, limit: int, of
 
 _READ = {"limit", "offset"}
 _FIELDS = {
-    "report": _READ | {"date", "snapshot_id", "result_id", "objective_id"},
-    "metrics": _READ | {"result_id", "objective_id"},
+    "report": _READ | {"date", "snapshot_id", "result_id", "objective_id", "legacy", "metric_month"},
+    "metrics": _READ | {"result_id", "objective_id", "as_of", "metric_month"},
     "outcomes": _READ | {"owner_key"},
-    "edit_report": {"date", "revision", "cells"},
-    "save_report": {"date", "revision"},
+    "edit_report": {"date", "revision", "cells", "legacy"},
+    "edit_brief": {"date", "revision", "fragments", "metric_month"},
+    "save_report": {"date", "revision", "legacy", "metric_month"},
     "set_metric": {"revision", "result_id", "criterion_id", "owner", "points", "short_label"},
-    "set_outcome": {"revision", "owner_key", "mode", "start", "due", "due_quarter", "completed",
-                    "confirmed_on_time", "reason", "sources"},
+    "set_outcome": {"revision", "owner_key", "mode", "start", "due", "due_quarter", "due_month",
+                    "proposed_month", "clear_proposal", "clear_deadline", "customer_decision",
+                    "completed", "confirmed_on_time", "reason", "sources"},
 }
 
 
@@ -70,15 +73,27 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
         if action == "outcomes":
             page = outcome_page(root, identifier, optional_str(args, "owner_key"), limit=limit, offset=offset, compact=compact)
             return mcp_plan_budgets.budget_paged_list(page, offset=offset, max_chars=budget)
+        extra: dict[str, Any] = {}
+        if "start" in args:
+            extra["start"] = optional_str(args, "start")
+        if "completed" in args:
+            extra["completed"] = optional_str(args, "completed")
         outcome = set_outcome(root, identifier, require_str(args, "owner_key"), revision=require_str(args, "revision"),
                               mode=require_str(args, "mode"), due=optional_str(args, "due"), actor="ai",
-                              due_quarter=optional_str(args, "due_quarter"), completed=optional_str(args, "completed"),
-                              confirmed_on_time=optional_bool(args, "confirmed_on_time"),
+                              due_quarter=optional_str(args, "due_quarter"),
+                              due_month=optional_str(args, "due_month"),
+                              proposed_month=optional_str(args, "proposed_month"),
+                              clear_proposal=optional_bool(args, "clear_proposal", False),
+                              clear_deadline=optional_bool(args, "clear_deadline", False),
+                              customer_decision=optional_bool(args, "customer_decision", False),
+                              confirmed_on_time=optional_bool(args, "confirmed_on_time", False),
                               reason=optional_str(args, "reason") or "", sources=args.get("sources"),
-                              **({"start": optional_str(args, "start")} if "start" in args else {}))
+                              **extra)
         return {key: outcome[key] for key in ("id", "ownerKey", "revision", "changed")}
+    metric_month = optional_str(args, "metric_month")
     if action == "metrics":
-        return _metrics(root, identifier, result, objective, limit, offset, budget, compact)
+        return _metrics(root, identifier, result, objective, limit, offset, budget, compact,
+                        as_of=optional_str(args, "as_of"), metric_month=metric_month)
     if action == "set_metric":
         if not isinstance(args.get("points"), list):
             raise ValueError("Provide the complete list of metric points.")
@@ -87,15 +102,23 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
                            short_label=args.get("short_label"))
         return {key: value for key, value in saved.items() if key != "points"}
 
-    service = GanttReport(root, legacy=True)
+    legacy = optional_bool(args, "legacy", False)
+    service = GanttReport(root, legacy=legacy, metric_month=metric_month)
     if action == "report":
-        data = service.view(identifier, optional_str(args, "date"), snapshot_id=optional_str(args, "snapshot_id"))
+        snapshot_id = optional_str(args, "snapshot_id")
+        if snapshot_id is not None and metric_month is not None:
+            raise ValueError("Снимок сохраняет исходный период измерения.")
+        data = service.view(identifier, optional_str(args, "date"), snapshot_id=snapshot_id)
         return _report(data, result, objective, limit, offset, budget, compact)
     day, revision = require_str(args, "date"), require_str(args, "revision")
     if action == "edit_report":
         if not isinstance(args.get("cells"), list):
             raise ValueError("Provide a list of report cells.")
         data = service.edit(identifier, day, revision, args["cells"], actor="ai")
+    elif action == "edit_brief":
+        if not isinstance(args.get("fragments"), list):
+            raise ValueError("Provide a list of report fragments.")
+        data = service.brief(identifier, day, revision, args["fragments"], actor="ai")
     elif action == "save_report":
         data = service.save(identifier, day, revision)
     else:

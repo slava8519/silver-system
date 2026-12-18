@@ -23,6 +23,7 @@ from ...planning.api import (
     plan_summary,
     change_membership,
     plan_edit,
+    transfer_result,
 )
 from ...projects import api as projects_api
 
@@ -123,6 +124,37 @@ def _plan_summary(root: Path, args: dict[str, Any], *, budget: int) -> dict[str,
     return result
 
 
+def _plan_gantt_transfer(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    if "id" in args and "plan_id" in args and args["id"] != args["plan_id"]:
+        raise ValueError("Provide only one source plan ID.")
+    if "token" in args and optional_bool(args, "dry_run", False):
+        raise ValueError("Omit token for dry_run.")
+    actor = optional_str(args, "actor") or "ai"
+    if actor != "ai":
+        raise ValueError("Use the dashboard for manual decisions.")
+    sources = args.get("sources")
+    if not isinstance(sources, list):
+        raise ValueError("Provide 'sources' as a list of source objects.")
+    transferred: dict[str, Any] = transfer_result(
+        root,
+        pick_id(args, "id", "plan_id"),
+        require_str(args, "result_id"),
+        target_plan_id=require_str(args, "target_plan_id"),
+        target_objective_id=require_str(args, "target_objective_id"),
+        revision=require_str(args, "revision"),
+        target_revision=require_str(args, "target_revision"),
+        reason=require_str(args, "reason"),
+        sources=sources,
+        actor=actor,
+        customer_decision=optional_bool(args, "customer_decision", False),
+        due=optional_str(args, "due"),
+        due_month=optional_str(args, "due_month"),
+        due_quarter=optional_str(args, "due_quarter"),
+        token=require_str(args, "token") if "token" in args else None,
+    )
+    return transferred
+
+
 def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
     action = require_str(args, "action")
     default_lim = 20 if action == "view" else 10
@@ -138,7 +170,7 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     )
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     page_budget = mcp_plan_budgets.page_budget(compact, max_chars)
-    if action in ("metrics", "outcomes", "report", "set_metric", "set_outcome", "edit_report", "save_report"):
+    if action in ("metrics", "outcomes", "report", "set_metric", "set_outcome", "edit_report", "edit_brief", "save_report"):
         return mcp_plan_report.execute(root, args, action, limit=limit, offset=offset, budget=budget, compact=compact)
     if action == "list":
         query = core.normalize((optional_str(args, "match") or "").strip())
@@ -261,6 +293,8 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
             compact=compact,
             max_chars=max_chars,
         )
+    if action == "gantt_transfer":
+        return _plan_gantt_transfer(root, args)
     if action == "close_with_cascade":
         return call_close_with_cascade(root, args, default_kind="project")
     raise ValueError(f"Unsupported plan_gantt action '{action}'.")

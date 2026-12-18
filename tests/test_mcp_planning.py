@@ -67,7 +67,7 @@ class MCPPlanningTests(MCPServerFixture):
         self.assertTrue(placed["changed"])
         reread = call("plan_read", {"action": "metrics", "id": plan, "result_id": kr})
         self.assertEqual(reread["items"][0]["shortLabel"], "Cedar trials")
-        scope = {"id": plan, "date": "2026-11-18"}
+        scope = {"id": plan, "date": "2026-11-18", "legacy": True}
         first = call("plan_read", {**scope, "action": "report", "limit": 1})
         self.assertEqual(first["nextOffset"], 1)
         self.assertEqual(first["objectives"][0]["metrics"][0]["id"], metric["id"])
