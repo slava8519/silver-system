@@ -320,7 +320,6 @@ test("gantt-report-content editCell preserves textarea draft, renders 409 confli
   textarea.value = "Мой несохранённый черновик";
   const submit = form.querySelector('button[type="submit"]');
   submit.focus();
-  // Simulate Chromium inert blur when submitting
   await form.trigger("submit");
 
   assert.equal(editorDialogOpen(), true);

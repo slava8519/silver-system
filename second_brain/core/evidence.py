@@ -429,6 +429,12 @@ def _schedule_claims(field: str, date: str, quote: str, line: str) -> set[str]:
     return claims
 
 
+def confirms_forecast(root: Path, source: Mapping[str, Any], date: str) -> bool:
+    """Only attach a second card as evidence if it actually states the chosen forecast."""
+    verified, line = verify_source_line(root, source)
+    return _schedule_claims("forecast", date, verified["quote"], line) == {date}
+
+
 def _completion_date_in_quote(date: str, quote: str, line: str) -> bool:
     """Check the result and its date together, including the context outside a shortened quote."""
     if partial_result(line) or _RETRACTION.search(line) or _WITHDRAWAL.search(line):

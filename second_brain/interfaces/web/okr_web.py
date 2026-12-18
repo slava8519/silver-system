@@ -80,16 +80,18 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
             request_id=data["requestId"], project=data.get("projectId"),
         )
     if action == "criterion":
-        optional = ("unit", "operator", "target", "primary", "baseline", "weight")
+        optional = ("unit", "operator", "target", "primary", "baseline", "weight", "period", "mode", "ratio", "source", "reason")
         _fields(data, common | {"title", "kind", "requestId"}, optional)
         return kr.add_criterion(
             data["id"], title=data["title"], kind=data["kind"], revision=data["revision"],
-            request_id=data["requestId"], **{k: data[k] for k in optional if k in data},
+            request_id=data["requestId"], actor="manual", **{k: data[k] for k in optional if k in data},
         )
     if action == "criterion-target":
-        _fields(data, common | {"criterionId", "target", "operator"})
+        change_fields = ("unit", "period", "mode", "ratio", "source", "reason")
+        _fields(data, common | {"criterionId", "target", "operator"}, change_fields)
         return kr.set_criterion_target(
             data["id"], data["criterionId"], operator=data["operator"], target=data["target"], revision=data["revision"],
+            actor="manual", **{k: data[k] for k in change_fields if k in data},
         )
     if action == "criterion-weight":
         _fields(data, common | {"criterionId", "weight"})
@@ -106,7 +108,7 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
             revision=data["revision"],
         )
     if action in ("measure", "observe"):
-        fields = {"value", "date", "source", "revision"}
+        fields = {"date", "source", "revision"} | ({"value"} if "value" in data else {"numerator", "denominator"})
         required = fields | {"id"}
         if action == "observe":
             _fields(data, required | {"criterionId"}, ("baseline",))

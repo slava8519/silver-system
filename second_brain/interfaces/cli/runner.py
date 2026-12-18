@@ -44,7 +44,8 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     work = commands.add_parser("work", help="открыть рабочее хранилище в локальной оболочке")
     work.add_argument("--port", type=int, default=8766)
     work.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
-    mcp = commands.add_parser("mcp", help="запустить stdio MCP-сервер для выбранного хранилища")
+    work.add_argument("--open-browser", action="store_true", help="открыть панель без вывода одноразовой ссылки")
+    mcp = commands.add_parser("mcp", help="совместимость с прежними установками отдельного MCP-сервера")
     mcp.add_argument("--lang", choices=("ru", "en"), help="initial interface language / язык интерфейса")
     mcp.add_argument("--web-port", type=int, default=0, help="локальный порт веб-оболочки (0 — выбрать автоматически)")
     overview = commands.add_parser("overview", help="показать состав и записанное состояние хранилища")
@@ -101,13 +102,13 @@ def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.Ar
     items.add_argument("--match", metavar="ТЕКСТ", help="найти подстроку в названии или алиасе")
     items.add_argument("--limit", type=core.result_limit, help="число кандидатов (1–100, при фильтрации обычно 5)")
     items.add_argument("--offset", type=core.offset, help="сколько найденных карточек пропустить")
-    show = commands.add_parser("show", help="прочитать запись и её версию")
-    show.add_argument("id")
-    show.add_argument("--brief", action="store_true", help="прочитать ревизию и поля карточки без основного текста")
     update = commands.add_parser("update", help="обновить поля прочитанной версии записи")
     update.add_argument("id")
     update.add_argument("--revision", required=True)
-    update.add_argument("--body")
+    text = update.add_mutually_exclusive_group()
+    text.add_argument("--body")
+    text.add_argument("--append", action="append", metavar="ТЕКСТ",
+                      help="добавить один абзац одной строкой в обычную заметку, пропустить точный повтор")
     update.add_argument("--title")
     aliases = update.add_mutually_exclusive_group()
     aliases.add_argument("--alias", action="append", dest="alias", help="новый список алиасов")
@@ -371,12 +372,25 @@ def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     else:
         if args.detach:
             fields["direction"] = None
-        if not fields:
+        if args.append and len(args.append) != 1:
+            raise ValueError("Укажите один абзац для добавления.")
+        if not fields and not args.append:
             raise ValueError("Укажите, какое поле карточки обновить.")
-        record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
+        record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision},
+                                       append=args.append[0] if args.append else None)
     receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
-    if args.command == "update":
+    if args.command == "update" or record["type"] == "note":
         receipt["revision"] = record["revision"]
+    if args.command == "update" and args.append:
+        receipt.update(changed=record["changed"], line=record["line"])
+    if record["type"] == "note" and args.body is not None:
+        # A create replay can return an edited note. Compare the saved projection,
+        # preserving significant whitespace while allowing the vault's line endings.
+        saved = record["body"]
+        receipt["bodyMatches"] = isinstance(saved, str) and (
+            saved.replace("\r\n", "\n").replace("\r", "\n")
+            == args.body.replace("\r\n", "\n").replace("\r", "\n")
+        )
     updates = record.get("projectUpdates")
     warnings = updates.get("warnings") if isinstance(updates, dict) else None
     if warnings:
@@ -435,6 +449,8 @@ def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
                 "offset": page["offset"],
                 "truncated": page["truncated"],
             }
+            if page["truncated"]:
+                result["nextOffset"] = page["offset"] + len(hits)
             if warnings:
                 result["warnings"] = warnings
             if args.with_owner_context:
@@ -488,17 +504,6 @@ def _run_vault_commands(root: Path, args: argparse.Namespace) -> tuple[bool, Any
         return True, svc.save_text(raw_text, args.title)
     if args.command == "list":
         return True, list_records(root, args)
-    if args.command == "show":
-        if args.brief:
-            from ...vault.api import Workspace
-
-            return True, core.record(Workspace(root).get_record(args.id, current=True))
-        path = core.find_record(root, args.id)
-        record = core.read_record(path)
-        payload: dict[str, Any] = {**record, "path": path.relative_to(root).as_posix()}
-        if payload["type"] == "project":
-            payload["projectStart"] = payload.get("project_start")
-        return True, payload
     return False, None
 
 
@@ -507,7 +512,7 @@ def run(args: argparse.Namespace) -> Any:
     if args.command == "work":
         from ..web.webserver import serve
 
-        return serve(root, args.port, language=args.lang)
+        return serve(root, args.port, language=args.lang, open_browser=args.open_browser)
     if args.command == "init":
         core.initialize(root, language=args.lang)
         result: dict[str, Any] = {"vault": str(root)}
@@ -553,6 +558,7 @@ def main() -> int:
         print(result)
     elif (
         getattr(args, "brief", False)
+        or getattr(args, "vault_action", False)
         or getattr(args, "attention", False)
         or getattr(args, "folders", False)
         or getattr(args, "states", False)
@@ -570,6 +576,7 @@ def main() -> int:
             "weekly-review",
             "project-updates",
             "project-update",
+            "close-desk",
             "project-history-archive",
             "refresh-all",
             "check",

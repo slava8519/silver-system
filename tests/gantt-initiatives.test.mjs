@@ -34,7 +34,7 @@ function fixture() {
 test("a KR owns its initiatives and each legacy chain belongs to the nearest direct initiative", () => {
   const plan = fixture();
   const index = initiativeIndex(plan);
-  assert.deepEqual(index.members.get("a").map(item => item.id), ["b", "c"]);
+  assert.deepEqual(index.members.get("a").map(item => item.id), ["b", "c", "m"]);
   assert.deepEqual(chartRows(plan, "", new Set()).map(entry => entry.id), ["g", "r", "a"]);
   assert.equal(chartRows(plan, "r", new Set()).at(-1).expandable, false);
   assert.deepEqual(chartRows(plan, "r", new Set(["result/r"])).map(entry => entry.id), ["g", "r"]);
@@ -73,7 +73,7 @@ test("numeric work labels retain addresses and versions", t => {
   const facts = ui.node("div");
   appendMembers(ui, {row:plan.items[0], plan, choose:() => {}}, {facts});
   assert.deepEqual(facts.querySelectorAll(".gantt-member-title").map(el => el.textContent),
-    [plan.items[1].title, plan.items[2].title]);
+    [plan.items[1].title, plan.items[2].title, "Порог"]);
 });
 
 test("a sealed initiative shows its saved members with no editor or live request", t => {
@@ -85,7 +85,7 @@ test("a sealed initiative shows its saved members with no editor or live request
   let requests = 0;
   let chosen;
   appendMembers(ui, {row: plan.items[0], plan, planApi: () => { requests++; }, choose: id => { chosen = id; }}, {facts});
-  assert.equal(facts.querySelectorAll(".gantt-member-open").length, 2);
+  assert.equal(facts.querySelectorAll(".gantt-member-open").length, 3);
   assert.equal(facts.querySelector(".gantt-member-add"), null);
   const piece = facts.querySelector(".gantt-member-piece");
   piece.open = true;
@@ -133,7 +133,7 @@ test("a deep link opens the detail, its back button selects the initiative and i
   assert.equal(view.querySelector(".gantt-tree-toggle"), null);
   assert.equal(view.querySelectorAll("tr[data-task]").length, 1);
   assert.equal(view.querySelector("tr.is-selected").dataset.task, "a");
-  assert.equal(view.querySelector(".gantt-work-count").textContent, "2 работы");
+  assert.equal(view.querySelector(".gantt-work-count").textContent, "3 работы");
   assert.ok(view.querySelector(".gantt-work-count").classList.contains("has-warning"));
   view.querySelector(".gantt-member-back").click();
   await next();
@@ -141,7 +141,7 @@ test("a deep link opens the detail, its back button selects the initiative and i
   assert.equal(view.querySelector(".gantt-inspector").dataset.pane, "work");
   assert.equal(view.querySelector(".gantt-initiative-caption h2").textContent, "Инициатива Сверить серию");
   assert.equal(view.querySelector(".gantt-initiative-caption .gantt-member-status").textContent, "Готовность ≈100%");
-  assert.deepEqual(view.querySelectorAll(".gantt-member-title").map(el => el.textContent), ["Проверить пробу", "Собрать протокол"]);
+  assert.deepEqual(view.querySelectorAll(".gantt-member-title").map(el => el.textContent), ["Проверить пробу", "Собрать протокол", "Порог"]);
   const piece = view.querySelector(".gantt-member-piece");
   piece.open = true;
   piece.dispatch("toggle");

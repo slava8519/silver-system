@@ -9,9 +9,6 @@ export function initiativeIndex(plan) {
   const enabled = plan?.objectives?.length > 0 && plan.scope !== "project" &&
     (plan.status !== "closed" || plan.metrics?.some(metric => metric.points?.length));
   if (!enabled) return {enabled, members, owners, initiatives, hidden};
-  for (const metric of plan.metrics || []) {
-    for (const point of metric.points || []) if (point.taskId) hidden.add(point.taskId);
-  }
   for (const goal of plan.objectives) {
     for (const result of goal.results) for (const id of result.taskIds) initiatives.add(id);
   }

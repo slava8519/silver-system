@@ -4,19 +4,23 @@ import test from "node:test";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
 import {
   acceptsMetric,
+  deliveryLine,
   outcomeOwner,
   renderOutcomeRow,
   renderResultOutcome,
 } from "../second_brain/web/gantt/gantt-outcome-row.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 
-test("gantt-outcome-row renders result outcomes, objective banners, and acceptsMetric", () => {
+test("gantt-outcome-row renders result outcomes, objective banners, deliveryLine, and acceptsMetric", () => {
   const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/p1"});
   try {
     const ui = makeUI(doc);
     const plan = {
       id: "p1",
       status: "open",
+      decisions: [
+        {objectiveId: "o1", kind: "replan", resultTitle: "КР 1.1", reason: "Уточнили срок"},
+      ],
       objectives: [
         {
           id: "o1",
@@ -26,12 +30,18 @@ test("gantt-outcome-row renders result outcomes, objective banners, and acceptsM
             {
               id: "r1",
               title: "КР 1.1",
-              outcome: {mode: "deadline", due: "2026-12-15"},
+              planned: true,
+              outcome: {mode: "deadline", due: "2026-12-15", dueMonth: "2026-12", proposedMonth: "2027-01", proposalReason: "Перенос"},
             },
             {
               id: "r2",
               title: "КР 1.2",
               outcome: {mode: "metric"},
+            },
+            {
+              id: "r3",
+              title: "КР 1.3",
+              outcome: {mode: "deadline", proposedMonth: "2026-12"},
             },
           ],
         },
@@ -56,17 +66,28 @@ test("gantt-outcome-row renders result outcomes, objective banners, and acceptsM
       onRefreshAfterEdit: async () => {},
     };
 
+    const objLead = doc.createElement("div");
+    deliveryLine(ctx, "objective/o1", "Цель 1", objLead);
+    assert.ok(objLead.querySelector(".delivery-composition"));
+
+    const resLead = doc.createElement("div");
+    deliveryLine(ctx, "result/r1", "КР 1.1", resLead);
+    assert.ok(resLead.querySelector(".delivery-neutral"));
+    assert.ok(resLead.querySelector(".delivery-month.is-proposed"));
+
     const laneContainer = doc.createElement("div");
     renderResultOutcome(ctx, "result/r1", "КР 1.1", laneContainer, {done: 1, total: 2});
     assert.ok(laneContainer.classList.contains("gantt-result-dated"));
-    const resultBtn = laneContainer.querySelector("button.gantt-outcome");
-    assert.ok(resultBtn);
-    assert.equal(resultBtn.getAttribute("aria-haspopup"), "dialog");
+
+    const monthLane = doc.createElement("div");
+    renderResultOutcome(ctx, "result/r3", "КР 1.3", monthLane, {done: 0, total: 1});
+    assert.ok(monthLane.querySelector(".delivery-window.is-proposed"));
 
     const listRow = doc.createElement("tr");
     renderResultOutcome({...ctx, mode: "list"}, "result/r1", "КР 1.1", listRow, null);
     assert.ok(listRow.children.length >= 2);
-    assert.ok(listRow.querySelector("button.gantt-outcome"));
+    const resultBtn = listRow.querySelector("button.gantt-outcome");
+    assert.ok(resultBtn);
 
     const tableBody = doc.createElement("tbody");
     const isDeadlineObj = renderOutcomeRow(
@@ -82,7 +103,6 @@ test("gantt-outcome-row renders result outcomes, objective banners, and acceptsM
     assert.equal(tableBody.children[0].dataset.owner, "objective/o1");
     assert.ok(tableBody.children[0].querySelector(".outcome-track"));
 
-    // Clicking the outcome button opens the outcome dialog
     resultBtn.click();
     assert.equal(editorDialogOpen(), true);
   } finally {

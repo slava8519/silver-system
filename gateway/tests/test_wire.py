@@ -161,6 +161,18 @@ class WireTests(IsolatedAsyncioTestCase):
                 self.assertEqual(result["content"][0]["text"], "ok")
                 self.assertTrue((Path(folder) / "called").exists())
 
+    async def test_renamed_program_reporting_a_vault_identity_is_not_called(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, WIRE_PRIVATE="red"):
+            code = _STDIO_FIXTURE.replace("'fixture'", "'second-brain'")
+            server = {"command": sys.executable, "args": ["-c", code], "cwd": folder,
+                      "env": {"WIRE_TOKEN": "WIRE_PRIVATE"}}
+            async with asyncio.timeout(10):
+                with self.assertRaisesRegex(ValueError, "^upstream$"):
+                    await wire.discover(server)
+                with self.assertRaisesRegex(ValueError, "^upstream$"):
+                    await wire.call(server, _TOOL, {})
+                self.assertFalse((Path(folder) / "called").exists())
+
     async def test_http_all_pages_then_check_before_calling(self) -> None:
         with _http() as (base, actions), patch.dict(os.environ, WIRE_TEST_TOKEN="local-fixture"):
             server = {"url": base + "/mcp", "bearerEnv": "WIRE_TEST_TOKEN"}

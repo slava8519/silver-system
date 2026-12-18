@@ -149,3 +149,64 @@ body.gantt-present .period-months { margin-top: 8px; }
   padding: 10px 0; border-top: 1px solid var(--work-stroke); font: 500 14px/1.45 var(--sans);
 }
 .period-transfer > span { flex: 1 1 320px; }
+
+/* The live report groups deliveries once and keeps readings inside each KR. */
+.delivery-objective .period-objective-head { border-inline-start: 4px solid var(--milestone); }
+.delivery-fragment {
+  margin: 10px 0; font: 450 clamp(14px,1.1vw,17px)/1.45 var(--sans); color: var(--ink);
+}
+.delivery-fragment p { margin: 0; text-wrap: pretty; }
+.delivery-summary > p { font: 450 clamp(16px,1.8cqi,20px)/1.4 var(--sans); max-width: 85ch; }
+body.gantt-present .delivery-summary > p { font-size: clamp(18px,2.1cqi,23px); }
+body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
+.delivery-fragment small { font-size: 12px; color: var(--muted); }
+.delivery-escalation:has(> strong) {
+  border-inline-start: 3px solid var(--warn); padding: 6px 12px; background: var(--warn-bg);
+}
+.delivery-escalation > strong { color: var(--warn); font-size: 14px; }
+.delivery-grid .period-month-head { border-bottom: 1px solid var(--work-stroke); }
+.delivery-grid .period-month { padding-inline: 12px; }
+.delivery-grid .period-month-head { margin-inline: -12px; padding-inline: 12px; }
+.delivery-grid .period-month[aria-current] h4 { color: var(--info-fill); }
+.delivery-card { min-width: 0; padding-top: 12px; }
+.delivery-card + .delivery-card { margin-top: 12px; border-top: 1px solid var(--work-stroke); }
+.delivery-card > h3 { font: 600 clamp(14px,1.08vw,17px)/1.4 var(--sans); }
+.delivery-card .period-progress { font-size: 14px; padding-inline-start: 3px; }
+.delivery-card .delivery-neutral { font-size: 12px; }
+.delivery-due {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;
+  margin-top: 5px; font: 500 13px/1.4 var(--sans); color: var(--info-fill);
+}
+.delivery-due .period-outcome-edit { margin: 0; padding: 1px 0; text-align: start; }
+.delivery-chart-link, .delivery-sources { font: 500 13px/1.4 var(--sans); }
+.delivery-sources > summary { cursor: pointer; color: var(--muted); }
+.delivery-sources[open] { flex-basis: 100%; }
+.delivery-sources p { margin-block: 4px; color: var(--ink); }
+.delivery-card .period-reading {
+  display: block; min-width: 0; margin-top: 6px; border-radius: 6px;
+  background: color-mix(in srgb,var(--surface-tint) 72%,var(--card));
+}
+.delivery-card .metric-caption { padding: 7px 9px; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); }
+.delivery-card .gantt-metric-name { grid-column: 1/-1; }
+.delivery-card summary.metric-caption { list-style: none; cursor: pointer; }
+.delivery-card summary.metric-caption:hover { color: var(--info-fill); }
+.delivery-card .metric-proof { padding: 5px 9px 10px; border-top: 1px solid var(--work-stroke); font-size: 13px; }
+.metric-proof p { margin: 4px 0; }
+.period-body .delivery-unset-title { margin-top: 12px; font: 620 14px/1.4 var(--sans); color: var(--muted); }
+.delivery-undated { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 10px; }
+.delivery-undated .delivery-card {
+  margin: 6px 0 0; padding: 10px; border: 1px dashed var(--work-stroke); border-radius: 9px;
+}
+.delivery-other, .delivery-decision { margin-top: 10px; font: 450 14px/1.45 var(--sans); }
+.delivery-reference + .delivery-reference { margin-top: 3px; }
+.delivery-decision strong { font-weight: 550; color: var(--ink); }
+.delivery-decision > .text-link { margin-inline-start: 6px; }
+@container report (min-width: 651px) and (max-width: 920px) {
+  .delivery-card > h3 { flex-wrap: wrap; }
+  .delivery-card .metric-caption { grid-template-columns: 1fr; }
+}
+@media print {
+  .period-body .delivery-due .period-outcome-edit.is-proposed { display: inline; text-decoration: none; }
+  .delivery-chart-link, .delivery-sources, .metric-proof, .delivery-decision > .text-link,
+  .delivery-fragment > small, .delivery-fragment:not(:has(> p)) { display: none; }
+}

@@ -58,8 +58,10 @@ def tool_okr_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
 
 def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
-    if action != "task_history" and ("history_offsets" in args or "as_of" in args or args.get("field") == "all"):
-        raise ValueError("history_offsets, as_of and field='all' apply only to task_history.")
+    if action != "task_history" and ("history_offsets" in args or args.get("field") == "all"):
+        raise ValueError("history_offsets and field='all' apply only to task_history.")
+    if "as_of" in args and action not in ("task_history", "metrics"):
+        raise ValueError("as_of applies only to task_history and metrics.")
     plan_actions = {
         "list",
         "summary",

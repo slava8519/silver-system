@@ -1,4 +1,4 @@
-"""HTTP endpoints for the monthly plan report."""
+"""HTTP endpoints for Gantt delivery reports and sealed editions."""
 
 from __future__ import annotations
 
@@ -11,18 +11,25 @@ from ...planning.api import GanttReport
 def report_request(root: Path, path: str, data: Mapping[str, Any], post: bool) -> dict[str, Any] | None:
     identifier = data.get("id")
     if not isinstance(identifier, str) or not identifier:
-        raise ValueError("Укажите план для отчёта.")
-    service = GanttReport(root)
+        raise ValueError("Укажите план.")
+    legacy = data.get("legacy", "0")
+    if legacy not in ("0", "1", 0, 1):
+        raise ValueError("Укажите формат отчёта.")
+    service = GanttReport(root, legacy=legacy in ("1", 1), metric_month=data.get("metricMonth"))
+    common = {"id", "asOf", "legacy", "metricMonth"}
     if not post and path == "/api/plan/report":
-        if data.keys() - {"id", "asOf", "snapshotId"}:
+        if data.keys() - common - {"snapshotId"} or "snapshotId" in data and "metricMonth" in data:
             raise ValueError("Укажите план, дату отчёта или снимок.")
         return service.view(identifier, data.get("asOf"), snapshot_id=data.get("snapshotId"))
     if post and path in ("/api/plan/report/edit", "/api/plan/report/save"):
         edit = path.endswith("/edit")
-        if set(data) != {"id", "asOf", "revision"} | ({"cells"} if edit else set()):
-            raise ValueError("Для записи отчёта укажите план, дату, ревизию и только изменяемые поля.")
+        payload = "fragments" if "fragments" in data else "cells"
+        required = {"id", "asOf", "revision"} | ({payload} if edit else set())
+        if not required <= data.keys() or data.keys() - required - common:
+            raise ValueError("Укажите план, дату, ревизию и только изменяемые поля.")
         day, revision = data["asOf"], data["revision"]
         if edit:
-            return service.edit(identifier, day, revision, data["cells"], actor="manual")
+            write = service.brief if payload == "fragments" else service.edit
+            return write(identifier, day, revision, data[payload], actor="manual")
         return service.save(identifier, day, revision)
     return None

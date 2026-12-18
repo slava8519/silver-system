@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from pathlib import Path
-from argparse import ArgumentParser, Namespace, _SubParsersAction
+from argparse import BooleanOptionalAction, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
 from ...okr.api import KeyResults
 
 from ...core import api as core
+from ...planning.api import plan_edit
+from .plan_changes import decision_source, preview_options, resolution_options
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -62,7 +64,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     criterion = commands.add_parser("okr-criterion-show", help="прочитать критерий и страницы его истории")
     criterion.add_argument("id", metavar="KR_ID")
     criterion.add_argument("criterion_id", metavar="CRITERION_ID")
-    criterion.add_argument("--history", choices=("measurements", "baselines", "targets"))
+    criterion.add_argument("--history", choices=("measurements", "baselines", "targets", "resolutions"))
     for parser in (listing, show, board, criterion):
         parser.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT)
         parser.add_argument("--offset", type=core.offset, default=0)
@@ -77,6 +79,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     unlink = commands.add_parser("okr-unlink", help="снять связь работы с КР вместе с весом этой связи")
     unlink.add_argument("id", metavar="KR_ID")
     unlink.add_argument("task_id", metavar="TASK_ID")
+    preview_options(link)
+    preview_options(unlink)
     context = commands.add_parser("okr-context", help="связать КР с контекстным проектом или снять связь")
     context.add_argument("id", metavar="KR_ID")
     context.add_argument("project_id", metavar="PROJECT_ID")
@@ -104,12 +108,37 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     threshold.add_argument("criterion_id", metavar="CRITERION_ID")
     threshold.add_argument("--operator", required=True, choices=("<=", ">=", "="))
     threshold.add_argument("--target", required=True)
+    threshold.add_argument("--unit", help="новая единица только для следующих измерений")
+    for definition in (threshold, condition):
+        definition.add_argument("--source", metavar="ПУТЬ", help="основание порога и единицы")
+        definition.add_argument("--line", type=int, metavar="N")
+        definition.add_argument("--quote", help="точная выдержка из строки")
+        definition.add_argument("--reason", help="основание решения")
+        definition.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил это решение")
+        definition.add_argument("--period", choices=("point", "month", "quarter", "test", "check"))
+        definition.add_argument("--mode", choices=("once", "every"), help="достичь раз или поддерживать каждый месяц")
+        definition.add_argument("--ratio", action=BooleanOptionalAction, default=None,
+                                help="считать долю по числителю и знаменателю")
     observe = commands.add_parser("okr-criterion-measure", help="подтвердить замер или качественный исход")
     observe.add_argument("id", metavar="KR_ID")
     observe.add_argument("criterion_id", metavar="CRITERION_ID")
     observe.add_argument("--baseline", action="store_true", help="сохранить исходное значение показателя")
+    weight = commands.add_parser("okr-criterion-weight", help="изменить вес критерия КР")
+    resolve = commands.add_parser("okr-criterion-resolve", help="записать решение по одному критерию КР")
+    for parser in (weight, resolve):
+        parser.add_argument("id", metavar="KR_ID")
+        parser.add_argument("criterion_id", metavar="CRITERION_ID")
+        parser.set_defaults(okr=True)
+    amount = weight.add_mutually_exclusive_group(required=True)
+    amount.add_argument("--value")
+    amount.add_argument("--clear", action="store_true")
+    weight.add_argument("--revision", required=True, help="прочитанная ревизия КР")
+    resolution_options(resolve)
     for parser in (measure, observe):
-        parser.add_argument("--value", required=True, help="число или да/нет для качественного критерия")
+        number = parser.add_mutually_exclusive_group(required=True)
+        number.add_argument("--value", help="число или да/нет для качественного критерия")
+        number.add_argument("--numerator", help="числитель доли из строки источника")
+        parser.add_argument("--denominator", help="знаменатель доли за тот же период")
         parser.add_argument("--date", required=True, metavar="YYYY-MM-DD", help="дата наблюдения")
         parser.add_argument("--source", required=True, metavar="ПУТЬ", help="заметка или проект с подтверждением")
         parser.add_argument("--line", required=True, type=int, metavar="N", help="строка подтверждения")
@@ -187,13 +216,24 @@ def board_page(board: dict[str, Any], args: Namespace | SimpleNamespace) -> dict
 
 
 def criterion_summary(item: dict[str, Any]) -> dict[str, Any]:
-    summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory")}
+    summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory", "confirmation")}
     core.clip_fields(summary, ("title", "unit"))
     return summary
 
 
 def assessment_summary(record: dict[str, Any]) -> dict[str, Any]:
     return {"criteriaMet": record.get("criteriaMet"), "criteriaTotal": len(record.get("criteria", []))}
+
+
+def _target_options(args: Namespace) -> dict[str, Any]:
+    if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
+        raise ValueError("Для основания укажите --source и --line вместе.")
+    data: dict[str, Any] = {"actor": "ai", "owner_confirmed": args.owner_confirmed, "reason": args.reason}
+    if args.source is not None:
+        data["source"] = {"path": args.source, "line": args.line}
+        if args.quote is not None:
+            data["source"]["quote"] = args.quote
+    return data
 
 
 def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
@@ -207,22 +247,32 @@ def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
             baseline = {"value": args.baseline, "date": args.baseline_date, "source": source}
         card = service.add_criterion(args.id, title=args.title, kind=args.kind, primary=args.primary, unit=args.unit,
                                      operator=args.operator, target=args.target, baseline=baseline,
-                                     revision=args.revision, request_id=args.request_id)
+                                     revision=args.revision, request_id=args.request_id, period=args.period or "point",
+                                     mode=args.mode or "once", ratio=bool(args.ratio), **_target_options(args))
         from ...okr.api import criterion_id
         selected = criterion_id(args.id, args.request_id)
     else:
         selected = args.criterion_id
-        if args.command == "okr-criterion-target":
+        if args.command == "okr-criterion-weight":
+            card = service.set_criterion_weight(args.id, selected, weight=args.value, revision=args.revision)
+        elif args.command == "okr-criterion-resolve":
+            card = service.resolve_criterion(
+                args.id, selected, resolution=args.resolution, date=args.date, revision=args.revision,
+                source=decision_source(args), reason=args.reason, actor="ai", owner_confirmed=args.owner_confirmed,
+            )
+        elif args.command == "okr-criterion-target":
             card = service.set_criterion_target(args.id, selected, operator=args.operator, target=args.target,
-                                                revision=args.revision)
+                                                revision=args.revision, unit=args.unit, period=args.period,
+                                                mode=args.mode, ratio=args.ratio, **_target_options(args))
         else:
             value = {"true": True, "да": True, "yes": True, "false": False, "нет": False, "no": False}.get(
-                args.value.casefold(), args.value)
+                (args.value or "").casefold(), args.value)
             source = {"path": args.source, "line": args.line}
             if args.quote is not None:
                 source["quote"] = args.quote
             card = service.observe_criterion(args.id, selected, value=value, date=args.date, source=source,
-                                             baseline=args.baseline, revision=args.revision)
+                                             baseline=args.baseline, revision=args.revision, numerator=args.numerator,
+                                             denominator=args.denominator)
     item = next(c for c in card["criteria"] if c["id"] == selected)
     return {"id": card["id"], "revision": card["revision"], "path": card["path"],
             "criterion": criterion_summary(item), **assessment_summary(card)}
@@ -315,15 +365,17 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         record = service.assign_objective(args.id, args.objective_id, args.revision)
     elif args.command == "okr-context":
         record = service.context_project(args.id, args.project_id, present=args.present, revision=args.revision)
-    elif args.command == "okr-unlink":
-        record = service.unlink(args.id, args.task_id, args.revision)
-    elif args.command == "okr-link":
-        record = service.link(args.id, args.task_id, args.revision)
+    elif args.command in ("okr-link", "okr-unlink"):
+        record = plan_edit(root, args.command.removeprefix("okr-"), args.id, args.revision,
+                           task_id=args.task_id, preview=args.preview, token=args.token)
+        if args.preview:
+            return record
     else:
         source = {"path": args.source, "line": args.line}
         if args.quote is not None:
             source["quote"] = args.quote
-        record = service.measure(args.id, value=args.value, date=args.date, source=source, revision=args.revision)
+        record = service.measure(args.id, value=args.value, date=args.date, source=source, revision=args.revision,
+                                 numerator=args.numerator, denominator=args.denominator)
     result = {"id": record["id"], "path": record["path"], "revision": record["revision"],
               "planId": record["planId"], "objectiveId": record["objectiveId"],
               "tasksTotal": len(record["tasks"]), "projectsTotal": len(record["contextProjects"]),

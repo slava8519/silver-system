@@ -14,8 +14,9 @@ from ..core.types import Record
 from ..core import evidence, plan_transaction, state_store, storage
 from .okr_core import (check_revision, check_write_base, measured_date, observation_replayed, parse_key_result,
                        parse_number, require_line, valid_revision)
+from .metric_periods import options
 from .okr_criteria_events import (
-    Criteria, check_comparison, check_observation, criterion_id as criterion_id, event_to_state as event_to_state,
+    Criteria, check_comparison, check_observation as check_observation, criterion_id as criterion_id, event_to_state as event_to_state,
     read_events as read_events, replay_event as replay_event, weight_value,
     read_criteria as read_criteria,
 )
@@ -34,7 +35,7 @@ def _active_weight(criteria: dict[str, dict[str, Any]]) -> Decimal:
 
 def _save(
     service: ResultService, entry: CardEntry, existing_events: list[dict[str, Any]],
-    check: Criteria, new_events: list[dict[str, Any]], *, target: str | None = None,
+    check: Criteria, new_events: list[dict[str, Any]], *, target: str | None = None, unit: str | None = None,
 ) -> dict[str, Any]:
     path, original, record, header = entry
     # The caller has already replayed the entire prefix under this write lock.
@@ -48,17 +49,24 @@ def _save(
     # repairs to older overweight sets, but never increase an excess.
     if _active_weight(check) > max(Decimal(1), previous):
         raise ValueError("Сумма весов активных критериев превышает 1. Сначала уменьшите другой вес.")
-    s_path, s_before, s_after = state_store.prepare_domains(
-        service.root, "key_result", record["id"], {"criteriaEvents": all_events}
-    )
+    domains: dict[str, Any] = {"criteriaEvents": all_events}
+    ledger = None
+    if unit and unit != record.get("unit"):
+        # Older primary observations inherited the Markdown unit. Pin it before changing the header.
+        from .okr_core import measurement_to_state, read_ledger
+        ledger, _ = read_ledger(record, root=service.root)
+        for _, reading in ledger:
+            reading.setdefault("unit", record["unit"])
+        domains["measurements"] = [measurement_to_state(obs) for _, obs in reversed(ledger)]
+    s_path, s_before, s_after = state_store.prepare_domains(service.root, "key_result", record["id"], domains)
     updated = original
     saved = record.copy()
     if target is not None:
-        header = storage.patch_header(header, record, {"target": target})
+        header = storage.patch_header(header, record, {"target": target, **({"unit": unit} if unit else {})})
         updated = header + record["body"].encode("utf-8")
         saved, _ = parse_key_result(path, updated)
     state_store.apply_revision(service.root, saved, state_bytes=s_after)
-    receipt = service.summarize(path, saved, detailed=True, criteria=check)
+    receipt = service.summarize(path, saved, detailed=True, criteria=check, ledger=ledger)
     check_write_base(service.root, entry, s_before)
     if target is not None:
         plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
@@ -73,10 +81,32 @@ def _active(service: ResultService, record: Record) -> None:
         service.active_plan(service.objective(record["objective_id"])["planId"])
 
 
+def _basis(
+    service: ResultService, actor: str | None, owner_confirmed: bool, source: object, reason: str | None,
+) -> dict[str, Any]:
+    """Record the provenance of a definition without claiming an owner for legacy calls."""
+    if actor not in (None, "manual", "ai") or type(owner_confirmed) is not bool:
+        raise ValueError("Укажите автора и подтверждение владельца.")
+    result: dict[str, Any] = {"changedAt": datetime.now(timezone.utc).isoformat()}
+    if actor:
+        result.update(actor=actor, ownerConfirmed=actor == "manual" or owner_confirmed)
+    if reason is not None:
+        result["reason"] = require_line(reason, "основание")
+    if source is not None:
+        checked, _ = evidence.verify_source_line(service.root, source, allow_originals=True)
+        require_shared_sources(service.root, [checked])
+        result["source"] = checked
+    if owner_confirmed and actor != "manual" and not (source or reason):
+        raise ValueError("Укажите источник решения или пояснение с подтверждением владельца.")
+    return result
+
+
 def add_criterion(
     service: ResultService, identifier: str, *, title: str, kind: str, revision: str, request_id: str,
     unit: str | None = None, operator: str | None = None, target: object = None, primary: bool = False,
     baseline: dict[str, Any] | None = None, weight: str | int | float | None = None,
+    period: str = "point", mode: str = "once", ratio: bool = False,
+    actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
 ) -> dict[str, Any]:
     valid_revision(revision)
     title = require_line(title, "название критерия")
@@ -109,7 +139,14 @@ def add_criterion(
                     target = criteria[cid]["target"] if cid in criteria else record.get("target")
             unit = require_line(unit, "единицу измерения")
             operator, target = check_comparison(operator, target)
-        definition: dict[str, Any] = {"id": cid, "event": "define", "kind": kind, "title": title, "unit": unit,
+        settings = options(kind, unit, target, period=period, mode=mode, ratio=ratio)
+        if period != "point":
+            params.append(settings)
+        basis = _basis(service, actor, owner_confirmed, source, reason)
+        if source is not None or reason is not None or owner_confirmed:
+            ref = basis.get("source") or {}
+            params.append(["basis", reason, owner_confirmed, ref.get("id"), ref.get("ref"), ref.get("quote")])
+        definition: dict[str, Any] = {**basis, **settings, "id": cid, "event": "define", "kind": kind, "title": title, "unit": unit,
                       "operator": operator, "target": target, "primary": primary}
         if weight is not None:
             definition["weight"] = weight
@@ -117,9 +154,9 @@ def add_criterion(
         if baseline is not None:
             if not isinstance(baseline, dict):
                 raise ValueError("Укажите значение базы, дату и ссылку на строку.")
-            obs = check_observation(service.root, definition, baseline.get("value"), baseline.get("date"), baseline.get("source"))
-            source = obs["source"]
-            params.append([obs["value"], obs["date"], source["id"], source["ref"], source["quote"]])
+            obs = check_observation(service.root, definition, baseline.get("value"), baseline.get("date"), baseline.get("source"), baseline=True)
+            checked = obs["source"]
+            params.append([obs["value"], obs["date"], checked["id"], checked["ref"], checked["quote"]])
             new_events.append({"id": cid, "event": "baseline", **obs})
         definition["requestHash"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
         if cid in criteria:
@@ -131,15 +168,18 @@ def add_criterion(
         check_revision(record, revision)
         _active(service, record)
         if primary and record.get("target") is not None and record["target"] != target:
-            change = {"id": cid, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
+            change = {**basis, "id": cid, "event": "target",
                       "fromOperator": None, "fromTarget": record["target"], "operator": operator, "target": target}
+            for initial in new_events:
+                if "version" in initial:
+                    initial["version"] += 1
             new_events.insert(0, change)
         return _save(service, entry, existing_events, criteria, [definition, *new_events], target=target if primary else None)
 
 
 def observe_criterion(
-    service: ResultService, identifier: str, criterion_id: str, *, value: object, date: str, source: object,
-    revision: str, baseline: bool = False,
+    service: ResultService, identifier: str, criterion_id: str, *, value: object = None, date: str, source: object,
+    revision: str, baseline: bool = False, numerator: object = None, denominator: object = None,
 ) -> dict[str, Any]:
     valid_revision(revision)
     if type(baseline) is not bool:
@@ -152,10 +192,12 @@ def observe_criterion(
         if c is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
         if c["primary"] and not baseline:
-            return service.measure(identifier, value=value, date=date, source=source, revision=revision)
+            return service.measure(identifier, value=value, date=date, source=source, revision=revision,
+                                   numerator=numerator, denominator=denominator)
         if baseline and c["kind"] != "numeric":
             raise ValueError("Базовое значение применимо к числовому критерию.")
-        obs = check_observation(service.root, c, value, date, source)
+        obs = check_observation(service.root, c, value, date, source, baseline=baseline,
+                                numerator=numerator, denominator=denominator)
         history = c["baselineHistory" if baseline else "history"]
         if observation_replayed(reversed(history), obs, fresh_revision=revision == record["revision"]):
             return service.summarize(path, record, detailed=True, criteria=criteria)
@@ -166,6 +208,8 @@ def observe_criterion(
 
 def set_criterion_target(
     service: ResultService, identifier: str, criterion_id: str, *, operator: str, target: object, revision: str,
+    unit: str | None = None, period: str | None = None, mode: str | None = None, ratio: bool | None = None,
+    actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
 ) -> dict[str, Any]:
     valid_revision(revision)
     operator, target = check_comparison(operator, target)
@@ -179,13 +223,26 @@ def set_criterion_target(
         if c["kind"] != "numeric":
             raise ValueError("Выберите числовой критерий для изменения ориентира.")
         old_target = record.get("target") if c["primary"] else c["target"]
-        if c["operator"] == operator and old_target == target:
+        unit = c["unit"] if unit is None else require_line(unit, "единицу измерения")
+        prior = options("numeric", c["unit"], c["target"], period=c.get("period", "point"),
+                        mode=c.get("mode", "once"), ratio=c.get("ratio", False))
+        settings = options("numeric", unit, target, period=period if period is not None else prior["period"],
+                           mode=mode if mode is not None else prior["mode"],
+                           ratio=ratio if ratio is not None else prior["ratio"])
+        if c["operator"] == operator and old_target == target and unit == c["unit"] and settings == prior:
             return service.summarize(path, record, detailed=True, criteria=criteria)
         check_revision(record, revision)
         _active(service, record)
-        change = {"id": criterion_id, "event": "target", "changedAt": datetime.now(timezone.utc).isoformat(),
-                  "fromTarget": old_target, "fromOperator": c["operator"], "operator": operator, "target": target}
-        return _save(service, entry, existing_events, criteria, [change], target=target if c["primary"] else None)
+        basis = _basis(service, actor, owner_confirmed, source, reason)
+        current = (c["targetHistory"] or [c.get("definition") or {}])[-1]
+        protected = current.get("actor") == "manual" or current.get("ownerConfirmed") or old_target != c["target"]
+        if protected and actor != "manual" and not (actor == "ai" and owner_confirmed):
+            raise storage.ConflictError("Для изменения решения по критерию нужно подтверждение владельца.")
+        change = {**basis, "id": criterion_id, "event": "target",
+                  "fromTarget": old_target, "fromOperator": c["operator"], "operator": operator, "target": target,
+                  "unit": unit, **settings}
+        return _save(service, entry, existing_events, criteria, [change], target=target if c["primary"] else None,
+                     unit=unit if c["primary"] else None)
 
 
 def set_criterion_weight(

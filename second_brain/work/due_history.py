@@ -6,8 +6,9 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
-from ..core import originals, state_store, storage
+from ..core import evidence, originals, state_store, storage
 from ..core.entry_dates import validate_due
+from .models import Readiness
 
 _EMPTY = "без срока"
 _DATE = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|без срока)"
@@ -41,7 +42,36 @@ def due_options(reason: str | None, correction: bool) -> dict[str, Any]:
     return {**({"reason": reason} if reason else {}), **({"correction": True} if correction else {})}
 
 
-def read_due_history(record: Mapping[str, Any], path: str, *, root: Path | None = None) -> list[dict[str, Any]]:
+def _decision(
+    root: Path, item: dict[str, Any], extra: dict[str, Any], provider: Readiness | None, records: dict[Path, Any],
+) -> None:
+    if (item.get("customerDecision") is not True or item.get("actor") not in ("ai", "manual")
+            or extra.get("correction") or not extra.get("reason") or not isinstance(item.get("sources"), list)
+            or not 1 <= len(item["sources"]) <= 8):
+        raise ValueError("Проверьте решение заказчика.")
+    sources: list[dict[str, Any]] = []
+    for source in item["sources"]:
+        if not isinstance(source, dict):
+            raise ValueError
+        ref = evidence.linked_source(source, allow_originals=True)
+        try:
+            if provider is None:
+                raise ValueError
+            sources.append(dict(provider.resolve_observation_source(root, ref, records=records)))
+        except (ValueError, OSError):
+            sources.append({"unavailable": True, **{k: v for k, v in ref.items() if k in ("path", "line", "ref", "id")}})
+    extra.update(customerDecision=True, actor=item["actor"], sources=sources)
+    if any(s.get("unavailable") for s in sources):
+        extra.update(customerDecision=False, evidenceUnavailable=True, reason=None)
+
+
+def read_due_history(
+    record: Mapping[str, Any], path: str, *, root: Path | None = None,
+    provider: Readiness | None = None, records: dict[Path, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Withhold customer evidence by default until the caller can verify visibility."""
+    if records is None:
+        records = {}
     present, raw = state_store.get_domain(root, "task", record.get("id"), "dueHistory")
     if present and root is not None:
         state_rel = state_store.relative_path(root, "task", record["id"])
@@ -59,6 +89,8 @@ def read_due_history(record: Mapping[str, Any], path: str, *, root: Path | None 
                 before = validate_due(item["before"])
                 after = validate_due(item["after"])
                 extra = due_options(item.get("reason"), item.get("correction", False))
+                if "customerDecision" in item:
+                    _decision(root, item, extra, provider, records)
                 if "updated" in item:
                     if not originals.timestamp(item["updated"]):
                         raise ValueError
@@ -71,12 +103,15 @@ def read_due_history(record: Mapping[str, Any], path: str, *, root: Path | None 
     return _legacy_history(record, path)
 
 
-def due_fields(root: Path, record: Mapping[str, Any], path: str) -> dict[str, Any]:
+def due_fields(
+    root: Path, record: Mapping[str, Any], path: str, *, provider: Readiness, records: dict[Path, Any],
+) -> dict[str, Any]:
     """No forecast, baseline or completion can establish a change to an agreed date."""
-    events = read_due_history(record, path, root=root)
+    events = read_due_history(record, path, root=root, provider=provider, records=records)
     if not events:
         return {}
     dates = [{"before": e["before"], "after": e["after"], "changedOn": e.get("updated", "")[:10] or None,
+              **{k: e[k] for k in ("customerDecision", "actor", "sources", "evidenceUnavailable") if k in e},
               "reason": e.get("reason"), "correction": e.get("correction", False)} for e in events]
     latest = dates[-1]
     fields: dict[str, Any] = {"dueChanges": dates}

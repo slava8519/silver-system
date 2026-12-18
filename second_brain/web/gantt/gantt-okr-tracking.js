@@ -23,6 +23,54 @@ function tick(ui, form, label, name) {
 }
 const operators = Object.entries(symbols);
 
+function measurementOptions(ui, section, unit, primary) {
+  const period = choice(ui, section, uiText("Период замера"), "period", [
+    ["point", uiText("На дату наблюдения")], ["month", uiText("Календарный месяц")],
+    ["quarter", uiText("Календарный квартал")], ["test", uiText("По итогам теста")],
+  ]);
+  const mode = choice(ui, section, uiText("Условие по месяцам"), "mode", [
+    ["once", uiText("Достичь за один месяц")], ["every", uiText("Поддерживать каждый месяц")],
+  ]);
+  const ratio = tick(ui, section, uiText("Рассчитывать долю по двум числам из источника"), "ratio");
+  function sync() {
+    mode.closest("label").hidden = mode.disabled = period.value !== "month";
+    const countable = ["month", "quarter"].includes(period.value) && (!primary?.checked || unit.value === "%");
+    ratio.closest("label").hidden = ratio.disabled = !countable;
+    if (countable && ratio.checked) unit.value = "%";
+    unit.readOnly = Boolean(primary?.checked || countable && ratio.checked);
+  }
+  period.addEventListener("change", sync);
+  ratio.addEventListener("change", sync);
+  sync();
+  return {
+    sync,
+    fill(row) {
+      period.value = row.period || "point";
+      mode.value = row.mode || "once";
+      ratio.checked = Boolean(row.ratio);
+      sync();
+    },
+    values: () => ({period: period.value, mode: mode.disabled ? "once" : mode.value, ratio: !ratio.disabled && ratio.checked}),
+  };
+}
+
+function definitionBasis(ui, form) {
+  const reason = field(ui, form, uiText("Основание решения"), "reason");
+  reason.required = false;
+  const attach = tick(ui, form, uiText("Приложить источник"), "withSource");
+  const holder = ui.node("div");
+  form.append(holder);
+  let selected;
+  attach.addEventListener("change", () => {
+    holder.replaceChildren();
+    selected = attach.checked ? sourcePicker(ui, holder) : null;
+  });
+  return () => ({
+    ...(reason.value.trim() ? {reason:reason.value.trim()} : {}),
+    ...(selected ? {source:selected()} : {}),
+  });
+}
+
 export function criterionEditor(ui, result, done) {
   return editor(ui, uiText("Добавить критерий"), uiText("Создать критерий"), form => {
     const title = field(ui, form, uiText("Что проверяем"), "title");
@@ -34,6 +82,7 @@ export function criterionEditor(ui, result, done) {
     const target = decimal(ui, numeric, uiText("Порог"), "target");
     const primary = result.unit && !result.criteria?.some(c => c.primary)
       ? tick(ui, numeric, uiText("Основная метрика этого КР"), "primary") : null;
+    const policy = measurementOptions(ui, numeric, unit, primary);
     function fields() {
       const active = kind.value === "numeric";
       numeric.hidden = !active;
@@ -42,13 +91,15 @@ export function criterionEditor(ui, result, done) {
         unit.value = result.unit;
         if (target.value === "" && result.target != null) target.value = result.target;
       }
-      unit.readOnly = Boolean(active && primary?.checked);
+      policy.sync();
     }
     kind.addEventListener("change", fields); primary?.addEventListener("change", fields); fields();
+    const basis = definitionBasis(ui, form);
     const create = createRequest(ui.api);
     return async () => {
-      const payload = {id: result.id, revision: result.revision, title: title.value.trim(), kind: kind.value};
-      if (kind.value === "numeric") Object.assign(payload, {unit: unit.value.trim(), operator: operator.value, target: target.value.trim(), primary: Boolean(primary?.checked)});
+      const payload = {id: result.id, revision: result.revision, title: title.value.trim(), kind: kind.value, ...basis()};
+      if (kind.value === "numeric") Object.assign(payload, {unit: unit.value.trim(), operator: operator.value, target: target.value.trim(), primary: Boolean(primary?.checked), ...policy.values()});
+      else Object.assign(payload, {period:"check"});
       await create("plan/okr/criterion", payload);
     };
   }, () => done(uiText("Критерий добавлен."), "criteria"), result.title);
@@ -64,6 +115,12 @@ export function observationEditor(ui, result, done) {
     if (hasLegacy) entries.unshift(["legacy", uiText("Метрика КР · ") + result.unit]);
     const criterion = choice(ui, form, uiText("Критерий или метрика"), "criterionId", entries);
     const value = decimal(ui, form, uiText("Значение"), "value");
+    const counts = ui.node("div", "okr-form-part");
+    form.append(counts);
+    const numerator = field(ui, counts, uiText("Числитель доли"), "numerator", "number");
+    const denominator = field(ui, counts, uiText("Всего за тот же период"), "denominator", "number");
+    numerator.min = denominator.min = "0";
+    counts.append(ui.node("small", "okr-sub", uiText("Выберите строку с обоими числами за один период. Дата замера определяет период.")));
     const verdict = choice(ui, form, uiText("Подтверждённое значение"), "verdict", [["",uiText("Выберите значение")],["true",uiText("Да")],["false",uiText("Нет")]]);
     const date = field(ui, form, uiText("Дата замера или проверки"), "date", "date");
     const baseline = tick(ui, form, uiText("Записать как исходную точку"), "baseline");
@@ -71,17 +128,23 @@ export function observationEditor(ui, result, done) {
       const active = criteria.find(row => row.id === criterion.value);
       const boolean = active?.kind === "boolean";
       const label = value.closest("label");
-      label.hidden = value.disabled = boolean;
+      const ratio = Boolean(active?.ratio && !baseline.checked);
+      label.hidden = value.disabled = boolean || ratio;
+      counts.hidden = numerator.disabled = denominator.disabled = !ratio;
       label.firstChild.textContent = uiText("Значение") + ((active?.unit || result.unit) ? ", " + (active?.unit || result.unit) : "");
       verdict.closest("label").hidden = verdict.disabled = !boolean;
       baseline.closest("label").hidden = baseline.disabled = !active || boolean;
     }
-    criterion.addEventListener("change", fields); fields();
+    baseline.addEventListener("change", fields);
+    criterion.addEventListener("change", () => { baseline.checked = false; fields(); }); fields();
     const selectedSource = sourcePicker(ui, form);
     return async () => {
       const legacy = criterion.value === "legacy";
-      const payload = {id: result.id, value: value.disabled ? verdict.value === "true" : value.value.trim(),
-        date: date.value, source: selectedSource(), revision: result.revision};
+      const payload = {id: result.id, date: date.value, source: selectedSource(), revision: result.revision};
+      if (!numerator.disabled) {
+        payload.numerator = numerator.value.trim();
+        payload.denominator = denominator.value.trim();
+      } else payload.value = value.disabled ? verdict.value === "true" : value.value.trim();
       if (!legacy) Object.assign(payload, {criterionId: criterion.value, baseline: !baseline.disabled && baseline.checked});
       await ui.api(legacy ? "plan/okr/measure" : "plan/okr/observe", payload);
     };
@@ -95,13 +158,19 @@ export function thresholdEditor(ui, result, done) {
     const criterion = choice(ui, form, uiText("Критерий"), "criterionId", numbers.map(row => [row.id, row.title]));
     const operator = choice(ui, form, uiText("Условие"), "operator", operators);
     const target = decimal(ui, form, uiText("Порог"), "target");
+    const unit = field(ui, form, uiText("Единица измерения"), "unit");
+    const policy = measurementOptions(ui, form, unit);
+    const basis = definitionBasis(ui, form);
+    form.append(ui.node("small", "okr-sub", uiText("При смене единицы или периода старые измерения сохранятся в истории.")));
     function fill() {
       const row = numbers.find(c => c.id === criterion.value);
-      operator.value = row.operator; target.value = row.target;
+      operator.value = row.operator; target.value = row.target; unit.value = row.unit;
+      policy.fill(row);
     }
     criterion.addEventListener("change", fill); fill();
     return async () => {
-      await ui.api("plan/okr/criterion-target", {id: result.id, criterionId: criterion.value, revision: result.revision, operator: operator.value, target: target.value.trim()});
+      await ui.api("plan/okr/criterion-target", {id: result.id, criterionId: criterion.value, revision: result.revision,
+        operator: operator.value, target: target.value.trim(), unit: unit.value.trim(), ...basis(), ...policy.values()});
     };
   }, () => done(uiText("Порог сохранён."), "criteria"), result.title);
 }

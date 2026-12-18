@@ -5,6 +5,7 @@ import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
 import {intakeViews} from "../second_brain/web/intake/intake.js";
 import {openInboxView} from "../second_brain/web/intake/intake-inbox.js";
 import {openIntakeForm} from "../second_brain/web/intake/intake-review.js";
+import {cardQuestion} from "../second_brain/web/intake/card-question.js";
 import {batchViews} from "../second_brain/web/intake/batch.js";
 import {capturePanel} from "../second_brain/web/intake/capture.js";
 
@@ -403,4 +404,152 @@ test("capturePanel handles text validation/save, file upload size guard/retry, O
   } finally {
     cleanup();
   }
+});
+
+function questionFixture() {
+  const source = (id, type, action) => ({
+    id, type, action, title: id, path: id + ".md", quote: "Фрагмент " + id, revision: "r-" + id, line: 3, ref: "ref-" + id
+  });
+  return {
+    kind: "card_question", id: "card-1", revision: "r1", status: "open", reason: "Какую дату использовать?",
+    sources: [source("trip", "task", "forecast"), source("memo", "note", "append")],
+    history: [{action: "ask", actor: "ai", at: "2026-01-01T10:00:00Z", text: "Первоначальный вопрос"}]
+  };
+}
+
+test("card questions save an answer independently of any precise owner-authorized change", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    let item = questionFixture();
+    const calls = [];
+    const api = async (endpoint, data) => {
+      if (endpoint.startsWith("inbox/triage")) return {items: [item], total: 1, truncated: false, resolvedTotal: 0};
+      calls.push({endpoint, data});
+      const status = {defer: "deferred", resume: "open", answer: "ready", close: "resolved"}[data.action];
+      item = {...item, ...data, status, revision: "r" + (calls.length + 1)};
+      if (status === "resolved") item.outcome = {action: "close"};
+      return item;
+    };
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    const get = selector => view.querySelector(selector);
+    const act = name => get('[data-action="' + name + '"]').trigger("click");
+    const save = () => get("form").trigger("submit");
+    function field(name, value) {
+      const input = get('[name="' + name + '"]');
+      input.value = value;
+      input.dispatch("input");
+      input.dispatch("change");
+    }
+    await batchViews(makeUI(doc, {api})).page(view, "V", "triage", new URLSearchParams());
+    assert.equal(get(".card-question-source a").href, "/source/trip?kind=task&line=3&ref=ref-trip#cited-line");
+    const archive = get('a[href="#inbox?view=triage&resolved=1"]');
+    assert.ok(archive.hidden);
+    await act("defer");
+    assert.equal(get("form"), null);
+    await act("resume");
+    field("clarification", "Проверю дату поездки");
+    await save();
+    assert.deepEqual(calls.at(-1), {endpoint: "inbox/resolve", data: {
+      id: item.id, revision: "r3", action: "answer", clarification: "Проверю дату поездки", change: null
+    }});
+    assert.ok(view.textAll().includes("Разбери всё новое"));
+    await act("edit");
+    field("change", "forecast:trip");
+    field("value", "2027-01-12");
+    await save();
+    assert.deepEqual(calls.at(-1).data.change, {action: "forecast", target: "trip", value: "2027-01-12"});
+    await act("edit");
+    assert.equal(get('[name="value"]').value, "2027-01-12");
+    field("change", "clear:trip");
+    assert.equal(get('[name="value"]'), null);
+    await save();
+    assert.deepEqual(calls.at(-1).data.change, {action: "forecast", target: "trip", value: null});
+    await act("edit");
+    field("change", "append:memo");
+    field("value", "Отель подтвердил бронь.");
+    await save();
+    assert.deepEqual(calls.at(-1).data.change, {action: "append", target: "memo", value: "Отель подтвердил бронь."});
+    await act("edit");
+    field("change", "");
+    await save();
+    assert.equal(calls.at(-1).data.change, null);
+    await act("close");
+    assert.equal(calls.length, 7);
+    await act("confirm-close");
+    assert.equal(calls.at(-1).data.revision, "r8");
+    assert.ok(get(".card-question-outcome").textAll().includes("Закрыто без правок"));
+    assert.equal(archive.hidden, false);
+  } finally { cleanup(); }
+});
+
+test("card questions hide stale evidence and answers, keep a redacted history and reject changed revisions", async () => {
+  const {doc, cleanup} = installDOM();
+  try {
+    const item = {...questionFixture(), clarification: "Ответ владельца", reviewReason: "Требуется уточнение"};
+    const api = async () => { throw Object.assign(new Error("Конфликт версий"), {status: 409}); };
+    const ui = makeUI(doc, {api});
+    const render = overrides => {
+      const card = cardQuestion(ui, {...item, ...overrides}, () => {});
+      doc.body.replaceChildren(card);
+      return card;
+    };
+    const hidden = /Ответ владельца|Какую дату|Требуется уточнение|Фрагмент|Первоначальный вопрос|Итоговый текст/;
+    const stale = render({status: "stale", sources: []});
+    assert.doesNotMatch(stale.textAll(), hidden);
+    assert.deepEqual(stale.querySelectorAll("button").map(button => button.dataset.action), ["close"]);
+    const done = {status: "resolved", outcome: {action: "forecast", text: "Итоговый текст", targetId: "trip"}};
+    const archive = render({...done, stale: true});
+    assert.doesNotMatch(archive.textAll(), hidden);
+    assert.equal(archive.querySelectorAll("button").length, 0);
+    assert.ok(archive.querySelector(".card-question-history").textAll().includes("Вопрос задан"));
+    const changed = {...item.sources[0], changed: true, currentLine: 4, currentRef: "after"};
+    const applied = render({...done, sources: [changed, item.sources[1]]});
+    assert.equal(applied.querySelector(".card-question-source a").href, "/source/trip?kind=task&line=4&ref=after#cited-line");
+    assert.match(applied.textAll(), /До правки · строка 3/);
+    const project = {...changed, type: "project", action: "brief"};
+    const brief = render({...done, sources: [project, item.sources[1]], outcome: {action: "brief", text: "Сводка"}});
+    assert.equal(brief.querySelector(".card-question-source a").href, "#record/trip");
+    const damaged = render({status: "damaged", sources: []});
+    assert.doesNotMatch(damaged.textAll(), hidden);
+    assert.equal(damaged.querySelector("button"), null);
+    const ready = render({status: "ready"});
+    const closeBtn = ready.querySelector('[data-action="close"]');
+    closeBtn.click();
+    const confirmClose = ready.querySelector('[data-action="confirm-close"]');
+    confirmClose.focus();
+    await confirmClose.trigger("click");
+    // Non-destructive 409 recovery: never replaceChildren(feedback) on card; preserve card content and show conflict action
+    assert.ok(ready.textAll().includes("Ответ владельца"));
+    assert.ok(ready.textAll().includes("Какую дату"));
+    assert.match(ready.textAll(), /Конфликт версий/);
+    const readyFeedback = ready.querySelector(".editor-feedback");
+    assert.equal(readyFeedback.getAttribute("aria-live"), "polite");
+    assert.ok(readyFeedback.querySelector("button"));
+    assert.equal(ready.inert, false);
+    assert.equal(doc.activeElement, confirmClose);
+
+    // Open card question preserves <input name="clarification"> and change draft on 409
+    const openCard = render({status: "open", clarification: ""});
+    const clarification = openCard.querySelector('input[name="clarification"]');
+    clarification.value = "Мой несохранённый ответ";
+    const changeSel = openCard.querySelector('select[name="change"]');
+    changeSel.value = "forecast:trip";
+    changeSel.dispatch("change");
+    const changeVal = openCard.querySelector('input[name="value"]');
+    changeVal.value = "2027-02-01";
+    const saveBtn = openCard.querySelector('[data-action="answer"]');
+    saveBtn.focus();
+    await openCard.querySelector("form.batch-answer").trigger("submit");
+    assert.equal(openCard.inert, false);
+    assert.equal(openCard.querySelector('input[name="clarification"]'), clarification);
+    assert.equal(clarification.value, "Мой несохранённый ответ");
+    assert.equal(changeSel.value, "forecast:trip");
+    assert.equal(changeVal.value, "2027-02-01");
+    const openFeedback = openCard.querySelector(".editor-feedback");
+    assert.equal(openFeedback.getAttribute("aria-live"), "polite");
+    assert.match(openFeedback.textAll(), /Конфликт версий/);
+    assert.ok(openFeedback.querySelector("button"));
+    assert.equal(doc.activeElement, saveBtn);
+  } finally { cleanup(); }
 });

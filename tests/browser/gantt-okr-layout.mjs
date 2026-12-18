@@ -22,17 +22,15 @@ async function layout() {
   check(!board.querySelector(".gantt-root,.gantt-ticks"), "Redundant hierarchy or weekly ticks");
   check([...table.querySelectorAll(".gantt-axis-month b")].map(b => b.textContent).join(" ") === "Окт Ноя Дек", "Month names");
   check(rect(title).width > rect(table).width / 2 && rect(title).right < rect(await wait(".gantt-axis")).left, "Missing third column");
-  const metric = await wait(".gantt-measure-row");
-  check(metric.previousElementSibling.matches("tr.gantt-group.gantt-result"), "Metric outside KR");
-  check(metric.querySelector(".gantt-metric-name").textContent === "Испытания", "Short label");
-  check(rect(metric.querySelector(".gantt-measure-lead")).width > rect(title).width, "Missing colspan");
-  const marks = [...metric.querySelectorAll(".gantt-metric-mark")];
-  check(marks.length === 3 && marks.every((el, i) => !i || rect(el).left > rect(marks[i-1]).right), "Overlapping marks");
-  check(!board.querySelector(".gantt-milestone") && board.scrollWidth <= board.clientWidth, "Extra rows or overflow");
+  const metric = await wait(".gantt-result td:first-child .metric-caption");
+  check(metric.querySelector(".gantt-metric-name").textContent.startsWith("Испытания"), "Short label");
+  check(rect(metric).right <= rect(title).right + 1, "Metric escaped the work column");
+  check(!board.querySelector(".gantt-metric-mark,.gantt-cell-track .metric-caption"), "Metric on calendar");
+  check(board.scrollWidth <= board.clientWidth, "Overflow");
   const fold = await wait(".gantt-result .gantt-group-toggle");
   fold.click();
   check(!board.isConnected && !document.querySelector(".gantt-result-task"), "KR did not collapse");
-  await wait(".gantt-measure-row .gantt-metric-mark");
+  await wait(".gantt-result td:first-child .metric-caption");
   (await wait(".gantt-more-tools")).click();
   const zoom = await wait("select[data-control=window]");
   check(rect(zoom).width > 0, "Scale unavailable");
@@ -43,9 +41,9 @@ async function layout() {
   weeks.dispatchEvent(new Event("change"));
   await wait(".gantt-ticks");
   (await wait(".gantt-okr-modes [data-control=list]")).click();
-  await wait(".gantt-list-grid .gantt-measure-row");
+  await wait(".gantt-list-grid .metric-caption");
   (await wait(".gantt-okr-modes [data-control=chart]")).click();
-  await wait(".gantt-okr-grid .gantt-measure-row");
+  await wait(".gantt-okr-grid .metric-caption");
 }
 
 const [portFile, url] = process.argv.slice(2);

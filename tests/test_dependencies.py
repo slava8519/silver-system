@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import Any
 import unittest
 from unittest.mock import patch
 
@@ -23,18 +26,20 @@ class DependencyTests(unittest.TestCase):
         self.mark = self.task("Готовность", kind="milestone", due="2020-04-28", forecast="2020-04-27")
         self.link(self.origin, self.mark)
 
-    def task(self, title, *, kind="task", due=None, forecast=None, start=None, completed=None):
+    def task(self, title: str, *, kind: str = "task", due: str | None = None, forecast: str | None = None,
+             start: str | None = None, completed: str | None = None) -> str:
         item = self.plans.create_task(title, kind=kind, due=due)
         if start:
             path = self.root / item["path"]
             path.write_text(path.read_text().replace("---\n", f'---\nstart: "{start}"\n', 1))
         for field, value in (("forecast", forecast), ("completed", completed)):
             if value:
-                self.set_date(item["id"], field, value)
+                # Seed editable estimates. Later owner overrides stay manual.
+                self.set_date(item["id"], field, value, actor="ai" if field == "forecast" else "manual")
         return item["id"]
 
-    def set_date(self, key, field, value):
-        options = {"actor": "manual", "reason": "По учебной записи"}
+    def set_date(self, key: str, field: str, value: str | None, *, actor: str = "manual") -> dict[str, Any]:
+        options = {"actor": actor, "reason": "По учебной записи"}
         preview = self.dates.preview(key, field, value, **options)
         return self.dates.apply(key, field, value, preview["revision"], **options)
 

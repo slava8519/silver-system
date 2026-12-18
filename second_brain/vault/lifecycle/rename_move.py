@@ -176,7 +176,7 @@ def _rewrite_single_state_doc(
                 if isinstance(src, dict) and src.get("path") == old_rel:
                     src["path"] = new_rel
                     s_changed = True
-    for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",))):
+    for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",)), ("dueHistory", ("sources",))):
         entries = s_data.get(list_domain)
         if isinstance(entries, list):
             for entry in entries:

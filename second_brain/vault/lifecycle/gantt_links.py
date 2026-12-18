@@ -25,6 +25,11 @@ def _sources(state: Row) -> Iterator[dict[str, Any]]:
         for history in outcomes.values():
             for event in _rows(history):
                 yield from _rows(event.get("sources"))
+                yield from _rows(event.get("proposalSources"))
+    for entry in _rows(state.get("resultTransfers")):
+        yield from _rows(entry.get("sources"))
+    for entry in _rows(_report(state).get("fragments")):
+        yield from _rows(entry.get("sources"))
     for entry in _rows(_report(state).get("changes")):
         yield from _rows(entry.get("sources"))
 
@@ -70,6 +75,8 @@ def plan_reference_reasons(state: Row, identifier: str) -> Iterator[str]:
         yield "source citation"
     report = _report(state)
     if any(row.get("resultId") == identifier for row in _rows(report.get("changes"))):
+        yield "state ganttReports"
+    if _frozen_reference(report.get("fragments"), identifier) or _frozen_reference(state.get("resultTransfers"), identifier):
         yield "state ganttReports"
     if _frozen_reference(report.get("snapshots"), identifier):
         yield "report evidence"

@@ -12,7 +12,6 @@
   background: var(--warn-bg); border: 1px solid var(--warn-border); border-radius: var(--radius-md);
 }
 .gateway-local-alerts .text-link { color: var(--warn); }
-.gateway-vault { margin-bottom: 12px; }
 .gateway-log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .gateway-log-head select {
   max-width: 100%; background: var(--surface-input); color: var(--ink); min-height: 36px;
@@ -156,10 +155,8 @@
   .gateway-meta { margin-bottom: 12px; gap: 2px 10px; font-size: 13px; }
   .gateway-dialog .work-field :is(select,input,textarea) { font-size: 16px; }
 }
-.gateway-local, .gateway-session, .gateway-review { margin-bottom: 20px; }
-.gateway-session ul { display: flex; flex-wrap: wrap; gap: 12px 30px; }
-.gateway-session li { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; font-size: 14px; }
-.gateway-session p, .gateway-review p { font-size: 14px; margin: 6px 0 0; }
+.gateway-local, .gateway-review { margin-bottom: 20px; }
+.gateway-review p { font-size: 14px; margin: 6px 0 0; }
 .gateway-local .gateway-activity dl div:nth-child(3n+1) { border: 0; padding-left: 0; }
 .gateway-local details summary { cursor: pointer; width: fit-content; }
 .gateway-local .gateway-rules dl { grid-template-columns: repeat(auto-fit,minmax(min(88px,100%),1fr)); gap: 10px; }

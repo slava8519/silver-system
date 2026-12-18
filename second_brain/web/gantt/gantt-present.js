@@ -27,9 +27,8 @@ export function writeTitleColWidth(value) {
 
 export function presentationMetrics(plan, rows, statusDay) {
   let total = 0, completed = 0, delayed = 0, overdue = 0, milestones = 0, milestonesDone = 0;
-  const checkpoints = new Set((plan?.metrics || []).flatMap(m => (m.points || []).map(p => p.taskId)));
   for (const row of rows || []) {
-    if (!row || row.missing || row.exclusion || checkpoints.has(row.id)) continue;
+    if (!row || row.missing || row.exclusion) continue;
     const kind = scheduleState(row, statusDay).kind;
     if (kind === "cancelled") continue;
     total += 1;

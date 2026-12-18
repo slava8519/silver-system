@@ -34,7 +34,7 @@ class GanttReportTests(unittest.TestCase):
         self.root = storage.initialize(Path(temporary.name) / "Vault")
         self.work = Planning(self.root)
         self.okr = KeyResults(self.root)
-        self.report = GanttReport(self.root)
+        self.report = GanttReport(self.root, legacy=True)
         self.plan = self.work.create_plan("Последний квартал")["id"]
         self.area, self.goal = self.direction("ИТ", "Повысить доступность")
         self.task = self.add_task("1.2.3 · Запуск сервиса", "2024-11-26")
@@ -71,7 +71,7 @@ class GanttReportTests(unittest.TestCase):
         return self.report.edit(self.plan, before["asOf"], before["revision"], list(cells), actor=actor)
 
     def cli(self, *arguments, stdin=None):
-        return run_cli_json(self.root, "gantt-report", self.plan, *arguments, stdin=stdin)
+        return run_cli_json(self.root, "gantt-report", self.plan, "--legacy", *arguments, stdin=stdin)
 
     def readiness(self, result, task, value, kind):
         progress = Progress(self.root)
@@ -599,7 +599,7 @@ class GanttReportTests(unittest.TestCase):
         for area, goal, name in (("Личное", "Здоровье", "Прогулки"), ("Парфюмерия", "Новый аромат", "Пробы")):
             _, objective = self.direction(area, goal)
             self.okr.create(name, objective_id=objective, unit="раз")
-        base = {"id": self.plan, "asOf": AS_OF}
+        base = {"id": self.plan, "asOf": AS_OF, "legacy": 1}
         path = "/api/plan/report"
         data = planning_request(self.root, path, base, post=False)
         self.assertEqual(data, self.view())

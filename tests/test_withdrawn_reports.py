@@ -43,7 +43,7 @@ class WithdrawnReports(MCPServerFixture):
         okr = KeyResults(self.root)
         goal = okr.create_objective("Выпуск", plan_id=plan, direction=direction)
         kr = okr.create("Упаковка", objective_id=goal["id"], unit="шт.", target=10)
-        reports = GanttReport(self.root)
+        reports = GanttReport(self.root, legacy=True)
         draft = reports.view(plan, day)
         edit = reports.edit(plan, day, draft["revision"], [
             dict(resultId=kr["id"], month=day[:7], field=field, text=ref["quote"], sources=[ref])

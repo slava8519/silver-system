@@ -7,7 +7,7 @@ const keyPattern = "[a-z][a-z0-9\\-]{0,31}";
 const keyRegex = new RegExp("^" + keyPattern + "$");
 
 export function validSourceKey(value) {
-  return typeof value === "string" && keyRegex.test(value);
+  return typeof value === "string" && keyRegex.test(value) && !/^second-?brain(?:-mcp|-gateway)?$/.test(value);
 }
 
 const bounds = [
@@ -20,7 +20,7 @@ const bounds = [
 export function gatewayPlan({key, task, category, environmentId, profile, limits = {}}) {
   if (!validSourceKey(key)) return "";
   const intent = {
-    add:uiText("Подготовь план подключения источника через Gateway."),
+    add:uiText("Подготовь план подключения внешнего источника через Gateway."),
     edit:uiText("Подготовь план изменения ограничений действующего источника Gateway."),
     check:uiText("Проверь локальную конфигурацию Gateway и правила источника. Укажи, что осталось проверить на сервере.")
   }[task];
@@ -36,7 +36,7 @@ export function gatewayPlan({key, task, category, environmentId, profile, limits
   if (environmentId && /^[a-zA-Z0-9_\-]{1,80}$/.test(environmentId)) {
     lines.push(uiText("ID окружения · ") + environmentId);
   }
-  lines.push(uiText("Уточни профиль и контур. Проверь, что у ИИ-клиента есть только одно подключение к Gateway без прямого доступа к внешним MCP."));
+  lines.push(uiText("Уточни профиль и контур. Для расследования проверь отдельный клиент с одним Gateway без доступа к хранилищу, оболочке и другим MCP."));
   if (task !== "check") {
     if (typeof scope !== "string") return "";
     lines.push(scope, uiText("Предложи доступ только для чтения, общую группу нагрузки и правила отказа. Покажи влияние на другие сеансы и способ отката."));
@@ -142,6 +142,7 @@ export function preparePlan(trigger, {source, suggestedKey, environmentId, profi
     preview.value = invalid ? "" : gatewayPlan({key:key.value, task:task.value, category:category.value, environmentId, profile, limits});
     copy.disabled = copying || !preview.value;
     status.textContent = preview.value ? uiText("Вы получите план в чате. Веб не меняет конфигурацию клиента.")
+      : keyRegex.test(key.value) && !validSourceKey(key.value) ? uiText("Для Second Brain используйте локальный CLI. Введите ключ внешнего источника.")
       : validSourceKey(key.value) ? uiText("Проверьте пределы. Укажите целые числа в подсказанных диапазонах или оставьте поля пустыми.")
       : uiText("Начните с маленькой латинской буквы. Допустимы цифры и дефис, всего до 32 символов.");
     key.setAttribute("aria-invalid", String(Boolean(key.value && !validSourceKey(key.value))));

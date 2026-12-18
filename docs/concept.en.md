@@ -11,7 +11,7 @@ status: proposed
 
 Proposed on 21 November 2026, this concept records the owner’s requirements for an open product, its folder structure, setup with an AI assistant, areas, project and report formats, OKRs and a general-purpose Gantt chart. The owner agreed on the purpose of the local browser interface on 22 November and chose Codex for questions about working records and the dashboard’s Inbox for collecting material on 23 November. [Implemented stages and acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок) · [Automated checks](../tests/)
 
-This document distinguishes the original design from what ships today. For working commands and current features see the [user guide](guide.en.md).
+This document distinguishes the original design from what ships today. For working commands and current features see the [user guide](guide.en.md). The local MCP workflow below belongs to the original design. In this branch, agents use skills and the CLI for vault work and [Gateway](../gateway/README.md) only for external MCP servers.
 
 ## 1. The core decision
 
@@ -164,7 +164,7 @@ The proposal calls for reusing the proven command handling, history, forecasts, 
 ### First use
 
 1. The owner receives a starter kit and opens a new folder. It already contains the vault structure, a Home page and a Start Here page. Demo data opens separately.
-2. Choose a client and grant access to the selected vault. [MCP configuration](macos-setup.md#mcp-configuration)
+2. Choose a client and grant access to the selected vault. [Client setup](macos-setup.md#use-an-ai-client-with-the-vault)
 3. The owner describes their activities, for example, “Work, home and perfumery. For work I need projects and a weekly review.” The assistant suggests areas, explains what belongs in each and proposes the features each one needs.
 4. Once the owner accepts a specific proposal, the system creates area cards, links to the chosen formats and navigation. The assistant asks about decisions it needs to proceed correctly and uses documented defaults for optional settings.
 5. The first useful result comes from a real record. The owner might find an answer with a source, save a decision or view a simple plan. The demo Gantt remains a clearly labeled example.
@@ -178,7 +178,7 @@ The standalone guided demo was retired on 4 December 2026 in favor of the clean 
 
 ### Manage a working vault
 
-Open an existing vault’s dashboard in a browser with the `second-brain --vault ... work` command or the `open_web` MCP tool. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS & MCP setup](macos-setup.md)
+Open an existing vault’s dashboard in a browser with `second-brain --vault ... work --port 0 --open-browser`. Edit the underlying Markdown notes directly in Obsidian at any time and follow `obsidian://` links from the dashboard back to the source file. [Working vault setup](guide.en.md#open-a-working-vault) · [macOS setup](macos-setup.md) · [Direct skills and CLI (RU)](direct-skills.md)
 
 In WorkshopVault, select **Городская типография** (City Print Shop), open its two projects and put the meeting minutes in Inbox. Ask Codex what was decided about the projects. The `search` command returns excerpts with source lines and works with the dashboard closed. A new read picks up edits made in Obsidian. Before changing a card, the dashboard and CLI check the file version they originally read. [Working vault instructions](guide.en.md#open-a-working-vault) · [Workshop data](../examples/working_vault.py)
 
@@ -207,7 +207,7 @@ An owner can write a recipe or a list directly as a note. A separate Evidence do
 
 ## 8. How the assistant works with the system
 
-The `brain-plan` skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and uses MCP or the CLI. The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
+The `brain-plan` skill handles tasks and plans. It creates cards, adds a task to selected plans and previews a due date change before applying it. The client chooses the skill by the requested action and runs the CLI (`second-brain --vault ... --json ...`; `second-brain-mcp` remains available for legacy setups). The owner can edit the same files in Obsidian. [Task and plan skill](../.agents/skills/brain-plan/SKILL.md) · [How the assistant chooses a skill](guide.en.md#how-the-assistant-chooses-a-skill)
 
 For a weekly review, the skill reads the closed plan, events for its work items within the selected dates and the exact lines that support them. The owner configures the format in `Settings/Formats/Weekly.md`. The completed issue lives in `Reports/`. If a work item appears in two issues, its ID lets the owner compare the dates. [Weekly review](guide.en.md#weekly-review) · [Weekly review skill](../.agents/skills/brain-weekly-review/SKILL.md)
 
@@ -245,7 +245,7 @@ All three interfaces read and write the same Markdown records and `Settings/Stat
 |---|---|---|---|
 | **People, teams, and org chart** ([teams_web.py](../second_brain/interfaces/web/teams_web.py)) | `/api/people*`, `/api/person*`, `/api/teams*`, `/api/org/{tree,chain}` — browsing, team membership, and owner edits | CLI `org-sync`, MCP `people_manage(action="org_sync" / "person_merge")` and `record_lifecycle` with mandatory preview | Bulk org-chart synchronization and duplicate merges run only via CLI/MCP after inspecting a dry-run diff |
 | **Reports and reviews** ([report_web.py](../second_brain/interfaces/web/report_web.py), [webserver.py](../second_brain/interfaces/web/webserver.py)) | `/api/reports*`, `/api/plan/report*` — templates, series, issues, and Gantt monthly reports | `weekly-review` (`report_manage`), `period-events` (`report_read`) | Weekly review assembly and period-event collection with source-line verification run in CLI/MCP before publication |
-| **Inbox, cards, and citations** ([intake_web.py](../second_brain/interfaces/web/intake_web.py), [workspace_web.py](../second_brain/interfaces/web/workspace_web.py)) | `/api/inbox*`, `/api/record*`, `/api/citation` — capture, owner clarifications, and single citation check | MCP `inbox_read(action="prepare_chunk")`, `inbox_manage(action="apply_chunk")`, `vault_inspect(action="verify_citations")` (exposed as CLI subcommands in `codex/direct-skills`) | Chunked transcript intake, batch writes with sources, and batch citation verification belong to MCP/CLI |
+| **Inbox, cards, and citations** ([intake_web.py](../second_brain/interfaces/web/intake_web.py), [workspace_web.py](../second_brain/interfaces/web/workspace_web.py)) | `/api/inbox*`, `/api/record*`, `/api/citation` — capture, owner clarifications, and single citation check | CLI `inbox-prepare-chunk`, `inbox-apply-chunk`, `verify-citations` and MCP `inbox_read(action="prepare_chunk")`, `inbox_manage(action="apply_chunk")`, `vault_inspect(action="verify_citations")` | Chunked transcript intake, batch writes with sources, and batch citation verification belong to CLI/MCP |
 | **Personalization** ([personalization_web.py](../second_brain/interfaces/web/personalization_web.py)) | `/api/personalization/*` — full owner governance (enable, approve, reject, pause, revoke, forget) | [personalization_cli.py](../second_brain/interfaces/cli/personalization_cli.py), `personalization_read` / `personalization_manage` — `resolve`, `preview`, `propose`, `receipt`, `check` only | Only the owner in the local dashboard activates, modifies, or forgets preferences; CLI and MCP cannot approve their own proposals |
 
 The project uses the [MIT license](../LICENSE). Keep the owner’s vault private. Use fictional examples and test data. Exclude credentials, corporate settings and personal observations from distributions.

@@ -23,7 +23,9 @@ class WebserverPrivacyTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = storage.initialize(Path(tmp.name) / "Vault")
 
-    def _start(self, *, binding: Any = None, dashboard: work_control.Endpoint | None = None) -> webserver.VaultHTTPServer:
+    def _start(
+        self, *, binding: Any = None, dashboard: work_control.Endpoint | None = None
+    ) -> webserver.VaultHTTPServer:
         httpd, thread = webserver.start_background(self.root, binding=binding)
         httpd.dashboard = dashboard
         self.addCleanup(webserver.stop_background, httpd, thread)
@@ -89,8 +91,7 @@ class WebserverPrivacyTests(unittest.TestCase):
         httpd = self._start(dashboard=endpoint)
         httpd.work_control = "instance-1"
         httpd.stop_proof = "proof-hex"
-        endpoint = work_control.Endpoint(self.root / "dashboard.web", httpd.server_port, key=endpoint.key)
-        httpd.dashboard = endpoint
+        httpd.dashboard = work_control.Endpoint(self.root / "dashboard.web", httpd.server_port, key=endpoint.key)
 
         status, _ = self._post(httpd, "/api/inbox/text", {"text": "Без сессии"})
         self.assertEqual(status, 403)

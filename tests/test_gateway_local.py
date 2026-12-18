@@ -449,7 +449,7 @@ class LocalGatewayTests(TestCase):
         }), encoding="utf-8")
         state = api.project_checks(self.home, self.root)
         self.assertEqual(state["project"], {
-            "Codex": "gateway",
+            "Codex": "legacy",
             "Claude Code": "direct", "Antigravity": "stale",
         })
         for value in (str(self.root), "PASSWORD", "do-not-export", FINGERPRINT, REV):
@@ -461,13 +461,30 @@ class LocalGatewayTests(TestCase):
     def test_project_hints_handle_launcher_and_revision_syntax(self) -> None:
         path = self.root / ".mcp.json"
         for args, expected in (
-            (["run", "second-brain-gateway", "--revision=" + REV], "gateway"),
+            (["run", "second-brain-gateway", "--revision=" + REV], "legacy"),
+            (["run", "second-brain-gateway", "serve", "--vault=/old", "--revision=" + REV], "legacy"),
             (["run", "second-brain-gateway", "--revision=" + REV, "--revision", REV], "unchecked"),
             (["run", "second-brain-gateway", "--revision=" + APPROVAL], "stale"),
             (["tool", "run", "second-brain-mcp"], "direct"),
             (["run", "second-brain", "mcp"], "direct"),
         ):
             path.write_text(json.dumps({"mcpServers": {"custom": {"command": "uv", "args": args}}}))
+            self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)
+
+
+    def test_external_profile_distinguishes_old_launch_from_current_client(self) -> None:
+        rev = "b" * 64
+        api.publish(self.home, self.root, {
+            "profile": "external", "revision": rev,
+            "groups": [{"id": "test", "concurrency": 2, "perMinute": 20, "unitsPerMinute": 40}],
+            "sources": [{"id": "logs", "group": "test", "tools": [
+                {"name": "read", "cost": 2, "maxWindow": 600, "maxRows": 30, "timeout": 12}
+            ]}],
+        }, expected=REV)
+        path = self.root / ".mcp.json"
+        for flags, expected in (([], "gateway"), (["--vault", "/old"], "legacy")):
+            args = ["-I", "-m", "second_brain_gateway", "serve", "--revision", rev, "--environment", "demo", *flags]
+            path.write_text(json.dumps({"mcpServers": {"custom": {"command": sys.executable, "args": args}}}))
             self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)
 
     def test_project_file_hints_parse_toml_without_tomllib(self) -> None:
@@ -504,7 +521,7 @@ class LocalGatewayTests(TestCase):
 
         with patch.object(importlib, "import_module", side_effect=without_tomllib):
             state = api.project_checks(self.home, self.root)
-            self.assertEqual(state["project"]["Codex"], "gateway")
+            self.assertEqual(state["project"]["Codex"], "legacy")
             self.assertNotIn("do-not-leak", json.dumps(state))
             config.write_text('[mcp_servers.broken\ncommand = "python"\n', encoding="utf-8")
             self.assertEqual(api.project_checks(self.home, self.root)["project"]["Codex"], "unchecked")

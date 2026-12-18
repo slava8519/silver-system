@@ -7,13 +7,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, call, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from mcp import types
-from second_brain_gateway import bundle
 from second_brain_gateway.defaults import group_limits, tool_limits
 from second_brain_gateway.policy import Profile
-from second_brain_gateway.runtime import Runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 with patch.object(sys, "path", [str(ROOT), *sys.path]):
@@ -31,20 +29,13 @@ class FieldTests(unittest.TestCase):
         lab = Mock(project=RUN, path=Path("."))
         lab.name = "delivery"
         exported = {k: {"args": [str(gateway_check.HERE / "bridge.py"), lab.name, k]} for k in gateway_check.RULES}
-        with patch.object(gateway_check, "read", return_value={"mcpServers": exported}), \
-                patch.object(field, "environment_id", return_value="lab-note"):
+        with patch.object(gateway_check, "read", return_value={"mcpServers": exported}):
             config = Profile.model_validate(field.field_profile(lab))
         self.assertEqual(config.groups["grafana"].model_dump(), group_limits("observability"))
         for name in ("metrics-lab", "logs-lab", "traces-lab"):
             self.assertEqual(config.sources[name].group, "grafana")
-        self.assertEqual(set(config.sources["second-brain"].tools), {"source_context"})
-        context = config.rule(field.CONTEXT)
-        self.assertEqual(context.target, "record_get")
-        context.check(dict(id="lab-note", source_key="metrics-lab"))
-        for args in (dict(id="lab-note"), dict(id="other", source_key="metrics-lab"),
-                     dict(id="lab-note", source_key="logs-lab")):
-            with self.assertRaises(ValueError):
-                context.check(args)
+        self.assertEqual(set(config.sources), {"metrics-lab", "logs-lab", "traces-lab", "code-lab"})
+        self.assertNotIn("record_get", str(config))
         with self.assertRaises(ValueError):
             config.rule(field.DASHBOARD).check(dict(uid="orders-latency"))
         self.assertEqual(config.rule(field.DASHBOARD).cost, tool_limits("metadata")["cost"])
@@ -134,7 +125,7 @@ class FieldTests(unittest.TestCase):
 
 
 class ContextTests(unittest.IsolatedAsyncioTestCase):
-    async def test_real_gateway_alias_selects_current_dashboard_before_metrics(self) -> None:
+    async def test_real_cli_selects_current_dashboard_before_external_metrics(self) -> None:
         # Only the local product is contacted. Grafana's panel response comes from the checked-in fixture.
         with tempfile.TemporaryDirectory() as folder, patch.object(runtime, "BASE", Path(folder).resolve()):
             lab = runtime.Lab("sample", create=True, delivery=True)
@@ -143,64 +134,53 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             runtime.write(lab.path / "mcp.json", dict(mcpServers=exported))
             config = field.field_profile(lab)
             profile = Profile.model_validate(config)
-            costs = {name: profile.rule(name).cost for name in (field.CONTEXT, field.DASHBOARD)}
-            brain = config["sources"]["second-brain"]
-            brain["server"] = dict(command=sys.executable, cwd=str(ROOT),
-                                   args=["-s", "-m", "second_brain.mcp_server", "--vault", str(lab.vault_path())])
-            config["sources"] = {"second-brain": brain}
-            config["environments"] = {"delivery-lab": [field.CONTEXT]}
-            snapshot = await bundle.pin(config)
-            home = lab.path / "gateway"
-            snapshot.install(home, lab.vault_path(), "")
-            gateway = Runtime(home, snapshot, "delivery-lab")
-            schema = snapshot.exposed("delivery-lab")[0]["inputSchema"]
-            note_id, = schema["properties"]["id"]["enum"]
-            args = dict(id=note_id, source_key="metrics-lab")
-            reply = await gateway.invoke(field.CONTEXT, args)
-            self.assertFalse(reply.get("isError"))
-            self.assertNotIn("Master API", json.dumps(reply))
+            costs = {field.DASHBOARD: profile.rule(field.DASHBOARD).cost}
+            selection = await asyncio.to_thread(gateway_check.local_dashboard, lab)
+            self.assertEqual(set(selection), {"uid", "checked", "line", "statuses"})
             dashboard = runtime.read(gateway_check.HERE / "telemetry" / "delivery.json")
             panels = [dict(title=p["title"], refId=t["refId"], query=t["expr"], datasource=t["datasource"])
                       for p in dashboard["panels"] for t in p["targets"]]
             payload = types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(panels))])
             proxy = Mock()
-            proxy.call_tool = AsyncMock(side_effect=[types.CallToolResult.model_validate(reply), payload])
+            proxy.call_tool = AsyncMock(return_value=payload)
             probe = field.Probe(proxy, costs)
-            evidence, templates = await field.confirm_dashboard(probe, note_id, lab.project)
-            self.assertEqual(proxy.call_tool.await_args_list, [call(field.CONTEXT, args),
-                             call(field.DASHBOARD, {"uid": "delivery-flow"})])
+            evidence, templates = await field.confirm_dashboard(probe, selection, lab.project)
+            proxy.call_tool.assert_awaited_once_with(field.DASHBOARD, {"uid": "delivery-flow"})
             self.assertEqual(evidence["statuses"], {"current": 1, "candidate": 1, "retired": 1})
             self.assertEqual(evidence["verifiedPanels"], 5)
             self.assertGreater(evidence["line"], 0)
             self.assertEqual(probe.stats["metrics-lab"]["units"], tool_limits("metadata")["cost"])
             self.assertEqual(templates, field.metric_templates(lab.project))
 
-            context = reply["structuredContent"]
-            selected, = [item for item in context["items"] if item["status"] == "current"]
-            extra = [dict(selected, instance="Grafana Archive"), dict(selected, resource="datasource:shop-prom")]
-            mixed = dict(context, items=[*extra, *context["items"]])
-            mock = Mock()
-            mock.call = AsyncMock(side_effect=[mixed, {"result": panels}])
-            chosen, _ = await field.confirm_dashboard(mock, note_id, lab.project)
-            self.assertEqual(chosen["line"], selected["line"])
-            self.assertEqual(mock.call.await_args_list[-1], call(field.DASHBOARD, uid="delivery-flow"))
-
     async def test_do_not_query_with_unverified_or_ambiguous_context(self) -> None:
         row = dict(source="metrics-lab", instance="Grafana Shop", resource="dashboard:delivery-flow",
                    status="current", checked="2026-01-01", line=10)
         good = dict(id="note", sourceKey="metrics-lab", items=[row])
-        for context in (dict(good, truncated=True), dict(good, warnings=["unknown"]), dict(good, warningTotal=1),
+        extra = [dict(row, instance="Grafana Archive"), dict(row, resource="datasource:shop-prom")]
+        mixed = dict(good, items=[*extra, row])
+        self.assertEqual(gateway_check.select_dashboard(mixed, "note")["line"], row["line"])
+        for context in (dict(good, id="other"), dict(good, sourceKey="logs-lab"), dict(good, truncated=True), dict(good, warnings=["unknown"]), dict(good, warningTotal=1),
                         dict(good, items=[dict(row, checked="-")]),
                         dict(good, items=[row, row]), dict(good, items=[dict(row, status="candidate")]),
                         dict(good, items=[dict(row, resource="dashboard:other")]),
                         dict(good, items=[dict(row, resource="stream:delivery-flow")])):
-            probe = Mock()
-            probe.call = AsyncMock(return_value=context)
             with self.assertRaises(ValueError):
-                await field.confirm_dashboard(probe, "note", RUN)
-            probe.call.assert_awaited_once_with(field.CONTEXT, id="note", source_key="metrics-lab")
+                gateway_check.select_dashboard(context, "note")
         bad_panel = dict(title="Queue depth", refId="A", query="up", datasource={"uid": "shop-prom"})
-        probe.call = AsyncMock(side_effect=[good, {"result": [bad_panel]}])
+        probe = Mock()
+        probe.call = AsyncMock(return_value={"result": [bad_panel]})
         with self.assertRaisesRegex(ValueError, "changed dashboard"):
-            await field.confirm_dashboard(probe, "note", RUN)
-        self.assertEqual(probe.call.await_count, 2)
+            await field.confirm_dashboard(probe, gateway_check.select_dashboard(good, "note"), RUN)
+        probe.call.assert_awaited_once_with(field.DASHBOARD, uid="delivery-flow")
+
+    async def test_bad_local_context_stops_before_pin_and_tool_discovery(self) -> None:
+        for module, start in ((field, field.calibrate), (gateway_check, gateway_check.smoke)):
+            lab = Mock(delivery=True, project=RUN, path=Path("."))
+            question = dict(profile="delivery", run_id=RUN)
+            with self.subTest(module=module.__name__), patch.object(module, "Lab", return_value=lab), \
+                    patch.object(module, "read", return_value=question), \
+                    patch.object(module, "local_dashboard", side_effect=ValueError("ambiguous")), \
+                    patch.object(module.bundle, "pin") as pin:
+                with self.assertRaisesRegex(ValueError, "ambiguous"):
+                    await start("sample")
+                pin.assert_not_awaited()

@@ -48,12 +48,12 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(p.sessionUnits, 180)
         self.assertEqual(p.sources["metrics"].group, p.sources["logs"].group)
         self.assertEqual(p.groups["telemetry"].model_dump(), dict(concurrency=2, perMinute=30, unitsPerMinute=90))
-        context = p.rule("brain__source_context")
-        self.assertEqual(context.target, "record_get")
-        context.check(dict(id="env-demo", source_key="metrics"))
-        for args in (dict(id="env-demo"), dict(id="env-demo", source_key="logs"), dict(id="other", source_key="metrics")):
+        dashboard = p.rule("metrics__dashboard")
+        self.assertEqual(dashboard.target, "get_dashboard_panel_queries")
+        dashboard.check(dict(uid="delivery-flow"))
+        for args in ({}, dict(uid="other"), dict(uid="delivery-flow", extra=True)):
             with self.assertRaises(ValueError):
-                context.check(args)
+                dashboard.check(args)
         metric = p.rule("metrics__queue")
         self.assertEqual(metric.cost, 3)
         args = dict(datasourceUid="shop-prom", queryType="range", expr=metric.query.templates[0], stepSeconds=15,

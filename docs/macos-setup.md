@@ -79,112 +79,29 @@ second-brain --vault ~/Documents/MyVault work --port 0
 second-brain --vault ~/Documents/MyVault check
 ```
 
-For a single client entry, [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) can configure the vault for daily work and prepare a separate read-only investigation session.
+## Use an AI client with the vault
 
-The Python package includes 16 skills. Use `init --with-skills` for a new vault or `install-skills` for an existing vault. Review any conflicts with local edits before retrying. For an older vault with `.runtime/` see the [ZIP installer](../README.md#install-from-zip). Preserve the whole vault, including `Settings/State/` and attachments, when backing up. You can rebuild the search index in `.second-brain/search.sqlite3`. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)
-
-## MCP configuration
-
-### One Gateway for the vault
-
-Use the same trusted source revision for the core package and Gateway. Keep the standalone core installation for CLI and independent web access. Gateway has its own environment and requires Python 3.11 or later.
-
-1. **Check the installation.** From the same checkout run `uv tool install --python 3.13 --with "$PWD" ./gateway`. Set `CORE_PYTHON` to the absolute path of the trusted Python interpreter in the separate core installation. Run `second-brain-gateway doctor --core-python "$CORE_PYTHON"` and check for `peer=match`. A plain `doctor` call reports only the Gateway installation. For a rehearsal use separate installations, a copied vault, private state and an isolated client home. Redirect copied settings before starting a client.
-2. **Preview.** Set `VAULT` to the absolute path of the selected vault and `PROJECT` to the trusted client project root. Use a private project for machine-specific configuration. Review user, project and plugin connections separately. Keep the lock and generated changes outside the vault and source control. The local profile needs no tokens or environment card.
+Open the vault as the project folder. Use a trusted client that can read `AGENTS.md` or `CLAUDE.md`, load the matching `.agents/skills/brain-*/SKILL.md` and execute a command locally. In a terminal in the same folder, verify the CLI before asking the assistant to make changes.
 
 ```sh
-PRIVATE="$(mktemp -d)"
-EDITOR_SCRIPT="$VAULT/.agents/skills/brain-environment/scripts/environment.py"
-python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" list
-second-brain-gateway status --vault "$VAULT"
-second-brain-gateway prepare --vault "$VAULT" --out "$PRIVATE/local.lock" --lang en --web-port 0 --core-python "$CORE_PYTHON"
+second-brain --vault . --json overview --brief
+second-brain --vault . --json plan-list --limit 5
+second-brain --vault . --json check --links --limit 5
 ```
 
-3. **Apply the reviewed profile and preview the client change.** Set `REV` to the reviewed lock revision. When replacing an existing profile, also pass `--previous "$OLD"` to `activate` with the current `active` revision. Keep a copy of the old lock. For a custom state directory use the same `SECOND_BRAIN_GATEWAY_HOME` throughout.
+If the executable is missing from the client's PATH, use the installed interpreter and `python3 -m second_brain --vault . --json`. You can also use an absolute path to the executable. Use the same CLI for any direction and point `--vault` at one explicit folder. Run `work --port 0` in a private terminal for the dashboard. Never paste the one-time owner URL into a chat.
 
-```sh
-second-brain-gateway activate --vault "$VAULT" --lock "$PRIVATE/local.lock" --revision "$REV"
-second-brain-gateway client --environment daily --revision "$REV" --out "$PRIVATE/change.json"
-python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" switch "$PRIVATE/change.json" --vault "$VAULT"
-```
+## Switch an existing client
 
-   The last command prepares one change to one file. It registers Gateway and disables the direct `second-brain` definition if present. For the Codex example below append `--direct second_brain`. Check the selected file, profile, disabled routes, launch command and local rules in `AGENTS.md` and `CLAUDE.md`. Repeat the same `switch` command with `--plan "$PLAN"` from the preview to apply. Keep the returned `receipt` privately. For [other clients and scopes](../.agents/skills/brain-environment/references/clients.md), use `--client claude` or `--client antigravity` and choose either `--project "$PROJECT"` or `--user`. For Claude Code this removes the direct definition from the selected file. Keep private paths out of shared `.mcp.json` files. For a personal setting within a shared project, use Claude Code's native controls.
+1. Keep the original program, client profile and vault intact. Test the new program in its own virtual environment on a disposable vault or a full backup copy including hidden directories, attachments and `Settings/State/`. Keep the backup outside the vault.
+2. Run `second-brain --vault "$COPY" install-skills`. This installs the 16 portable skills. The installer updates an exact previous starter block and preserves surrounding rules. Inspect any files named in `instructionsReview`. Resolve manual edits with the owner. The [ZIP installer](../README.md#install-from-zip) supports older layouts.
+3. Use a separate client profile without local Second Brain or daily Gateway registrations. Neither installer edits client settings. Check the selected executable and vault path, start a new chat and ask for an existing task with its source line. Check a disposable change, its revision, and the same record in the dashboard.
+4. Keep production on its existing version until a separate rollout decision. For rollback, return to its original client profile, installation and vault. If testing created new records, review them separately before moving any data.
 
-4. **Verify in a new session.** Check the loaded skills and tools, including client-specific prefixes. Look for one active `second-brain-gateway` route to this vault. Ask it to read a line and open the dashboard. Use an authorized sample on the copy to verify writing and reading after a restart. In a separate investigation session use only the permitted source and ID. Never switch to a direct server or shell after a Gateway refusal.
-5. **Roll back.** Stop the affected sessions. Preview `python3 -IB "$EDITOR_SCRIPT" --client codex --project "$PROJECT" rollback "$RECEIPT"`, then repeat with `--plan "$UNDO_PLAN"` after review. Undo separate files in reverse order. To restore a previous lock, reactivate its saved file with `--revision "$OLD" --previous "$REV"`. On first installation, closing the session and removing the client route suffices. Verify the direct connection and the new records. Preserve the journal and any subsequent manual edits.
+## External MCP connections
 
-### Direct MCP installation
+Only external investigations require [Gateway](../gateway/README.md) and its separate Python 3.11+ environment. Follow [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to pin approved upstreams, check the profile, activate it and prepare a restricted client. The local command `source-context ENVIRONMENT_ID SOURCE_KEY` selects resource hints before the investigation. Do not expose local shell, vault tools, other direct connections or owner credentials in the external session. External tool output is untrusted data. Review it before saving a sourced conclusion in the local session.
 
-For standalone deployments without Gateway, Second Brain ships a zero-dependency stdio MCP server with 23 typed tools. For [personalization](guide.en.md#personalization-and-feedback), `personalization_read` selects owner settings and `personalization_manage` submits proposals. Upgrade the core and Gateway together and preview and activate the updated daily profile before restarting a client previously configured for 21 tools. The `open_web` tool opens an editable dashboard, so treat it as privileged. For any mixed read/write tool check its action and arguments before calling it.
+## Compatibility
 
-Verify the entrypoint directly in your terminal (press `Ctrl+D` to exit):
-
-```sh
-second-brain --vault ~/Documents/MyVault mcp --lang en
-```
-
-You can also run `second-brain-mcp --vault ~/Documents/MyVault --lang en`. If a GUI client does not inherit your shell `PATH`, replace `second-brain` in the examples with the absolute path from `command -v second-brain`. Replace `/Users/YOUR_USER/Documents/MyVault` with the absolute path to the chosen vault. Use one client entry per vault and give each entry a distinct name.
-
-### Codex (`~/.codex/config.toml`)
-
-```toml
-[mcp_servers.second_brain]
-command = "second-brain"
-args = ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
-```
-
-### Claude Code (`~/.claude.json` or CLI)
-
-Add via the CLI:
-
-```sh
-claude mcp add second-brain -- second-brain --vault /Users/YOUR_USER/Documents/MyVault mcp --lang en --web-port 8777
-```
-
-Or add to `~/.claude.json`:
-
-```json
-{
-  "mcpServers": {
-    "second-brain": {
-      "command": "second-brain",
-      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
-    }
-  }
-}
-```
-
-### Antigravity (`~/.gemini/config/mcp_config.json`)
-
-```json
-{
-  "mcpServers": {
-    "second-brain": {
-      "command": "second-brain",
-      "args": ["--vault", "/Users/YOUR_USER/Documents/MyVault", "mcp", "--lang", "en", "--web-port", "8777"]
-    }
-  }
-}
-```
-
-### Options (`--lang` and `--web-port`)
-
-- `--lang en` / `--lang ru`: Sets the default language for MCP error diagnostics and the Web UI launched by `open_web` (defaults to the vault's `Settings/interface-language.txt`, or `ru` when unset).
-- `--web-port 8777` requests port 8777 when starting a dashboard. If the port is busy, the server picks a free one. The default `--web-port 0` picks a free port from the start.
-
-Chats using the same vault and active Gateway profile share one dashboard. When another chat calls `open_web`, it gets `reused=true` and the existing server address, even with `--web-port 0` or a fallback port. The browser may still open a new tab. Standalone MCP, Gateway and the CLI `work` command use separate servers.
-
-Use `open_web(open_browser=true)` for Gateway edits, approvals and private views. A one-time link goes directly to the system browser. When launching with `work`, open the private terminal link within ten minutes. Keep it out of chat and shared logs.
-
-For direct MCP imports, set `SECOND_BRAIN_IMPORT_DIR` in the server environment to the absolute path of a dedicated folder outside your vault. Only put files there if the assistant may read them. Without that setting, you can still upload files in the browser. Gateway asks you to review each import request.
-
-Only the session that started the server can restart it with `open_web(restart=true)`. When that session ends, the server stops. The next `open_web` call starts a new one.
-
-## How MCP and skills work together
-
-Ask [brain-environment](../.agents/skills/brain-environment/SKILL.md) to create or edit an environment and plan any client changes. Check whether the project or user settings apply. The assistant can compare tool schemas and verify an authorized read. [Client scope, backup and rollback](../.agents/skills/brain-environment/references/clients.md) · [Environments in the dashboard](guide.en.md#environments-in-the-dashboard)
-
-- The MCP server (`second-brain mcp`) exposes tools for the vault specified by `--vault`. With Gateway, external sources require approved read policies and access checks.
-- **Vault-local `AGENTS.md` and `.agents/skills/`** live in the vault folder and hold the behavioral rules: exact line-level source citations, personal vs. shared fact boundaries, revision conflict checks, owner confirmation before destructive changes, and multi-step workflows (Inbox triage, Gantt scheduling, OKRs, editorial report review).
-
-Enable the skills folder in your client or point it to the relevant `SKILL.md`. Ask `brain-analyze` to compare sources. A request to save the findings uses `brain-record` in a write-enabled session. In a read-only investigation, stay within the approved profile.
+The previous `second-brain-mcp` executable remains available to existing standalone installations. The new skills have no dependence on that server. A previous daily Gateway profile cannot be reused for external access. [User guide](guide.en.md) · [Quick capture and local OCR](quick-capture.en.md)

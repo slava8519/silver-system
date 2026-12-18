@@ -58,10 +58,10 @@ class EnvironmentClientTests(unittest.TestCase):
         self.assertEqual(result["applied"], plan["changed"])
         return result
 
-    def gateway(self, vault: Path, *, profile: str = "daily", revision: str = "d" * 64) -> dict:
+    def gateway(self, *, profile: str = "delivery", revision: str = "d" * 64) -> dict:
         return dict(op="add", name="second-brain-gateway", command=sys.executable,
                     args=["-I", "-m", "second_brain_gateway", "serve", "--home", str(self.home / "state"),
-                          "--environment", profile, "--revision", revision, "--vault", str(vault)])
+                          "--revision", revision, "--environment", profile])
 
     def test_user_antigravity_selects_existing_config_and_refuses_ambiguity(self) -> None:
         self.user, self.client = True, "antigravity"
@@ -74,20 +74,14 @@ class EnvironmentClientTests(unittest.TestCase):
         default.write_text("{}", encoding="utf-8")
         self.assertEqual(self.cli("list", refuse=True)["error"], "ambiguous_antigravity_config")
 
-    def test_switch_recognizes_isolated_and_wrapped_direct_routes(self) -> None:
-        self.configure(self.gateway(self.project))
-        target = Path(self.cli("list")["config"])
-        switch = ["switch", str(self.spec), "--vault", str(self.project)]
-        for cmd, args in [("uv", ["run", "python", "-Im", "second_brain.mcp_server"]),
-                          ("uv", ["tool", "run", "second-brain-mcp"]),
-                          ("python3", ["-I", "-B", "-m", "second_brain.mcp_server"])]:
-            entry = {"command": cmd, "args": [*args, "--vault", str(self.project)]}
-            for name in ("second-brain", "unrelated"):
-                target.write_text(json.dumps({"mcpServers": {name: entry}}), encoding="utf-8")
-                if name == "second-brain":
-                    self.assertTrue(self.cli(*switch)["changed"])
-                else:
-                    self.assertEqual(self.cli(*switch, refuse=True)["error"], "other_direct_or_gateway_route")
+    def test_legacy_switch_command_is_unavailable(self) -> None:
+        result = subprocess.run([sys.executable, "-IB", str(SCRIPT), "--client", self.client,
+                                 "--project", str(self.project), "switch", str(self.spec), "--vault", str(self.project)],
+                                cwd=self.project, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid choice", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(list(self.project.iterdir()), [])
 
     def test_client_lock_released_after_abrupt_exit(self) -> None:
         script = """
@@ -108,15 +102,10 @@ with environment.locked(*lock):
             subprocess.run([sys.executable, "-IB", "-c", script, str(SCRIPT.parent)], cwd=self.project,
                            env=self.env, check=True, timeout=10)
 
-    def test_gateway_switch_is_scoped_idempotent_and_reversible(self) -> None:
-        vault = self.root / "Мой проект"
-        vault.mkdir()
-        (vault / "AGENTS.md").write_text(PRIVATE, encoding="utf-8")
-        (vault / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+    def test_external_gateway_is_scoped_idempotent_and_reversible(self) -> None:
         clients = ["claude", "antigravity"]
         if sys.version_info >= (3, 11):
             clients.append("codex")
-        switch = ["switch", str(self.spec), "--vault", str(vault)]
         for self.client in clients:
             for self.user in (False, True):
                 with self.subTest(client=self.client, user=self.user):
@@ -124,105 +113,121 @@ with environment.locked(*lock):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     extra = b"# comment\r\n" if self.client == "codex" else b'{"projects":{"other" : "private"}}'
                     target.write_bytes(extra)
-                    self.apply(dict(name="second-brain", op="add", command="second-brain",
-                                    args=["--vault", str(vault), "mcp", "--lang", "ru"]), LOGS)
+                    self.apply(LOGS)
                     before = target.read_bytes()
-                    self.configure(self.gateway(vault))
-                    preview = self.cli(*switch)
-                    self.assertFalse(preview["applicationVerified"])
-                    self.assertFalse(preview["otherScopesVerified"])
-                    self.assertFalse(preview["instructionReview"]["AGENTS.md"]["mentionsGateway"])
-                    self.assertTrue(preview["instructionReview"]["CLAUDE.md"]["importsAgents"])
-                    self.assertEqual(preview["changes"][0]["profile"], "daily")
-                    self.assertEqual([x["op"] for x in preview["changes"]],
-                                     ["add", "remove" if self.client == "claude" else "disable"])
+                    self.configure(self.gateway())
+                    preview = self.cli("plan", str(self.spec))
+                    row, = preview["changes"]
+                    self.assertEqual(row["op"], "add")
+                    self.assertEqual(row["profile"], "delivery")
+                    self.assertEqual(row["lockRevision"], "d" * 64)
+                    self.assertNotIn(str(self.home / "state"), json.dumps(preview))
                     self.assertEqual(target.read_bytes(), before)
-                    result = self.cli(*switch, "--plan", preview["plan"])
+                    result = self.cli("apply", str(self.spec), "--plan", preview["plan"])
                     after = target.read_bytes()
                     self.assertIn(b"# comment\r\n" if self.client == "codex" else b'"other" : "private"', after)
+                    self.assertNotIn(b"--vault", after)
                     self.assertEqual([s["name"] for s in self.cli("list")["servers"] if s["enabledInFile"]],
                                      ["logs", "second-brain-gateway"])
-                    repeat = self.cli(*switch)
-                    self.assertFalse(self.cli(*switch, "--plan", repeat["plan"])["applied"])
+                    self.assertFalse(self.apply(self.gateway())["applied"])
                     self.assertEqual(target.read_bytes(), after)
-                    self.configure(self.gateway(vault, profile="investigation", revision="f" * 64))
-                    change = self.cli(*switch)
-                    self.assertEqual(change["changes"][0]["op"], "replace")
-                    self.assertEqual(change["changes"][0]["profile"], "investigation")
-                    updated = self.cli(*switch, "--plan", change["plan"])
+                    updated = self.apply(dict(self.gateway(profile="catalog", revision="f" * 64), op="replace"))
+                    self.assertEqual(updated["changes"][0]["op"], "replace")
+                    self.assertEqual(updated["changes"][0]["profile"], "catalog")
+                    self.assertEqual(updated["changes"][0]["lockRevision"], "f" * 64)
                     self.cli("rollback", result["receipt"], refuse=True)
                     for receipt, expected in [(updated["receipt"], after), (result["receipt"], before)]:
                         rollback = self.cli("rollback", receipt)
                         self.cli("rollback", receipt, "--plan", rollback["plan"])
                         self.assertEqual(target.read_bytes(), expected)
-        self.assertEqual((vault / "AGENTS.md").read_text(), PRIVATE)
 
-    def test_switch_refuses_other_vault_custom_route_and_stale_plan(self) -> None:
-        switch = ["switch", str(self.spec), "--vault", str(self.project)]
-        gateway = self.gateway(self.project)
-        for invalid in [self.gateway(self.root), self.gateway(self.project, profile="custom"),
-                        dict(gateway, command="relative"), dict(gateway, args=[*gateway["args"], "--trust"]),
-                        dict(gateway, args=["-m", "other"]), LOGS]:
+    def test_plan_and_apply_reject_vault_bound_gateway_even_under_an_alias(self) -> None:
+        gateway = self.gateway()
+        self.configure(gateway)
+        plan = self.cli("plan", str(self.spec))["plan"]
+        for profile in ("daily", "investigation", "delivery"):
+            args = self.gateway(profile=profile)["args"]
+            legacy = dict(gateway, args=[*args, "--vault", str(self.project)])
+            for entry in (legacy, dict(legacy, name="alias"),
+                          dict(gateway, args=[*args, "--vault=" + str(self.project)]),
+                          dict(gateway, name="custom", command="uv",
+                               args=["run", "second-brain-gateway", "serve", "--vault=" + str(self.project)])):
+                with self.subTest(profile=profile, name=entry["name"]):
+                    self.configure(entry)
+                    for command in (["plan", str(self.spec)], ["apply", str(self.spec), "--plan", plan]):
+                        refused = self.cli(*command, refuse=True)
+                        self.assertIn(refused["error"], ("expected_external_gateway_profile", "expected_gateway_name"))
+        self.assertFalse((self.project / ".mcp.json").exists())
+        self.assertEqual(list(self.home.rglob("*.bak")), [])
+
+    def test_gateway_profile_requires_exact_options_and_a_fresh_plan(self) -> None:
+        gateway = self.gateway()
+        args = gateway["args"]
+        for invalid in [self.gateway(profile="bad id"), self.gateway(profile="x" * 81), self.gateway(revision="f"),
+                        dict(gateway, command="relative"), dict(gateway, command=str(self.root / "missing")),
+                        dict(gateway, args=[*args, "--trust"]), dict(gateway, args=["-m", "other"]),
+                        dict(gateway, args=[*args[:5], "relative", *args[6:]]),
+                        dict(gateway, args=[*args[:8], "--revision", "d" * 64]),
+                        dict(LOGS, name=gateway["name"])]:
             self.configure(invalid)
-            self.cli(*switch, refuse=True)
-        direct = dict(name="second_brain", op="add", command="second-brain-mcp",
-                      args=["--vault", str(self.project)])
-        path = Path(self.apply(direct)["config"])
-        before = path.read_bytes()
+            self.cli("plan", str(self.spec), refuse=True)
         self.configure(gateway)
-        self.assertEqual(self.cli(*switch, refuse=True)["error"], "other_direct_or_gateway_route")
-        switch += ["--direct", "second_brain"]
-        plan = self.cli(*switch)["plan"]
-        path.write_bytes(before + b"\n")
-        self.assertEqual(self.cli(*switch, "--plan", plan, refuse=True)["error"], "stale_or_wrong_plan")
-        self.assertEqual(path.read_bytes(), before + b"\n")
-        self.apply(dict(direct, op="replace", args=["--vault", str(self.root)]))
+        plan = self.cli("plan", str(self.spec))["plan"]
+        self.configure(self.gateway(profile="other"))
+        self.assertEqual(self.cli("apply", str(self.spec), "--plan", plan, refuse=True)["error"], "stale_or_wrong_plan")
         self.configure(gateway)
-        self.assertEqual(self.cli(*switch, refuse=True)["error"], "unverified_direct_vault")
+        target = self.project / ".mcp.json"
+        target.write_bytes(b"{}")
+        self.assertEqual(self.cli("apply", str(self.spec), "--plan", plan, refuse=True)["error"], "stale_or_wrong_plan")
+        self.assertEqual(target.read_bytes(), b"{}")
 
-    def test_gateway_migration_requires_explicit_same_home_for_a_legacy_profile(self) -> None:
-        switch = ["switch", str(self.spec), "--vault", str(self.project)]
-        old = self.gateway(self.project, profile="delivery", revision="a" * 64)
-        old["args"] = old["args"][:-2]
-        target = Path(self.apply(old)["config"])
-        before = target.read_bytes()
-        gateway = self.gateway(self.project)
-        self.configure(gateway)
-        self.assertEqual(self.cli(*switch, refuse=True)["error"], "legacy_requires_replace_in_same_home")
-        gateway["op"] = "replace"
-        moved = list(gateway["args"])
-        moved[5] = str(self.root / "other")
-        self.configure(dict(gateway, args=moved))
-        self.cli(*switch, refuse=True)
-        self.assertEqual(target.read_bytes(), before)
-        self.configure(gateway)
-        preview = self.cli(*switch)
-        self.assertEqual(preview["changes"][0]["previousProfile"], "legacy")
-        self.assertEqual(preview["changes"][0]["previousLockRevision"], "a" * 64)
-        applied = self.cli(*switch, "--plan", preview["plan"])
-        undo = ["rollback", applied["receipt"]]
+    def test_old_routes_can_be_disabled_removed_or_explicitly_replaced(self) -> None:
+        self.client = "antigravity"
+        target = Path(self.cli("list")["config"])
+        target.parent.mkdir(parents=True)
+        gateway = self.gateway(profile="daily")
+        old = dict(command=sys.executable, args=[*gateway["args"], "--vault", str(self.project)])
+        direct = dict(command="second-brain-mcp", args=["--vault", str(self.project)])
+        initial = json.dumps({"mcpServers": {gateway["name"]: old, "second-brain": direct}}).encode()
+        target.write_bytes(initial)
+        self.configure(dict(gateway, op="replace", args=old["args"]))
+        self.assertEqual(self.cli("plan", str(self.spec), refuse=True)["error"], "expected_external_gateway_profile")
+        self.assertEqual(target.read_bytes(), initial)
+        result = self.apply(dict(name=gateway["name"], op="disable"), dict(name="second-brain", op="remove"))
+        disabled = target.read_bytes()
+        self.assertFalse(self.cli("list")["servers"][0]["enabledInFile"])
+        self.configure(dict(name=gateway["name"], op="enable"))
+        self.assertEqual(self.cli("plan", str(self.spec), refuse=True)["error"], "expected_external_gateway_profile")
+        self.assertEqual(target.read_bytes(), disabled)
+        remove = self.apply(dict(name=gateway["name"], op="remove"))
+        self.assertFalse(self.cli("list")["servers"])
+        undo = ["rollback", remove["receipt"]]
         self.cli(*undo, "--plan", self.cli(*undo)["plan"])
-        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(target.read_bytes(), disabled)
+        self.configure(self.gateway())
+        self.assertEqual(self.cli("plan", str(self.spec), refuse=True)["error"], "server_exists_use_replace")
+        self.apply(dict(self.gateway(), op="replace"))
+        self.assertFalse(self.cli("list")["servers"][0]["enabledInFile"])
+        self.apply(dict(name=gateway["name"], op="enable"))
+        self.assertTrue(self.cli("list")["servers"][0]["enabledInFile"])
+        self.assertNotIn(b"--vault", target.read_bytes())
+        self.cli("rollback", result["receipt"], refuse=True)
 
-    def test_gateway_switch_preserves_registered_link_and_refuses_a_replaced_vault(self) -> None:
-        original, other = self.root / "vault", self.root / "other"
+    def test_gateway_plan_detects_retargeted_state_directory(self) -> None:
+        original, other = self.root / "original", self.root / "other"
         original.mkdir()
         other.mkdir()
-        selected = self.root / "link"
+        selected = self.home / "state"
         selected.symlink_to(original, target_is_directory=True)
-        target = Path(self.apply(dict(name="second-brain", op="add", command="second-brain-mcp",
-                                      args=["--vault", str(selected)]))["config"])
-        before = target.read_bytes()
-        self.configure(self.gateway(selected))
-        switch = ["switch", str(self.spec), "--vault", str(selected)]
-        plan = self.cli(*switch)["plan"]
+        self.configure(self.gateway())
+        plan = self.cli("plan", str(self.spec))["plan"]
         selected.unlink()
         selected.symlink_to(other, target_is_directory=True)
-        self.assertEqual(self.cli(*switch, "--plan", plan, refuse=True)["error"], "stale_or_wrong_plan")
-        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(self.cli("apply", str(self.spec), "--plan", plan, refuse=True)["error"], "stale_or_wrong_plan")
+        self.assertFalse((self.project / ".mcp.json").exists())
         selected.unlink()
         selected.symlink_to(original, target_is_directory=True)
-        self.cli(*switch, "--plan", plan)
+        target = Path(self.cli("apply", str(self.spec), "--plan", plan)["config"])
         entry = json.loads(target.read_bytes())["mcpServers"]["second-brain-gateway"]
         self.assertIn(str(selected), entry["args"])
 

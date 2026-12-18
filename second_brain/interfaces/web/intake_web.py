@@ -16,7 +16,7 @@ from ...core import api as core, evidence
 from ...core.citations import line_ref
 from .guide_web import handbook
 from .source_html import render_source_lines
-from ...inbox.api import Batch, Inbox, Routing
+from ...inbox.api import Batch, CardQuestions, Inbox, Routing
 from ...people.api import People, list_people
 from ...planning.api import Gantt, Planning, Schedule, redact_task
 from ...reports.api import read_issue_source
@@ -78,7 +78,7 @@ def intake_or_people_route(
     original_path_decoded: bool = False,
 ) -> tuple[int, Any, str, str | None] | None:
     if path == "/api/inbox":
-        unresolved = [row for row in Batch(root).triage() if row["status"] in {"open", "damaged"}]
+        unresolved = [row for row in Batch(root).triage() if row["status"] in {"open", "damaged", "stale"}]
         technical = sum(bool(row.get("retryable")) for row in unresolved)
         return (
             200,
@@ -94,8 +94,16 @@ def intake_or_people_route(
         limit, offset = int(params.get("limit", 10)), int(params.get("offset", 0))
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
-        entries = Batch(root).triage() if path.endswith("/triage") else Routing(root).rules()
-        return 200, core.page(entries, limit, offset), "application/json; charset=utf-8", None
+        if path.endswith("/rules"):
+            result = core.page(Routing(root).rules(), limit, offset)
+        elif params.get("resolved") == "1":
+            result = core.page(CardQuestions(root).items(resolved=True), limit, offset)
+        else:
+            result = core.page(Batch(root).triage(), limit, offset)
+            count = CardQuestions(root).resolved_count()
+            if count:
+                result.update(resolvedTotal=count)
+        return 200, result, "application/json; charset=utf-8", None
     if path == "/api/inbox/preview":
         payload = Inbox(root).preview(params.get("path", ""), int(params.get("start", 1)), int(params.get("limit", 30)))
         return 200, payload, "application/json; charset=utf-8", None

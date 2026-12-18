@@ -333,9 +333,10 @@ def _row_status(node: Row, outcome: Row | None) -> Row:
             **({"outcome": outcome} if outcome else {})}
 
 
-def project_quarter(gantt: Gantt, plan_id: str, as_of: str | None) -> Row:
+def project_quarter(gantt: Gantt, plan_id: str, as_of: str | None, *, view: Row | None = None) -> Row:
     """Only direct initiatives in the selected results feed the presentation."""
-    view = gantt.view(plan_id)
+    if view is None:
+        view = gantt.view(plan_id, raw_metrics=True)
     closed = view["status"] == "closed"
     points = {p["taskId"] for m in view.get("metrics", ()) for p in m.get("points", ())}
     available, tasks = _included_work(view)

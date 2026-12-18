@@ -43,6 +43,7 @@ BUCKETS = {
     "owner": "owner",
     "receipt": "receipts",
     "capture": "arrivals",
+    "card_question": "questions",
     "preference": "preferences",
 }
 ARCHIVE_BUCKETS = {
@@ -317,7 +318,7 @@ def iter_state_files(root: Path, kind: str | None = None, *, include_captures: b
     else:
         buckets = [(k, bucket) for k, bucket in BUCKETS.items() if k != "preference"]
     for item_kind, bucket in buckets:
-        if item_kind == "capture" and not include_captures:
+        if item_kind in ("capture", "card_question") and not include_captures:
             continue
         folder = base / bucket
         if not folder.is_dir() or folder.is_symlink():

@@ -120,7 +120,7 @@ class OverviewPageTests(unittest.TestCase):
             state = self.get("/api/gateway")["local"]
         self.assertFalse(state["unknown"])
         self.assertFalse(state["paused"])
-        self.assertFalse(state["pending"])
+        self.assertEqual([row["id"] for row in state["pending"] if row["approved"]], [request_id])
         gateway.local_close(home, session)
 
     def test_environment_and_analysis_round_trip_in_chromium(self) -> None:
@@ -269,8 +269,8 @@ class OverviewPageTests(unittest.TestCase):
         other = keys.create_objective("Летняя серия", plan_id=plan, direction=direction)
         keys.create("Выбрать флаконы", objective_id=other["id"], target="2", unit="шт.")
         with chromium() as profile:
-            self.browser_html("plan/" + plan + "?tab=report&asOf=2026-11-18", profile, "gantt-months.mjs")
-        draft = GanttReport(self.root).view(plan, "2026-11-18")
+            self.browser_html("plan/" + plan + "?tab=report&legacy=1&asOf=2026-11-18", profile, "gantt-months.mjs")
+        draft = GanttReport(self.root, legacy=True).view(plan, "2026-11-18")
         self.assertEqual(len(draft["snapshots"]), 1)
         self.assertTrue(draft["objectives"][0]["results"][0]["cells"][1]["done"]["manual"])
 

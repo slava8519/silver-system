@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from ...core import api as core
-from ...projects import api as projects_api
+from ..record_access import full_record
 from ...search import api as search_index
 from ...vault import api as vault_api
 from .mcp_arguments import int_arg, required_int_arg
@@ -32,13 +32,7 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     if record_id is not None:
         if optional_bool(args, "brief", False):
             return core.record(vault_api.Workspace(root).get_record(record_id, current=True))
-        path = core.find_record(root, record_id)
-        record = core.read_record(path)
-        core.apply_revision(root, record)
-        out: dict[str, Any] = {**projects_api.redact_card(root, record), "path": path.relative_to(root).as_posix()}
-        if record["type"] == "project":
-            out["projectStart"] = record.get("project_start")
-        return out
+        return full_record(root, record_id)
 
     kind = optional_str(args, "type")
     if kind is not None and kind not in core.KINDS:
@@ -103,7 +97,10 @@ def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         ("project_start", "projectStart"),
         ("next_step", "nextStep"),
     )
+    append_text: str | None = None
     if action == "create":
+        if "append" in args:
+            raise ValueError("Parameter 'append' is only supported for action='edit'.")
         payload: dict[str, Any] = {"type": require_str(args, "type"), "title": require_str(args, "title")}
         for src_key, dst_key in field_map:
             if src_key != "title" and src_key in args and args[src_key] is not None:
@@ -118,13 +115,26 @@ def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             if src_key in args:
                 payload[dst_key] = args[src_key]
                 changed = True
-        if not changed:
+        if "append" in args:
+            append_text = require_str(args, "append")
+            if changed:
+                raise ValueError("Добавляйте абзац отдельно от изменения полей.")
+        if not changed and append_text is None:
             raise ValueError("Укажите, какое поле карточки обновить.")
-        record = ws.edit_record(payload)
+        record = ws.edit_record(payload, append=append_text)
     else:
         raise ValueError(f"Unsupported record_write action '{action}'.")
 
     receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path", "revision")}
+    if append_text is not None:
+        receipt.update(changed=record["changed"], line=record["line"])
+    body_arg = args.get("body")
+    if record["type"] == "note" and isinstance(body_arg, str):
+        saved = record["body"]
+        receipt["bodyMatches"] = isinstance(saved, str) and (
+            saved.replace("\r\n", "\n").replace("\r", "\n")
+            == body_arg.replace("\r\n", "\n").replace("\r", "\n")
+        )
     warnings = record.get("projectUpdates", {}).get("warnings")
     if warnings:
         receipt["warnings"] = warnings

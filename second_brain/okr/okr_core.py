@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date as calendar_date
-from decimal import Decimal
+from datetime import date as calendar_date, datetime
+from decimal import Decimal, localcontext
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +18,7 @@ from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources, resolve_event_source
 from ..work import api as plan_core
 from .contracts import CardEntry, Objective
+from .metric_periods import DEFINITION_FIELDS, options, window_key
 
 
 KR_KINDS = {"key_result": "Plans/OKR"}
@@ -260,8 +261,14 @@ def protect_evidence_text(row: dict[str, Any]) -> dict[str, Any]:
         return bool(isinstance(ref, dict) and ref.get("unavailable")
                     and isinstance(ref.get("path"), str) and evidence.is_original_path(ref["path"]))
 
+    if any(hidden(ref) for ref in row.get("proposalSources") or ()):
+        row.update(proposedMonth=None, proposalReason="", proposalUnavailable=True)
+    if row.get("dueChanges") and row["dueChanges"][-1].get("evidenceUnavailable"):
+        row["dueReason"] = None
     if hidden(row.get("source")) or any(hidden(ref) for ref in row.get("sources") or ()):
-        for field in ("reason", "dueReason", "text"):
+        if row.get("customerDecision") is True:
+            row.update(customerDecision=False, evidenceUnavailable=True)
+        for field in ("reason", "dueReason", "text", "blocked", "action"):
             if row.get(field):
                 row[field] = ""
         if row.get("field") in ("latest", "brief"):
@@ -296,9 +303,37 @@ def visible_snapshot(root: Path, value: Any, *, compact_metrics: bool = False) -
     return project(value)
 
 
+def ratio_measurement(
+    numerator: object, denominator: object, day: str, quote: str, *, full_line: str | None = None,
+) -> dict[str, Any]:
+    """One dated count pair, never two unrelated counts or an invented quoted percent."""
+    if not all(re.fullmatch(r"[0-9]{1,60}", str(number)) for number in (numerator, denominator)):
+        raise ValueError("Укажите числитель и знаменатель целыми неотрицательными числами.")
+    n, d = int(str(numerator)), int(str(denominator))
+    if n > d:
+        raise ValueError("Числитель доли не может быть больше знаменателя.")
+    line, excerpt, dates = dated_observation(day, full_line or quote, quote)
+    pattern = rf"(?<![\w.,:+−/-])({COUNT_INTEGER}){COUNT_SEPARATOR}({COUNT_INTEGER})(?![\w/]|[.,]\d)"
+    for pair in re.finditer(pattern, line):
+        if AFTER_COUNT_OF.search(line, 0, pair.start()) or any(a < pair.end() and b > pair.start() for a, b in dates):
+            continue
+        if tuple(int(x.translate(UNGROUP_TRANS)) for x in pair.groups()) != (n, d):
+            continue
+        if not any(m.start() <= pair.start() and pair.end() <= m.end() for m in re.finditer(re.escape(excerpt), line)):
+            continue
+        if not is_reported_quantity(line, pair.start(), pair.end()):
+            continue
+        with localcontext() as ctx:
+            ctx.prec = 30
+            value = format(Decimal(n) * 100 / Decimal(d), "f") if d else None
+        return {"value": value, "numerator": n, "denominator": d}
+    raise ValueError("В одной строке источника укажите фактический счёт «сколько из скольких» за тот же период.")
+
+
 def measurement_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     source = {k: v for k, v in row["source"].items() if k != "href"}
-    return {"date": row["date"], "value": row["value"], "source": source}
+    return {**{k: row[k] for k in ("date", "value", "recordedAt", "version", "window", "numerator", "denominator",
+                                   *DEFINITION_FIELDS) if k in row}, "source": source}
 
 
 def read_ledger(
@@ -316,14 +351,31 @@ def read_ledger(
                 if not isinstance(item, dict) or not record.get("unit"):
                     raise ValueError
                 date = measured_date(item["date"])
-                value = parse_number(item["value"])
                 source = evidence.linked_source(item["source"], allow_originals=True)
-                check_quote(value, record["unit"], date, source["quote"], allow_counts=True)
+                unit = require_line(item.get("unit", record["unit"]), "единицу измерения")
+                period = item.get("period", "point")
+                if "recordedAt" in item and not datetime.fromisoformat(item["recordedAt"]).tzinfo:
+                    raise ValueError
+                if period != "point" and (type(item.get("version")) is not int or item["version"] <= 0):
+                    raise ValueError
+                threshold = parse_number(item["target"]) if item.get("target") is not None else None
+                options("numeric", unit, threshold, period=period,
+                        mode=item.get("mode", "once"), ratio=item.get("ratio", False))
+                if item.get("window") != window_key(period, date):
+                    raise ValueError
+                if item.get("ratio"):
+                    pair = ratio_measurement(item["numerator"], item["denominator"], date, source["quote"])
+                    value = pair["value"]
+                    if value != item["value"]:
+                        raise ValueError
+                else:
+                    value = parse_number(item["value"])
+                    check_quote(value, unit, date, source["quote"], allow_counts=True)
             except (KeyError, ValueError, TypeError) as error:
                 raise storage.ConflictError(
                     f'Проверьте измерение в «{record["title"]}» ({state_rel}).'
                 ) from error
-            chronological.append({"date": date, "value": value, "source": source})
+            chronological.append({**measurement_to_state(item), "date": date, "value": value, "source": source})
         return [(None, row) for row in reversed(chronological)], None
     return [], None
 
@@ -353,7 +405,8 @@ def observation_replayed(
     for previous in newest_first:
         if previous["date"] != observation["date"]:
             continue
-        if previous["value"] == observation["value"] and evidence.source_identity(previous["source"]) == cited:
+        if (all(previous.get(k) == observation.get(k) for k in ("value", "window", "numerator", "denominator", "version"))
+                and evidence.source_identity(previous["source"]) == cited):
             return True
         if fresh_revision:
             break

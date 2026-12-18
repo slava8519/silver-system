@@ -359,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if private and not self.server.owner.authorized(self.headers.get("Cookie", "")):
-            self._send(403, {"error": "Откройте панель через open_web(open_browser=true) или по ссылке команды work."})
+            self._send(403, {"error": "Откройте панель через work --open-browser или по ссылке команды work."})
             return
         if post:
             self._dispatch_post(path, params, binding)
@@ -423,11 +423,26 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
     return httpd
 
 
-def serve(root: str | Path, port: int = 8766, *, mode: str = "work", language: str | None = None) -> None:
+def serve(
+    root: str | Path, port: int = 8766, *, mode: str = "work",
+    language: str | None = None, open_browser: bool = False,
+) -> None:
     with server(root, port, mode=mode, language=language) as httpd, work_control.enable(httpd):
         work_control.watch_parent(httpd)
         selection = f"?lang={language}" if language else ""
-        print(work_control.owner_url(httpd.server_port, httpd.owner.key, selection), flush=True)
+        owner = work_control.owner_url(httpd.server_port, httpd.owner.key, selection)
+        if open_browser:
+            import webbrowser
+
+            try:
+                opened = webbrowser.open(owner)
+            except (OSError, webbrowser.Error):
+                opened = False
+            if not opened:
+                raise ValueError("Не удалось открыть браузер. Запустите work в личном терминале.")
+            print(f"http://127.0.0.1:{httpd.server_port}/{selection}", flush=True)
+        else:
+            print(owner, flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

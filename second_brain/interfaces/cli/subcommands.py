@@ -18,8 +18,8 @@ from . import (
     relation_map_cli,
     report_cli,
     teams_cli,
+    vault_cli,
 )
-from ...reports import api as reports
 
 
 def add_subcommands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -35,7 +35,7 @@ def add_subcommands(commands: argparse._SubParsersAction[argparse.ArgumentParser
     report_cli.add_commands(commands)
     plan_tree.add_commands(commands)
     teams_cli.add_commands(commands)
-    reports.add_weekly_command(commands)
+    vault_cli.add_commands(commands)
 
 
 def run_subcommand(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
@@ -54,14 +54,14 @@ def run_subcommand(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
         return True, personalization_cli.run(root, args)
     if getattr(args, "project_activity", False):
         return True, project_activity_cli.run(root, args)
-    if args.command in ("project-updates", "project-update", "project-history-archive"):
+    if args.command in ("project-updates", "project-update", "project-history-archive", "close-desk"):
         return True, project_updates_cli.run(root, args)
     if args.command == "map":
         return True, relation_map_cli.run(root, args)
     if getattr(args, "teams", False):
         return True, teams_cli.run(root, args)
-    if getattr(args, "reports", False):
+    if getattr(args, "reports", False) or args.command == "weekly-review":
         return True, report_cli.run(root, args)
-    if args.command == "weekly-review":
-        return True, reports.run_weekly(root, args)
+    if getattr(args, "vault_action", False):
+        return True, vault_cli.run(root, args)
     return False, None

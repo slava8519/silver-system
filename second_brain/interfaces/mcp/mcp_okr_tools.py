@@ -157,6 +157,9 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
         baseline = args.get("baseline")
         if baseline is not None and not isinstance(baseline, dict):
             raise ValueError("Parameter 'baseline' must be an object with 'value', 'date', and 'source'.")
+        source = args.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
         added: dict[str, Any] = service.add_criterion(
             pick_id(args, "id", "result_id"),
             title=require_str(args, "title"),
@@ -167,6 +170,13 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
             target=args.get("target"),
             baseline=baseline,
             weight=args.get("weight"),
+            period=optional_str(args, "period") or "point",
+            mode=optional_str(args, "mode") or "once",
+            ratio=optional_bool(args, "ratio", False),
+            actor=optional_str(args, "actor") or "ai",
+            owner_confirmed=optional_bool(args, "owner_confirmed", False),
+            source=source,
+            reason=optional_str(args, "reason"),
             revision=require_str(args, "revision"),
             request_id=request_id(args),
         )
@@ -174,11 +184,25 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
     if action == "criterion_target":
         if "target" not in args or args["target"] is None:
             raise ValueError("Missing required parameter 'target'.")
+        source = args.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
+        ratio_arg = args.get("ratio")
+        if ratio_arg is not None and type(ratio_arg) is not bool:
+            raise ValueError("Parameter 'ratio' must be a boolean.")
         targeted: dict[str, Any] = service.set_criterion_target(
             pick_id(args, "id", "result_id"),
             require_str(args, "criterion_id"),
             operator=require_str(args, "operator"),
             target=args["target"],
+            unit=optional_str(args, "unit"),
+            period=optional_str(args, "period"),
+            mode=optional_str(args, "mode"),
+            ratio=ratio_arg,
+            actor=optional_str(args, "actor") or "ai",
+            owner_confirmed=optional_bool(args, "owner_confirmed", False),
+            source=source,
+            reason=optional_str(args, "reason"),
             revision=require_str(args, "revision"),
         )
         return targeted
@@ -206,9 +230,11 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
             revision=require_str(args, "revision"),
         )
         return resolved
-    if "value" not in args or args["value"] is None:
-        raise ValueError("Missing required parameter 'value'.")
-    value = args["value"]
+    value = args.get("value")
+    numerator = args.get("numerator")
+    denominator = args.get("denominator")
+    if value is None and numerator is None and denominator is None:
+        raise ValueError("Missing required parameter 'value' or 'numerator'/'denominator'.")
     if isinstance(value, str):
         value = {
             "true": True,
@@ -229,6 +255,8 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
         source=source,
         baseline=optional_bool(args, "baseline", False),
         revision=require_str(args, "revision"),
+        numerator=numerator,
+        denominator=denominator,
     )
     return observed
 
@@ -353,12 +381,19 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
         source = require_dict(args.get("source"), "source")
         if not source:
             raise ValueError("Parameter 'source' is required.")
+        value = args.get("value")
+        numerator = args.get("numerator")
+        denominator = args.get("denominator")
+        if value is None and numerator is None and denominator is None:
+            raise ValueError("Missing required parameter 'value' or 'numerator'/'denominator'.")
         measured: dict[str, Any] = service.measure(
             require_str(args, "id"),
-            value=args.get("value"),
+            value=value,
             date=require_str(args, "date"),
             source=source,
             revision=require_str(args, "revision"),
+            numerator=numerator,
+            denominator=denominator,
         )
         return measured
     if action == "progress":

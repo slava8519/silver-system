@@ -7,6 +7,7 @@ import re
 from typing import Any, Iterator, Mapping
 
 from ..core import state_store, storage
+from ..okr.api import metric_window as metric_window
 from ..okr.api import KeyResults, metric_bindings, parse_number
 
 Row = dict[str, Any]
@@ -60,10 +61,11 @@ def plan_metrics(board: Row) -> list[Row]:
                         "id", "title", "kind", "primary", "unit", "operator", "target", "met",
                         "resolution", "baseline", "measurement",
                     )},
-                    **{k: criterion[k] for k in ("resolutionHistory", "baselineHistory", "targetHistory") if criterion.get(k)},
+                    **{k: criterion[k] for k in ("resolutionHistory", "baselineHistory", "targetHistory", "definition", "period", "mode", "ratio") if k in criterion},
                     "resultId": kr["id"], "objectiveId": goal["id"],
                     **({"shortLabel": binding["shortLabel"]} if binding.get("shortLabel") else {}),
                     "ownerKey": "objective/" + goal["id"] if objective else "result/" + kr["id"],
+                    **({"parentExcluded": True} if _excluded(goal) or _excluded(kr) else {}),
                     "excluded": _excluded(goal) or _excluded(kr) or _excluded(criterion),
                     "history": criterion.get("history") or ([measurement] if measurement else []),
                     "points": points,

@@ -21,6 +21,8 @@ test("a prompt contains only the chosen identifiers, instructions and owner inpu
   assert.doesNotMatch(text, /private-|metrics-lab/);
   const external = promptText(context, {...values, external:true});
   assert.match(external, /одного проверенного профиля/);
+  assert.match(external, /CLI source-context/);
+  assert.match(external, /отдельного сеанса Gateway/);
   assert.match(external, /Не переключай контур/);
   assert.doesNotMatch(external, /private-|metrics-lab/);
 });

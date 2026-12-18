@@ -8,6 +8,8 @@ from pathlib import Path
 import unicodedata
 
 from ..core import state_store, storage
+from ..core.api import NOTE_MARKERS
+from ..core.note_paragraph import append_paragraph
 from ..project_records.api import checked_body, redact_card
 from ..projects.card_api import CardReader, FIELDS as FIELDS
 from .environments import add_environment_context
@@ -173,7 +175,7 @@ class Workspace(CardReader):
                               next_step=fields.get("nextStep"), request_id=fields.get("requestId"))
         return self.read_card(path)
 
-    def edit_record(self, data: Mapping[str, object]) -> dict[str, object]:
+    def edit_record(self, data: Mapping[str, object], *, append: str | None = None) -> dict[str, object]:
         if data.keys() - (FIELDS.keys() | {"id", "revision", "body"}):
             raise ValueError("В запросе изменения есть неподдерживаемые поля.")
         record_id = data.get("id")
@@ -186,14 +188,24 @@ class Workspace(CardReader):
         with storage.write_lock(self.root):
             path = storage.find_record(self.root, record_id)
             raw = path.read_bytes()
-            current, _ = storage.parse_record(path, raw)
+            current, header = storage.parse_record(path, raw)
             state_store.apply_revision(self.root, current)
             if current["id"] != record_id or current["revision"] != revision:
                 raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {path}")
+            if append is not None:
+                if changes:
+                    raise ValueError("Добавляйте абзац отдельно от изменения полей.")
+                if (current["type"] != "note" or path.relative_to(self.root).parts[0] != "Notes"
+                        or set(NOTE_MARKERS).intersection(current["aliases"])):
+                    raise ValueError("Добавить абзац можно только в обычную заметку.")
+                changes["body"], offset = append_paragraph(current["body"], header, append)
             if "body" in changes:
                 changes["body"] = checked_body(self.root, current, changes["body"])
             edited = storage.edit(
-                self.root, record_id, current["md_revision"], changes, preserve_newlines=True, with_content=True
+                self.root, record_id, current["md_revision"], changes, preserve_newlines=append is None, with_content=True
             )
         assert isinstance(edited, tuple)
-        return self.read_card(edited[0], record_id, data=edited[1])
+        result = self.read_card(edited[0], record_id, data=edited[1])
+        if append is not None:
+            result.update(changed=edited[1] != raw, line=current["body_start"] + offset)
+        return result

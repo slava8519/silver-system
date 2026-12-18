@@ -8,8 +8,34 @@ from typing import Any
 
 from ...personalization import api
 
-# These are the direct equivalents of show, overview --arrivals, search and read.
-_AVAILABLE = frozenset({"record_get", "vault_overview", "vault_search", "read_lines"})
+_CLI_COMMANDS = {
+    "show": "record_get",
+    "overview": "vault_overview",
+    "search": "vault_search",
+    "read": "read_lines",
+}
+_PROTOCOL_TO_CLI = {proto: cli for cli, proto in _CLI_COMMANDS.items()}
+_AVAILABLE = frozenset(_CLI_COMMANDS.values())
+
+
+def cli_checks(result: dict[str, Any]) -> dict[str, Any]:
+    """Translate canonical protocol tool IDs in workflow checks to direct CLI subcommands."""
+    selected = []
+    changed = False
+    for entry in result.get("selected", ()):
+        if "checks" not in entry:
+            selected.append(entry)
+            continue
+        changed = True
+        checks = [
+            {**step, "tool": _PROTOCOL_TO_CLI.get(step["tool"], step["tool"])}
+            if step.get("tool") in _PROTOCOL_TO_CLI else step
+            for step in entry["checks"]
+        ]
+        selected.append({**entry, "checks": checks})
+    if not changed:
+        return result
+    return {**result, "selected": selected}
 
 
 def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -24,6 +50,8 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     resolve.add_argument("--override-key", dest="override_keys", action="append", choices=overrides,
                          help="пропустить ключ, уже заданный для этого ответа")
     resolve.add_argument("--without-personalization", action="store_true", default=None)
+    resolve.add_argument("--cli-tools", action="store_true", default=None,
+                         help="показать в checks имена прямых команд CLI вместо MCP")
     lookup = resolve.add_mutually_exclusive_group()
     lookup.add_argument("--term", help="точный термин для glossary")
     lookup.add_argument("--name", help="название сценария для workflow")
@@ -53,6 +81,10 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         return {"status": "needs_review" if issues else "ok", "issues": issues}
     payload = {key: value for key, value in vars(args).items()
                if key not in {"command", "vault", "json_output"} and value is not None}
+    use_cli_tools = bool(payload.pop("cli_tools", False))
     if args.action == "propose":
         return api.propose(root, payload, channel="cli")
-    return api.read(root, payload, available_tools=_AVAILABLE)
+    result = api.read(root, payload, available_tools=_AVAILABLE)
+    if use_cli_tools and args.action == "resolve":
+        return cli_checks(result)
+    return result

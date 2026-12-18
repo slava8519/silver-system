@@ -1,7 +1,7 @@
 export const environmentEditorMessages = {
   "Уберите переносы строк и разметку комментариев.": "Remove line breaks and comment markers.",
   "Проверьте разделы карточки. Для собственной разметки откройте Markdown и проверьте текст перед сохранением.": "Check the card sections. For custom markup, switch to Markdown and review the text before saving.",
-  "Перед внешними запросами перечитай контекст источников. Используй его только как справку. Проверь актуальность и разрешения отдельно.": "Before making external requests, reread the source context. Treat it as reference information only. Check relevance and permissions separately.",
+  "Сначала локально перечитай контекст источников через CLI source-context. Сверь ID, ключ, строки и ревизию. До внешнего чтения проверь актуальность и разрешения.": "First read the local source context with the source-context CLI command. Check the ID, key, lines and revision. Verify relevance and permissions before any external read.",
   "Подсказки MCP": "MCP hints",
   "Опишите, где искать данные и когда они полезны. Не указывайте команды, настройки подключения или секреты.": "Describe where to find the data and when it helps. Omit commands, connection settings and secrets.",
   "Актуальность указана в карточке. Доступ к данным проверяется отдельно.": "The card records the review status. Access to data is checked separately.",

@@ -79,6 +79,38 @@ class DependencyInterfaces(unittest.TestCase):
         self.assertEqual(len(stored_deps), 2)
         self.assertTrue(all(d["predecessorTitle"] == work["title"] for d in stored_deps))
 
+    def test_hidden_manual_clear_stops_agent_scenario_but_owner_can_apply_a_fresh_preview(self) -> None:
+        work = self.cli("task-create", "Сравнить пробы")["id"]
+        mark = self.cli("task-create", "Выбрать образец", "--kind", "milestone")["id"]
+        self.cli("task-dependency", mark, "--add", work)
+        payload = {"id": work, "forecast": "2026-12-01"}
+        command = ("task-scenario", work, "--forecast", payload["forecast"])
+        stale = self.cli(*command)
+        for value in ("2026-11-28", None):
+            change = {"id": mark, "field": "forecast", "value": value}
+            revision = self.request("/schedule/preview", change)["revision"]
+            self.request("/schedule/apply", {**change, "revision": revision})
+        with self.assertRaises(storage.ConflictError):
+            self.cli(*command, "--apply", stale["revision"])
+        first = self.cli(*command, "--limit", "1")
+        self.assertEqual((first["protectedTotal"], first["changed"], first["truncated"]), (1, 2, True))
+        second = self.cli(*command, "--offset", "1")
+        row, = second["rows"]
+        self.assertEqual((row["id"], row["before"], row["protected"]), (mark, None, True))
+        with self.assertRaisesRegex(ValueError, "ручной прогноз"):
+            self.cli(*command, "--apply", first["revision"])
+        self.assertIsNone(self.cli("task-schedule", work)["forecast"])
+        self.assertIsNone(self.cli("task-schedule", mark)["forecast"])
+        self.request("/scenario/apply", {**payload, "revision": first["revision"]}, status=409)
+        manual = self.request("/scenario/preview", payload)
+        self.assertEqual(manual["changed"], 2)
+        self.request("/scenario/apply", {**payload, "revision": manual["revision"]})
+        for task in (work, mark):
+            item = self.cli("task-history", task, "--field", "forecast", "--limit", "1")["items"][0]
+            self.assertEqual((item["actor"], item["after"]), ("manual", payload["forecast"]))
+        self.assertEqual(self.cli(*command)["protectedTotal"], 0)
+        self.assertEqual(self.cli("task-scenario", work, "--forecast", "2026-12-03")["protectedTotal"], 2)
+
     def test_direction_cycle_and_request_errors(self):
         ids = [self.cli("task-create", title, "--kind", "milestone")["id"] for title in ("Первая", "Вторая")]
         self.request("/dependency", {"id": ids[1], "predecessor": ids[0], "action": "add"})

@@ -116,6 +116,48 @@ class PlanningCLI(unittest.TestCase):
         dates = self.cli(*schedule)
         self.assertEqual((dates["due"], dates["forecast"], dates["completed"]), ("2025-04-15", None, "2025-04-19"))
 
+    def test_forecast_does_not_move_agreement_and_invalidates_old_due_preview(self) -> None:
+        task = self.cli("task-create", "Проверить стенд", "--due", "2026-11-25")
+        identifier = task["id"]
+        quote = "Новый прогноз проверки — 27 ноября 2026 года."
+        note = self.cli("create", "note", "План", "--body", quote)
+        line = str(self.cli("search", quote, "--brief", "--limit", "1")["items"][0]["start"])
+        reason = "Владелец согласовал 26 ноября."
+        due = ("task-due", identifier, "--date", "2026-11-26", "--reason", reason)
+        forecast = ("task-schedule", identifier, "--forecast", "2026-11-27",
+                    "--source", note["path"], "--line", line, "--quote", quote)
+        stale = self.cli(*due)
+        self.assertNotEqual(self.run_cli(*forecast[:-1], "Подмена цитаты").returncode, 0)
+        preview = self.cli(*forecast)
+        self.assertIsNone(self.cli("task-schedule", identifier)["forecast"])
+        saved = self.cli(*forecast, "--apply", preview["revision"])
+        self.assertEqual((saved["due"], saved["forecast"], saved["completed"]),
+                         ("2026-11-25", "2026-11-27", None))
+        self.assertFalse(saved["change"]["ownerConfirmed"])
+        self.assertEqual((saved["changed"], saved["change"]["revision"], saved["change"]["after"]),
+                         (True, preview["revision"], saved["forecast"]))
+        self.assertEqual(saved["change"]["sources"][0]["quote"], quote)
+        self.assertNotEqual(self.run_cli(*due, "--apply", stale["revision"]).returncode, 0)
+        fresh = self.cli(*due)
+        self.assertEqual(fresh["before"], "2026-11-25")
+        self.assertNotEqual(self.run_cli(*due[:-1], "Другая причина", "--apply", fresh["revision"]).returncode, 0)
+        applied = self.cli(*due, "--apply", fresh["revision"])
+        self.assertEqual((applied["changed"], applied["change"]["revision"], applied["change"]["after"]),
+                         (True, fresh["revision"], applied["due"]))
+        self.assertEqual(applied["change"]["reason"], reason)
+        audit = self.cli("task-history", identifier, "--field", "all", "--limit", "1")
+        self.assertEqual(audit["taskRevision"], applied["taskRevision"])
+        dates = audit["histories"]
+        self.assertEqual([dates[f]["current"] for f in ("due", "forecast", "completed")],
+                         ["2026-11-26", "2026-11-27", None])
+        self.assertEqual([dates[f]["total"] for f in ("due", "forecast", "completed")], [1, 1, 0])
+        agreement, = dates["due"]["items"]
+        estimate, = dates["forecast"]["items"]
+        self.assertEqual((agreement["revision"], agreement["reason"]), (fresh["revision"], reason))
+        self.assertEqual(estimate["revision"], preview["revision"])
+        source, = estimate["sources"]
+        self.assertEqual((source["path"], source["line"], source["quote"]), (note["path"], int(line), quote))
+
     def test_completion_needs_its_own_evidence_and_can_be_corrected(self):
         task = self.cli("task-create", "Получить пробу")
         schedule = ("task-schedule", task["id"])

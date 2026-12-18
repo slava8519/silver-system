@@ -238,13 +238,17 @@ def parse_record(path: str | Path, data: bytes, *, kinds: Collection[str] = KIND
     fields["schema_version"] = 1
     fields.setdefault("aliases", [])
     fields.setdefault("direction", None)
+    header = b"".join(lines[:end + 1])
+    # Note citations, search and read use str.splitlines(), including Unicode breaks
+    # inside YAML comments or aliases. Keep byte-based field offsets for patch_header.
+    body_start = len(header.decode("utf-8").splitlines()) + 1 if fields["type"] == "note" else end + 2
     fields.update(
         field_lines=field_lines,
-        body_start=end + 2,
+        body_start=body_start,
         _path=str(path),
         **record_content(data, b"".join(lines[end + 1:])),
     )
-    return cast(Record, fields), b"".join(lines[:end + 1])
+    return cast(Record, fields), header
 
 
 def read_record(path: str | Path, *, include_raw: bool = False) -> Record:
@@ -588,7 +592,9 @@ def editable_scalar(record: Mapping[str, Any], header: bytes, field: str) -> Any
     return value
 
 
-def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, Any], *, preserve_newlines: bool = False, with_content: bool = False) -> Path | tuple[Path, bytes]:
+def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, Any], *,
+         preserve_newlines: bool = False, with_content: bool = False,
+         receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None) -> Path | tuple[Path, bytes]:
     """Return the edited path, optionally with the exact bytes committed by this operation."""
     root = Path(root).resolve()
     if changes.keys() - (EDITABLE | {"body"}):
@@ -624,6 +630,9 @@ def edit(root: str | Path, record_id: str, revision: str, changes: Mapping[str, 
         if body and not header.endswith((b"\r", b"\n")):
             header += b"\n"
         updated = header + body.encode("utf-8")
+        if receipt is not None:
+            publish_transaction(root, [(path, data, updated), receipt(hashlib.sha256(updated).hexdigest())])
+            return (path, updated) if with_content else path
         fs_ops.replace_bytes(path, data, updated)
     return (path, updated) if with_content else path
 

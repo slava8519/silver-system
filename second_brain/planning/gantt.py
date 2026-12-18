@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from ..core import plan_transaction, state_store, storage
 from ..work.api import (
@@ -18,7 +18,9 @@ from ..work.api import (
 )
 from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
-from .gantt_metrics import plan_metrics
+from .gantt_metrics import plan_metrics, metric_window
+from .gantt_outcomes import delivery_context
+from .delivery_projection import decisions_for, placement, work_summary
 from .gantt_core import (
     CHANGE_MARKER,
     GANTT_END,
@@ -55,15 +57,57 @@ class Gantt:
         self.planning = Planning(root)
         self.root = self.planning.root
 
-    def view(self, plan_id: str, *, include_metrics: bool = True) -> dict[str, Any]:
-        board = KeyResults(self.root).board(plan_id, metric_history=include_metrics)
-        outline = [{**{k: goal[k] for k in ("id", "title", "direction", "directionTitle", "exclusion", "outcome") if k in goal},
-                    "results": [{k: kr[k] for k in ("id", "title", "taskIds", "exclusion", "revision", "outcome") if k in kr}
-                                for kr in goal["results"]]}
-                   for goal in board["objectives"]]
-        return {**board["plan"], "items": board["items"], "objectives": outline, "tree": plan_outline(board),
-                **({"metrics": plan_metrics(board)} if include_metrics else {}),
-                "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"]}
+    def view(
+        self, plan_id: str, *, include_metrics: bool = True, as_of: str | None = None,
+        metric_month: str | None = None, raw_metrics: bool = False,
+    ) -> dict[str, Any]:
+        with storage.vault_lock(self.root, write=False), state_store.read_snapshot():
+            board = KeyResults(self.root).board(plan_id, metric_history=include_metrics)
+            plan = board["plan"]
+            frozen = closed_metadata(self.planning.find("plan", plan_id)[2]) if plan["status"] == "closed" else None
+            if frozen:
+                context = visible_snapshot(self.root, frozen.get("deliveryContext", {}))
+            else:
+                context = delivery_context(self.root, plan_id, board["objectives"])
+        today = (frozen.get("closedDay") or plan["closedAt"][:10]) if frozen else date.today().isoformat()
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
+        day = as_of or today
+        tree = plan_outline(board)
+        tasks = {t["id"]: t for t in board["items"]}
+        outline = []
+        by_key: dict[str, dict[str, Any]] = {}
+        for goal in board["objectives"]:
+            results = []
+            for kr in goal["results"]:
+                fields = ("id", "title", "taskIds", "exclusion", "revision", "outcome")
+                summary = {**work_summary(kr, tasks, today), **placement(kr.get("outcome"))}
+                results.append({**{k: kr[k] for k in fields if k in kr}, **summary})
+                by_key["result/" + kr["id"]] = summary
+            count = context.get("composition", {}).get(goal["id"], {})
+            summary = {**work_summary(goal, tasks, today), "composition": count}
+            included = [r for r in results if not r.get("exclusion")]
+            if included and all(r["planned"] for r in included) and summary["workReadiness"] is None:
+                summary["planned"] = True
+            by_key["objective/" + goal["id"]] = summary
+            fields = ("id", "title", "direction", "directionTitle", "exclusion", "outcome")
+            outline.append({**{k: goal[k] for k in fields if k in goal}, **summary, "results": results})
+        for row in tree:
+            row.update(by_key.get(row["key"], {}))
+            if row["kind"] == "task":
+                task = tasks.get(row["id"], {})
+                row["planned"] = bool(task.get("start") and task["start"] > today
+                                      and not task.get("completed") and not task.get("readiness"))
+        result = {**plan, "items": board["items"], "objectives": outline, "tree": tree,
+                  "composition": context.get("composition", {}),
+                  "decisions": decisions_for(outline, context.get("transfers", []), plan_id, today, tasks),
+                  "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"]}
+        if include_metrics:
+            metrics = plan_metrics(board)
+            month = day[:7] if metric_month is None else metric_month
+            result["metrics"] = metrics if raw_metrics else metric_window(metrics, min(day, today), month)
+            result["metricMonth"] = month
+        return result
 
     def detail(self, task_id: str, *, all_entries: bool = False) -> dict[str, Any]:
         path, _, record, _ = self.planning.find("task", task_id)

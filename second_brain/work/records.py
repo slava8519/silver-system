@@ -262,7 +262,7 @@ class PlanStore(PlanCards):
                             raise ValueError(f"Проверьте {field} в {member_path.relative_to(self.root)}. {error}") from error
                 task = self.task_summary(member_path, record, directions)
                 if include_readiness:
-                    task.update(due_fields(self.root, record, task["path"]))
+                    task.update(due_fields(self.root, record, task["path"], provider=self.readiness, records=sources))
                     task["readiness"] = self.readiness.current_readiness(self.root, record, sources=sources)
                     res = self.readiness.current_resolution(self.root, record, kind="task", sources=sources)
                     if res is not None:

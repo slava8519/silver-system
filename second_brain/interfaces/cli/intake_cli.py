@@ -13,6 +13,20 @@ from ...core import api as brief
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    from ...inbox.api import DEFAULT_WINDOW_SIZE
+
+    prepare = commands.add_parser("inbox-prepare-chunk", help="подготовить окно разбора и локальные коды объектов")
+    prepare.add_argument("--path", help="файл очереди, по умолчанию первый доступный текст")
+    prepare.add_argument("--start-line", type=int)
+    prepare.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
+    prepare.add_argument("--overlap", type=int, default=5)
+    prepare.add_argument("--direction")
+    prepare.add_argument("--include-catalog", choices=("auto", "full", "none"), default="auto")
+    prepare.add_argument("--no-krs", action="store_true")
+    prepare.add_argument("--max-chars", type=int, default=8800, help="бюджет UTF-8 в байтах")
+    prepare.set_defaults(intake=True)
+    chunk = commands.add_parser("inbox-apply-chunk", help="применить разбор окна из JSON с chunk_id и actions на stdin")
+    chunk.set_defaults(intake=True)
     capture_text = commands.add_parser("inbox-text", help="сохранить текст из stdin во входящие")
     capture_text.add_argument("--title", help="название заметки")
     capture_text.add_argument("--request-id", help="постоянный ключ одного поступления текста")
@@ -77,15 +91,19 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     rules = commands.add_parser("inbox-rules", help="прочитать правила разбора по направлениям")
     rules.add_argument("--direction", help="ID одного направления")
     triage = commands.add_parser("inbox-triage", help="показать вопросы владельцу со строками источников")
+    mode = triage.add_mutually_exclusive_group()
+    mode.add_argument("--ask", action="store_true", help="задать вопрос о двух карточках из JSON на stdin")
+    mode.add_argument("--resolved", action="store_true", help="итоги сверки карточек")
     for parser in (pending, rules, triage):
         _page_options(parser)
     history = commands.add_parser("inbox-history", help="сверка, применение и отмена поправок из JSON на stdin")
     retry = commands.add_parser("inbox-retry", help="техническое продолжение разбора по id и actions из JSON на stdin")
-    apply = commands.add_parser("inbox-apply", help="применить разбор одного источника из JSON на stdin")
+    apply = commands.add_parser("inbox-apply", help="применить разбор материала или ответ по карточкам из JSON на stdin")
     resolve = commands.add_parser("inbox-resolve", help="вернуть один вопрос в работу с ответом владельца")
     resolve.add_argument("id")
     resolve.add_argument("clarification")
-    resolve.add_argument("--revision", help="прочитанная clarification_revision для исправления ответа")
+    resolve.add_argument("--owner-confirmed", action="store_true", help="передать дословный ответ владельца по карточкам")
+    resolve.add_argument("--revision", help="revision вопроса по карточкам или clarification_revision ответа по материалу")
     rule = commands.add_parser("inbox-rule", help="сохранить правило направления из JSON на stdin")
     for parser in (capture_text, capture_file, inbox, archive, preview, original, process, people, person, correct, evidence,
                    pending, rules, triage, apply, resolve, rule, history, retry):
@@ -122,9 +140,34 @@ def excerpt_page(
     return page
 
 
+def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
+    from ...inbox.api import apply_chunk, prepare_chunk
+
+    if args.command == "inbox-prepare-chunk":
+        return prepare_chunk(
+            root, path=args.path, start_line=args.start_line, window_size=args.window_size,
+            overlap=args.overlap, direction=args.direction, include_krs=not args.no_krs,
+            include_catalog=args.include_catalog, max_chars=args.max_chars,
+        )
+    request = json.load(sys.stdin)
+    if not isinstance(request, dict) or request.keys() - {"chunk_id", "actions", "default_context", "suggestions"}:
+        raise ValueError("Нужен JSON с chunk_id, actions и при необходимости default_context и suggestions.")
+    key = request.get("chunk_id")
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("Укажите chunk_id полученного окна.")
+    for field in ("actions", "suggestions"):
+        if field == "suggestions" and field not in request:
+            continue
+        values = request.get(field)
+        if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
+            raise ValueError(f"{field} должен быть массивом объектов.")
+    return apply_chunk(root, chunk_id=key, actions=request["actions"],
+                       default_context=request.get("default_context", False), suggestions=request.get("suggestions"))
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...inbox.api import (
-        Batch,
+        Batch, CardQuestions,
         Capture,
         Inbox,
         import_file,
@@ -135,6 +178,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...people.api import People, list_people
     from ...vault.api import history_operation
 
+    if args.command in ("inbox-prepare-chunk", "inbox-apply-chunk"):
+        return _chunk(root, args)
     if args.command in {"inbox-history", "inbox-retry"}:
         data = json.load(sys.stdin)
         if not isinstance(data, dict):
@@ -159,16 +204,27 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             rules = Routing(root).rules()
             return brief.page((r for r in rules if not args.direction or r["direction"] == args.direction),
                               args.limit, args.offset)
-        if args.command in {"inbox-rule", "inbox-apply"}:
+        if args.command in {"inbox-rule", "inbox-apply"} or (args.command == "inbox-triage" and args.ask):
             data = json.load(sys.stdin)
             if not isinstance(data, dict):
                 raise ValueError("Ожидался объект JSON на stdin.")
             if args.command == "inbox-rule":
                 return Routing(root).save_rule(data)
+            if args.command == "inbox-triage":
+                return CardQuestions(root).ask(data)
+            if "card_question" in data:
+                return CardQuestions(root).apply(data)
             return Batch(root).apply(data)
         batch = Batch(root)
         if args.command == "inbox-resolve":
+            if args.id.startswith("card-"):
+                if not args.owner_confirmed:
+                    raise ValueError("Передайте только явный ответ владельца с --owner-confirmed.")
+                return CardQuestions(root).owner(dict(id=args.id, action="answer", revision=args.revision,
+                                                      clarification=args.clarification))
             return batch.resolve(args.id, args.clarification, revision=args.revision)
+        if args.command == "inbox-triage" and args.resolved:
+            return brief.page(CardQuestions(root).items(resolved=True), args.limit, args.offset)
         rows = batch.pending() if args.command == "inbox-new" else batch.triage()
         return brief.page(rows, args.limit, args.offset)
     if args.command == "inbox":

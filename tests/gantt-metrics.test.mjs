@@ -50,73 +50,70 @@ function render(t, {folded = true, presenting = false, closed = false, objective
   return {body, doc, plan, calls};
 }
 
-test("a boolean criterion that repeats its KR keeps just its dated reading and a distinct planned marker", t => {
+test("a repeated boolean criterion keeps false, target, and date in the left cell", t => {
   const {body} = render(t, {boolean:true});
   const metric = body.querySelector(".gantt-result .gantt-metric");
-  assert.equal(metric.querySelector(".gantt-metric-name"), null);
-  assert.match(metric.textAll(), /Критерий не выполнен/);
+  assert.doesNotMatch(metric.textAll(), /Проверить сборку/);
+  assert.match(metric.textAll(), /Цель Да.*Нет/);
   assert.match(metric.querySelector(".gantt-metric-date").textContent, /14/);
-  assert.equal(body.querySelector(".gantt-metric-mark").textContent, "Цель");
+  assert.ok(!body.querySelector(".gantt-metric-mark"));
 });
 
-test("an accepted criterion does not show obsolete failure or depend on a measurement", () => {
+test("acceptance is distinct from an observed value, and must remain verifiable", () => {
   const criterion = {kind:"boolean", resolution:{status:"accepted_by_stakeholder", date:"2025-01-03", source:{path:"Notes/P.md"}}};
-  assert.equal(metricReading(criterion, true), "Принято заказчиком");
-  assert.equal(metricReading({...criterion, measurement:{value:false}}, true), "Принято заказчиком");
+  assert.match(metricReading(criterion, true), /Нет замера.*Принято заказчиком/);
   assert.match(metricReading({...criterion, measurement:{value:false}}), /Нет.*Принято заказчиком.*2025/u);
   criterion.resolution.date = "9999-12-31";
-  assert.equal(metricReading(criterion, true), "Требует сверки");
+  assert.match(metricReading(criterion, true), /Требует сверки/);
   criterion.resolution.date = "2025-01-03";
   criterion.resolution.source.unavailable = true;
-  assert.equal(metricReading({...criterion, measurement:{value:false}}, true), "Требует сверки");
+  assert.match(metricReading({...criterion, measurement:{value:false}}, true), /Требует сверки/);
 });
 
-test("one metric on the collapsed KR has three threshold markers anchored to baseline dates", t => {
+test("thresholds never enter the timeline even with historical checkpoints", t => {
   const {body} = render(t, {presenting:true});
   assert.equal(body.querySelectorAll(".gantt-result .gantt-metric").length, 1);
-  assert.match(body.querySelector(".gantt-metric").textAll(), /6 из 10 циклов/u);
-  assert.equal(body.querySelector(".gantt-metric-date").textContent, "14.02");
-  assert.equal(body.querySelector(".gantt-measure-lead").colSpan, 2);
-  const marks = body.querySelectorAll(".gantt-result .gantt-metric-mark");
-  assert.deepEqual(marks.map(m => m.textContent), ["≥3", "≥7", "≥10"]);
-  assert.equal(parseFloat(marks[0].style.left), 19.5 / 90 * 100);
-  assert.equal(marks[0].dataset.date, "20.01");
+  assert.match(body.querySelector(".gantt-metric").textAll(), /Цель ≥10 циклов.*6 циклов/u);
+  assert.match(body.querySelector(".gantt-metric-date").textContent, /14/);
+  assert.equal(body.querySelectorAll(".gantt-result .gantt-metric-mark").length, 0);
+  assert.equal(body.querySelectorAll(".gantt-cell-track .metric-caption").length, 0);
   assert.equal(body.querySelectorAll(".gantt-task").length, 0);
 });
 
-test("close checkpoints retain their own dates and values in chronological order", t => {
-  const {body} = render(t, {overrides:{points:[
-    {taskId:"a", due:"2025-02-04", target:"7"}, {taskId:"b", due:"2025-02-03", target:"5"},
-  ]}});
-  const marks = body.querySelectorAll(".gantt-metric-mark");
-  assert.deepEqual(marks.map(mark => [mark.dataset.date, mark.textContent]), [["03.02", "≥5"], ["04.02", "≥7"]]);
+test("interim ratio and base errors never look like final progress", t => {
+  const {body} = render(t, {overrides:{period:"month",window:"2025-02",mode:"once",ratio:true,unit:"%",
+    status:"interim",measurement:{value:"0", numerator:0,denominator:5,date:"2025-02-02"}}});
+  assert.match(body.querySelector(".gantt-metric").textAll(),/2025.*Цель ≥10%.*0%.*Промежуточный замер/);
+  assert.match(metricReading({kind:"numeric",status:"noBase",measurement:{value:null}}),/Нет базы/);
+  assert.match(metricReading({kind:"numeric",status:"incompatible"}),/Несопоставимые/);
+  assert.match(metricReading({kind:"numeric",status:"stale"}),/устарели/);
 });
 
 test("the chart exposes a non-count threshold outside the hover title", t => {
   const {body} = render(t, {overrides:{operator:"<=", unit:"мс", title:"Задержка", target:"8.5"}});
-  assert.match(body.querySelector(".gantt-metric").textAll(), /6 мс.*Цель ≤8,5 мс/u);
+  assert.match(body.querySelector(".gantt-metric").textAll(), /Цель ≤8,5 мс.*6 мс/u);
 });
 
 test("compact values separate thresholds from measurements and preserve both criteria", t => {
   const {body, doc} = render(t, {shortLabel:"Полные циклы"});
-  assert.equal(body.querySelectorAll(".gantt-measure-row").length, 2);
+  assert.equal(body.querySelectorAll(".gantt-result .metric-caption").length, 2);
   assert.equal(body.querySelector(".gantt-metric-name").textContent, "Полные циклы");
-  assert.equal(metricReading({kind:"numeric", unit:"%", target:"30", operator:">="}, true), "Цель ≥30%");
-  assert.equal(metricReading({kind:"numeric", unit:"%", measurement:{value:"47.2"}, target:"30", operator:">="}, true), "47,2%");
-  assert.equal(metricReading({kind:"numeric", unit:"мс", measurement:{value:"98"}, target:"100", operator:"<="}, true), "98 мс");
+  assert.equal(metricReading({kind:"numeric", unit:"%", target:"30", operator:">="}, true), "Нет замера · Цель ≥30%");
+  assert.equal(metricReading({kind:"numeric", unit:"%", measurement:{value:"47.2"}, target:"30", operator:">="}, true), "47,2% · Цель ≥30%");
+  assert.equal(metricReading({kind:"numeric", unit:"мс", measurement:{value:"98"}, target:"100", operator:"<="}, true), "98 мс · Цель ≤100 мс");
   body.querySelector(".gantt-metric").click();
   assert.match(doc.querySelector(".editor-dialog-head").textAll(), /Успешные циклы/u);
   doc.querySelector(".gantt-metric-form .work-tools button[type=button]").click();
 });
 
-test("objective placement moves the metric once, calendar events remain and checkpoints do not count as work", t => {
+test("legacy objective placement affects calculation only, the linked work remains accessible", t => {
   const {body, plan} = render(t, {objective:true, folded:false});
-  assert.equal(body.querySelectorAll(".gantt-objective .gantt-metric").length, 1);
+  assert.equal(body.querySelectorAll(".gantt-objective .gantt-metric").length, 0);
   assert.equal(body.querySelectorAll(".gantt-result .gantt-metric-mark").length, 0);
-  assert.equal(body.querySelectorAll(".gantt-task").length, 2);
+  assert.equal(body.querySelectorAll(".gantt-task").length, 5);
   const summary = presentationMetrics(plan, plan.items, dayOf("2025-02-15"));
-  assert.equal(summary.total, 2);
-  assert.equal(summary.milestones, 1);
+  assert.equal(summary.total, 5);
+  assert.equal(summary.milestones, 4);
 });
 
 test("metric settings retain threshold links and submit the selected placement with the plan revision", async t => {
@@ -138,12 +135,27 @@ test("metric settings retain threshold links and submit the selected placement w
 
 test("historical checkpoints have a read-only dialog and never infer measurements from readiness", t => {
   const {body, doc} = render(t, {closed:true});
-  body.querySelector(".gantt-metric-mark").click();
+  body.querySelector(".gantt-metric").click();
   const form = doc.querySelector(".gantt-metric-form");
   assert.equal(form.querySelector("input,select"), null);
   assert.match(form.textAll(), /Срок 03/u);
-  assert.equal(metricReading({kind:"numeric", readiness:90, target:10}), "Цель 10");
+  assert.equal(metricReading({kind:"numeric", readiness:90, target:10}), "Нет замера · Цель 10");
   assert.match(metricReading({kind:"numeric", measurement:{value:"0"}}), /^0$/u);
-  assert.equal(metricReading({kind:"boolean", measurement:{value:false}}), "Нет");
+  assert.equal(metricReading({kind:"boolean", measurement:{value:false}}), "Нет · Цель Да");
   form.querySelector(".work-tools button").click();
+});
+
+test("an interim ratio displays compactly with the prior period and sourced target in details", t => {
+  const {body, doc} = render(t,{overrides:{kind:"numeric", unit:"%", ratio:true, period:"month", window:"2025-03", mode:"once",
+    status:"interim", met:null, confirmedMet:true, confirmedWindow:"2025-02", target:"60",
+    targetBasis:{reason:"Порог согласован", source:{path:"Notes/Target.md",line:4,quote:"Нужно не менее 60%"}},
+    measurement:{date:"2025-03-14", value:"33.33333333333333333333333333", numerator:1, denominator:3},
+    previous:{window:"2025-02",status:"measured", measurement:{value:"60",numerator:60,denominator:100,date:"2025-02-28"}}}});
+  const caption = body.querySelector(".gantt-result .metric-caption");
+  assert.match(caption.textAll(), /Цель ≥60%.*≈33,33%/);
+  caption.click();
+  const facts = doc.querySelector(".gantt-metric-form").textAll();
+  assert.match(facts,/1 \/ 3.*Промежуточный замер.*Подтверждено.*фев.*Предыдущий месяц.*60 \/ 100/u);
+  assert.match(facts,/Порог согласован.*Нужно не менее 60%/);
+  assert.doesNotMatch(facts,/333333/);
 });

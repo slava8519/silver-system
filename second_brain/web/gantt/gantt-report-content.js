@@ -1,3 +1,4 @@
+import {deliveryReport} from "./delivery-report.js";
 import {agreedDates, appendOutcome} from "./gantt-outcomes.js";
 import {uiLocale, uiText, english} from "../shared/i18n.js";
 import {formatUtcDate} from "../shared/date-format.js";
@@ -252,7 +253,7 @@ function objectiveFolds(ui, expanded) {
   return {add, finish};
 }
 
-export function reportContent(ui, report, scope, editing, onEdit, {expanded = new Set(), tools = null, onOutcome = null, onReload = null} = {}) {
+export function reportContent(ui, report, scope, editing, onEdit, {expanded = new Set(), tools = null, onOutcome = null, onReload = null, presenting = false, onFragments = null} = {}) {
   const {node} = ui;
   const body = node("div", "period-body");
   body.tabIndex = 0;
@@ -260,7 +261,10 @@ export function reportContent(ui, report, scope, editing, onEdit, {expanded = ne
   body.setAttribute("aria-label", uiText("Отчёт по месяцам"));
   const ctx = {editing, onEdit, onOutcome, onReload, asOf: report.asOf};
   const folds = scope ? null : objectiveFolds(ui, expanded);
-  for (const objective of report.objectives) {
+  if (report.formatVersion === 2) {
+    deliveryReport(ui, body, report, scope, folds, {...ctx, presenting, onFragments, monthName:reportMonth,
+      canEdit:!!onOutcome && !presenting && !report.snapshotId && !report.readOnly});
+  } else for (const objective of report.objectives) {
     const results = objective.results.filter(r => !scope || scope === objective.id || scope === r.id);
     if (scope && scope !== objective.id && !results.length) continue;
     const group = node("section", "period-objective");
@@ -290,7 +294,7 @@ export function reportContent(ui, report, scope, editing, onEdit, {expanded = ne
     body.append(group);
   }
   folds?.finish(tools);
-  appendTransfers(ui, body, report, scope);
+  if (report.formatVersion !== 2) appendTransfers(ui, body, report, scope);
   if (!body.children.length) body.append(node("p", "period-hint", scope ? uiText("Нет данных по выбранной цели или КР")
     : uiText("В выбранном периоде нет данных для отчёта.")));
   return body;

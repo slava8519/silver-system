@@ -12,6 +12,10 @@ function reportHash(ctx, mode = "report") {
   if (mode !== "chart") params.set("tab", mode);
   if (!ctx.data.snapshotId) params.set("asOf", ctx.data.asOf);
   else if (mode === "report") params.set("snapshot", ctx.data.snapshotId);
+  params.delete("metricMonth");
+  params.delete("legacy");
+  if (ctx.data.metricMonth && (!ctx.data.snapshotId || mode !== "report")) params.set("metricMonth", ctx.data.metricMonth);
+  if (ctx.legacy && !ctx.data.snapshotId) params.set("legacy", "1");
   if (ctx.scope) params.set("okr", ctx.scope);
   if (ctx.presenting) params.set("present", "1");
   return "#plan/" + encodeURIComponent(ctx.id) + (params.size ? "?" + params : "");
@@ -43,7 +47,8 @@ function reportFilters(ctx, tools) {
   // to every objective. The user can explicitly clear the filter instead.
   const unavailable = ctx.scope && !choices.has(ctx.scope);
   if (unavailable) {
-    const move = data.transfers?.find(row => row.ownerKey?.split("/")[1] === ctx.scope);
+    const move = data.decisions?.find(row => row.resultId === ctx.scope) ||
+      data.transfers?.find(row => row.ownerKey?.split("/")[1] === ctx.scope);
     scope.append(option(ctx.scope, move?.title || uiText("Нет данных по выбранной цели или КР")));
   }
   scope.value = ctx.scope;
@@ -66,33 +71,62 @@ function reportFilters(ctx, tools) {
     else asOf.value = data.asOf;
   });
   tools.append(asOf);
-  if (!data.snapshots?.length) return !unavailable;
+  if (data.formatVersion === 2 && !data.snapshotId) {
+    const month = node("input", "period-date metric-window");
+    month.type = "month";
+    month.setAttribute("aria-label", uiText("Месяц замера"));
+    month.title = uiText("Месяц замера");
+    month.value = data.metricMonth || data.asOf.slice(0,7);
+    month.disabled = data.readOnly;
+    month.addEventListener("change", () => {
+      if (month.value && month.validity.valid) read(ctx, data.asOf, "", false, false, month.value);
+      else month.value = data.metricMonth;
+    });
+    const label = node("label", "metric-filter", uiText("Замеры"));
+    label.append(month);
+    tools.append(label);
+  }
+  if (!data.snapshotId) {
+    tools.append(ui.button(uiText("Обновить"), "gantt-tool", () => read(ctx, data.asOf, "", false, false, data.metricMonth)));
+  }
+  if (!data.snapshots?.length && !data.hasLegacyEdits && !ctx.legacy && !data.snapshotId) return !unavailable;
   const snapshots = picker(ui, uiText("Снимки отчёта"));
   snapshots.className = "period-snapshots";
   snapshots.append(option("", uiText("Текущий отчёт")));
-  for (const item of data.snapshots) {
+  if (data.hasLegacyEdits || ctx.legacy) snapshots.append(option("legacy", uiText("Прежние ячейки отчёта")));
+  for (const item of data.snapshots || []) {
     const when = formatUtcDate(item.asOf) + " · " + formatLocalDateTime(item.createdAt);
     snapshots.append(option(item.id, uiText("Снимок на ") + when));
   }
-  snapshots.value = data.snapshotId || "";
-  snapshots.addEventListener("change", () => read(ctx, "", snapshots.value));
+  snapshots.value = data.snapshotId || (ctx.legacy ? "legacy" : "");
+  snapshots.addEventListener("change", () => {
+    const legacy = snapshots.value === "legacy";
+    const snapshot = legacy ? "" : snapshots.value;
+    read(ctx, snapshot ? "" : data.asOf, snapshot, false, false, null, legacy);
+  });
   tools.append(snapshots);
   return !unavailable;
 }
 
-async function edit(ctx, changes) {
+function readOptions(data, legacy) {
+  return legacy ? {legacy:1} : data.metricMonth ? {metricMonth:data.metricMonth} : {};
+}
+
+async function edit(ctx, changes, fragments = false) {
   const {data, ui} = ctx;
   const saved = await ui.api("plan/report/edit", {
-    id: ctx.id, asOf: data.asOf, revision: data.revision, cells: changes,
+    id: ctx.id, asOf: data.asOf, revision: data.revision, ...readOptions(data, ctx.legacy),
+    [fragments ? "fragments" : "cells"]: changes,
   });
   return () => {
     if (!ctx.view.isConnected) return;
     ctx.data = saved;
     draw(ctx, true);
     const focus = [...ctx.view.querySelectorAll(".period-edit")].find(b =>
-      b.dataset.month === changes[0].month && b.dataset.result === changes[0].resultId);
+      fragments ? b.dataset.fragment === changes[0].field && b.dataset.goal === changes[0].objectiveId :
+        b.dataset.month === changes[0].month && b.dataset.result === changes[0].resultId);
     focus?.focus({preventScroll:true});
-    announceStatus(ctx.live, uiText("Ячейка сохранена."));
+    announceStatus(ctx.live, fragments ? uiText("Текст отчёта обновлён.") : uiText("Ячейка сохранена."));
   };
 }
 
@@ -126,7 +160,7 @@ function reportTools(ctx) {
 }
 
 async function editOutcome(ctx, key, trigger) {
-  if (ctx.busy || !ctx.editing || ctx.data.readOnly || ctx.presenting || editorDialogOpen()) return;
+  if (ctx.busy || (!ctx.editing && ctx.data.formatVersion !== 2) || ctx.data.readOnly || ctx.data.snapshotId || ctx.presenting || editorDialogOpen()) return;
   const {ui, data, feedback} = ctx;
   const previousFocus = rememberFocus(ctx.view);
   trigger.disabled = true;
@@ -143,7 +177,8 @@ async function editOutcome(ctx, key, trigger) {
     }
     openOutcome(ui, plan, key, trigger, async message => {
       if (!ctx.view.isConnected) return;
-      await read(ctx, data.asOf, "", false, true);
+      const latest = data.formatVersion === 2 && data.readinessAsOf > data.asOf ? data.readinessAsOf : data.asOf;
+      await read(ctx, latest, "", false, ctx.editing, data.metricMonth);
       announceStatus(ctx.live, message);
     });
   } catch (error) {
@@ -165,7 +200,8 @@ function draw(ctx, keepScroll = false) {
   const tools = reportTools(ctx);
   const body = reportContent(ui, data, ctx.scope, ctx.editing && !ctx.presenting, cells => edit(ctx, cells), {
     onOutcome:(key, trigger) => editOutcome(ctx, key, trigger),
-    onReload:() => read(ctx, data.asOf, "", false, ctx.editing),
+    onReload:() => read(ctx, data.asOf, "", false, ctx.editing, data.metricMonth),
+    onFragments:changes => edit(ctx, changes, true), presenting:ctx.presenting,
     expanded: ctx.expanded, tools: tools.querySelector(".gantt-toolbar-main"),
   });
   ctx.readinessStamp.hidden = !data.readinessAsOf || data.readinessAsOf === data.asOf ||
@@ -179,12 +215,13 @@ function draw(ctx, keepScroll = false) {
   history.replaceState(history.state, "", reportHash(ctx));
 }
 
-async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = false) {
+async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = false, metricMonth = null, legacy = ctx.legacy) {
   if (ctx.busy) return;
   const {ui, id, view, feedback} = ctx;
   const previousFocus = rememberFocus(view);
   const focusControl = previousFocus?.dataset?.control;
-  const isPeriodDate = previousFocus?.classList?.contains("period-date");
+  const isMetricWindow = previousFocus?.classList?.contains("metric-window");
+  const isPeriodDate = previousFocus?.classList?.contains("period-date") && !isMetricWindow;
   const isSnapshots = previousFocus?.classList?.contains("period-snapshots");
   let hadError = false;
   ctx.busy = true;
@@ -194,12 +231,17 @@ async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = fals
   try {
     const params = new URLSearchParams({id});
     if (snapshot) params.set("snapshotId", snapshot);
-    else if (asOf) params.set("asOf", asOf);
+    else {
+      if (asOf) params.set("asOf", asOf);
+      if (legacy) params.set("legacy", "1");
+      else if (metricMonth) params.set("metricMonth", metricMonth);
+    }
     const result = save
-      ? await ui.api("plan/report/save", {id, asOf, revision:ctx.data.revision})
+      ? await ui.api("plan/report/save", {id, asOf, revision:ctx.data.revision, ...readOptions(ctx.data, legacy)})
       : await ui.api("plan/report?" + params);
     if (!view.isConnected) return;
     ctx.data = result;
+    ctx.legacy = !!legacy && !snapshot;
     ctx.editing = keepEdit && !result.readOnly;
     feedback.textContent = "";
     draw(ctx, keepEdit);
@@ -219,7 +261,8 @@ async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = fals
         restoreFocus(feedback.querySelector("button"), {fallback: feedback, container: view, afterFrame: true});
       } else if (previousFocus) {
         const replacement = focusControl ? view.querySelector('[data-control="' + focusControl + '"]')
-          : isPeriodDate ? view.querySelector(".period-date")
+          : isMetricWindow ? view.querySelector(".metric-window")
+          : isPeriodDate ? view.querySelector(".period-date:not(.metric-window)")
           : isSnapshots ? view.querySelector(".period-snapshots")
           : null;
         restoreFocus(previousFocus, {fallback: replacement || view.querySelector(".period-body"), container: view, afterFrame: true});
@@ -279,5 +322,5 @@ export async function openPlanReport(ui, view, id, query, setDispose) {
     observer.observe(view.parentNode, {childList:true});
     life.signal.addEventListener("abort", () => observer.disconnect(), {once:true});
   }
-  await read(ctx, query.get("asOf") || "", query.get("snapshot") || "");
+  await read(ctx, query.get("asOf") || "", query.get("snapshot") || "", false, false, query.get("metricMonth"), query.get("legacy") === "1");
 }

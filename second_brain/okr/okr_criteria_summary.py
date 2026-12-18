@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, Inexact, localcontext
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import brief, storage
 from .metric_progress import rounded_progress
+from .metric_periods import metric_window
 from .okr_core import effective_history, latest_observation, observation_reference, protect_evidence_text, read_ledger
 from .okr_criteria_events import Criteria, read_criteria
 
@@ -49,7 +51,7 @@ def assign_criterion_shares(criteria: list[dict[str, Any]]) -> list[dict[str, An
 def _factual_progress(
     criterion: Mapping[str, Any], measure: Mapping[str, Any] | None, baseline: Mapping[str, Any] | None,
 ) -> str | None:
-    if not measure or measure["source"].get("unavailable"):
+    if not measure or measure.get("value") is None or measure["source"].get("unavailable"):
         return None
     if baseline and measure["date"] < baseline["date"]:
         return None
@@ -109,13 +111,19 @@ def summarize(
     for definition in criteria.values():
         c = dict(definition)
         c.pop("requestHash")
+        if "definition" in c:
+            c["definition"] = _resolve(root, c["definition"], records)
+        c["targetHistory"] = [_resolve(root, item, records) for item in c["targetHistory"]]
+        if c["targetHistory"]:
+            last = c["targetHistory"][-1]
+            c["targetBasis"] = {k: last[k] for k in ("changedAt", "actor", "ownerConfirmed", "reason", "source") if k in last}
         for key in ("history", "baselineHistory"):
             if key == "history" and c["primary"]:
                 c[key] = metric_history
             else:
                 ordered = sorted(c[key], key=lambda row: row["date"])
                 if not detailed:
-                    if include_history:
+                    if include_history or c.get("period") == "month":
                         ordered = effective_history(ordered)
                     else:
                         latest = latest_observation(ordered)
@@ -129,7 +137,14 @@ def summarize(
         c["baseline"] = latest_observation(c["baselineHistory"])
         c["met"] = None
         after_baseline = not c["baseline"] or measure and measure["date"] >= c["baseline"]["date"]
-        if measure and after_baseline and not measure["source"].get("unavailable"):
+        if (c.get("period", "point") != "point"
+                or measure and (measure.get("unit", c["unit"]) != c["unit"] or measure.get("period", "point") != "point")):
+            c = metric_window([c], date.today().isoformat(), keep_proof=True)[0]
+            c["met"] = c["confirmedMet"]
+            measure = c["measurement"]
+            if c["baseline"] and c["baseline"].get("unit", c["unit"]) != c["unit"]:
+                c["baseline"] = None
+        elif measure and after_baseline and not measure["source"].get("unavailable"):
             if c["kind"] == "boolean":
                 c["met"] = measure["value"]
             elif c["target"] is not None:
@@ -160,6 +175,9 @@ def summarize(
         else:
             c["excludedFromCalculation"] = False
             c["effectiveProgress"] = "100" if c["met"] is True else c["factualProgress"]
+            if c.get("period") in ("month", "quarter") and c["met"] is not True:
+                # A promising running total is not an accepted result, nor does it reverse a missed month.
+                c["effectiveProgress"] = None if c["met"] is None else "0"
         if detailed or include_history:
             c["resolutionHistory"] = res_hist
         else:
@@ -207,9 +225,13 @@ def criterion_page(
     ledger = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
     records: dict[Path, Any] = {}
     current = latest_observation(ledger)
-    metric = [_resolve(root, current, records)] if current else []
+    if any(c["primary"] and c.get("period") == "month" for c in criteria.values()):
+        metric = [_resolve(root, entry, records) for entry in effective_history(ledger)]
+    else:
+        metric = [_resolve(root, current, records)] if current else []
     card = summarize(root, record, metric, False, criteria=criteria, records=records)
     item = next(c for c in card["criteria"] if c["id"] == identifier)
+    item.pop("confirmation", None)
     brief.clip_fields(item, ("title", "unit"))
     detail = {"id": record["id"], "path": path.relative_to(root).as_posix(), "revision": record["revision"],
               "criterion": item, "criteriaMet": card["criteriaMet"], "criteriaTotal": len(criteria)}
@@ -224,6 +246,6 @@ def criterion_page(
         # Equal values from different samples must still verify their own source.
         active = latest_observation(events) if field in ("history", "baselineHistory") else None
         displayed = item["measurement" if field == "history" else "baseline"]
-        page["items"] = [displayed if entry is active else _resolve(root, entry, records) for entry in page["items"]]
+        page["items"] = [displayed if entry is active and displayed and displayed["date"] == entry["date"] else _resolve(root, entry, records) for entry in page["items"]]
         detail.update(page)
     return detail

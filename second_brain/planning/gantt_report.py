@@ -2,98 +2,39 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 import json
 from pathlib import Path, PurePosixPath
 import re
-from typing import Any, Iterator, Mapping, Sequence, TypedDict, cast
+from typing import Any, Iterator, Mapping, Sequence, cast
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 
-from ..okr.api import resolve_observation_source, visible_snapshot
+from ..okr.api import resolve_observation_source
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources
 from ..work.api import closed_metadata, snapshot_digest
+from .delivery_markdown import delivery_lines
+from .delivery_projection import delivery_report, plan_day
+from .delivery_types import (
+    DeliveryReportContent,
+    GanttReportData,
+    ReportCell,
+    ReportCellPart,
+    ReportDraftChange,
+    ReportSnapshotEntry,
+    ReportSnapshotMeta,
+    ReportSourceRef,
+    ReportState,
+)
 from .gantt import Gantt
+from .report_fragments import (
+    apply_fragments, freeze_fragments, prepare_fragments, validate_fragments, visible_edition,
+)
 from .report_months import project_quarter, quarter_months
 from .report_outcomes import move_text, ongoing_text, outcome_text
-
-
-class ReportSourceRef(TypedDict, total=False):
-    id: str
-    path: str
-    line: int
-    kind: str
-    ref: str
-    quote: str
-    href: str
-    section: str
-    archivePlan: str
-    unavailable: bool
-
-
-class _ReportCellPartRequired(TypedDict):
-    text: str
-    edited: bool
-    manual: bool
-    sources: list[ReportSourceRef]
-
-
-class ReportCellPart(_ReportCellPartRequired, total=False):
-    editedAsOf: str
-
-
-class ReportDraftChange(TypedDict):
-    resultId: str
-    month: str
-    field: str
-    text: str | None
-    sources: list[ReportSourceRef]
-    actor: str
-    asOf: str
-    changedAt: str
-
-
-class ReportSnapshotMeta(TypedDict):
-    id: str
-    asOf: str
-    createdAt: str
-    path: str
-
-
-class ReportSnapshotEntry(TypedDict):
-    id: str
-    path: str
-    asOf: str
-    createdAt: str
-    sha256: str
-    data: dict[str, Any]
-    revision: str
-
-
-class ReportState(TypedDict):
-    changes: list[ReportDraftChange]
-    snapshots: list[ReportSnapshotEntry]
-
-
-class _GanttReportDataRequired(TypedDict):
-    id: str
-    title: str
-    asOf: str
-    months: list[str]
-    objectives: list[dict[str, Any]]
-    transfers: list[dict[str, Any]]
-    readinessAsOf: str
-
-
-class GanttReportData(_GanttReportDataRequired, total=False):
-    readOnly: bool
-    snapshotId: str | None
-    planRevision: str
-    revision: str
-    snapshots: list[ReportSnapshotMeta]
 
 
 CellKey = tuple[str, str, str]
@@ -107,7 +48,7 @@ def _key(row: Mapping[str, Any]) -> CellKey:
 
 
 def _version(data: Mapping[str, Any]) -> str:
-    return snapshot_digest(["gantt-report-v1", data])
+    return snapshot_digest(["gantt-report-v2" if data.get("formatVersion") == 2 else "gantt-report-v1", data])
 
 
 def _relative(as_of: str, identifier: str) -> str:
@@ -149,6 +90,7 @@ def _state(root: Path, identifier: str) -> ReportState:
     try:
         if not isinstance(state, dict) or not all(isinstance(state[k], list) for k in ("changes", "snapshots")):
             raise ValueError
+        validate_fragments(state.get("fragments", []))
         for change in state["changes"]:
             if (not all(isinstance(k, str) and k for k in _key(change))
                     or not storage.iso_date(change["asOf"]) or change["month"] not in quarter_months(change["asOf"])
@@ -211,6 +153,10 @@ def _references(root: Path, entry: ReportDraftChange, cache: dict[Path, Any], fr
         except (KeyError, TypeError) as error:
             raise storage.ConflictError(_INVALID) from error
     return refs
+
+
+def freeze_report_fragments(root: Path, plan_id: str) -> list[dict[str, Any]]:
+    return freeze_fragments(root, _state(root, plan_id).get("fragments", []))
 
 
 def freeze_report_edits(root: Path, plan_id: str) -> list[ReportDraftChange]:
@@ -332,6 +278,8 @@ def _markdown(data: GanttReportData, identifier: str, created: str, en: bool) ->
               "title": title, "as_of": data["asOf"], "created_at": created}
     lines = ["---", *(k + ": " + json.dumps(v, ensure_ascii=False) for k, v in fields.items()), "---", "",
              "# " + storage.markdown_label(title), ""]
+    if data.get("formatVersion") == 2:
+        return ("\n".join([*lines, *delivery_lines(cast(DeliveryReportContent, data), en)]) + "\n").encode()
     stamp = data["readinessAsOf"]
     if stamp != data["asOf"] and any(row.get("readiness") is not None
                                       for goal in data["objectives"] for row in (goal, *goal["results"])):
@@ -387,7 +335,14 @@ def redact_gantt_report(root: Path, path: Path, raw: str) -> str:
                 for en in (False, True):
                     row_data = cast(GanttReportData, row["data"])
                     if _markdown(row_data, row["id"], row["createdAt"], en).decode() == raw:
-                        visible = cast(GanttReportData, visible_snapshot(root, row["data"]))
+                        visible = cast(GanttReportData, visible_edition(root, row["data"]))
+                        # Preserve citation line numbers and unrelated public rows when an
+                        # issued fragment loses its evidence. Never change the stored file.
+                        if visible.get("formatVersion") == 2:
+                            for old, goal in zip(row["data"]["objectives"], visible["objectives"]):
+                                for field in ("summary", "escalation"):
+                                    if old[field]["status"] == "current" and goal[field]["status"] == "stale":
+                                        goal[field].update(status="current", text="[…]")
                         safe = _markdown(visible, row["id"], row["createdAt"], en).decode()
                         if len(safe.splitlines()) == len(raw.splitlines()):
                             return safe
@@ -418,13 +373,17 @@ def report_integrity(root: Path, plan_id: str) -> tuple[list[dict[str, Any]], li
         for edit in _edits(state, "9999-12-31").values() if edit["text"] is not None
         for ref in edit["sources"] if ref.get("kind") not in ("task", "key_result")
     ]
+    for entry in state.get("fragments", []):
+        refs.extend(entry["sources"])
     return refs, problems
 
 
 class GanttReport:
     """One projection for the dashboard and the command-line editor."""
 
-    def __init__(self, root: Path | str) -> None:
+    def __init__(self, root: Path | str, *, legacy: bool = False, metric_month: str | None = None) -> None:
+        self.legacy = legacy
+        self.metric_month = metric_month
         self.gantt = Gantt(root)
         self.root = self.gantt.root
 
@@ -434,7 +393,7 @@ class GanttReport:
             raise FileNotFoundError("Не найден снимок отчёта в выбранном плане.")
         _verify_markdown(self.root, row)
         return cast(GanttReportData, {
-            **visible_snapshot(self.root, row["data"]),
+            **visible_edition(self.root, row["data"]),
             "revision": _version(row["data"]),
             "planRevision": plan_revision,
             "snapshotId": identifier,
@@ -444,15 +403,27 @@ class GanttReport:
 
     def _draft(self, state: ReportState, identifier: str, as_of: str | None) -> GanttReportData:
         with state_store.read_snapshot():
-            data = project_quarter(self.gantt, identifier, as_of)
-            frozen = closed_metadata(self.gantt.planning.find("plan", identifier)[2]) if data["readOnly"] else None
-            if frozen and "reportEdits" in frozen:
-                _overlay(self.root, data, {"changes": frozen["reportEdits"], "snapshots": []}, sealed=True)
+            view = self.gantt.view(identifier, raw_metrics=True)
+            frozen = closed_metadata(self.gantt.planning.find("plan", identifier)[2]) if view["status"] == "closed" else None
+            if not self.legacy and view["objectives"] and (not frozen or "deliveryContext" in frozen):
+                today = (frozen.get("closedDay") or view["closedAt"][:10]) if frozen else date.today().isoformat()
+                day = as_of if as_of is not None else (today if frozen else plan_day(view["title"], today))
+                months = quarter_months(day)
+                if frozen and day > today:
+                    raise ValueError("Выберите дату не позднее закрытия плана.")
+                raw_data: dict[str, Any] = dict(delivery_report(view, day, months, today, self.metric_month))
+                entries = frozen.get("reportFragments", []) if frozen else state.get("fragments", [])
+                apply_fragments(self.root, raw_data, entries, frozen=bool(frozen))
+                raw_data["hasLegacyEdits"] = bool(frozen.get("reportEdits") if frozen else state["changes"])
             else:
-                _overlay(self.root, data, state)
+                raw_data = project_quarter(self.gantt, identifier, as_of, view=view)
+                if frozen and "reportEdits" in frozen:
+                    _overlay(self.root, raw_data, {"changes": frozen["reportEdits"], "snapshots": []}, sealed=True)
+                else:
+                    _overlay(self.root, raw_data, state)
         return cast(GanttReportData, {
-            **visible_snapshot(self.root, data),
-            "revision": _version(data),
+            **visible_edition(self.root, raw_data),
+            "revision": _version(raw_data),
             "snapshots": _snapshots(state),
         })
 
@@ -484,10 +455,29 @@ class GanttReport:
         new_rev = state_store.effective_revision(self.root, "plan", plan_id, plan["md_revision"], state_bytes=after)
         return path, before, after, new_rev
 
+    def brief(self, plan_id: str, as_of: str, revision: str, fragments: Sequence[Mapping[str, Any]], *, actor: str) -> dict[str, Any]:
+        with storage.write_lock(self.root):
+            state = _state(self.root, plan_id)
+            data = self._checked(state, plan_id, as_of, revision)
+            entries = state.setdefault("fragments", [])
+            changes = prepare_fragments(self.root, dict(data), entries, [dict(f) for f in fragments], actor)
+            if not changes:
+                return cast("dict[str, Any]", data)
+            entries.extend(changes)
+            path, before, after, _ = self._prepare(data, state)
+            self._checked(_state(self.root, plan_id), plan_id, as_of, revision)
+            for entry in changes:
+                require_shared_sources(self.root, entry["sources"])
+                evidence.verify_sources(self.root, entry["sources"], allow_originals=True)
+            storage.publish_transaction(self.root, [(path, before, after)])
+            return cast("dict[str, Any]", self._draft(state, plan_id, as_of))
+
     def edit(self, plan_id: str, as_of: str, revision: str, cells: Sequence[Mapping[str, Any]], *, actor: str) -> dict[str, Any]:
         with storage.write_lock(self.root):
             state = _state(self.root, plan_id)
             data = self._checked(state, plan_id, as_of, revision)
+            if data.get("formatVersion") == 2:
+                raise ValueError("В отчёте по сдачам изменяются только саммари и проблемы цели.")
             changed = _changes(self.root, data, cells, actor)
             if not changed:
                 return cast("dict[str, Any]", data)
@@ -511,6 +501,8 @@ class GanttReport:
             content: dict[str, Any] = {
                 key: data_map[key] for key in ("id", "title", "asOf", "readinessAsOf", "months", "objectives", "transfers")
             }
+            if data.get("formatVersion") == 2:
+                content.update({k: data_map[k] for k in ("formatVersion", "metricMonth", "decisions")})
             identifier = _identity(content)
             if any(row["id"] == identifier for row in state["snapshots"]):
                 return cast("dict[str, Any]", self._snapshot(state, identifier, data.get("planRevision", "")))

@@ -20,9 +20,17 @@ function addControls(ui, where, ...controls) {
 }
 function checkReading(ui, entry, criterion, root) {
   const box = ui.node("div", "okr-check-value");
-  if (!entry) { box.append("—"); return box; }
-  const value = criterion.kind === "boolean" ? (entry.value ? uiText("Да") : uiText("Нет")) : quantity(entry.value, criterion.unit);
+  if (!entry) {
+    const status = criterion.status;
+    box.append(status === "missing" ? uiText("Нет замера") : status === "incompatible" ? uiText("Несопоставимые данные") :
+      status === "unavailable" ? uiText("Источник недоступен") : status === "stale" ? uiText("Данные устарели") : "—");
+    return box;
+  }
+  const value = criterion.kind === "boolean" ? (entry.value ? uiText("Да") : uiText("Нет")) :
+    entry.denominator === 0 ? uiText("Нет базы для расчёта") : quantity(entry.value, entry.unit ?? criterion.unit);
   box.append(ui.node("strong", "", value), ui.node("small", "okr-sub", observationDateText(entry.date)));
+  if (entry.numerator != null) box.append(ui.node("small", "okr-sub", entry.numerator + " / " + entry.denominator));
+  if (entry === criterion.measurement && criterion.status === "interim") box.append(ui.node("small", "okr-sub", uiText("Промежуточный замер")));
   if (entry.source) box.append(evidence(ui, root, entry.source));
   return box;
 }
@@ -43,6 +51,8 @@ function criterionVerdict(criterion) {
   }
   if (criterion.met === true) return uiText("Выполнен");
   if (criterion.met === false) return uiText("Не выполнен");
+  if (criterion.status === "interim") return uiText("Промежуточный замер");
+  if (criterion.status === "noBase") return uiText("Нет базы для расчёта");
   if (!criterion.measurement) return uiText("Проверка не записана");
   if (criterion.measurement.source?.unavailable) return uiText("Источник недоступен");
   if (criterion.baseline && criterion.measurement.date < criterion.baseline.date) return uiText("Замер раньше исходной точки");
@@ -61,13 +71,22 @@ function criteriaPanel(ui, card, historical, done) {
       const tr = body.insertRow();
       const name = node("th","",c.title); name.scope = "row";
       if (c.primary) name.append(node("small", "okr-sub",uiText("Основная метрика")));
+      if (c.window) name.append(node("small", "okr-sub", c.window));
+      if (c.period === "month") name.append(node("small", "okr-sub",
+        c.mode === "every" ? uiText("Поддерживать каждый месяц") : uiText("Достичь за один месяц")));
+      if (c.period === "test") name.append(node("small", "okr-sub", uiText("По итогам теста")));
+      if (c.period === "check") name.append(node("small", "okr-sub", uiText("По итогам проверки")));
       tr.append(name);
-      cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,c,card.root));
-      cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
+      cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,{...c,status:null},card.root));
+      const thresholdCell = cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
+      const basis = c.targetBasis || c.definition;
+      if (basis?.reason) thresholdCell.append(node("small", "okr-sub", basis.reason));
+      if (basis?.source) thresholdCell.append(evidence(ui, card.root, basis.source));
       cell(ui,tr,uiText("Последняя проверка"),checkReading(ui,c.measurement,c,card.root));
       const needsReview = c.resolution?.status === "accepted_by_stakeholder" && !acceptedOn(c);
       const verdict = cell(ui,tr,uiText("Итог"),node("span", needsReview ? "okr-sub" : c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
         criterionVerdict(c)));
+      if (c.confirmedWindow) verdict.append(node("small", "okr-sub", c.confirmedWindow));
       const decision = c.resolution;
       if (decision?.date) verdict.append(node("small", "okr-sub", observationDateText(decision.date)));
       if (decision?.reason) verdict.append(node("small", "okr-sub", decision.reason));
@@ -85,7 +104,8 @@ function criteriaPanel(ui, card, historical, done) {
     const history = node("details","okr-audit");
     const records = [];
     function past(name, rows, c, label) {
-      for (const r of (rows || []).slice(0,-1).reverse()) {
+      const end = rows === c.history && !c.measurement ? undefined : -1;
+      for (const r of (rows || []).slice(0, end).reverse()) {
         const li = node("li"); li.append(node("span","", name + " · " + label),checkReading(ui,r,c,card.root)); records.push(li);
       }
     }
@@ -93,8 +113,11 @@ function criteriaPanel(ui, card, historical, done) {
     for (const c of criteria) {
       past(c.title,c.history,c,uiText("проверка")); past(c.title,c.baselineHistory,c,uiText("исходная точка"));
       for (const change of (c.targetHistory || []).slice().reverse()) {
-        records.push(node("li","", c.title + " · " + timestampDateText(change.changedAt) + " · " +
-          (symbols[change.fromOperator] ? symbols[change.fromOperator] + " " : "") + (change.fromTarget == null ? "—" : quantity(change.fromTarget,c.unit)) + " → " + symbols[change.operator] + " " + quantity(change.target,c.unit)));
+        const li = node("li","", c.title + " · " + timestampDateText(change.changedAt) + " · " +
+          (symbols[change.fromOperator] ? symbols[change.fromOperator] + " " : "") + (change.fromTarget == null ? "—" : quantity(change.fromTarget,change.fromUnit ?? c.unit)) + " → " + symbols[change.operator] + " " + quantity(change.target,change.unit ?? c.unit));
+        if (change.reason) li.append(node("small", "okr-sub", change.reason));
+        if (change.source) li.append(evidence(ui, card.root, change.source));
+        records.push(li);
       }
     }
     if (records.length) {

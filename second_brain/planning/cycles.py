@@ -28,7 +28,8 @@ import re
 from ..core import state_store, storage
 from .cycle_facts import freeze_event_links
 from .gantt_groups import GanttGroups
-from .gantt_report import freeze_report_edits
+from .gantt_report import freeze_report_edits, freeze_report_fragments
+from .gantt_outcomes import delivery_context
 from .report_months import freeze_report_events
 from ..okr.api import KeyResults
 from .planning import Planning
@@ -53,6 +54,8 @@ class Cycles:
             view["groupJournals"] = journals
         view["eventLinks"] = freeze_event_links(self.planning, view["items"])
         view["reportEvents"] = freeze_report_events(self.planning.root, view, structure)
+        view["deliveryContext"] = delivery_context(self.planning.root, plan["id"], structure["objectives"])
+        view["reportFragments"] = freeze_report_fragments(self.planning.root, plan["id"])
         view["reportEdits"] = freeze_report_edits(self.planning.root, plan["id"])
         return {**view, "okr": structure, "revision": snapshot_digest(["close-plan-okr", view, structure])}
 
@@ -65,6 +68,8 @@ class Cycles:
             view.pop("eventLinks", None)
             view.pop("reportEvents", None)
             view.pop("reportEdits", None)
+            view.pop("reportFragments", None)
+            view.pop("deliveryContext", None)
             structure = view.pop("okr", None)
             if structure and structure["objectives"]:
                 goals = structure["objectives"]
@@ -97,7 +102,8 @@ class Cycles:
             closed_at = instant.isoformat(timespec="microseconds")
             meta = {"version": 1, "id": plan_id, "title": plan["title"], "revision": revision,
                     "closedAt": closed_at, "closedDay": instant.astimezone().date().isoformat(),
-                    "eventLinks": preview["eventLinks"],
+                    "eventLinks": preview["eventLinks"], "deliveryContext": preview["deliveryContext"],
+                    "reportFragments": preview["reportFragments"],
                     "okr": preview["okr"], "reportEvents": preview["reportEvents"], "reportEdits": preview["reportEdits"]}
             if preview.get("exclusions"):
                 meta["exclusions"] = preview["exclusions"]

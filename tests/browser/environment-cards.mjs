@@ -137,6 +137,15 @@ try {
     assert.ok(text.includes(id) && text.includes("только записи"));
     assert.ok(!text.includes("logs-lab") && !text.includes("Сопоставить результаты"));
     for (const old of ids) assert.ok(!text.includes(old));
+    if (!ids.length) {
+      assert.doesNotMatch(await evaluate("document.querySelector('.env-status').innerText"), /Gateway/);
+      await set("access", "Локальные записи");
+      assert.match(await evaluate("document.querySelector('.env-status').innerText"), /локальный чат.*без пути/);
+      const prompt = await evaluate("document.querySelector('.env-preview').value");
+      assert.match(prompt, /CLI source-context/);
+      assert.match(prompt, /отдельного сеанса Gateway/);
+      assert.doesNotMatch(prompt, /Loki Lab|stream:orders|order_id|logs-lab/);
+    }
     ids.push(id);
     await click(".env-prompt .button-secondary");
     await click(".editor-discard .button-secondary");

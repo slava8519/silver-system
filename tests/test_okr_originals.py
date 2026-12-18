@@ -340,7 +340,7 @@ class OriginalMeasurementTests(unittest.TestCase):
                                          revision=row["revision"], sources=[ref], text=sentence))
         resolve_item(self.root, kind="task", item_id=task["id"], resolution="accepted_by_stakeholder",
                      date=DAY, reason=sentence, actor="manual", source=ref, revision=row["revision"])
-        reports = GanttReport(self.root)
+        reports = GanttReport(self.root, legacy=True)
         draft = reports.view(self.plan, DAY)
         edited = reports.edit(self.plan, DAY, draft["revision"], [
             dict(resultId=kr["id"], month=DAY[:7], field="done", text=sentence, sources=[ref]),

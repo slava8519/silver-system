@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "second-brain"
 version = "0.2.0"
-description = "Local-first Markdown second brain with SQLite FTS5 search, MCP server, directions workspace, Gantt/OKR planning, and web dashboard."
+description = "Local-first Markdown second brain with SQLite FTS5 search, universal agent skills, CLI, Gantt/OKR planning, and web dashboard."
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [{name = "slava8519"}]
@@ -86,6 +86,9 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-analyze" = [".agents/skills/brain-analyze/SKILL.md"]
 "share/second-brain/skills/brain-analyze/references" = [".agents/skills/brain-analyze/references/incident.md"]
 "share/second-brain/skills/brain-ask" = [".agents/skills/brain-ask/SKILL.md"]
+"share/second-brain/skills/brain-ask/references" = [
+    ".agents/skills/brain-ask/references/evidence.md",
+]
 "share/second-brain/skills/brain-chat-intake" = [".agents/skills/brain-chat-intake/SKILL.md"]
 "share/second-brain/skills/brain-environment" = [".agents/skills/brain-environment/SKILL.md"]
 "share/second-brain/skills/brain-environment/references" = [
@@ -126,6 +129,10 @@ second_brain = ["web-messages.en.json", "web/**"]
     ".agents/skills/brain-plan/references/schedule.md",
 ]
 "share/second-brain/skills/brain-record" = [".agents/skills/brain-record/SKILL.md"]
+"share/second-brain/skills/brain-record/references" = [
+    ".agents/skills/brain-record/references/projects.md",
+    ".agents/skills/brain-record/references/environment.md",
+]
 "share/second-brain/skills/brain-report" = [".agents/skills/brain-report/SKILL.md"]
 "share/second-brain/skills/brain-report/references" = [
     ".agents/skills/brain-report/references/formats.md",

@@ -36,7 +36,6 @@ class CalibrationOperatorTests(unittest.TestCase):
         self.stop = stack.enter_context(patch.object(delivery, "stop", side_effect=self.remove))
         stack.enter_context(patch.object(subprocess, "run", side_effect=self.simulate))
         self.seen: list[str] = []
-        self.local: list[str] = []
         self.failure = self.wrong = self.current = ""
         self.windows = WINDOWS
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
@@ -55,8 +54,7 @@ class CalibrationOperatorTests(unittest.TestCase):
     def simulate(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
         name, = [Path(arg).stem for arg in argv if str(arg).endswith(".py")]
         self.seen.append(name)
-        if "--local-context" in argv:
-            self.local.append(name)
+        self.assertNotIn("--local-context", argv)
         if name == self.failure:
             raise subprocess.CalledProcessError(17, argv, stderr="internal-only")
         if name == "gateway_pressure":
@@ -104,10 +102,9 @@ class CalibrationOperatorTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["alignedPoints"], [3] * 3)
         self.assertEqual(report["results"][0]["cost"]["logs"]["all"]["bytes"], 120)
 
-    def test_local_context_is_selected_only_for_field_diagnostics(self) -> None:
-        self.assertEqual(self.execute("--quick", "--local-context"), 0)
-        self.assertEqual(self.local, ["gateway_field"] * 3)
-        self.assertTrue(json.loads(self.stdout.getvalue())["localContext"])
+    def test_local_context_uses_cli_before_opening_external_connections(self) -> None:
+        self.assertEqual(self.execute("--quick"), 0)
+        self.assertEqual(json.loads(self.stdout.getvalue())["contextSource"], "cli")
 
     def test_long_case_must_match_expected_cause(self) -> None:
         self.wrong = "catalog"

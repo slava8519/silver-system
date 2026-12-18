@@ -14,20 +14,17 @@ from pydantic import ValidationError
 from second_brain.gateway import api
 
 from . import wire
-from .bundle import Bundle, Json, installed, pin, prepare, read, read_only_conflict, write_new
+from .bundle import Bundle, Json, installed, pin, read, read_only_conflict, write_new
 from .defaults import VERSION, defaults
 from .draft import draft
-from .installation import doctor
 from .policy import Profile, compact, digest
 from .runtime import Runtime
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="second-brain-gateway")
+    root = argparse.ArgumentParser(prog="second-brain-gateway", description="Scoped reads from external MCP servers.")
     commands = root.add_subparsers(dest="action", required=True)
     for name, help_text in {
-        "doctor": "Verify the installed local commands, builds and reviewed contract.",
-        "prepare": "Prepare the local daily profile offline and optionally pin an investigation.",
         "defaults": "Show starting bounds. No sources or grants.",
         "draft": "Expand selected bindings to a new policy offline. Does not connect or activate.",
         "inspect": "Read a trusted server catalog without calling tools. Save field names and types privately.",
@@ -42,29 +39,19 @@ def parser() -> argparse.ArgumentParser:
         "resume": "Reopen admission for a route.",
     }.items():
         sub = commands.add_parser(name, help=help_text)
-        if name in {"doctor", "prepare"}:
-            sub.add_argument("--core-python", type=Path, help="Absolute path of a separate trusted core interpreter")
-        if name == "prepare":
-            sub.add_argument("--lang", choices=["ru", "en"])
-            sub.add_argument("--web-port", type=int, default=0)
-            sub.add_argument("--investigation", nargs=2, metavar=("ID", "SOURCE_KEY"))
-            sub.add_argument("--external", type=Path, help="Reviewed external lock for the investigation only")
-            sub.add_argument("--scope", help="Selected environment in that lock")
-        if name == "serve":
-            sub.add_argument("--vault", type=Path)
         if name == "draft":
             sub.add_argument("--spec", type=Path, required=True)
         if name == "inspect":
             sub.add_argument("--server", type=Path, required=True)
         if name in {"lint", "pin"}:
             sub.add_argument("--config", type=Path, required=True)
-        if name in {"prepare", "draft", "inspect", "pin", "client"}:
+        if name in {"draft", "inspect", "pin", "client"}:
             sub.add_argument("--out", type=Path, required=True)
         if name in {"check", "activate"}:
             sub.add_argument("--lock", type=Path, required=True)
         if name == "activate":
             sub.add_argument("--previous", default="", help="Previously active lock SHA-256")
-        if name in {"prepare", "activate", "status"}:
+        if name in {"activate", "status"}:
             sub.add_argument("--previous-device", type=int, metavar="N",
                              help="Previous macOS device number for a one-time migration of the same vault directory")
         if name == "check":
@@ -75,12 +62,12 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--replace", action="store_true")
         if name in {"client", "serve", "activate"}:
             sub.add_argument("--revision", required=True, help="Reviewed lock SHA-256")
-        if name in {"prepare", "status", "activate", "pause", "resume"}:
+        if name in {"status", "activate", "pause", "resume"}:
             sub.add_argument("--vault", type=Path, required=True)
         if name in {"pause", "resume"}:
             sub.add_argument("--source", required=True)
             sub.add_argument("--state", required=True, help="Latest dashboard revision from status")
-        if name in {"prepare", "status", "activate", "pause", "resume", "client", "serve"}:
+        if name in {"status", "activate", "pause", "resume", "client", "serve"}:
             sub.add_argument("--home", type=Path, default=api.default_home())
     return root
 
@@ -95,16 +82,12 @@ def cases(bundle: Bundle, environment: str, data: Json) -> Json:
                 or not isinstance(case["arguments"], dict) or not isinstance(case["tool"], str)):
             raise ValueError("invalid_cases")
         verdict, reason = "allow", ""
-        extras: Json = {}
         try:
-            effect, approval = bundle.decision(environment, case["tool"], case["arguments"])
-            if bundle.local is not None:
-                extras["effect"] = effect
-                extras["approvalRequired"] = approval
+            bundle.check(environment, case["tool"], case["arguments"])
         except ValueError as exc:
             verdict = "deny"
             reason = str(exc) if str(exc) in {"scope", "window", "rows", "arguments", "schema", "query"} else "policy"
-        decisions.append({"decision": verdict, "reason": reason, "matched": case["expect"] == verdict, **extras})
+        decisions.append({"decision": verdict, "reason": reason, "matched": case["expect"] == verdict})
     return {"ok": all(row["matched"] for row in decisions), "revision": bundle.revision, "decisions": decisions}
 
 
@@ -114,8 +97,6 @@ def changes(home: Path, bundle: Bundle, environment: str, replace: bool) -> Json
     variables = set()
     for entry in tools:
         route = bundle.route(environment, entry["name"])
-        if route.rule is None:
-            continue
         server = bundle.profile.sources[route.source].server
         variables.update(server.get("env", {}).values())
         if "bearerEnv" in server:
@@ -124,8 +105,6 @@ def changes(home: Path, bundle: Bundle, environment: str, replace: bool) -> Json
                     "command": str(Path(sys.executable).absolute()),
                     "args": ["-I", "-m", "second_brain_gateway", "serve", "--home", str(home.absolute()),
                              "--revision", bundle.revision, "--environment", environment]}
-    if bundle.local is not None:
-        change["args"].extend(["--vault", str(api.local_root(home, bundle.revision))])
     if variables:
         change["env_vars"] = sorted(variables)
     return {"changes": [change]}
@@ -157,52 +136,8 @@ def _status(args: argparse.Namespace) -> Json:
     return api.status(args.home, args.vault, include_active=True, previous_device=getattr(args, "previous_device", None))
 
 
-def prepare_profile(args: argparse.Namespace) -> Json:
-    root = args.vault.resolve(strict=True)
-    if (not args.home.is_absolute() or args.home.is_symlink() or args.home.resolve().is_relative_to(root)
-            or args.out.resolve().is_relative_to(root)):
-        raise ValueError("unsafe_home")
-    if not doctor(args.core_python)["ok"]:
-        raise ValueError("build_mismatch")
-    external = Bundle(read(args.external)) if args.external else None
-    bundle = prepare(args.vault, lang=args.lang, web_port=args.web_port, pair=args.investigation,
-                     external=external, scope=args.scope)
-    state = _status(args)
-    active = state.get("active", "")
-    if not active and (getattr(args, "previous_device", None) is not None or (args.home / "gateway.sqlite3").exists()):
-        raise ValueError("different_vault")
-    prior = state.get("local", {})
-    previous = set(prior.get("tools", []))
-    daily = set(bundle.routes["daily"])
-    old = read(args.home / (active + ".json")) if active else {}
-    if active and digest(old) != active:
-        raise ValueError("bundle")
-    old_local = old.get("local", {})
-    old_external = old.get("external") if old_local else old
-    earlier = {src["id"] + "__" + t["name"] for src in state.get("sources", []) for t in src["tools"]}
-    planned = set(bundle.routes.get("investigation", {})) - {"record_get"}
-    if args.out.exists():
-        if digest(read(args.out)) != bundle.revision:
-            raise ValueError("output_exists")
-    else:
-        write_new(args.out, bundle.data)
-    return {"ok": True, "revision": bundle.revision, "previous": active, "unchanged": bundle.revision == active,
-            "modes": list(bundle.routes), "previousModes": prior.get("modes", []),
-            "added": sorted(daily - previous), "removed": sorted(previous - daily),
-            "investigationTools": sorted(bundle.routes.get("investigation", {})),
-            "externalRevision": external.revision if external else None,
-            "externalAdded": sorted(planned - earlier), "externalRemoved": sorted(earlier - planned),
-            "externalPolicyChanged": (external.data if external else None) != (old_external or None),
-            "contextChanged": args.investigation != old_local.get("pair"),
-            "buildChanged": old_local.get("build") != bundle.data["local"]["build"]}
-
-
 async def execute(args: argparse.Namespace) -> Json | None:
     action = args.action
-    if action == "doctor":
-        return doctor(args.core_python)
-    if action == "prepare":
-        return prepare_profile(args)
     if action == "defaults":
         return defaults()
     if action == "draft":
@@ -237,18 +172,15 @@ async def execute(args: argparse.Namespace) -> Json | None:
     if action == "status":
         return _status(args)
     if action in ("pause", "resume"):
+        if args.source == "@local":
+            raise ValueError("local_source")
         report = api.pause(args.home, args.vault, args.source, action == "pause", args.state)
         return {"revision": report["revision"], "paused": action == "pause"}
     bundle = installed(args.home, args.revision)
     if action == "client":
         change = changes(args.home, bundle, args.environment, args.replace)
-        if bundle.local and args.out.resolve().is_relative_to(api.local_root(args.home, bundle.revision).resolve()):
-            raise ValueError("unsafe_home")
-        if not (bundle.local and args.out.exists() and read(args.out) == change):
-            write_new(args.out, change)
+        write_new(args.out, change)
         return {"server": "second-brain-gateway", "tools": len(bundle.exposed(args.environment))}
-    if args.vault and (not bundle.local or args.vault.absolute() != api.local_root(args.home, bundle.revision)):
-        raise ValueError("different_vault")
     instance = Runtime(args.home, bundle, args.environment)
     await instance.serve()
     return None
@@ -262,7 +194,7 @@ def _error(exc: Exception) -> dict[str, Any]:
         ]}
     if isinstance(exc, FileExistsError):
         return {"error": "output_exists"}
-    public = {"output_exists", "unreviewed_contract", "build_mismatch", "stale_profile", "stale_lock", "server", "scope", "policy", "upstream", "schema", "unknown_tool",
+    public = {"output_exists", "local_source", "stale_profile", "stale_lock", "server", "scope", "policy", "upstream", "schema", "unknown_tool",
               "missing_required", "unknown_field", "bundle", "different_vault", "unsafe_home", "invalid_cases",
               "invalid_file", "invalid_object", "too_large", "duplicate_key", "group_busy", "read_only_conflict"}
     return {"error": str(exc) if type(exc) is ValueError and str(exc) in public else "gateway_failed"}

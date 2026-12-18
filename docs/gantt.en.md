@@ -2,7 +2,7 @@
 
 [Русский](gantt.md) · English
 
-Open **Projects and Gantt → Plans → Plan Gantt** in the browser dashboard (`second-brain --vault ... work` or the `open_web` MCP tool). Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
+Run `second-brain --vault "$VAULT" work --port 0` and select **Projects and Gantt → Plans → Plan Gantt** in the local dashboard. Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
 
 In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. In the chart, select **About the plan** beside its name to switch plans, inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
 
@@ -10,27 +10,27 @@ In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open 
 
 Both chart and table nest an independent KR under its project when it has exactly one project and that project is visible. Other KRs appear as separate rows. A task shared by several KRs in the same project appears once under the project. Select a KR and expand its work list to see all its tasks. The standalone tasks toggle only affects tasks.
 
-## Reading a plan through MCP
+## Reading a plan through the CLI
 
-Use `plan_read(action="summary", plan_id=ID)` or the CLI command `plan-summary ID` to count tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan_read(action="list", status="active", include_counts=true, limit=1)` or `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
+Set `VAULT` to your vault path, then prefix the subcommands below with `second-brain --vault "$VAULT" --json`. For example, `second-brain --vault "$VAULT" --json plan-summary ID` counts tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
 
 `uniqueTasks` counts distinct IDs. `completed` counts tasks with a confirmed completion date. `withoutCompleted` includes tasks at 100% readiness without confirmation (`readyWithoutCompleted`). Tasks excluded from calculations remain in the plan and contribute to `excluded`. Check `taskStatuses` for explicit labels, `withoutStatus` for unlabeled tasks and `taskStatusesOmitted` for labels omitted from the breakdown. If `complete=false`, inspect missing links, duplicates and invalid dates. The revision identifies the plan card. Refresh the summary after editing a task. With project or area filters, `unresolvedMembership` counts missing cards whose membership could not be established.
 
-Call `plan_read(action="view", id=ID, limit=20)` for the plan membership and revision. Combine `direction`, `project_id`, `objective_id` and `result_id` to narrow the results before paging. For a task supporting a key result in another area, specify the key result ID and the task’s own area. Rows excluded from progress calculations retain their decision markers.
+Run `plan-show ID --limit 20` for the plan membership and revision. Both `plan-show` and `plan-summary` support `--direction`, `--project`, `--objective` and `--result`. Combine them to narrow the results before paging. For a task supporting a key result in another area, specify the key result ID and the task’s own area. Rows excluded from progress calculations retain their decision markers.
 
-The same filters apply to `summary`. Use `--direction`, `--project`, `--objective` and `--result` with `plan-summary`. In `view`, `pageSize` counts tasks on this page and `itemsTotal` counts the entire selection.
+In `plan-show`, `total` counts tasks in the entire selection and `planItemsTotal` counts all tasks in the plan. Add `--task TASK_ID` for one row. When `truncated=true`, increase `--offset` by the number of returned rows and keep the same filters.
 
-Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only.
+Run `okr-plan ID --view objectives` for the objectives and `okr-plan ID --view results --objective OBJECTIVE_ID` for the key results of an objective. To inspect weights and contributions, run `okr-progress ID --details calculation`.
 
-Use `plan_read(action="project_gantt", id=ID, limit=20)` for a project timeline. Both `project_gantt` and `view` return full fields by default (`compact=false`). For a model with limited context, set `compact=true` to use shorter responses with a default budget of 8,800 bytes per page. Both modes respect explicit filters, `limit`, `offset` and `max_chars`. Summaries, task date histories and Gantt reports have separate budgets.
+Use `project-gantt ID --limit 20` for the project dates, work items, readiness and predecessor counts. Use `task-dependency TASK_ID` to inspect the links.
 
-Paged `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Compact pages provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
+Use `offplan-gantt` for projects outside active plans. Add `--include-standalone` for standalone tasks. Run `unpackaged-activity` for work outside current KRs and `work-suggestions` for potential projects and additions to existing KRs. Use `okr-show KR_ID --projects` to check linked projects.
 
 ### Task cards and initiative work
 
-Read the shared task card with `plan_read(action="task_show", id=TASK_ID)`. For events on work nested under a KR initiative in an active plan, use `plan_read(action="task_show", id=INITIATIVE_ID, plan_id=PLAN_ID, work_events=true)`. Read the plan's membership with `plan_read(action="view", id=PLAN_ID)`.
+Read the shared task card with `gantt-row TASK_ID`. For events on work nested under a KR initiative in an active plan, use `gantt-row INITIATIVE_ID --plan PLAN_ID --work-events`. Read the plan’s membership with `plan-show PLAN_ID`.
 
-For a task, supplying `plan_id` without `work_events=true` is an argument error. Daily Gateway reports `gateway/arguments` with `field=plan_id` and advice on correcting the request. Use `task_history` for dates. The `changes` flag covers text edits on plans, groups, objectives and KRs. If access is denied, stop and check the permissions of the selected connection.
+For a task, `gantt-row` accepts `--plan` only with `--work-events`. Use `task-history` for dates. The `--changes` flag covers text edits on plans, groups, objectives and KRs. If access is denied, stop and check the permissions.
 
 ### Planned start and finish
 
@@ -38,19 +38,22 @@ Open **Edit dates** on the task panel. The `start` field holds the planned start
 
 For example, the owner confirmed that the work starts after pickup. Substitute the task ID to preview a move from December 28 to January 21.
 
-```text
-task_manage(action="schedule", id=TASK_ID, field="start", value="2027-01-21", actor="ai", owner_confirmed=true, reason="After pickup")
+```sh
+second-brain --vault "$VAULT" task-schedule TASK_ID --start 2027-01-21 \
+  --owner-confirmed --reason "After pickup"
 ```
 
-Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with the preview's `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
+Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with `--apply REV`, replacing REV with the preview’s `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
 
-Agent edits retain `actor="ai"`. For a new date you can supply `sources` with a quote that identifies the planned start or finish and gives its full date. A report date or forecast alone cannot establish the plan. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and a `reason`. Daily Gateway also requires owner approval for that write. Verify the result with `plan_read(action="task_history", task_id=TASK_ID, field="start")` or `field="baseline"`. These entries stay in the Gantt journal. The `field="all"` query continues to group the three separate histories for deadline, forecast and completion.
+The CLI records `ai` as the author. For a new date you can supply `--source PATH --line N --quote "exact quote"` with a line that identifies the planned start or finish and gives its full date. A report date or forecast alone cannot establish the plan. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and `--reason`. Verify the result with `task-history TASK_ID --field start` or `--field baseline`. These entries stay in the Gantt journal. The `--field all` query groups the three separate histories for deadline, forecast and completion.
 
 ### Changing dates and checking their history
 
-Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. In `task_show`, `dueHistoryTotal` counts agreed date changes and `scheduleHistoryTotal` combines forecast and completion changes. Machine events carry a state path, domain and revision. Markdown events include a source line.
+Use `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. The `total` count applies to the selected field. Machine events carry a state path, domain and revision. Markdown events include a source line.
 
-`task_manage(action="create", title=...)` saves the task immediately. To preview a deadline change, send `task_manage(action="schedule", id=ID, field="due", value="2027-01-15")` without a revision. Repeat with the returned `revision` to save. Setting `dry_run=true` on task creation or when applying the change fails before writing.
+`task-create "title" --request-id KEY` saves the task immediately. To preview a deadline change, run `task-due ID --date 2027-01-15`. To save, repeat the command with `--apply REV`, replacing REV with the returned `revision`.
+
+For a known task and an explicit new date, the preview shows the old due date in `before`. Read the current dates first for a relative change such as “one week later”. For a forecast, use `task-schedule ID --forecast DATE` with verified evidence or a reason. Check `change.revision` and the new value in the receipt. For warnings or a request to check impact across plans, use `plan-show PLAN --task ID` for each affected plan.
 
 ## Project Gantt at any time scale
 
@@ -131,50 +134,37 @@ In the sample **OKR на IV квартал**, database recovery, collecting the 
 
 ### Initiatives and metrics
 
-In an active OKR plan the chart and table stop at initiatives. Choose **+ Add → Initiative** and select a KR. Select the count under its title to see the list and confirmed completion dates. Expand a row to inspect the work item. From this tab you can create work with its own deadline, attach a task or remove a link. The task, its history and plan membership stay intact. The list belongs to this plan. Older chains appear as a flat list. The brief includes recent events and readiness discrepancies without overwriting the owner's summary, weights or progress.
+Expand a KR and its initiatives to see individual work items with their own dates. Open an initiative to create or link work. The link applies to this plan. A milestone previously linked to a metric remains an independent work item.
 
-A **Metric** has its own line below a KR or objective. It stays visible when you collapse initiatives. Select a metric to set a **Short label on the Gantt chart** for this plan. Its card and the report keep the full name. Select it to inspect evidence, place it on the objective or attach calendar milestones as checkpoints. For ten trials, attach thresholds of 3, 7 and 10. Leave the last threshold blank to follow the KR target. The chart shows one metric with three markers. Dates and dependencies stay on the original cards. A standalone milestone keeps its own row. A date or work progress alone cannot establish a measured value.
+**Metrics** appear below the KR title in the left cell. The timeline shows intervals and deadlines. A KR can have any number of criteria, including none. In the KR details open the criteria and readings. Each metric has a comparison, target, unit and reporting period. Examples include a quarterly count, minimum throughput or maximum response time during a load test, and a yes/no check. Expand a label to inspect the date, evidence and history.
+
+For a monthly ratio, use the same population and calendar month for both counts. For example, at least 60% of all runs must take place entirely through the UI without manual steps in one calendar month. Meeting a target once and maintaining it every month of a quarter are separate rules. A reading before period end is interim. The previous month appears separately. Missing data, zero, a negative answer and a zero denominator are distinct. [Recording measurements](../.agents/skills/brain-plan/references/okr-progress.md#замеры-за-период)
 
 ### Result type and deadline
 
-For a KR, enter **Planned start** and an exact **Agreed due date**. The progress bar spans both dates in the KR row even when there are no initiatives. Select the date at the end of the bar to edit the schedule. An empty bar with a dash means readiness is unknown. A recorded zero displays as 0%. The fill follows KR readiness independently of elapsed time.
+Select **Result type and deadline** on the KR in Gantt or select its deadline in the report. Both edit the same record. Choose a day, a month or a quarter. An exact date determines the month. Confirming a month leaves the day open. The chart retains the full known interval. Future work without an estimate shows **Planned**.
 
-A deadline on its own gets a date marker. A quarter-only commitment keeps its quarter label. Without both exact dates, KRs with initiatives retain the range of known work dates. Changing the planned start records a decision in this plan’s history and leaves task dates unchanged.
+During planning the agent can propose a month based on forecasts, tasks, dependencies and decision history. Open **Pending confirmation** in either view, review its evidence and accept or change the month. Any agreed date remains in force until confirmation. The proposal creates no overdue status. Without sufficient evidence, the result stays in a separate section for missing dates.
 
-On the Gantt chart, select an objective or KR title and choose **Result type and deadline**. In the **Report**, select **Edit**, expand the objective and use the same action on the relevant row. The choice applies to this plan. Work weights and progress stay the same.
-
-- **Metric** shows the measurement, its date and the target. You can also set an agreed deadline. To display a measure on an objective, set its type to **Metric**, open the KR metric on the chart and select **On the objective row**.
-- **Delivery by deadline** shows an agreed day or quarter and confirmed completion. Leave the date blank while the deadline is under discussion. If you only know that delivery was on time, select **On-time completion confirmed without exact dates** and record the reason. Measurement history remains on the KR card.
-
-Give a reason when changing an agreed objective or KR deadline. Both views show the change, for example **Q4 2026 → Q1 2027**. Choosing an exact day within the agreed quarter preserves the original change. The full report for the previous quarter lists a rescheduled objective excluded from that quarter once under **Agreed schedule changes**. Plan membership is managed separately.
-
-For a task or initiative, choose **Edit dates → Agreed due date**, enter the new day, preview the change and confirm it. For a typo, select **Correct a date entry error without rescheduling**. Forecasts are separate. Ongoing work shows its status and due date. The report shows a change in the original due month. Work continuing beyond its due date can appear under **In progress** in the current month. Handwritten cell text stays intact.
+**Delivery by deadline** uses confirmed completion, including an explicit on-time confirmation without a day. **Metric** uses the KR’s criteria. Both preserve readings. Agreed deadlines, forecasts and completion of work items are independent. Changing a task deadline leaves the KR in place.
 
 ### Objective and KR progress
 
-Gantt and Report show the same percentage. The row details show the calculation basis and the underlying initiative or KR progress separately. Updating an objective leaves the status of its tasks unchanged.
+The report heading shows work progress. The ≈ symbol indicates an estimate. A missing estimate differs from zero. The result score in the card may also use acceptance or achievement of criteria. Keep these scores separate from actual measurements. Open plans show current progress. Closed plans retain progress at closure. Viewing a past measurement period does not reconstruct past membership.
 
-- With **Delivery by deadline**, confirmed completion gives 100%, including late delivery. Timeliness is shown separately. Until confirmation, the weighted progress of the child rows applies. At 100% it is labelled **Awaiting acceptance**.
-- With **Metric**, active measures on the row use their normalized weights or equal shares when none are specified. Reaching a target or confirmed acceptance earns 100% for that measure. Two equally weighted scores of 100% and 90% give 95%. If any positive-weight measure lacks a usable score, the chart shows an estimate from the work or KRs marked ≈. If this also cannot be calculated, no percentage is shown.
-- An objective’s own result takes precedence over the weighted KR total. A metric placed on an objective contributes at that level. Otherwise each participating KR contributes its final score with its assigned weight. The plan total is the mean across participating objectives.
-
-Rows without an explicit type retain their existing calculation based on work or KRs. Previously closed plans and saved snapshots keep their original values.
+Excluding a KR with a recorded reason normalizes the remaining relative weights. For four equally weighted KRs at 100%, 100%, 0% and 0%, progress is 50%. After transferring the last KR, the three remaining KRs yield 66.7%. Zero total weight gives no score. Proposals and forecasts leave membership and weights in place.
 
 ### Monthly report
 
-In **All objectives and KRs**, the report opens with all objectives collapsed. Each heading shows the Gantt percentage when available. The ≈ symbol marks an estimate. Select a heading to show its metrics, KRs and months. This also works in presentation mode. Use **Expand objectives** or **Collapse objectives** to change all headings at once. A single objective or KR always opens in full. Returning to the full view restores your choices while the report stays open. Printing includes all details within the selected filter.
+Open **Report** beside Gantt. Opening and refreshing read the plan without writing or calling an AI model. Expand an objective. Each KR appears once in its scheduled delivery month, regardless of when work starts. A delivery outside the selected quarter links to its period. Changing the measurement month leaves deliveries in place. Expand a metric to check sources or follow the Gantt link to the KR.
 
-The Gantt chart shows current progress for an open plan and progress at closure for a closed plan. If this date differs from the report date, both appear in the header. New snapshots capture progress with the report. Earlier snapshots retain their original data.
+**Edit** shows the short briefing above the table and any issue beneath it. The agent updates these two pieces separately, with evidence. To qualify for escalation review, a confirmed unresolved problem must be outside the team’s control, affect an agreed deadline and require a specific external action. Check the impact again after a move. An unchecked state makes no claim about the absence of problems. Manual wording is protected. Nothing is sent automatically. Customer decisions are shown separately using the recorded change and evidence.
 
-Open **Report** beside **Gantt** and **Table**. The report date selects a calendar quarter. Past months show **Done**, the current month shows **Done** and **Plan**, and future months show **Plan**. Metrics include their observation dates. The draft uses confirmed completions, explicit outcomes, upcoming due dates, forecasts and checkpoints. Missing facts leave blank space. A past date filters available data. Save a snapshot to preserve a particular edition.
-
-Choose **Edit** and select a month to inspect sources or revise a cell. Clear the text to hide a part or restore automatic text. AI updates preserve manual edits. The filter narrows the display to an objective or KR. **Save snapshot** captures the entire quarterly report in `Reports/Gantt/` with its own read-only link. Presentation and printing hide editing controls and working evidence. Press Esc to return.
-
-If the vault check reports `gantt.source_unavailable`, inspect the decision history or the sources for the cell. Until the source line can be verified, the chart and draft omit the affected AI-supplied dates, delivery confirmation and cell text. Delivery progress falls back to work or KRs. Manual decisions and saved snapshots stay intact. Restore the original line or supply updated evidence.
+Presentation and print hide editing controls. **Save snapshot** stores the complete read-only edition in `Reports/Gantt/`. Earlier editions and wording remain available. Use `gantt-report PLAN --legacy` for previous cells and `--snapshot ID` to open an edition. If you see `gantt.source_unavailable`, check the cited line. When access is withdrawn the application hides restricted content while the local file stays unchanged. [Agent procedure](../.agents/skills/brain-plan/references/gantt.md#помесячный-отчёт)
 
 ### Defer a row to the next quarter
 
-Record the new agreed deadline in [result settings](#result-type-and-deadline) or the task dates. Decide separately whether the row still counts towards the previous plan. If an open plan is named for a future quarter, such as **OKR Q1 2027**, switching from the chart to the report selects that quarter’s first day. The header shows the date of the progress calculation separately.
+To move an entire KR, open **Result type and deadline** and choose the KR transfer action. Select an open destination plan and an objective in the same direction. Supply the decision, source and known deadline precision. Mark customer approval only when explicit. Preview membership, proposed weight and progress for both objectives before confirming. The KR keeps its ID, card, work links, history and metrics. The previous plan retains a transfer entry. Direct task membership remains independent.
 
 Open a task in the active plan’s Gantt chart or OKR board. Choose the action that matches where the row should remain.
 
@@ -190,14 +180,14 @@ Select **Preview changes**. Review predecessors, successors, effective weights a
 
 For example, three tasks with weights of 50%, 25% and 25% are 100%, 49% and 0% ready. The first two contribute 62.25 percentage points. Excluding the third gives 62.25 / 0.75 = 83% readiness. Removing that task preserves the 83% result and the relative shares. Link history accounts for normalization. Check for a complete allocation when manually changing task weights again.
 
-For a Gateway move, get both revisions with `plan_read(action="summary", plan_id=ID)`. Substitute the IDs and revisions in this call.
+To move a task, get both revisions with `plan-summary ID`. Replace Q4 and Q1 with the source and destination plan IDs, TASK with the task ID, and REV_Q4 and REV_Q1 with the corresponding revisions.
 
-```text
-plan_gantt(action="remove_task", plan_id=Q4, task_id=TASK, revision=REV_Q4,
-           target_plan_id=Q1, target_revision=REV_Q1)
+```sh
+second-brain --vault "$VAULT" plan-remove Q4 TASK --revision REV_Q4 \
+  --target-plan Q1 --target-revision REV_Q1 --preview
 ```
 
-The first call previews the impact. Repeat with the returned `token` to apply. Omit both `target_*` arguments for removal only. Check `revision`, `targetRevision`, membership and [OKR progress](../.agents/skills/brain-plan/references/okr-progress.md). For `set_scope`, `set_parent` and active-plan `okr_manage` actions `link`, `unlink` and `weight`, pass `dry_run=true` to preview. Replace it with the returned `token` to save.
+The first call previews the impact. To apply, replace `--preview` with `--token TOKEN` using the returned token and keep the other arguments. Omit both `--target-plan` and `--target-revision` for removal only. Check `revision`, `targetRevision`, membership and [OKR progress](../.agents/skills/brain-plan/references/okr-progress.md). For `plan-add`, `plan-scope`, `plan-parent` and active-plan `okr-link`, `okr-unlink` and `okr-weight`, use `--revision REV --preview` followed by `--revision REV --token TOKEN`. These commands apply changes immediately if you omit both `--preview` and `--token`.
 
 ## How an edit reaches Codex
 
@@ -218,6 +208,8 @@ Store `baseline` as `YYYY-MM-DD` to compare with the original schedule. Gantt sh
 
 Suppose an April 15 Inbox original forecasts delivery on April 25 and keeps the agreed April 20 deadline. The assistant can cite it for the April 25 forecast. An independent calculation carries its own explanation. Finishing one stage leaves the completion date for the entire task open.
 
+If you set or clear a forecast yourself, a new date in meeting notes cannot override your decision. The same protection applies to decisions you confirmed through the assistant and to Markdown values that differ from the recorded history. Check the latest entry with `task-history ID --field forecast --limit 1`. To change or clear a protected forecast through the assistant, state the specific decision. The assistant then includes `--owner-confirmed --reason "owner decision"` in both the preview and the write. History records `ai` as the author and `ownerConfirmed=true`. You can still edit the date yourself in Gantt.
+
 A personal task can have only a forecast. Every date is independent. The date-evidence section below a task’s dates shows corresponding Markdown lines and the history of forecasts and completion recorded through the chart or skill. Confirming completion retains the last forecast and current due date. Changing the agreement requires a separate rescheduling action. [Schedule commands](../.agents/skills/brain-plan/references/schedule.md)
 
 ## Practice walkthrough
@@ -237,11 +229,13 @@ In the fresh example ask Codex to **move the database recovery test forecast usi
 
 A milestone is an event with zero duration. In **Запуск Маяка**, **Готовность к переключению** is a milestone with its own card and agreed date. On that card specify which tasks must finish first. The same dependency applies in other plans using those work items.
 
-In Gateway, read `task_manage(action="dependency", id=B)` and check both predecessors and successors. If B depends on A, use `task_manage(action="dependency", id=B, predecessor=A, revision=REV_B)`. Add `remove=true` to drop the link. Both edits require the revision you read for B. Links apply across active plans and leave current dates intact.
+Run `task-dependency B` and check both predecessors and successors. If B depends on A, use `task-dependency B --add A --revision REV_B`. Replace `--add` with `--remove` to drop the link. Pass the revision you read for B in both cases. Links apply across active plans and leave current dates intact.
 
 Select a predecessor and choose **What if…**. Enter a proposed finish date. For each affected row, the calculation shows the previous and proposed forecast, the plans that include it, and any calendar days of slack or delay against a known due date. A milestone with several predecessors can occur on the latest predecessor’s finish date. Its own later estimate is retained. A missing finish date or task duration is explained in the preview.
 
 Close the preview to try another date. Confirm it to save the calculated forecast changes. The agreed date and actual completion remain separately editable. If a link would create a cycle, the message lists the chain back to the original task. [Dependency commands](../.agents/skills/brain-plan/references/dependencies.md)
+
+In a `task-scenario ID --forecast DATE` preview, `protected=true` marks rows where the proposed change would override your decision. If `protectedTotal > 0`, applying the scenario through the CLI leaves all cards unchanged. You can confirm an individual forecast and recalculate, or review and save the full scenario yourself through **What if…**.
 
 ## Close a cycle
 

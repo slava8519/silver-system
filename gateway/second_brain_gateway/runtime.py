@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from collections import OrderedDict
 from pathlib import Path
 from time import monotonic
@@ -13,7 +12,6 @@ from second_brain.gateway import api
 
 from . import wire
 from .bundle import Bundle, Json
-from .daily import Daily
 from .policy import Rule, compact, digest
 
 
@@ -94,35 +92,16 @@ class Runtime:
         self.bundle = bundle
         self.environment = environment
         self.tools = bundle.exposed(environment)
-        self.remaining = bundle.external.sessionUnits if bundle.external else None
-        self.daily: Daily | None = None
+        self.remaining = bundle.profile.sessionUnits
         self.cache: OrderedDict[str, tuple[float, Json]] = OrderedDict()
 
     async def serve(self) -> None:
-        if self.bundle.local is None:
-            await wire.serve(self.tools, self.invoke)
-            return
-        auto_open = self.environment == "daily" and os.environ.get("SECOND_BRAIN_GATEWAY_NO_BROWSER") != "1"
-        async with Daily(self.home, self.bundle, self.environment, open_confirmations=auto_open).open() as session:
-            self.daily = session
-            await wire.serve(self.tools, self.invoke, daily=None if session.channel.restricted else session.channel,
-                             check_access=session.check_extension, begin_access=session.begin_extension)
+        await wire.serve(self.tools, self.invoke)
 
     async def invoke(self, name: str, args: Json) -> Json:
         route = self.bundle.routes[self.environment].get(name)
         if route is None:
             return refusal("scope")
-        if route.rule is None:
-            if self.daily is None:
-                return refusal("scope")
-            return await self.daily.invoke(name, args)
-        if self.bundle.local is not None:
-            if self.daily is None:
-                return refusal("stale_profile")
-            try:
-                self.daily.channel.check()
-            except ValueError:
-                return self.daily.stale_profile()
         source, tool = route.source, route.tool
         revision = self.bundle.revision
         rule = route.rule
@@ -147,15 +126,12 @@ class Runtime:
             if (operation.target or alias) == target
         )
         try:
-            lease = api.reserve(self.home, revision, source, tool, fingerprint, legacy_fingerprints=legacy,
-                                local_session=self.daily.session if self.daily else None)
+            lease = api.reserve(self.home, revision, source, tool, fingerprint, legacy_fingerprints=legacy)
         except ValueError as exc:
             code = str(exc)
-            if code == "stale_profile" and self.daily is not None:
-                return self.daily.stale_profile()
             return refusal(code if code in {"paused", "concurrency", "cooldown", "budget", "rate", "duplicate",
                                             "retry_limit", "stale_profile"} else "unavailable")
-        # No await between the session check, the shared reservation and this debit.
+        # No await between the shared reservation and this debit.
         if self.remaining is not None:
             self.remaining -= rule.cost
         result = None

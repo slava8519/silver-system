@@ -1,5 +1,5 @@
-import {openOutcome} from "./gantt-outcome-form.js";
-import {outcomeOwner, outcomeParts} from "./gantt-outcomes.js";
+export {appendGroupOutcome} from "./gantt-outcome-form.js";
+import {customerFields} from "./delivery-transfer.js";
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
@@ -161,25 +161,6 @@ export function textForm(ctx, field, entry, trigger) {
   });
 }
 
-export function appendGroupOutcome(ui, facts, actions, group, settings, readOnly) {
-  if (!["objective", "key_result"].includes(group.kind)) return;
-  const key = (group.kind === "objective" ? "objective/" : "result/") + group.id;
-  const owner = outcomeOwner(settings.plan, key);
-  if (!owner) return;
-  const outcome = owner.outcome;
-  if (outcome) {
-    const {label, status} = outcomeParts({...outcome, awaitingAcceptance:group.progress?.awaitingAcceptance}, null);
-    const type = outcome.mode === "deadline" ? uiText("Сдача к сроку") : uiText("Метрика");
-    facts.querySelector(".gantt-facts").append(ui.node("dt", "", uiText("Результат")),
-      ui.node("dd", "", [type, label, status].filter(Boolean).join(" · ")));
-  }
-  if (readOnly || settings.presenting) return;
-  const edit = ui.button(uiText("Тип результата и срок"), "gantt-action gantt-edit-outcome",
-    () => openOutcome(ui, settings.plan, key, edit, settings.refresh));
-  edit.setAttribute("aria-haspopup", "dialog");
-  actions.prepend(edit);
-}
-
 export function dateForm(ctx, dragged) {
   if (editorDialogOpen()) return;
   const {ui, task, milestone, selectPane, getEditDate} = ctx;
@@ -202,7 +183,18 @@ export function dateForm(ctx, dragged) {
   const correctionBox = node("label", "outcome-check");
   correctionBox.append(correction, node("span", "", uiText("Исправление ошибки в дате без переноса")));
   const preview = node("div", "gantt-date-preview");
-  form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), correctionBox, reasonBox, preview);
+  const customerBox = node("fieldset", "delivery-fields");
+  const customer = customerFields(ui, customerBox);
+  form.append(labelled(uiText("Поле карточки"), field), labelled(uiText("Дата"), date), correctionBox, customerBox, reasonBox, preview);
+  function updateDecision() {
+    customerBox.hidden = customerBox.disabled = field.value !== "due" || !task.due || correction.checked;
+    const decision = customerBox.hidden ? {} : customer();
+    if (field.value === "due") {
+      reason.required = Boolean(decision.customerDecision);
+      reasonBox.querySelector("span").textContent = reason.required ? uiText("Основание изменения") : uiText("Основание (необязательно)");
+    }
+    return decision;
+  }
   const check = {start: uiText("Проверить дату"), baseline: uiText("Проверить дату"), due: uiText("Проверить перенос"), forecast: uiText("Проверить прогноз"), completed: uiText("Проверить факт")};
   let proposal = null;
   function invalidate() {
@@ -224,12 +216,15 @@ export function dateForm(ctx, dragged) {
       field.value === "forecast" ? uiText("Основание прогноза (необязательно)") : uiText("Основание (необязательно)");
   }
   fill();
+  updateDecision();
   if (dragged) date.value = dragged.value;
   const {submit, feedback} = formActions(ctx, form, check[field.value], getEditDate?.(), date, "compact");
-  field.addEventListener("change", () => { fill(); invalidate(); });
+  field.addEventListener("change", () => { fill(); updateDecision(); invalidate(); });
+  customerBox.addEventListener("change", () => { updateDecision(); invalidate(); });
+  customerBox.addEventListener("input", invalidate);
   date.addEventListener("input", invalidate);
   reason.addEventListener("input", invalidate);
-  correction.addEventListener("change", invalidate);
+  correction.addEventListener("change", () => { updateDecision(); invalidate(); });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -238,7 +233,7 @@ export function dateForm(ctx, dragged) {
     try {
       const agreed = field.value === "due";
       const route = agreed ? "plan/due/" : "plan/schedule/";
-      const payload = agreed ? {id: task.id, due: date.value || null,
+      const payload = agreed ? {id: task.id, due: date.value || null, ...updateDecision(),
         ...(reason.value.trim() ? {reason:reason.value.trim()} : {}), ...(correction.checked ? {correction:true} : {})} :
         {id: task.id, field: field.value, value: date.value || null, reason: reason.value.trim()};
       if (proposal) {
