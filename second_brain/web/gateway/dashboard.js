@@ -5,7 +5,7 @@ import {showToast} from "../shared/toast.js";
 import {preparePlan, confirmToggle, validSourceKey} from "./actions.js";
 import {access, activity, badge, groupLimits, journal, permissions} from "./status.js";
 import {localPanel} from "./local.js";
-import {firstRun, setupButton} from "./setup.js";
+import {checkButton, firstRun, setupButton} from "./setup.js";
 
 const secondary = "button button-secondary";
 
@@ -30,28 +30,16 @@ function scopePanel(record, missing) {
   return block;
 }
 
-function picker(matches, selected, environmentId, local) {
+function picker(matches, selected, environmentId) {
   const sidebar = node("aside", "gateway-picker");
   const list = node("nav");
   list.setAttribute("aria-label", uiText("Источники"));
   const mobile = node("select");
-  if (!selected && !local?.active) {
+  if (!selected) {
     const placeholder = option("", uiText("Выберите источник"));
     placeholder.disabled = true;
     placeholder.selected = true;
     mobile.append(placeholder);
-  }
-  if (local) {
-    const title = uiText("Локальное хранилище");
-    const row = link("", "#gateway", "gateway-row gateway-vault");
-    const choice = option("#gateway", title);
-    if (local.active) {
-      row.setAttribute("aria-current", "page");
-      choice.selected = true;
-    }
-    row.append(node("strong", "", title));
-    list.append(row);
-    mobile.append(choice);
   }
   for (const source of matches) {
     const query = new URLSearchParams({source:source.id});
@@ -68,14 +56,15 @@ function picker(matches, selected, environmentId, local) {
     mobile.append(choice);
   }
   mobile.addEventListener("change", () => { if (mobile.value) location.hash = mobile.value; });
-  sidebar.append(node("h2", "", uiText("Источники") + " · " + (matches.length + (local ? 1 : 0))), list, labelled(uiText("Источник"), mobile));
+  sidebar.append(node("h2", "", uiText("Источники") + " · " + matches.length), list, labelled(uiText("Источник"), mobile));
   return sidebar;
 }
 
 function localAlerts(local) {
   const block = node("div", "gateway-local-alerts");
-  if (local.unresolved) block.append(link(uiText("Исход записи неизвестен") + " · " + local.unresolved, "#gateway", "text-link"));
-  if (local.pending.length) block.append(link(uiText("Запросы подтверждения") + " · " + local.pending.length, "#gateway", "text-link"));
+  block.append(link(uiText("Журнал прежнего подключения"), "#gateway?history=1", "text-link"));
+  if (local.unresolved) block.append(link(uiText("Исход записи неизвестен") + " · " + local.unresolved, "#gateway?history=1", "text-link"));
+  if (local.pending.length) block.append(link(uiText("Запросы подтверждения") + " · " + local.pending.length, "#gateway?history=1", "text-link"));
   return block;
 }
 
@@ -111,7 +100,7 @@ function draw(view, state, context) {
   const update = button(uiText("Обновить"), secondary, () => refresh(update));
   update.dataset.action = "refresh";
   const actions = [update];
-  if (state.configured) actions.push(setup);
+  if (state.configured) actions.push(checkButton(context), setup);
   const header = pageHead(vault.name, uiText("Окружения"), ...actions);
   const meta = node("div", "gateway-meta");
   if (state.configured) {
@@ -126,21 +115,21 @@ function draw(view, state, context) {
     return;
   }
   const save = payload => context.api("gateway", payload, vault.binding);
-  if (!matches.length) {
-    if (state.local && !record) {
+  if (state.local && !record) {
+    if (!matches.length || (!params.has("source") && (params.get("history") === "1" || params.has("confirmation")))) {
+      if (matches.length) view.append(link(uiText("Все подключения"), "#gateway", "text-link"));
       view.append(localPanel(state, context, save));
       return;
     }
+    view.append(localAlerts(state.local));
+  }
+  if (!matches.length) {
     view.append(node("p", "muted", uiText("В профиле нет совпадений с этой карточкой.")));
     return;
   }
-  // Keep the daily vault reachable without claiming that it belongs to a scoped environment.
-  const local = state.local && !record ? {active: !params.has("source")} : null;
-  if (local && !local.active) view.append(localAlerts(state.local));
   const layout = node("div", "gateway-layout");
-  layout.append(picker(matches, local?.active ? null : selected, record?.id, local));
-  if (local?.active) layout.append(localPanel(state, context, save));
-  else if (selected) {
+  layout.append(picker(matches, selected, record?.id));
+  if (selected) {
     layout.append(sourceDetail(state, selected, record?.id, save, result => {
       apply(result, "toggle-access");
       if (view.isConnected) showToast(selected.paused ? uiText("Пауза снята.") : uiText("Источник приостановлен"), {kind:"ok"});
@@ -181,9 +170,6 @@ export async function gatewayPage(view, params, api) {
     const toggle = view.querySelector('[data-action="toggle-access"]');
     const wasDisabled = toggle?.disabled;
     if (toggle) toggle.disabled = true;
-    const local = view.querySelector('[data-action="toggle-local"]');
-    const wasLocalDisabled = local?.disabled;
-    if (local) local.disabled = true;
     try {
       const {state, record} = await snapshot();
       context.record = record;
@@ -193,7 +179,6 @@ export async function gatewayPage(view, params, api) {
       view.querySelector(".gateway-alert").replaceChildren(notice(reason.message));
       trigger.disabled = false;
       if (toggle) toggle.disabled = wasDisabled;
-      if (local) local.disabled = wasLocalDisabled;
     }
   }
   apply(initial.state);

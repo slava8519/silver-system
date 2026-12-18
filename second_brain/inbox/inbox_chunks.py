@@ -19,14 +19,14 @@ MAX_INBOX_BUDGET = 1024 * 1024
 
 
 _PROTOCOL_HINT = (
-    "Вызови inbox_manage(action='apply_chunk', chunk_id=chunkId, actions=[...]). "
+    "Для применения передай chunk_id из chunkId и actions. "
     "Используй коды D1../P1../U1../K1.., line (или line_start+line_end) и короткий anchor (2–4 слова из строки). "
     "Для новой проектной инициативы (вне OKR по умолчанию) добавь kind='suggest_project', "
     "для дополнительной задачи к существующему КР — kind='suggest_okr_task'."
 )
 _REUSE_HINT = (
     "Справочник D1../P1../U1../K1.. переиспользован из предыдущего окна (см. catalogChunkId и catalogDelta). "
-    "Вызови inbox_manage(action='apply_chunk', chunk_id=chunkId, actions=[...])."
+    "Для применения передай chunk_id из chunkId и actions."
 )
 
 

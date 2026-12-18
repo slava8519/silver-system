@@ -101,7 +101,7 @@ test("comparison restores eligible IDs after reading a note and clears a restore
   } finally { cleanup(); }
 });
 
-test("mixed Gateway profiles open the vault by default, preserve local alerts on source pages and never post", async () => {
+test("old mixed profiles show external sources first and keep local receipts separately", async () => {
   const {doc, cleanup} = installDOM();
   try {
     const view = doc.createElement("main");
@@ -118,14 +118,17 @@ test("mixed Gateway profiles open the vault by default, preserve local alerts on
       return state;
     };
     await gatewayPage(view, new URLSearchParams(), api);
+    assert.equal(view.querySelector(".gateway-local"), null);
+    assert.equal(view.querySelector(".gateway-row[aria-current]").href, "#gateway?source=logs");
+    await gatewayPage(view, new URLSearchParams("history=1"), api);
     assert.ok(view.querySelector(".gateway-local"));
-    assert.equal(view.querySelector(".gateway-row[aria-current]").href, "#gateway");
+    assert.equal(view.querySelector('[data-action="toggle-local"]'), null);
     assert.equal(view.querySelector('[data-action="toggle-access"]'), null);
     state.local.unresolved = 1;
     await gatewayPage(view, new URLSearchParams("source=logs"), api);
     assert.ok(view.querySelector('[data-action="toggle-access"]'));
     assert.equal(view.querySelector(".gateway-row[aria-current]").href, "#gateway?source=logs");
-    assert.equal(view.querySelector(".gateway-local-alerts a").href, "#gateway");
+    assert.equal(view.querySelector(".gateway-local-alerts a").href, "#gateway?history=1");
     await gatewayPage(view, new URLSearchParams("source=missing"), api);
     const placeholder = view.querySelector(".gateway-picker select option");
     assert.ok(placeholder.disabled && placeholder.selected);

@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-17
+updated: 2026-12-18
 status: active
 ---
 
@@ -13,9 +13,9 @@ This guide covers cards, environments, Inbox, planning and reports. Run the inst
 
 ## How the assistant chooses a skill
 
-Describe what you want to do and name the vault. The dashboard calls the Python operations over local HTTP. The assistant selects a task-specific skill and uses the permitted tools on `second-brain-gateway`. Installations without Gateway can use the direct `second-brain` MCP or the standalone CLI. For a question about decisions on two projects, for example, `vault_search` returns matching lines with file paths and line numbers, and `read_lines` verifies the exact passage. Open the full card when you need more context.
+Describe what you want to do and name the vault. In a local AI client with command-line access, the assistant selects a skill and runs `second-brain --vault "$VAULT" --json`. `$VAULT` stands for the path to your vault. Append short commands such as `plan-list` to this prefix. The dashboard calls the same Python operations over local HTTP. Notes, plans, Gantt and reports work without an MCP connection.
 
-New vaults include instructions for filtering meeting records and checking OKR calculations in `AGENTS.md`. The assistant can request the data directly. It opens the corresponding skill when it needs additional rules and before making changes. Updating skills preserves existing owner instructions.
+For example, ask “What evidence supports this deadline?” The assistant finds the task with `task-list`, checks `task-history ID --field all` and verifies the source line with `read PATH N N --numbered`. To change a deadline, it previews the change, applies the agreed edit against the current revision and checks the result. New vaults include instructions for filtering meeting records and checking OKR calculations in `AGENTS.md`. The assistant opens the corresponding skill for other questions and before making changes.
 
 | Ask in your own words | Skill or guide |
 |---|---|
@@ -45,9 +45,11 @@ New vaults include instructions for filtering meeting records and checking OKR c
 | “Process the new items,” “Which questions still need my answer?” or “Set the intake rules for an area.” | [Inbox queue and area rules](../.agents/skills/brain-intake/references/queue.md) |
 | “What is Дарья responsible for? Open the source and clarify the wording.” | [People, evidence and history](../.agents/skills/brain-person/SKILL.md) |
 | “Who on my team is responsible for testing Маяк?” or “Add someone to the team.” | [Owner card, teams and membership](../.agents/skills/brain-person/references/teams.md) |
-| “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md) |
+| “Import our company org structure,” “Show the department tree,” or “Who is this colleague’s manager?” | [Company org structure and `org-sync`](../.agents/skills/brain-person/references/org-structure.md) |
 
-Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 16 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Configure MCP for the same vault or use its path after `--vault` in the CLI. [MCP setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+Run `second-brain --vault "/path/to/MyVault" init --lang en --with-skills` to create a vault with 16 skills. To update an existing vault, back it up and run `second-brain --vault "/path/to/MyVault" install-skills`. Connect `.agents/skills/` in a client that supports Agent Skills or provide the path to the relevant `SKILL.md`. Check that the client can run `second-brain --vault "/path/to/MyVault" overview --brief`. [macOS setup](macos-setup.md) · [Agent Skills specification](https://agentskills.io/specification)
+
+When upgrading an older installation, try the upgrade on a copy first. The installer updates recognized, unchanged starter instructions and preserves local additions. If `instructionsReview` lists `AGENTS.md` or `CLAUDE.md`, review the owner’s access instructions. Check project settings, user settings and plugins. Once the old connection to the local vault is disabled, open a fresh chat and check a search result against a source line.
 
 ## Personalization and feedback
 
@@ -58,28 +60,28 @@ The counts on **Active**, **Proposals** and **History** reflect the selected sco
 All three switches start off. **Use preferences** lets the AI client receive matching settings for your answers. Values can stay in its history. **Chat suggestions** lets the assistant submit a request to remember a choice for review. **Track corrections** lets you mark changes yourself. Pausing personalization suspends selection and collection.
 
 - Use **Why this choice?** to check a project. A project setting overrides its area, then the vault. Ask for a detailed answer just this time to override the saved choice. Changes take effect on the next request. Preferences stay out of responses addressed to others.
-- In **Inbox**, review personalization suggestions. Preview an example, adjust the scope and save, or reject. The new material count stays unchanged. MCP cannot approve a preference.
+- In **Inbox**, review personalization suggestions. Preview an example, adjust the scope and save, or reject. The new material count stays unchanged. Only the owner can approve a preference in the dashboard.
 - Choose **I corrected an answer** and identify the same task or a different one. Two matching corrections on separate tasks within 30 days can trigger a suggestion. Conflicting corrections suspend it. Rejection suppresses that automatic suggestion for 30 days. Inspect or delete entries in **My corrections**. The vault does not collect chat transcripts.
 - **Add term** records a meaning for one area or project. Add alternate project names as aliases on the project itself. **Create workflow** orders read-only checks. Try naming one “Back from leave”, enabling search and source checks, then asking for that workflow by name on a second project in that area. The assistant must stop if a tool or required evidence is missing.
-- **Pause** can reveal a more general setting. **Revoke** retains history. Restoring creates a proposal. **Forget** previews the related versions and corrections and removes them after confirmation. Deleted request IDs block replay for 30 days. Backups, chat history, reports and technical gateway logs are separate.
+- **Pause** can reveal a more general setting. **Revoke** retains history. Restoring creates a proposal. **Forget** previews the related versions and corrections and removes them after confirmation. Deleted request IDs block replay for 30 days. Backups, chat history and reports are separate.
 
-Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Workflows/`. Decisions live in `Settings/State/preferences/`. Changes in Obsidian require review. Compare the fields and version history. Run a vault check if a pair looks incomplete. The standalone command is `second-brain --vault "$VAULT" personalization check`. Keep the cards and state together when moving your vault. Upgrade the core, Gateway and skills together. [Connection guide](macos-setup.md)
+Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Workflows/`. Decisions live in `Settings/State/preferences/`. Changes in Obsidian require review. Compare the fields and version history. Run a vault check if a pair looks incomplete. The standalone command is `second-brain --vault "$VAULT" personalization check`. Keep the cards and state together when moving your vault. Upgrade the core and skills together. [Setup guide](macos-setup.md)
 
 ## Connections and limits
 
-Open **Environments → Connections** in the dashboard. Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to check your installation and preview a connection for this vault. The `daily` profile supports reading, writing and opening the dashboard without external sources or an environment card.
+Use a separate session with `second-brain-gateway` for external MCP servers such as logs, metrics or a materials catalog. In that session, Gateway exposes only authorized external reads such as `logs__events`. Use skills and the CLI in your local session to work with the vault, edit cards or start the dashboard.
 
-If your profile includes both the vault and external sources, **Local vault** opens first. Select a source to see its limits and log. When the log has several outcomes, you can filter it to see just one, such as denied requests.
+In the local session, choose an environment card and inspect the relevant resources with `source-context ID KEY --limit 5`. Check the ID, revision, status and verification date. Take only the permitted details into the external session. A resource hint grants no access.
 
-When a change needs your approval, Gateway opens the matching request in the system browser with owner access. Check the request ID and target, paste the JSON line from the chat and review the change. Choose **Allow once** if you agree. The assistant can then submit that exact request in the same session. The link in the chat takes you to the request without granting owner access.
+Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to prepare a policy for external reads. Specify the environment, operations and scope. Sources on the same system can share limits. Test a narrow request and an excessive one before activation. Keep credentials and launch commands out of the card.
 
-Follow the [setup and rollback steps](macos-setup.md#one-gateway-for-the-vault) on a copy first. Check paths, project and user settings, and plugin connections. Keep the receipt after applying the plan. Start a fresh session and verify a single active `second-brain-gateway` route to this vault. Ask the assistant to read a line and open the dashboard. If a write has an unknown outcome, check its operation number, record ID and revision before considering a retry. The assistant must stop on refusal and avoid bypassing Gateway through direct MCP or CLI access.
+Review the [connection plan](../.agents/skills/brain-environment/references/clients.md#единое-подключение) in a separate client project. Keep the [rollback receipt](../.agents/skills/brain-environment/references/clients.md#откат) after applying the plan. Check the tool list in a fresh session and perform an authorized read. Check the client’s independent access to files, programs and other connections separately. Gateway controls only the requests it handles.
 
-Launch a separate `investigation` session for scoped reads. It cannot write or open the editable dashboard. For strict isolation, also check the client’s independent access to files, programs and other connections. External sources on the same system can share a budget.
+If a request is denied, stop that operation. Follow the [refusal guide](../.agents/skills/brain-gateway/SKILL.md#пауза-или-отказ) to check why. Do not bypass the refusal through another client, a direct connection or the CLI. If a local write has an unknown outcome, check the record ID and revision before considering a retry.
 
-Choose **Add source**, enter its logical key, pick the data type and optionally suggest limits. Copy the prepared prompt into a trusted chat with [brain-gateway](../.agents/skills/brain-gateway/SKILL.md). Ask it to check one narrow and one excessive request before applying a change. Keep credentials and launch commands out of the card.
+Open **Environments → Connections** in the local dashboard. Select an external source to see its limits and log. To configure one, choose **Add source**, enter a logical key and select the data type. Review the prepared prompt and copy it to a trusted chat for setup. Applying a change requires a separate instruction.
 
-Open connections from an environment or ask for `open_web(view="gateway", id=ID, open_browser=true)`. Review tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
+The dashboard shows tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
 
 ## Digital environments and the analyst
 
@@ -106,15 +108,15 @@ Open the generated folder in your AI client, enable its bundled skills and point
 | “In shop-lab, find the measurement rule and explain the slowdown.” | The rule is recorded in project Маяк (Beacon). Without measurements the analyst cannot establish a slowdown or its cause. |
 | “Check the environment called Compare.” | Two cards share this alias. The analyst should clarify which environment to use before any external request. |
 
-For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), separately configure a read-only profile and access to the relevant sources in your AI client. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable, the analyst should state what remains unverified.
+For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), configure a separate read-only Gateway profile for the relevant external sources. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable, the analyst should state what remains unverified.
 
-The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a write-enabled session. A dated project event requires an exact quote with the event date from a local source.
+The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a local session. A dated project event requires an exact quote with the event date from a local source.
 
 ### Source context
 
-Open **Environments**, edit the card and choose or add the MCP source key under **Sources**. Choose **Add hint**. Use **Example format** to see placeholders for Grafana, Prometheus, logs, traces, Git, Second Brain or a custom source. Enter the instance, resource and when to use it. Add a row for each resource. Two Grafana installations with the same `dashboard:delivery-flow` UID need different instance or organization names.
+Open **Environments**, edit the card and choose or add the MCP source key under **Sources**. Choose **Add hint**. Use **Example format** to see placeholders for Grafana, Prometheus, logs, traces, Git or a custom source. Enter the instance, resource and when to use it. Add a row for each resource. Two Grafana installations with the same `dashboard:delivery-flow` UID need different instance or organization names.
 
-Start with **Needs review**. A **Current** hint requires a verification date. Use **Retired** for superseded resources. Changing a key, instance or resource in the form clears the old verification. The card groups hints by source and links back to their Markdown lines. A chat prompt asks the assistant to check the selected context without copying its contents. Editing a hint does not grant access or change [Gateway limits](../gateway/README.md#стартовая-политика).
+Start with **Needs review**. A **Current** hint requires a verification date. Use **Retired** for superseded resources. Changing a key, instance or resource in the form clears the old verification. The card groups hints by source and links back to their Markdown lines. A chat prompt asks the assistant to check the selected context without copying its contents. Editing a hint does not grant access or change [Gateway limits](../.agents/skills/brain-gateway/references/rules.md#стартовые-пределы).
 
 For custom notes, use Markdown or ask [brain-environment](../.agents/skills/brain-environment/references/context.md) to draft or update resources. For example, “Add a draft for Grafana Shop, dashboard delivery-flow, in the test environment under metrics. Keep external systems offline.”
 
@@ -126,16 +128,16 @@ For a one-off check, choose **Cards → Compare notes**. Select two or more note
 
 1. Create an environment from the catalog, a project or an area. Describe its purpose, scope and objects. Select documents, link projects and add logical keys for external sources. Keep test and production in separate cards. Use the area and path to distinguish similar names.
 2. Read **Sources** and **Rules**. To show **External connections**, add a source key using the editor or include a line such as `- mcp: metrics-lab — request duration` under Sources. Prepare a check or a plan to add, replace, detach or disable a connection. Actual access is verified in the client. Keep credentials, commands and configuration outside the note.
-3. Choose **Prepare a question**. The initial setting limits the prompt to vault records. Select “Records and authorized MCP servers” for external research. Include a time window and time zone when relevant. Review the prompt with its IDs, copy it and paste it into the intended client. The dashboard does not send the prompt.
+3. Choose **Prepare a question**. The initial setting limits the prompt to vault records. Select “Local records and a separate question for Gateway” for external research. Include a time window and time zone when relevant. Review the prompt with its IDs and give it to the local assistant. Share only permitted details with the external session. The dashboard does not send the prompt.
 4. On the environment card, choose **Save an analysis** or explicitly ask your assistant to save the permitted findings. Include evidence and limitations. Select a note, enter a line number and verify the excerpt before inserting the link. In Markdown, append `#L9` to the file path to open line 9. Appending `@<revision>` to the line number lets the reader check the card version. Use just the line number for an original. Recheck citations when the file changes. Saving an analysis leaves project events untouched.
 
 Card actions include editing, full text, source, relationship map and Obsidian. Use Markdown mode for custom notes. The reserved aliases `environment/v1` and `analysis/v1` are kept separate from user aliases. See the [record skill](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения) for the explicit ID links.
 
 ## Open a working vault
 
-Run `second-brain --vault "/path/to/MyVault" work --port 0` (or ask your AI assistant via the `open_web` MCP tool; from a source checkout, run `python3 -m second_brain --vault "/path/to/MyVault" work --port 0`) and open the URL printed in the terminal. [macOS & MCP setup](macos-setup.md) · [README](../README.md#install-the-package)
+Run `second-brain --vault "/path/to/MyVault" work --port 0` or ask [your assistant](../.agents/skills/brain-vault/SKILL.md) to open the dashboard. From a source checkout, use `python3 -m second_brain --vault "/path/to/MyVault" work --port 0`. Port `0` selects a free port. [macOS setup](macos-setup.md) · [README](../README.md#install-the-package)
 
-For Gateway edits, approvals, personalization or personal observations, ask the assistant to call `open_web(open_browser=true)`. The system browser receives a private launch link. If you run `work` yourself, use the terminal link once within ten minutes. Keep it private. To renew access, repeat the browser launch or restart your CLI server.
+Open the one-time link in your terminal within ten minutes. It grants owner access to personalization and personal observations, so keep it private. Leave `work` running while you use the dashboard. Press `Ctrl+C` to stop it. Restart `work` to get a new link. Skills can search and update records while the dashboard is offline.
 
 You can open and edit the same Markdown files in Obsidian Desktop at any time — `obsidian://` links in the web dashboard jump directly to the underlying note.
 
@@ -161,13 +163,13 @@ In **Quick capture**, enter a thought and choose **Send to Inbox** or press `Ctr
 
 **Latest Inbox items** shows arrival dates, item counts by kind and an example filename. Expand a day to see the titles, or select **Calls** to find recent transcripts. Meeting dates come from the transcript. The dashboard and CLI record the date an item arrives. On macOS, files copied in by hand can use Finder’s date added. Items without a reliable date appear separately.
 
-Use `overview --arrivals --direction ID --project ID` or `vault_overview(mode="arrivals", direction=ID, project_id=ID)` to inspect arrivals for one area, one project or their intersection. Either ID can be used alone. The result uses verified review links. Check `scope.complete` and `scope.unknownCount`. A partially linked item can count as both a match and an unresolved item. The latest meetings and receipts include ties across the selected scope and kind before day filtering or pagination. Receipt time does not establish who uploaded an item or whether a day is complete.
+Use `overview --arrivals --direction ID --project ID` to inspect arrivals for one area, one project or their intersection. Either ID can be used alone. The result uses verified review links. Check `scope.complete` and `scope.unknownCount`. A partially linked item can count as both a match and an unresolved item. The latest meetings and receipts include ties across the selected scope and kind before day filtering or pagination. Receipt time does not establish who uploaded an item or whether a day is complete.
 
-If you know the full title, you can get a list or the import boundary in one request. For example, run `overview --arrivals --materials --kind meeting --arrival-view table --direction-title "Personal"`. In MCP use `direction_title="Personal"` or `project_title="Project name"`. Use `--project-title` for a project in the CLI. Supply one title without other scope selectors. Matching ignores case and leading or trailing spaces. If several cards match, narrow the request by ID. Use the returned ID on later pages.
+If you know the full title, you can get a list or the import boundary in one request. For example, run `overview --arrivals --materials --kind meeting --arrival-view table --direction-title "Личное"`. Use `--project-title` for a project. Supply one title without other scope selectors. Matching ignores case and leading or trailing spaces. If several cards match, narrow the request by ID. Use the returned ID on later pages.
 
-To resume importing meetings, run `overview --arrivals --materials --kind meeting --arrival-view boundary` or call `vault_overview(mode="arrivals", materials=true, kind="meeting", arrival_view="boundary")`. One list includes all ties for the most recent meeting and receipt, plus items with missing dates. Use `meetingDateQuote` and `meetingDateLine` to check the date in the original. Read additional lines when needed. A calendar gap alone cannot establish that files are missing.
+To resume importing meetings, run `overview --arrivals --materials --kind meeting --arrival-view boundary`. One list includes all ties for the most recent meeting and receipt, plus items with missing dates. Use `meetingDateQuote` and `meetingDateLine` to check the date in the original. Read additional lines when needed. A calendar gap alone cannot establish that files are missing.
 
-For a date range use `--arrival-view table` or `arrival_view="table"`. Exact matches appear in `items`. For records whose inclusion is uncertain, check `unknownItems` and the `missing` dates. Both lists share one cursor. Pass `nextOffset` as `offset` with the same view and filters. Start at offset zero after changing a filter. The counts cover the full selection. Follow the remaining pages when you need the individual records. If present, `coverage.unclassifiedCount` counts unavailable originals whose kind could not be established. These are outside both the selection and the count of records with missing dates.
+For a date range use `--arrival-view table`. Exact matches appear in `items`. For records whose inclusion is uncertain, check `unknownItems` and the `missing` dates. Both lists share one cursor. Pass `nextOffset` as `--offset N` with the same view and filters. Start at offset zero after changing a filter. The counts cover the full selection. Follow the remaining pages when you need the individual records. If present, `coverage.unclassifiedCount` counts unavailable originals whose kind could not be established. These are outside both the selection and the count of records with missing dates.
 
 For the original register without `--arrival-view`, use `overview --arrivals --materials --kind meeting --resume` for the latest verified meeting in scope. Repeat that day and check for duplicates unless you have separate evidence that the whole day was exported. In that case start the next day. For inclusive ranges use `--received-from`, `--received-to` (local receipt days) and `--meeting-from`, `--meeting-to` (meeting dates). Keep the same filters on every page. For a date range, `selection.total` counts distinct source IDs. `selection.unknownCount` counts cases with insufficient dates.
 
@@ -212,7 +214,7 @@ Select **Проверить восстановление базы** to see which
 
 ## One task in two plans
 
-Use `plan-summary ID --include-exclusions` or `plan_read(action="summary", plan_id=ID, include_exclusions=true)` to reconcile distinct work items. `byKind` shows totals and confirmed completions by kind, including milestones. `excludedCompleted` is already included in completions. `excludedWork.items` lists reasons where recorded. Continue with `offset=excludedWork.nextOffset`. Counts cover all pages. Check `complete` and the revision.
+Use `plan-summary ID --include-exclusions` to reconcile distinct work items. `byKind` shows totals and confirmed completions by kind, including milestones. `excludedCompleted` is already included in completions. `excludedWork.items` lists reasons where recorded. Use `excludedWork.nextOffset` for `--offset N` on the next page. Counts cover all pages. Check `complete` and the revision. [Read the plan through the CLI](gantt.en.md#reading-a-plan-through-the-cli)
 
 An area can hold notes and everyday tasks. Create a project when the work has a finite outcome, and attach its tasks to it. Choose the names and scope of your plans. A project task can belong both to a launch plan and to this week’s plan. You can add OKRs or reporting formats when needed. Both the Gantt chart and plan table show dates from the existing tasks.
 
@@ -226,7 +228,7 @@ Ask Codex, **“In local/PlanningPractice, move the due date of the Маяк pro
 
 `Tasks/` contains one Markdown card per task. `Plans/` contains ordered references by ID. In Obsidian, open the same task from either plan. In Codex, `plan-show ID` shows current dates for active plans or the dates captured at closure. `task-list`, `plan-list` and `task-history` help you locate records and verify the change. The example vault also includes trip preparation and cedar fragrance trials. [Planning skill](../.agents/skills/brain-plan/SKILL.md) · [Generator for the three examples](../examples/planning_vault.py)
 
-To compare dates, use `task-history ID --field all` or `plan_read(action="task_history", task_id=ID, field="all")`. Each field has its own history. Pass `nextOffsets` back as `history_offsets` to continue. Supply `as_of` with a time zone to check when a change was recorded and when an original arrived. Neither timestamp establishes when someone read it or approved a decision. A missing timestamp remains unknown.
+To compare dates, use `task-history ID --field all`. Each field has its own history. Use `nextOffsets` to set `--due-offset`, `--forecast-offset` and `--completed-offset` for the next page. Supply `--as-of` with a time zone to check when a change was recorded and when an original arrived. Neither timestamp establishes when someone read it or approved a decision. A missing timestamp remains unknown.
 
 ## Open the Gantt chart
 
@@ -238,7 +240,7 @@ Select **Проверить восстановление базы** and choose *
 
 In the plan list open **План недели** and choose **About the plan → Close cycle…**. After confirmation, ask Codex to create **План следующей недели** and include the existing task **Проверить восстановление базы**. If the new plan’s forecast changes, the closed Gantt chart keeps the date recorded at closure. [Closing a cycle](gantt.en.md#close-a-cycle)
 
-[Example plans in three areas](http://127.0.0.1:8768/#activity?view=plans) · [Try the Маяк example](gantt.en.md#practice-walkthrough) · [macOS & MCP setup](macos-setup.md)
+[Example plans in three areas](http://127.0.0.1:8768/#activity?view=plans) · [Try the Маяк example](gantt.en.md#practice-walkthrough) · [macOS setup](macos-setup.md)
 
 ## Reports and templates
 
@@ -324,7 +326,7 @@ After renaming the only heading in a note while keeping its level and section te
 
 When projects have similar names, quote each exact title or alias separately. For example, `Последние события по проектам «Поставка А» и «Поставка Б»` retrieves the latest events from both cards. If they share an alias, give the full title of the intended project.
 
-Use ordinary search for current state. Add `--history` to `search` (or `history="only"` in `vault_search`) to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search. Use `--include-history` or `history="include"` to search both current and historical content.
+Use ordinary search for current state. Add `--history` to `search` to retrieve earlier wording. For example, `search "первая поставка" --history` searches marked history sections and quarterly project archives. Dates in an ordinary note do not by themselves put it in historical search. Use `--include-history` to search both current and historical content.
 
 ### One event across projects
 
@@ -343,7 +345,7 @@ Codex can preview with `project-history-archive ID`. To apply, pass `--apply REV
 
 An area without custom rules enables **Project events** and **Project event summary** by default. Ask the assistant to **process all new items**. For an unambiguous project mentioned in a meeting or conversation, the assistant can record the confirmed change with a quotation and update the summary when the evidence changes the current position. An event with an unknown date stays undated. New events can coexist with the owner’s manual summary. In **Inbox → Area rules**, enable only events or turn both options off. A saved area rule takes precedence. [Intake rules](../.agents/skills/brain-intake/references/queue.md)
 
-Ask **“Where does Маяк stand and what has changed?”** The answer includes the current summary and recent events with source locations. Page through the full history with `project-updates ID`. Ordinary search returns the current summary. `search --history` includes events and previous statuses. [Card commands](../.agents/skills/brain-record/SKILL.md)
+Ask **“Where does Маяк stand and what has changed?”** The answer includes the current summary and recent events with source locations. Page through the full history with `project-updates ID`. Ordinary search returns the current summary. `search "Маяк" --history` includes events and previous statuses. [Card commands](../.agents/skills/brain-record/SKILL.md)
 
 Ask **“Refresh all summaries and histories”** to review the vault in one pass. For the example run `python3 -m second_brain --vault local/ProjectUpdatesLab refresh-all`. Projects and notes retain their identity by type and ID after moving among `Directions/`, `Notes/` and `Projects/`. The command uses confirmed sources for project and task summaries and events, records manual corrections to shared facts about people, and refreshes search. The response counts updated cards and new events and lists warnings by path. Use **process all new items** for incoming Inbox material.
 
@@ -362,7 +364,7 @@ In the [plan Gantt](gantt.en.md#initiatives-and-metrics), select the count besid
 
 **KR check** shows the latest measurement of the primary metric. For a KR with criteria, it also counts how many conditions have a recorded result and how many were met. Numeric criteria compare the most recent dated measurement against the threshold. Qualitative criteria use a yes/no answer. The baseline records the starting point. Even 100% initiative progress still requires a separate check of the outcome.
 
-During Inbox review, the assistant can [update progress](gantt.en.md#progress-on-the-timeline) from new work reported in email, meetings, chat, documents or verified screenshot text. For a KR metric, criterion or baseline, MCP and CLI accept a shared line of the saved original with the observed value. No intermediate note is needed. If the source changes or access to the quotation is restricted, check the measurement history.
+During Inbox review, the assistant can [update progress](gantt.en.md#progress-on-the-timeline) from new work reported in email, meetings, chat, documents or verified screenshot text. For a KR metric, criterion or baseline, the CLI accepts a shared line of the saved original with the observed value. No intermediate note is needed. If the source changes or access to the quotation is restricted, check the measurement history.
 
 In an open plan, follow the **KR check** link. Under **Criteria and measurements**, choose **Record measurement or check**, select the condition and enter the observation date and value. Select the supporting line of a note or project. In **Exact quotation from selected line**, retain the relevant phrase if the line describes several checks. The saved result appears on the board. Choose **Record as baseline** for the starting value of a numeric criterion. [Criteria and recording commands](../.agents/skills/brain-plan/references/okr-progress.md#достигнут-ли-результат)
 
@@ -370,7 +372,7 @@ For objectives and KRs with a [selected result type](gantt.en.md#objective-and-k
 
 **Exclude from calculation** retains the row’s progress and the reason for deferral. When the remaining weights are known and add up to a positive value, the remaining rows share 100% in proportion to their original weights. **Include in calculation** restores the row and recalculates those shares. Closed periods display their snapshots. [Defer a row in Gantt](gantt.en.md#defer-a-row-to-the-next-quarter) · [Progress rules and commands](../.agents/skills/brain-plan/references/okr-progress.md)
 
-Use `okr-progress PLAN --details calculation` or `okr_read(action="progress", details="calculation", plan_id=PLAN)` to check the full calculation. You can substitute an exact plan title via `--match` or `match`. If multiple active or closed plans share a title, choose the ID. Continue with the returned `planId` and `offset=nextOffset`. Use `rowType` and the IDs to connect objectives, KRs, tasks and criteria. The full plan also includes unlinked tasks. Reuse evidence for follow-ups about the same data and refresh after changes. The [short calculation guide](../.agents/skills/brain-plan/SKILL.md#как-пересчитать-okr) covers weights, links and criteria in a single response. Verify the source line for a direct quotation.
+Use `okr-progress PLAN --details calculation` to check the full calculation. You can substitute an exact plan title via `--match`. If multiple active or closed plans share a title, choose the ID. Continue with the returned `planId` and `--offset N` using `nextOffset`. Use `rowType` and the IDs to connect objectives, KRs, tasks and criteria. The full plan also includes unlinked tasks. Reuse evidence for follow-ups about the same data and refresh after changes. The [short calculation guide](../.agents/skills/brain-plan/SKILL.md#как-пересчитать-okr) covers weights, links and criteria in a single response. Verify the source line for a direct quotation.
 
 Use `okr-progress PLAN --details work` for one row per KR and task, or `--details criteria` for one row per KR and criterion. Compare `summary.uniqueTasks` with `summary.links` on the work page. A shared task can contribute to two KRs. Select either `--objective` or `--result`. Check the original weight, effective weight and contribution. A readiness percentage alone cannot establish that a target was met. For a closed plan, rely on its snapshot.
 
@@ -396,7 +398,7 @@ Open **Inbox → Materials**, paste your text, optionally enter a title, then ch
 
 Search by filename or choose **To review**, **Reviewed** or **Attachments**. Material with lines still awaiting review stays under **To review**. Open **Questions for the owner** for clarifications and personalization proposals. If you visit that tab or **Area rules** and return to **Materials**, the form keeps the title and text you typed.
 
-For a long meeting, try **“Review the whole transcript in large blocks.”** The assistant can change the number of lines between blocks. The default is up to 40 lines per block. If the requested block exceeds the response budget, the server returns the part that fits. After saving, the assistant continues from the first unreviewed line without asking you to approve the block size.
+For a long meeting, try **“Review the whole transcript in large blocks.”** The assistant can change the number of lines between blocks. The default is up to 40 lines per block. If the requested block exceeds the response budget, the command returns the part that fits. After saving, the assistant continues from the first unreviewed line without asking you to approve the block size.
 
 Ask your assistant to review related tasks, projects, key results and plans when processing Inbox. It checks which cards a decision affects and proposes a summary for each that needs one. Review updates the history of linked work automatically. A meeting heading dated `2026-12-14` can establish the date of a decision made in that meeting. An earlier incident discussed there needs its own evidence. Check the undated count alongside any weekly results.
 
@@ -414,7 +416,7 @@ After processing, the file moves to `Archive/Inbox/` with its original name and 
 
 ## Save the outcome of an AI conversation
 
-At the end of a conversation with a connected vault, ask **“Save this to Inbox.”** For part of a long discussion specify a topic or message, such as **“Save only the comparison of samples A and B and my decision to assess them again.”** With the MCP server connected or inside the vault folder, you can also invoke `$brain-chat-intake` explicitly. [Skill instructions](../.agents/skills/brain-chat-intake/SKILL.md) · [MCP setup](macos-setup.md)
+At the end of a conversation, name the vault and ask **“Save this to Inbox.”** For part of a long discussion specify a topic or message, such as **“Save only the comparison of samples A and B and my decision to assess them again.”** In a client with local CLI access you can also invoke `$brain-chat-intake` explicitly. [Skill instructions](../.agents/skills/brain-chat-intake/SKILL.md) · [macOS setup](macos-setup.md)
 
 Inbox receives one Markdown note identifying who observed, proposed or decided what. Your statement that sample B retained a dry woody note after an hour is an observation. An AI suggestion to compare samples tomorrow remains a suggestion. If you then say you will compare them on blotters tomorrow, your statement supports a next step. The response links to the file. Later ask **“Process all new items”** to distribute confirmed material to cards.
 
@@ -438,19 +440,19 @@ python3 -m second_brain --vault local/WorkshopVault people --match "Дарья �
 
 To confirm, use `inbox-process` with the revision you read, the person ID and selected lines. `person ID --history` shows earlier wording, `evidence ID FACT_ID` reads the original quotation and `person-correct` saves a correction against the revision. [Processing example](../.agents/skills/brain-intake/SKILL.md) · [Person-card commands](../.agents/skills/brain-person/SKILL.md)
 
-Processing a text meeting stores an exact copy under `Sources/Originals` and links to confirmed lines and cards under `Sources/Processed`. When review completes, the original filename moves to `Archive/Inbox/`. The next pass also archives previously completed items. The SHA-256 of the content prevents a rename from creating duplicate work. The manual form defaults to **Leave remaining lines for Codex**. Saving even a few words from a line as a personal fact marks that entire line as processed. Other substantive lines, including decisions in Markdown headings, remain queued. Choose **Finish processing this item** if you have reviewed everything. The CLI options are `inbox-process --remaining queue` and `--remaining finish`. Omitting the flag finishes the item. Saving a fact again keeps a previously completed review complete.
+Processing a text meeting stores an exact copy under `Sources/Originals` and links to confirmed lines and cards under `Sources/Processed`. When review completes, the original filename moves to `Archive/Inbox/`. The next pass also archives previously completed items. The SHA-256 of the content prevents a rename from creating duplicate work. The manual form defaults to **Leave remaining lines for Codex**. Saving even a few words from a line as a personal fact marks that entire line as processed. Other substantive lines, including decisions in Markdown headings, remain queued. Choose **Finish processing this item** if you have reviewed everything. Use `--remaining queue` or `--remaining finish` with `inbox-process`. Omitting the flag finishes the item. Saving a fact again keeps a previously completed review complete.
 
 Work views show shared facts. Open personal observations explicitly on the person card or with `person ID --personal`. A shared link shows only the permitted quotation, even when the same line contains a personal detail. During review the vault owner can open the full original separately. These are reading modes inside one local vault whose owner can access the files in Obsidian.
 
 ## Me and my team
 
-For a directory-only check, use `people_read` with `list` and `show`. A broader `review_packet` also examines project events and work. Continue each page using `offset=nextOffset` or `person-review ID --offset N`. Check `coverage` for missing evidence and date conflicts. A name match alone cannot establish assignment. Zero matches leave availability unknown.
+For a directory-only check, use `people --match "Name"` and `person ID`. A broader `person-review ID` also examines project events and work. Continue with `person-review ID --offset N` using the returned `nextOffset`. Check `coverage` for missing evidence and date conflicts. A name match alone cannot establish assignment. Zero matches leave availability unknown.
 
 Open **People**, create a group or org unit, and add members from the directory. Your close circle and direct team live in the `People/` root, while wider company colleagues live in `People/Directory/` (`placement: directory`). One person can belong to several groups; changing units updates membership links without moving the person’s file. Each person card shows their groups, org path, manager, and reporting chain, while each unit card shows its parent unit, leads, sub-units, and members.
 
-Under the pinned **Me and my team** block, choose your person card and the group you mean by “my team.” Change or clear each choice independently. Membership history lives on the group card, and owner/team selections are recorded in `Settings/Owner.md`. When the MCP server connects, a compact shared anchor (`Active Vault Owner Context`: owner, org path, manager, and active direct team) is delivered to the assistant at turn 0, while the web dashboard provides a collapsible org tree with live search and scope switches (**My team**, **Full directory**, **Archived**). [Open People](http://127.0.0.1:8770/#people)
+Under the pinned **Me and my team** block, choose your person card and the group you mean by “my team.” Change or clear each choice independently. Membership history lives on the group card, and owner/team selections are recorded in `Settings/Owner.md`. For questions about you or your team, the assistant calls `owner-context --limit 20`, checks explicit membership and reads further pages as needed. Only dedicated commands may access these records. The dashboard provides a collapsible org tree with live search and scope switches (**My team**, **Full directory**, **Archived**). [Open People](http://127.0.0.1:8770/#people)
 
-Ask your assistant, **“Who on my team should I contact about the Маяк cutover test, and why?”**, **“Show the company org tree”** (`org_tree`), **“Show the reporting and escalation chain for this unit”** (`org_chain`), or provide an org chart/table for transactional two-phase sync via `org_sync` (preview with `dry_run=true` checking namesakes and cycles, then confirmed apply with `plan_hash` without deleting cards or touching verified facts and personal observations). To try it with fictional people run `python3 examples/inbox_vault.py local/PeoplePractice --teams` and name that vault in your question. [People and group commands](../.agents/skills/brain-person/references/teams.md) · [Org structure and `org_sync`](../.agents/skills/brain-person/references/org-structure.md)
+Ask your assistant, **“Who on my team should I contact about the Маяк cutover test, and why?”**, **“Show the company org tree”** (`org-tree`), or **“Show the reporting and escalation chain for this unit”** (`org-chain ID`). To update your organization, provide a table. `org-sync` previews a plan and checks namesakes and cycles. Once confirmed, run it again with the same input and `--apply PLAN_HASH` using the returned `planHash`. Existing cards, verified facts and personal observations are preserved. To try it with fictional people run `python3 examples/inbox_vault.py local/PeoplePractice --teams` and name that vault in your question. [People and group commands](../.agents/skills/brain-person/references/teams.md) · [Org structure and `org-sync`](../.agents/skills/brain-person/references/org-structure.md)
 
 ## Process all new items
 
@@ -487,23 +489,24 @@ Run these from the source checkout (or using the installed `second-brain` comman
 
 ```sh
 python3 examples/working_vault.py "local/My Examples"
-second-brain --vault "local/My Examples" search "Меридиан"
+python3 -m second_brain --vault "local/My Examples" install-skills --lang en
+python3 -m second_brain --vault "local/My Examples" search "Меридиан" --brief
 ```
 
 Open `Home.md` in the new vault to browse the example areas. `search` includes a path and line numbers. To inspect an exact match, pass the path and range from your result to `read`, for example:
 
 ```sh
-second-brain --vault "local/My Examples" read "Projects/Меридиан.md" 1 12
+python3 -m second_brain --vault "local/My Examples" read "Projects/Выпуск атласа маршрутов.md" 1 24 --numbered
 ```
 
-In a fresh chat with an assistant connected to the `second-brain` MCP server (or with CLI access), ask about the records, verify the passage with `read_lines`, and cite the file and line numbers. Use a new path for another clean set of examples.
+In a fresh chat with local CLI access, name the vault, ask about its records, verify the passage with `read PATH START END --numbered`, and cite the file and line numbers. Use a new path for another clean set of examples.
 
 ## Add your own topic
 
 The same operations work in an example vault or your own empty folder. From the project root:
 
 ```sh
-python3 -m second_brain --vault "local/My Vault" init
+python3 -m second_brain --vault "local/My Vault" init --lang en --with-skills
 python3 -m second_brain --vault "local/My Vault" create direction "Astronomy"
 ```
 
@@ -516,7 +519,7 @@ python3 -m second_brain --vault "local/My Vault" search "Which filter did I take
 
 Use the `project` type to create a project. Add `--alias` for another name you use. `list --direction DIRECTION_ID` lists the area’s records. A standalone note can omit the area. An assistant can perform the same steps when asked to create an astronomy area and record your first observation.
 
-You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `update ID --revision REVISION --body "New full text"`. This checks the revision and preserves front matter fields. Search includes cards with IDs in `Directions`, `Notes` and `Projects`, and confirmed shared facts from people cards. `--history` adds quarterly archives referenced by projects. The index lives in `.second-brain/` within the vault. Rebuild it with `rebuild`.
+You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `update ID --revision REVISION --body "New full text"`. This checks the revision and preserves front matter fields. Search includes cards with IDs in `Directions`, `Notes` and `Projects`, and confirmed shared facts from people cards. `--include-history` adds quarterly archives referenced by projects. The index lives in `.second-brain/` within the vault. Rebuild it with `rebuild`.
 
 ## Documents
 
@@ -525,14 +528,14 @@ You can edit Markdown by hand. For a CLI edit, first read `show ID`, then run `u
 - [Instructions for agents working on this project](../AGENTS.md).
 - [Product concept and design](concept.en.md).
 - [Entities and vault folders](entities-and-folders.en.md).
-- [macOS & MCP setup](macos-setup.md).
+- [macOS setup](macos-setup.md).
 - [Example data](../examples/). Vault generators with fictional records.
 
 ## Source and release status
 
 The [slava8519/silver-system repository](https://github.com/slava8519/silver-system) contains the source, skills, tests and example vault generators under the [MIT license](../LICENSE).
 
-The Python package supplies the CLI, MCP server, dashboard and skills. The separate ZIP installer can install skills or handle an upgrade from an older `.runtime/` vault. The open-alpha roadmap includes clean installations on macOS and Windows and restoring a backup. [Install from ZIP](../README.md#install-from-zip) · [Acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок)
+The Python package supplies the CLI, dashboard and skills. Install Gateway separately for external MCP sources. The separate ZIP installer can install skills or handle an upgrade from an older `.runtime/` vault. The open-alpha roadmap includes clean installations on macOS and Windows and restoring a backup. [Install from ZIP](../README.md#install-from-zip) · [Acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок)
 
 ## User vault folders
 

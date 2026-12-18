@@ -1,19 +1,8 @@
 {
   "preset": "bounded-read-v1",
   "profile": "example",
-  "groups": {"telemetry": "observability", "notes": "local"},
+  "groups": {"telemetry": "observability"},
   "sources": {
-    "brain": {
-      "group": "notes",
-      "server": {"url": "https://notes.example.test/mcp"},
-      "tools": {
-        "source_context": {
-          "kind": "metadata", "target": "record_get",
-          "description": "Read the dashboard selection for this environment.",
-          "values": {"id": ["env-demo"], "source_key": ["metrics"]}
-        }
-      }
-    },
     "metrics": {
       "group": "telemetry",
       "server": {"url": "https://metrics.example.test/mcp", "bearerEnv": "METRICS_READER"},
@@ -48,5 +37,5 @@
       }
     }
   },
-  "environments": {"env-demo": ["brain__source_context", "metrics__dashboard", "metrics__queue", "logs__events"]}
+  "environments": {"env-demo": ["metrics__dashboard", "metrics__queue", "logs__events"]}
 }

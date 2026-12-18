@@ -11,7 +11,7 @@ status: proposed
 
 Proposed on 21 November 2026, this concept records the owner’s requirements for an open product, its folder structure, setup with an AI assistant, areas, project and report formats, OKRs and a general-purpose Gantt chart. The owner agreed on the purpose of the local browser interface on 22 November and chose Codex for questions about working records and the dashboard’s Inbox for collecting material on 23 November. [Implemented stages and acceptance criteria (Russian)](../ROADMAP.md#порядок-поставок) · [Automated checks](../tests/)
 
-This document distinguishes the original design from what ships today. For working commands and current features see the [user guide](guide.en.md).
+This document distinguishes the original design from what ships today. For working commands and current features see the [user guide](guide.en.md). The local MCP workflow below belongs to the original design. In this branch, agents use skills and the CLI for vault work and [Gateway](../gateway/README.md) only for external MCP servers.
 
 ## 1. The core decision
 
@@ -164,7 +164,7 @@ The proposal calls for reusing the proven command handling, history, forecasts, 
 ### First use
 
 1. The owner receives a starter kit and opens a new folder. It already contains the vault structure, a Home page and a Start Here page. Demo data opens separately.
-2. Choose a client and grant access to the selected vault. [MCP configuration](macos-setup.md#mcp-configuration)
+2. Choose a client and grant access to the selected vault. [Client setup](macos-setup.md#use-an-ai-client-with-the-vault)
 3. The owner describes their activities, for example, “Work, home and perfumery. For work I need projects and a weekly review.” The assistant suggests areas, explains what belongs in each and proposes the features each one needs.
 4. Once the owner accepts a specific proposal, the system creates area cards, links to the chosen formats and navigation. The assistant asks about decisions it needs to proceed correctly and uses documented defaults for optional settings.
 5. The first useful result comes from a real record. The owner might find an answer with a source, save a decision or view a simple plan. The demo Gantt remains a clearly labeled example.

@@ -21,7 +21,7 @@ else:
 Json = dict[str, Any]
 
 
-def probe(script: str, run_id: str | None = None, *, local: bool = False) -> Json:
+def probe(script: str, run_id: str | None = None) -> Json:
     """The diagnostic receives the lab name only, never the requested case or the answer key."""
     args = [sys.executable]
     if run_id is None:
@@ -29,8 +29,6 @@ def probe(script: str, run_id: str | None = None, *, local: bool = False) -> Jso
     args.append(str(runtime.HERE / script))
     if run_id is not None:
         args.extend(("--run", run_id))
-    if local:
-        args.append("--local-context")
     result = subprocess.run(args, cwd=runtime.ROOT, check=True, capture_output=True, timeout=360)
     data = json.loads(result.stdout)
     if not isinstance(data, dict):
@@ -50,7 +48,7 @@ def measure(cluster: delivery.Cluster, case: str, quick: bool, report: Json) -> 
     report["step"] = "cost"
     cost = probe("gateway_cost.py", cluster.lab.name)
     report["step"] = "field"
-    field = probe("gateway_field.py", cluster.lab.name, local=report.get("localContext", False))
+    field = probe("gateway_field.py", cluster.lab.name)
     report["step"] = "verify"
     check_result(case, task, field)
     # No controller packets, dashboard addresses, code, identifiers of orders, or raw observations.
@@ -101,7 +99,6 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--quick", action="store_true", help="28 seconds per phase (default)")
     mode.add_argument("--long", action="store_true", help="90 seconds per phase")
-    parser.add_argument("--local-context", action="store_true", help="Use the built-in investigation route")
     parser.add_argument("--case", choices=delivery.CASES, help="Run just one case instead of all three")
     parser.add_argument("--output", type=Path, help="Create a new private directory with report.json")
     args = parser.parse_args(argv)
@@ -115,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, RuntimeError, ValueError):
             print("Choose a new results directory outside the lab with an existing parent.", file=sys.stderr)
             return 1
-    report: Json = dict(id="cal-" + secrets.token_hex(8), cleaned=True, results=[], verified=0, localContext=args.local_context,
+    report: Json = dict(id="cal-" + secrets.token_hex(8), cleaned=True, results=[], verified=0, contextSource="cli",
                         phaseSeconds=90 if args.long else 28)
     status = 0
     try:

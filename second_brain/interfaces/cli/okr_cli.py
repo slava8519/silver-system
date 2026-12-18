@@ -9,6 +9,8 @@ from typing import Any
 from ...okr.api import KeyResults
 
 from ...core import api as core
+from ...planning.api import plan_edit
+from .plan_changes import decision_source, preview_options, resolution_options
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -62,7 +64,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     criterion = commands.add_parser("okr-criterion-show", help="прочитать критерий и страницы его истории")
     criterion.add_argument("id", metavar="KR_ID")
     criterion.add_argument("criterion_id", metavar="CRITERION_ID")
-    criterion.add_argument("--history", choices=("measurements", "baselines", "targets"))
+    criterion.add_argument("--history", choices=("measurements", "baselines", "targets", "resolutions"))
     for parser in (listing, show, board, criterion):
         parser.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT)
         parser.add_argument("--offset", type=core.offset, default=0)
@@ -77,6 +79,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     unlink = commands.add_parser("okr-unlink", help="снять связь работы с КР вместе с весом этой связи")
     unlink.add_argument("id", metavar="KR_ID")
     unlink.add_argument("task_id", metavar="TASK_ID")
+    preview_options(link)
+    preview_options(unlink)
     context = commands.add_parser("okr-context", help="связать КР с контекстным проектом или снять связь")
     context.add_argument("id", metavar="KR_ID")
     context.add_argument("project_id", metavar="PROJECT_ID")
@@ -108,6 +112,17 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     observe.add_argument("id", metavar="KR_ID")
     observe.add_argument("criterion_id", metavar="CRITERION_ID")
     observe.add_argument("--baseline", action="store_true", help="сохранить исходное значение показателя")
+    weight = commands.add_parser("okr-criterion-weight", help="изменить вес критерия КР")
+    resolve = commands.add_parser("okr-criterion-resolve", help="записать решение по одному критерию КР")
+    for parser in (weight, resolve):
+        parser.add_argument("id", metavar="KR_ID")
+        parser.add_argument("criterion_id", metavar="CRITERION_ID")
+        parser.set_defaults(okr=True)
+    amount = weight.add_mutually_exclusive_group(required=True)
+    amount.add_argument("--value")
+    amount.add_argument("--clear", action="store_true")
+    weight.add_argument("--revision", required=True, help="прочитанная ревизия КР")
+    resolution_options(resolve)
     for parser in (measure, observe):
         parser.add_argument("--value", required=True, help="число или да/нет для качественного критерия")
         parser.add_argument("--date", required=True, metavar="YYYY-MM-DD", help="дата наблюдения")
@@ -212,7 +227,14 @@ def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
         selected = criterion_id(args.id, args.request_id)
     else:
         selected = args.criterion_id
-        if args.command == "okr-criterion-target":
+        if args.command == "okr-criterion-weight":
+            card = service.set_criterion_weight(args.id, selected, weight=args.value, revision=args.revision)
+        elif args.command == "okr-criterion-resolve":
+            card = service.resolve_criterion(
+                args.id, selected, resolution=args.resolution, date=args.date, revision=args.revision,
+                source=decision_source(args), reason=args.reason, actor="ai", owner_confirmed=args.owner_confirmed,
+            )
+        elif args.command == "okr-criterion-target":
             card = service.set_criterion_target(args.id, selected, operator=args.operator, target=args.target,
                                                 revision=args.revision)
         else:
@@ -315,10 +337,11 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         record = service.assign_objective(args.id, args.objective_id, args.revision)
     elif args.command == "okr-context":
         record = service.context_project(args.id, args.project_id, present=args.present, revision=args.revision)
-    elif args.command == "okr-unlink":
-        record = service.unlink(args.id, args.task_id, args.revision)
-    elif args.command == "okr-link":
-        record = service.link(args.id, args.task_id, args.revision)
+    elif args.command in ("okr-link", "okr-unlink"):
+        record = plan_edit(root, args.command.removeprefix("okr-"), args.id, args.revision,
+                           task_id=args.task_id, preview=args.preview, token=args.token)
+        if args.preview:
+            return record
     else:
         source = {"path": args.source, "line": args.line}
         if args.quote is not None:

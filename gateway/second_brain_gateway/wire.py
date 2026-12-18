@@ -1,4 +1,4 @@
-"""One local MCP server and isolated, short-lived external upstream sessions."""
+"""Expose a scoped list of external reads over stdio with a fresh upstream session per call."""
 from __future__ import annotations
 
 import json
@@ -13,21 +13,16 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-import anyio
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
-from mcp import ClientSession, McpError, StdioServerParameters, types
+from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from mcp.shared.message import SessionMessage
 
-from .local import LocalSession
+from .external import check_identity, check_launch
 
 Json = dict[str, Any]
 Invoke = Callable[[str, Json], Awaitable[Json]]
-CheckAccess = Callable[[str], None]
-BeginAccess = Callable[[str], Callable[[bool], None]]
 _VAR = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _MAX_PAGES = 32
 _MAX_TOOLS = 1024
@@ -89,6 +84,7 @@ def validate_server(server: Json) -> None:
             raise ValueError("server")
         if not isinstance(env, dict):
             raise ValueError("server")
+        check_launch(server["command"], args)
         names = [*env, *env.values()]
     if not all(isinstance(s, str) and _VAR.fullmatch(s) for s in names):
         raise ValueError("server")
@@ -142,7 +138,8 @@ async def _session(server: Json) -> AsyncIterator[ClientSession]:
             stderr = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
             reader, writer = await stack.enter_async_context(stdio_client(params, errlog=stderr))
         session = await stack.enter_async_context(ClientSession(reader, writer))
-        await session.initialize()
+        hello = await session.initialize()
+        check_identity(hello.serverInfo.name)
         yield session
 
 
@@ -203,68 +200,8 @@ async def call(server: Json, expected: Json, arguments: Json) -> Json:
     raise ValueError("schema")
 
 
-class _Extensions:
-    def __init__(self, daily: LocalSession, check: CheckAccess, begin: BeginAccess | None) -> None:
-        self.daily = daily
-        self.check = check
-        self.begin = begin
-
-    async def request(self, request: types.ClientRequestType | None) -> Json:
-        channel = request.method if request else "initialize"
-        finish: Callable[[bool], None] | None = None
-
-        def before_send() -> None:
-            nonlocal finish
-            if self.begin is None:
-                self.check(channel)
-            else:
-                finish = self.begin(channel)
-
-        success = False
-        try:
-            self.check(channel)
-            result = await self.daily.extension(request, before_send)
-            success = True
-            return result
-        finally:
-            if finish:
-                finish(success)
-
-    async def handle(self, request: types.ClientRequestType) -> types.ServerResult:
-        try:
-            return types.ServerResult.model_validate(await self.request(request))
-        except McpError:
-            raise
-        except Exception:
-            raise McpError(types.ErrorData(code=-32000, message="gateway_denied")) from None
-
-    async def forward(
-        self, responses: MemoryObjectReceiveStream[SessionMessage], writer: MemoryObjectSendStream[SessionMessage],
-    ) -> None:
-        # The SDK answers initialize itself using static options. Fill in only
-        # that reply, checking the live binding even on a second initialize.
-        async with responses, writer:
-            async for message in responses:
-                response = message.message.root
-                if isinstance(response, types.JSONRPCResponse):
-                    body = response.result
-                    if {"protocolVersion", "serverInfo", "capabilities"} <= body.keys():
-                        self.daily.client_protocol = str(body["protocolVersion"])
-                        try:
-                            data = await self.request(None)
-                        except Exception:
-                            # A paused vault still supports diagnostics and external routes.
-                            data = {}
-                        if data.get("instructions"):
-                            body["instructions"] = data["instructions"]
-                await writer.send(message)
-
-
-async def serve(
-    tools: list[Json], invoke: Invoke, *, daily: LocalSession | None = None,
-    check_access: CheckAccess | None = None, begin_access: BeginAccess | None = None,
-) -> None:
-    """Publish only the approved local list and route requests through the policy callback."""
+async def serve(tools: list[Json], invoke: Invoke) -> None:
+    """Publish only approved tools. Never forward upstream prompts, resources or instructions."""
     _suppress_wire_logs()
     server: Server = Server("second-brain-gateway")
     approved = [types.Tool.model_validate(t) for t in tools]
@@ -288,16 +225,4 @@ async def serve(
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text="gateway_denied")])
 
     async with stdio_server() as (reader, writer):
-        if daily is None:
-            await server.run(reader, writer, server.create_initialization_options())
-            return
-        if daily.restricted or check_access is None:
-            raise ValueError("scope")
-        extensions = _Extensions(daily, check_access, begin_access)
-        for request in (types.ListResourcesRequest, types.ListResourceTemplatesRequest, types.ReadResourceRequest,
-                        types.ListPromptsRequest, types.GetPromptRequest):
-            server.request_handlers[request] = extensions.handle
-        sender, responses = anyio.create_memory_object_stream[SessionMessage](0)
-        async with anyio.create_task_group() as group, sender:
-            group.start_soon(extensions.forward, responses, writer)
-            await server.run(reader, sender, server.create_initialization_options())
+        await server.run(reader, writer, server.create_initialization_options())

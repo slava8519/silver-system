@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from ...core import api as brief
+from ...reports import api as reports
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -18,6 +19,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         parser.set_defaults(reports=True)
         return parser
 
+    reports.add_weekly_command(commands)
     issues = command("report-list", "показать выпуски отчётов")
     templates = command("report-template-list", "показать доступные шаблоны отчётов")
     schedules = command("report-series-list", "показать серии и очередные периоды")
@@ -92,7 +94,8 @@ def issue_receipt(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
-    from ...reports import api as reports
+    if args.command == "weekly-review":
+        return reports.run_weekly(root, args)
 
     if args.command == "report-list":
         return reports.list_issues(root, series_id=args.series, match=args.match, status=args.status,

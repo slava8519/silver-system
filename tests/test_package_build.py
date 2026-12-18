@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackageBuildTests(unittest.TestCase):
-    def test_gateway_instructions_match_both_installers_without_rewriting_local_rules(self) -> None:
+    def test_cli_instructions_match_both_installers_without_rewriting_local_rules(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             package = root / "package"
@@ -37,9 +37,10 @@ class PackageBuildTests(unittest.TestCase):
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
                     instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")
-                    for token in ("second-brain-gateway", "adjust_inbox_size", "arrival_view='boundary'", "'table'",
-                                  "project_title", "direction_title", "details='calculation'", "inbox_read list",
-                                  "plan_read summary", "People/*.md", "Settings/Owner.md", "personal=false"):
+                    self.assertNotIn("second-brain-gateway", instructions)
+                    for token in ("second-brain --vault .", "--arrival-view boundary", "--arrival-view table",
+                                  "--project-title", "--direction-title", "--details calculation", "inbox-new",
+                                  "plan-summary", "People/*.md", "Settings/Owner.md", "personal=false"):
                         self.assertIn(token, instructions)
                     gantt_rules = (
                         ("Гант (brain-plan)", "разобранные Входящие", "Без новых фактов сохрани значения",
@@ -53,9 +54,17 @@ class PackageBuildTests(unittest.TestCase):
                         self.assertIn(rule, instructions)
                     for skill in (vault / ".agents/skills").glob("*/SKILL.md"):
                         text = skill.read_text(encoding="utf-8")
-                        self.assertIn("second-brain-gateway", text, skill)
-                        self.assertIn("префикс", text, skill)
-                        self.assertNotIn("когда MCP недоступен", text, skill)
+                        self.assertIn("second-brain --vault", text, skill)
+                        if skill.parent.name == "brain-gateway":
+                            self.assertIn("только для чтения внешних", text)
+                        for doc in skill.parent.rglob("*.md"):
+                            self.assertNotRegex(
+                                doc.read_text(encoding="utf-8"),
+                                r"adjust_inbox_size|\b(?:record_get|record_write|record_lifecycle|"
+                                r"vault_inspect|vault_overview|vault_check|vault_search|read_lines|open_web|"
+                                r"project_updates|(?:task|plan|okr|inbox|report|people)_(?:read|manage))\b",
+                                doc,
+                            )
                     for name in ("AGENTS.md", "CLAUDE.md"):
                         with (vault / name).open("ab") as stream:
                             stream.write(b"\nOwner rule\n")
@@ -79,11 +88,11 @@ class PackageBuildTests(unittest.TestCase):
                     self.assertIn("SKILL.md", text)
                     meetings, okrs = text.split("\n- OKR (brain-plan)")
                     for token in ("brain-overview", "ifUnverified", "ifComplete", "meetingDateLine",
-                                  "meetingDateQuote", "unknownItems", "vaultArchive", "meeting_from",
-                                  "meeting_to", "received_from", "received_to", "selection.total"):
+                                  "meetingDateQuote", "unknownItems", "vaultArchive", "--meeting-from",
+                                  "--meeting-to", "--received-from", "--received-to", "selection.total"):
                         self.assertIn(token, meetings)
-                    for token in ("plan_id", "match", "summary", "effectiveWeight", "source.line",
-                                  "read_lines", "nextOffset", "vault_inspect", "owner_context"):
+                    for token in ("--plan-id", "--match", "summary", "effectiveWeight", "source.line",
+                                  "read-batch", "nextOffset", "record-delete", "owner-context"):
                         self.assertIn(token, okrs)
 
     def test_routine_read_skills_keep_detailed_procedures_available_on_demand(self) -> None:
@@ -91,7 +100,7 @@ class PackageBuildTests(unittest.TestCase):
             vault = storage.initialize(Path(temporary) / "vault")
             install_skills(vault)
             for name, reference, fields in (
-                ("brain-overview", "overview.md", ("arrival_view", "direction_title", "project_title", "unknownItems")),
+                ("brain-overview", "overview.md", ("--arrival-view", "--direction-title", "--project-title", "unknownItems")),
                 ("brain-plan", "plans.md", ("calculation", "effectiveWeight", "historical", "criteriaMet")),
             ):
                 with self.subTest(skill=name):
@@ -119,7 +128,7 @@ class PackageBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source"
-            for name in [*build_package.inventory(), "tools/install.py", "second_brain/__main__.py"]:
+            for name in [*build_package.inventory(), "tools/install.py", "second_brain/vault/vault_starter.py", "second_brain/__main__.py"]:
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / name, path)
@@ -155,7 +164,7 @@ class PackageBuildTests(unittest.TestCase):
         self.assertEqual(install.ENGLISH_START_PAGES, storage.ENGLISH_START_PAGES)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
-            for source in [*build_package.inventory(), "tools/install.py", "tools/build_package.py"]:
+            for source in [*build_package.inventory(), "tools/install.py", "second_brain/vault/vault_starter.py", "tools/build_package.py"]:
                 target = root / source
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / source, target)
@@ -180,8 +189,10 @@ class PackageBuildTests(unittest.TestCase):
                 names = package.namelist()
                 self.assertEqual(names, sorted(set(names)))
                 self.assertEqual({name.split("/")[0] for name in names},
-                                 {"install.py", "manifest.json", "START-HERE.md", "payload"})
+                                 {"install.py", "vault_starter.py", "manifest.json", "START-HERE.md", "payload"})
                 self.assertEqual(package.read("install.py"), (ROOT / "tools/install.py").read_bytes())
+                self.assertEqual(package.read("vault_starter.py"),
+                                 (ROOT / "second_brain/vault/vault_starter.py").read_bytes())
                 manifest = json.loads(package.read("manifest.json"))
                 self.assertEqual(manifest["schema_version"], 1)
                 files = manifest["files"]

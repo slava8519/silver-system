@@ -9,6 +9,8 @@ from typing import Any
 from ...okr import api as okr
 
 from ...core import api as brief
+from ...planning.api import plan_edit
+from .plan_changes import preview_options
 
 
 def _page_arguments(command: ArgumentParser) -> None:
@@ -24,6 +26,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     amount.add_argument("--value")
     amount.add_argument("--clear", action="store_true")
     weight.add_argument("--revision", required=True)
+    preview_options(weight)
     ready = commands.add_parser("task-readiness", help="прочитать историю или записать готовность работы")
     ready.add_argument("task")
     for field in ("value", "date", "revision", "reason", "source", "quote"):
@@ -99,7 +102,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             args.plan = resolve_active_plan_id(root, args.plan)
         return progress_page(service, args)
     if args.command == "okr-weight":
-        return service.set_weight(args.result, task_id=args.task, weight=args.value, revision=args.revision)
+        return plan_edit(root, "weight", args.result, args.revision, task_id=args.task, weight=args.value,
+                         preview=args.preview, token=args.token)
     if args.value is None:
         if any(getattr(args, key) is not None for key in ("date", "revision", "kind", "actor", "reason", "source",
                                                          "line", "quote", "count")) or args.owner_confirmed:

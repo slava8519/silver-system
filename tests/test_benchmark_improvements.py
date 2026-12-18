@@ -65,8 +65,11 @@ class BenchmarkImprovementsTests(unittest.TestCase):
         # 1. Privacy rules are present in MCP instructions and generated AGENTS.md (ru & en).
         self.assertIn("PRIVACY BARRIER", mcp_schemas.SERVER_INSTRUCTIONS)
         self.assertIn("People/*.md", mcp_schemas.SERVER_INSTRUCTIONS)
-        self.assertIn("People/*.md", skills_install._agents_instructions("ru").decode("utf-8"))
-        self.assertIn("People/*.md", skills_install._agents_instructions("en").decode("utf-8"))
+        for language in ("ru", "en"):
+            with TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                skills_install.install_skills(root, language=language)
+                self.assertIn("People/*.md", (root / "AGENTS.md").read_text(encoding="utf-8"))
 
         # 2. Limit ceiling unified to 100 across MCP & CLI; 101 fails cleanly.
         for i in range(25):

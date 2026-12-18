@@ -2,7 +2,7 @@
 
 [Русский](gantt.md) · English
 
-Open **Projects and Gantt → Plans → Plan Gantt** in the browser dashboard (`second-brain --vault ... work` or the `open_web` MCP tool). Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
+Run `second-brain --vault "$VAULT" work --port 0` and select **Projects and Gantt → Plans → Plan Gantt** in the local dashboard. Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
 
 In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. In the chart, select **About the plan** beside its name to switch plans, inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
 
@@ -10,27 +10,27 @@ In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open 
 
 Both chart and table nest an independent KR under its project when it has exactly one project and that project is visible. Other KRs appear as separate rows. A task shared by several KRs in the same project appears once under the project. Select a KR and expand its work list to see all its tasks. The standalone tasks toggle only affects tasks.
 
-## Reading a plan through MCP
+## Reading a plan through the CLI
 
-Use `plan_read(action="summary", plan_id=ID)` or the CLI command `plan-summary ID` to count tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan_read(action="list", status="active", include_counts=true, limit=1)` or `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
+Set `VAULT` to your vault path, then prefix the subcommands below with `second-brain --vault "$VAULT" --json`. For example, `second-brain --vault "$VAULT" --json plan-summary ID` counts tasks across all pages. Omit the ID for a single active plan. To find the largest active plan use `plan-list --status active --include-counts --limit 1`. The list counts distinct task references including missing ones. The summary checks the current cards or the frozen snapshot of a closed plan. For older snapshots without recorded OKR links (`hierarchyRecorded=false`), the overall summary remains available. Filters by objective or key result are rejected.
 
 `uniqueTasks` counts distinct IDs. `completed` counts tasks with a confirmed completion date. `withoutCompleted` includes tasks at 100% readiness without confirmation (`readyWithoutCompleted`). Tasks excluded from calculations remain in the plan and contribute to `excluded`. Check `taskStatuses` for explicit labels, `withoutStatus` for unlabeled tasks and `taskStatusesOmitted` for labels omitted from the breakdown. If `complete=false`, inspect missing links, duplicates and invalid dates. The revision identifies the plan card. Refresh the summary after editing a task. With project or area filters, `unresolvedMembership` counts missing cards whose membership could not be established.
 
-Call `plan_read(action="view", id=ID, limit=20)` for the plan membership and revision. Combine `direction`, `project_id`, `objective_id` and `result_id` to narrow the results before paging. For a task supporting a key result in another area, specify the key result ID and the task’s own area. Rows excluded from progress calculations retain their decision markers.
+Run `plan-show ID --limit 20` for the plan membership and revision. Both `plan-show` and `plan-summary` support `--direction`, `--project`, `--objective` and `--result`. Combine them to narrow the results before paging. For a task supporting a key result in another area, specify the key result ID and the task’s own area. Rows excluded from progress calculations retain their decision markers.
 
-The same filters apply to `summary`. Use `--direction`, `--project`, `--objective` and `--result` with `plan-summary`. In `view`, `pageSize` counts tasks on this page and `itemsTotal` counts the entire selection.
+In `plan-show`, `total` counts tasks in the entire selection and `planItemsTotal` counts all tasks in the plan. Add `--task TASK_ID` for one row. When `truncated=true`, increase `--offset` by the number of returned rows and keep the same filters.
 
-Use `offset=nextOffset` for more tasks. Objectives have an independent cursor. If the first page contains `nextObjectivesOffset`, pass it as `objectives_offset` with the same filters, even when the value is zero. This returns objectives only.
+Run `okr-plan ID --view objectives` for the objectives and `okr-plan ID --view results --objective OBJECTIVE_ID` for the key results of an objective. To inspect weights and contributions, run `okr-progress ID --details calculation`.
 
-Use `plan_read(action="project_gantt", id=ID, limit=20)` for a project timeline. Both `project_gantt` and `view` return full fields by default (`compact=false`). For a model with limited context, set `compact=true` to use shorter responses with a default budget of 8,800 bytes per page. Both modes respect explicit filters, `limit`, `offset` and `max_chars`. Summaries, task date histories and Gantt reports have separate budgets.
+Use `project-gantt ID --limit 20` for the project dates, work items, readiness and predecessor counts. Use `task-dependency TASK_ID` to inspect the links.
 
-Paged `work_suggestions`, `unpackaged_activity` and `offplan_gantt` responses use one `nextOffset` for all lists. When `tasksInItems=true`, read project tasks from `items`. Independent KRs appear in `standaloneResults`. Compact pages provide `projectCount` and `taskCount` for each KR. Use `okr_read` with its ID to inspect all links. The `max_chars` parameter limits UTF-8 JSON bytes. If a single entry exceeds the budget, raise the limit and retry at the same offset.
+Use `offplan-gantt` for projects outside active plans. Add `--include-standalone` for standalone tasks. Run `unpackaged-activity` for work outside current KRs and `work-suggestions` for potential projects and additions to existing KRs. Use `okr-show KR_ID --projects` to check linked projects.
 
 ### Task cards and initiative work
 
-Read the shared task card with `plan_read(action="task_show", id=TASK_ID)`. For events on work nested under a KR initiative in an active plan, use `plan_read(action="task_show", id=INITIATIVE_ID, plan_id=PLAN_ID, work_events=true)`. Read the plan's membership with `plan_read(action="view", id=PLAN_ID)`.
+Read the shared task card with `gantt-row TASK_ID`. For events on work nested under a KR initiative in an active plan, use `gantt-row INITIATIVE_ID --plan PLAN_ID --work-events`. Read the plan’s membership with `plan-show PLAN_ID`.
 
-For a task, supplying `plan_id` without `work_events=true` is an argument error. Daily Gateway reports `gateway/arguments` with `field=plan_id` and advice on correcting the request. Use `task_history` for dates. The `changes` flag covers text edits on plans, groups, objectives and KRs. If access is denied, stop and check the permissions of the selected connection.
+For a task, `gantt-row` accepts `--plan` only with `--work-events`. Use `task-history` for dates. The `--changes` flag covers text edits on plans, groups, objectives and KRs. If access is denied, stop and check the permissions.
 
 ### Planned start and finish
 
@@ -38,19 +38,20 @@ Open **Edit dates** on the task panel. The `start` field holds the planned start
 
 For example, the owner confirmed that the work starts after pickup. Substitute the task ID to preview a move from December 28 to January 21.
 
-```text
-task_manage(action="schedule", id=TASK_ID, field="start", value="2027-01-21", actor="ai", owner_confirmed=true, reason="After pickup")
+```sh
+second-brain --vault "$VAULT" task-schedule TASK_ID --start 2027-01-21 \
+  --owner-confirmed --reason "After pickup"
 ```
 
-Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with the preview's `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
+Check `before`, `after`, active plans, predecessors and successors. A link has `conflict=true` when the predecessor's completion or forecast falls after the successor's start. Missing dates produce `null`. To save, repeat the same request with `--apply REV`, replacing REV with the preview’s `revision`. A single date edit leaves other dates and links intact. Use a forecast scenario to recalculate dates for dependent work.
 
-Agent edits retain `actor="ai"`. For a new date you can supply `sources` with a quote that identifies the planned start or finish and gives its full date. A report date or forecast alone cannot establish the plan. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and a `reason`. Daily Gateway also requires owner approval for that write. Verify the result with `plan_read(action="task_history", task_id=TASK_ID, field="start")` or `field="baseline"`. These entries stay in the Gantt journal. The `field="all"` query continues to group the three separate histories for deadline, forecast and completion.
+The CLI records `ai` as the author. For a new date you can supply `--source PATH --line N --quote "exact quote"` with a line that identifies the planned start or finish and gives its full date. A report date or forecast alone cannot establish the plan. Replacing a manual or confirmed decision, restoring a manually cleared value or clearing a date requires explicit owner consent and `--reason`. Verify the result with `task-history TASK_ID --field start` or `--field baseline`. These entries stay in the Gantt journal. The `--field all` query groups the three separate histories for deadline, forecast and completion.
 
 ### Changing dates and checking their history
 
-Use `plan_read(action="task_history", task_id=ID, field="due")` or `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. In `task_show`, `dueHistoryTotal` counts agreed date changes and `scheduleHistoryTotal` combines forecast and completion changes. Machine events carry a state path, domain and revision. Markdown events include a source line.
+Use `task-history ID --field due` for agreed deadlines. Select `forecast` or `completed` for forecast or confirmed completion changes. The `total` count applies to the selected field. Machine events carry a state path, domain and revision. Markdown events include a source line.
 
-`task_manage(action="create", title=...)` saves the task immediately. To preview a deadline change, send `task_manage(action="schedule", id=ID, field="due", value="2027-01-15")` without a revision. Repeat with the returned `revision` to save. Setting `dry_run=true` on task creation or when applying the change fails before writing.
+`task-create "title" --request-id KEY` saves the task immediately. To preview a deadline change, run `task-due ID --date 2027-01-15`. To save, repeat the command with `--apply REV`, replacing REV with the returned `revision`.
 
 ## Project Gantt at any time scale
 
@@ -190,14 +191,14 @@ Select **Preview changes**. Review predecessors, successors, effective weights a
 
 For example, three tasks with weights of 50%, 25% and 25% are 100%, 49% and 0% ready. The first two contribute 62.25 percentage points. Excluding the third gives 62.25 / 0.75 = 83% readiness. Removing that task preserves the 83% result and the relative shares. Link history accounts for normalization. Check for a complete allocation when manually changing task weights again.
 
-For a Gateway move, get both revisions with `plan_read(action="summary", plan_id=ID)`. Substitute the IDs and revisions in this call.
+To move a task, get both revisions with `plan-summary ID`. Replace Q4 and Q1 with the source and destination plan IDs, TASK with the task ID, and REV_Q4 and REV_Q1 with the corresponding revisions.
 
-```text
-plan_gantt(action="remove_task", plan_id=Q4, task_id=TASK, revision=REV_Q4,
-           target_plan_id=Q1, target_revision=REV_Q1)
+```sh
+second-brain --vault "$VAULT" plan-remove Q4 TASK --revision REV_Q4 \
+  --target-plan Q1 --target-revision REV_Q1 --preview
 ```
 
-The first call previews the impact. Repeat with the returned `token` to apply. Omit both `target_*` arguments for removal only. Check `revision`, `targetRevision`, membership and [OKR progress](../.agents/skills/brain-plan/references/okr-progress.md). For `set_scope`, `set_parent` and active-plan `okr_manage` actions `link`, `unlink` and `weight`, pass `dry_run=true` to preview. Replace it with the returned `token` to save.
+The first call previews the impact. To apply, replace `--preview` with `--token TOKEN` using the returned token and keep the other arguments. Omit both `--target-plan` and `--target-revision` for removal only. Check `revision`, `targetRevision`, membership and [OKR progress](../.agents/skills/brain-plan/references/okr-progress.md). For `plan-add`, `plan-scope`, `plan-parent` and active-plan `okr-link`, `okr-unlink` and `okr-weight`, use `--revision REV --preview` followed by `--revision REV --token TOKEN`. These commands apply changes immediately if you omit both `--preview` and `--token`.
 
 ## How an edit reaches Codex
 
@@ -237,7 +238,7 @@ In the fresh example ask Codex to **move the database recovery test forecast usi
 
 A milestone is an event with zero duration. In **Запуск Маяка**, **Готовность к переключению** is a milestone with its own card and agreed date. On that card specify which tasks must finish first. The same dependency applies in other plans using those work items.
 
-In Gateway, read `task_manage(action="dependency", id=B)` and check both predecessors and successors. If B depends on A, use `task_manage(action="dependency", id=B, predecessor=A, revision=REV_B)`. Add `remove=true` to drop the link. Both edits require the revision you read for B. Links apply across active plans and leave current dates intact.
+Run `task-dependency B` and check both predecessors and successors. If B depends on A, use `task-dependency B --add A --revision REV_B`. Replace `--add` with `--remove` to drop the link. Pass the revision you read for B in both cases. Links apply across active plans and leave current dates intact.
 
 Select a predecessor and choose **What if…**. Enter a proposed finish date. For each affected row, the calculation shows the previous and proposed forecast, the plans that include it, and any calendar days of slack or delay against a known due date. A milestone with several predecessors can occur on the latest predecessor’s finish date. Its own later estimate is retained. A missing finish date or task duration is explained in the preview.
 

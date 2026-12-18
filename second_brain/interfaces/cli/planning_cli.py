@@ -12,7 +12,7 @@ import json
 import sys
 
 from ...core import api as core
-from . import gantt_report_cli
+from . import gantt_report_cli, plan_changes
 
 
 def _paging(parser: ArgumentParser) -> None:
@@ -100,6 +100,7 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    plan_changes.add_commands(commands)
     gantt_report_cli.add_command(commands)
     _schedule_command(commands)
     task = commands.add_parser("task-create", help="записать задачу с необязательными проектом и сроком")
@@ -145,6 +146,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     add.add_argument("plan_id")
     add.add_argument("task_id")
     add.add_argument("--revision", help="прочитанная ревизия плана")
+    plan_changes.preview_options(add)
     move = commands.add_parser("task-due", help="предпросмотр или применение изменения срока задачи")
     date = move.add_mutually_exclusive_group(required=True)
     date.add_argument("--date", metavar="YYYY-MM-DD")
@@ -165,10 +167,10 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     for parser in (show_plan, summary):
         parser.add_argument("plan_id", nargs="?")
         parser.add_argument("--plan-id", "--plan", dest="plan_flag", metavar="ID", help="ID плана (по умолчанию единственный активный)")
-    summary.add_argument("--direction", metavar="ID", help="направление задачи")
-    summary.add_argument("--project", metavar="ID", help="проект задачи")
-    summary.add_argument("--objective", metavar="ID", help="цель плана")
-    summary.add_argument("--result", "--kr", metavar="ID", help="ключевой результат")
+        parser.add_argument("--direction", metavar="ID", help="направление задачи")
+        parser.add_argument("--project", metavar="ID", help="проект задачи")
+        parser.add_argument("--objective", metavar="ID", help="цель плана")
+        parser.add_argument("--result", "--kr", metavar="ID", help="ключевой результат")
     summary.add_argument("--include-exclusions", action="store_true", help="показать исключённые работы с основаниями")
     _paging(summary)
     summary.set_defaults(planning=True)
@@ -230,11 +232,33 @@ def _dependency_command(root: Path, args: Namespace) -> dict[str, Any]:
     return {**result, "rows": rows, "rowsTotal": page["total"], "truncated": page["truncated"]}
 
 
+def _show_plan(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]:
+    from ...okr.api import KeyResults
+    from ...planning.api import filter_plan_scope, resolve_active_plan_id
+
+    if args.plan_id and args.plan_flag and args.plan_id != args.plan_flag:
+        raise ValueError("Укажите один ID плана.")
+    plan_id = resolve_active_plan_id(root, args.plan_id or args.plan_flag)
+    if all(value is None for value in (args.direction, args.project, args.objective, args.result)):
+        return planning.view(plan_id)
+    board = KeyResults(root).board(plan_id)
+    _, rows = filter_plan_scope(
+        board["objectives"], board["items"], direction=args.direction, project_id=args.project,
+        objective_id=args.objective, result_id=args.result, hierarchy_recorded=board["hierarchyRecorded"],
+    )
+    return {**board["plan"], "items": rows, "hierarchyRecorded": board["hierarchyRecorded"],
+            "planItemsTotal": len(board["items"])}
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Planning
 
     planning = Planning(root)
     command = args.command
+    if command == "plan-remove" or (command == "plan-add" and (args.preview or args.token is not None)):
+        return plan_changes.membership(root, args)
+    if command in {"resolve-item", "close-cascade"}:
+        return plan_changes.resolve(root, args)
     if command == "gantt-report":
         return gantt_report_cli.run(root, args)
     if command == "task-schedule":
@@ -282,7 +306,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         entries = (e for e in row["latest"] if not args.manual or e["manual"])
         page = core.page(entries, args.limit, args.offset)
         return {**{key: row[key] for key in ("id", "title", "kind", "revision", "path", "start", "due",
-                                             "forecast", "completed", "brief", "baseline", "baselineLine", "readiness") if key in row},
+                                             "forecast", "completed", "brief", "baseline", "baselineLine", "readiness",
+                                             "resolution") if key in row},
                 "latest": page["items"], "latestTotal": page["total"], "truncated": page["truncated"]}
     if command == "task-create":
         return planning.create_task(args.title, project=args.project, direction=args.direction,
@@ -324,15 +349,13 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             cycles = Cycles(root)
             plan = cycles.preview(args.plan_id) if args.apply is None else cycles.close(args.plan_id, args.apply)
         else:
-            from ...planning.api import resolve_active_plan_id
-            plan_id = resolve_active_plan_id(root, args.plan_id or getattr(args, "plan_flag", None))
-            plan = planning.view(plan_id)
+            plan = _show_plan(root, planning, args)
         members = (row for row in plan["items"] if args.task is None or row["id"] == args.task)
         page = core.page(members, args.limit, args.offset)
         for item in page["items"]:
             item.pop("revision", None)
             core.clip_fields(item, (field for field in ("title", "projectTitle", "directionTitle") if field in item))
-        return {**plan, **page, "planItemsTotal": len(plan["items"])}
+        return {**plan, **page, "planItemsTotal": plan.get("planItemsTotal", len(plan["items"]))}
 
     if command == "task-history":
         return _date_history(planning.root, args, args.field)

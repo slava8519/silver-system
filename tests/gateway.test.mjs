@@ -34,7 +34,7 @@ test("gateway prompts only include validated keys, specific checks, and read-onl
   assert.match(prompt, /ID окружения · n1/);
   assert.match(prompt, /не применяй/);
   assert.doesNotMatch(prompt, /never/);
-  for (const key of ["", "Logs", "logs\ncontext", "logs__search", "https://logs", "a".repeat(33)]) {
+  for (const key of ["", "second-brain", "second-brain-mcp", "second-brain-gateway", "Logs", "logs\ncontext", "logs__search", "https://logs", "a".repeat(33)]) {
     assert.equal(gatewayPlan({key, task:"edit", category:"metrics"}), "");
   }
   assert.doesNotMatch(gatewayPlan({key:"code", task:"check", category:"code"}), /репозитории/);
@@ -72,7 +72,10 @@ test("gateway page reads local summaries only, binds requests to the vault, and 
     await gatewayPage(view, new URLSearchParams(), api);
     assert.equal(view.querySelector(".environment-nav [aria-current]").href, "#gateway");
     assert.ok(view.querySelector('.environment-nav a[href="#environments"]'));
-    assert.match(view.textContent, /Один вход для всех MCP/);
+    assert.match(view.textContent, /Внешние источники через Gateway/);
+    assert.match(view.textContent, /локально через CLI и веб без Gateway/);
+    assert.equal(view.querySelector(".gateway-empty .button-primary").textContent, "Добавить источник");
+    assert.doesNotMatch(view.textContent, /Подключить это хранилище|повседневный доступ|doctor/);
     assert.equal(view.querySelector(".gateway-activity"), null);
     state = status;
     await gatewayPage(view, new URLSearchParams({environment:"n1"}), api);

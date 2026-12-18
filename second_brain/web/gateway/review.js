@@ -111,7 +111,7 @@ export function reviewQueue(local, save, updated) {
     panel.append(row);
   }
   if (needsOwner && (local.unknown.length || local.pending.some(item => !item.approved))) {
-    panel.append(node("p", "gateway-warning", uiText("Для сверки нужны права владельца. Они доступны во вкладке, открытой через помощника в системном браузере.")));
+    panel.append(node("p", "gateway-warning", uiText("Для сверки нужны права владельца. Откройте одноразовую ссылку из команды work в своём браузере.")));
   }
   for (const item of local.unknown) entry(item, false);
   if (local.pending.length) panel.append(node("h3", "", uiText("Запросы подтверждения")));

@@ -47,15 +47,15 @@ QUICK_START = """# Установка навыков и стартового х�
 
 This archive installs the vault skills and starter pages. Extract the whole ZIP, open a terminal
 in the folder containing `install.py` and run `python3 install.py "../MyVault" --lang en`.
-Install the Python package separately for the CLI, MCP server and local dashboard.
+Install the Python package separately for the CLI and local dashboard.
 The repository README covers package installation and updates. If you already have the current
 package, you can also update skills in an existing vault with `second-brain --vault "../MyVault" install-skills`.
 Use the ZIP installer for migration from a vault containing a legacy `.runtime/` directory.
-For a single MCP entry, install Gateway separately with Python 3.11+ from the same source revision.
-Ask brain-gateway to preview the daily profile for your vault. Keep the receipt and verify the
-active tools after restarting the client. A direct MCP or standalone CLI setup also remains available.
+Open your vault folder in a terminal-enabled assistant. Use brain-start for local work.
+Only external MCP connections need Gateway. Review any files listed in instructionsReview
+for old local routes and preserve your own rules.
 
-Программа «Второй мозг» (`second-brain` и `second-brain-mcp`) устанавливается один раз как обычный
+Программа «Второй мозг» (`second-brain`) устанавливается один раз как обычный
 Python-пакет (например, `uv tool install .` из корня репозитория программы) и больше не копируется
 в папку `.runtime/` внутри хранилища. Этот архив устанавливает или обновляет навыки агентов
 (`.agents/skills/brain-*`) и стартовую структуру хранилища.
@@ -75,11 +75,9 @@ Python-пакет (например, `uv tool install .` из корня реп�
 `--backup-dir`, укажите новый каталог вне хранилища для копий заменяемых файлов.
 Список параметров доступен через `install.py --help` с тем же Python.
 
-Для единого подключения установите Gateway отдельно на Python 3.11+ из той же ревизии программы.
-Попросите brain-gateway показать план подключения хранилища для повседневной работы. Сохраните
-квитанцию для отката и проверьте доступные инструменты после перезапуска клиента. С установкой
-поможет `.agents/skills/brain-gateway/references/rules.md` из подготовленного хранилища.
-Без шлюза можно подключить прямой MCP `second-brain` (`second-brain --vault "/путь/к/MyVault" mcp`).
+Откройте папку в ИИ-клиенте с терминалом и вызовите brain-start. Сверьте файлы из
+instructionsReview и замените прежние указания о локальном MCP с сохранением своих правил.
+Gateway нужен только для внешних MCP. Для них используйте brain-gateway в отдельном сеансе.
 Для автономной веб-оболочки выполните `second-brain --vault "/путь/к/MyVault" work --port 0`.
 В Obsidian откройте папку хранилища и начните с `Home.md`.
 """
@@ -161,6 +159,7 @@ def build_package(root: Path, output: Path) -> None:
                 locations[str(original)] = str(installed)
 
     archive = {"install.py": source_bytes(root, "tools/install.py"), "START-HERE.md": QUICK_START.encode()}
+    archive["vault_starter.py"] = source_bytes(root, "second_brain/vault/vault_starter.py")
     files, source_files = {}, {}
     for source, dest in sources.items():
         raw = source_bytes(root, source)

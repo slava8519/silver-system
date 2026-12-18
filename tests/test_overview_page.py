@@ -120,7 +120,7 @@ class OverviewPageTests(unittest.TestCase):
             state = self.get("/api/gateway")["local"]
         self.assertFalse(state["unknown"])
         self.assertFalse(state["paused"])
-        self.assertFalse(state["pending"])
+        self.assertEqual([row["id"] for row in state["pending"] if row["approved"]], [request_id])
         gateway.local_close(home, session)
 
     def test_environment_and_analysis_round_trip_in_chromium(self) -> None:

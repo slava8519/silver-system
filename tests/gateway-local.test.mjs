@@ -69,16 +69,16 @@ test("Gateway confirmation accepts full-size input and only unlocks a definitive
   }
 });
 
-test("a prepared profile is distinct from a successful session and claims no external access", () => {
+test("legacy profiles expose their history without suggesting new local connections", () => {
   const {cleanup} = installDOM();
   try {
     const ready = localPanel({local}, {}, assert.fail);
-    assert.match(ready.textContent, /Профиль готов/);
+    assert.match(ready.textContent, /Журнал прежнего подключения/);
     assert.doesNotMatch(ready.textContent, /Подключение проверено|Расследование/);
-    assert.match(ready.textContent, /Чтение, запись и веб/);
+    assert.equal(ready.querySelector('[data-action="toggle-local"]'), null);
     const latest = {tool:"record_get", time:"2026-04-04T22:52:15Z", durationMs:7};
     const connected = localPanel({local:{...local, latest, sessions:{daily:1}}}, {}, assert.fail);
-    assert.match(connected.textContent, /Подключение проверено/);
+    assert.match(connected.textContent, /Последний успешный вызов/);
     assert.match(connected.textContent, /7 мс/);
     assert.equal(connected.querySelectorAll("meter").length, 0);
   } finally { cleanup(); }
@@ -90,15 +90,20 @@ test("checking installation displays safe project hints and never posts a config
     const calls = [];
     const trigger = checkButton({vault:{binding:"bound"}, api:async (...args) => {
       calls.push(args);
-      return {onPath:false, project:{"Claude Code":"direct", Codex:"stale"}, secret:"forbidden"};
-    }}, true);
-    assert.equal(trigger.textContent, "Подключить это хранилище");
+      return {onPath:false, project:{"Claude Code":"direct", Codex:"stale", Antigravity:"legacy"}, secret:"forbidden"};
+    }});
+    assert.equal(trigger.textContent, "Проверить установку");
     trigger.click();
     await new Promise(resolve => setImmediate(resolve));
     const content = doc.querySelector(".gateway-checks").textContent;
     assert.match(content, /прямое подключение/);
     assert.match(content, /Устаревшая ревизия/);
-    assert.doesNotMatch(content, /forbidden/);
+    assert.match(content, /Старый профиль/);
+    assert.doesNotMatch(content, /forbidden|doctor/);
+    const plan = doc.querySelector("dialog textarea").value;
+    assert.match(plan, /внешних источников/);
+    assert.match(plan, /отдельного клиента/);
+    assert.doesNotMatch(plan, /повседневный доступ|doctor/);
     assert.deepEqual(calls, [["gateway?inspect=1", undefined, "bound"]]);
   } finally {
     if (editorDialogOpen()) leaveEditor(() => {});

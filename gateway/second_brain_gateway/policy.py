@@ -9,6 +9,8 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .external import check_route
+
 Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
 Tool = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,55}$")]
 FieldName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}$")]
@@ -216,6 +218,7 @@ class Profile(Strict):
             if spec.group not in self.groups:
                 raise ValueError("group")
             for tool, rule in spec.tools.items():
+                check_route(source, rule.target or tool, set(rule.input_schema()["properties"]))
                 name = source + "__" + tool
                 if (len(name) > 64 or rule.cost > self.groups[spec.group].unitsPerMinute
                         or (self.sessionUnits is not None and rule.cost > self.sessionUnits)):

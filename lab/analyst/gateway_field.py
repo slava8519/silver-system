@@ -10,7 +10,7 @@ import re
 import sys
 import tempfile
 from collections import Counter
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -22,22 +22,19 @@ from second_brain_gateway import bundle
 from second_brain_gateway.defaults import VERSION, tool_limits
 from second_brain_gateway.draft import draft
 
-from second_brain.core import api as core
 from second_brain.gateway import api
 
 if TYPE_CHECKING or __package__:
     from .bridge import instant
-    from .gateway_check import VARIABLES, profile
+    from .gateway_check import DASHBOARD_UID, VARIABLES, local_dashboard, profile
     from .runtime import ROOT, Lab, read
 else:
     from bridge import instant
-    from gateway_check import VARIABLES, profile
+    from gateway_check import DASHBOARD_UID, VARIABLES, local_dashboard, profile
     from runtime import ROOT, Lab, read
 
 Json = dict[str, Any]
-CONTEXT = "second-brain__source_context"
 DASHBOARD = "metrics-lab__get_dashboard_panel_queries"
-DASHBOARD_UID = "delivery-flow"
 PANEL_TARGETS = {
     "queue": ("Queue depth", "A"),
     "orders": ("Orders by status", "A"),
@@ -79,22 +76,9 @@ def metric_templates(run: str) -> dict[str, str]:
     return {name: expr.replace("{S=", "{" + scope(run) + "=") for name, expr in metrics.items()}
 
 
-def environment_id(lab: Lab) -> str:
-    """Resolve the identity once in the trusted synthetic vault, before pinning."""
-    path = core.inside_vault(lab.vault_path(), "Notes/Учебная доставка заказов.md")
-    note = core.read_record(path)
-    if core.note_role(note) != "environment" or "delivery-lab" not in note["aliases"]:
-        raise ValueError("Unexpected environment note")
-    return note["id"]
-
-
 def field_profile(lab: Lab) -> Json:
     """Rebuild the lab routes and grant only these exact bindings through the shared preset."""
     routes = profile(lab)["sources"]
-    routes["second-brain"]["tools"] = {"source_context": {
-        "kind": "metadata", "target": "record_get", "description": "Read only the delivery metrics context.",
-        "values": {"id": [environment_id(lab)], "source_key": ["metrics-lab"]},
-    }}
     routes["metrics-lab"]["tools"] = {
         "get_dashboard_panel_queries": {
             "kind": "metadata", "description": "Check the approved delivery dashboard.",
@@ -126,20 +110,18 @@ def field_profile(lab: Lab) -> Json:
     }}
     tools = [source + "__" + name for source, route in routes.items() for name in route["tools"]]
     return draft(dict(preset=VERSION, profile="delivery-lab", sources=routes,
-                      groups={"grafana": "observability", "second-brain": "local", "code-lab": "code"},
+                      groups={"grafana": "observability", "code-lab": "code"},
                       environments={"delivery-lab": tools}))
 
 
 class Probe:
     def __init__(self, proxy: ClientSession, costs: dict[str, int], sources: dict[str, str] | None = None) -> None:
-        self.sources = sources or {CONTEXT: "second-brain", DASHBOARD: "metrics-lab"}
+        self.sources = sources or {DASHBOARD: "metrics-lab"}
         self.proxy = proxy
         self.costs = costs
         self.stats: dict[str, Json] = {}
 
     async def call(self, name: str, *, deny: str = "", **kwargs: Any) -> Json:
-        if name == CONTEXT and "record_get" in self.costs:
-            name = "record_get"
         before = perf_counter()
         reply = await self.proxy.call_tool(name, kwargs)
         if len(reply.content) != 1 or not isinstance(reply.content[0], types.TextContent):
@@ -332,21 +314,11 @@ def diagnose(windows: list[Json]) -> str:
     raise ValueError("No matching diagnosis")
 
 
-async def confirm_dashboard(probe: Probe, note_id: str, run: str) -> tuple[Json, dict[str, str]]:
+async def confirm_dashboard(probe: Probe, selection: Json, run: str) -> tuple[Json, dict[str, str]]:
     """Use context for discovery only. No dashboard-supplied expression is sent to Prometheus."""
-    context = await probe.call(CONTEXT, id=note_id, source_key="metrics-lab")
-    if (context.get("id") != note_id or context.get("sourceKey") != "metrics-lab"
-            or context.get("warnings") or context.get("warningTotal")
-            or context.get("truncated") or context.get("nextOffset") is not None
-            or any(item["source"] != "metrics-lab" for item in context["items"])):
-        raise ValueError("Missing or incomplete source context")
-    current = [item for item in context["items"] if item["status"] == "current"
-               and item["instance"] == "Grafana Shop" and item["resource"] == "dashboard:" + DASHBOARD_UID]
-    if len(current) != 1:
-        raise ValueError("Missing, ambiguous or unapproved delivery dashboard")
-    selected = current[0]
-    uid = selected["resource"].partition(":")[2]
-    checked = date.fromisoformat(selected["checked"]).isoformat()
+    if selection["uid"] != DASHBOARD_UID:
+        raise ValueError("Unexpected dashboard")
+    uid = selection["uid"]
     panels = (await probe.call(DASHBOARD, uid=uid))["result"]
     templates = metric_templates(run)
     for name, expr in templates.items():
@@ -354,13 +326,11 @@ async def confirm_dashboard(probe: Probe, note_id: str, run: str) -> tuple[Json,
         if (len(targets) != 1 or targets[0]["datasource"]["uid"] != "shop-prom"
                 or targets[0]["query"] != expr.replace(f',run_id="{run}"', "")):
             raise ValueError("Missing or changed dashboard target")
-    summary = dict(uid=uid, checked=checked, line=selected["line"], verifiedPanels=len(templates),
-                   statuses=Counter(item["status"] for item in context["items"]))
-    return summary, templates
+    return dict(selection, verifiedPanels=len(templates)), templates
 
 
-async def verify(probe: Probe, question: Json, note_id: str) -> Json:
-    context, templates = await confirm_dashboard(probe, note_id, question["run_id"])
+async def verify(probe: Probe, question: Json, selection: Json) -> Json:
+    context, templates = await confirm_dashboard(probe, selection, question["run_id"])
     first = question["windows"][0]
     args = dict(datasourceUid="shop-prom", queryType="range", stepSeconds=tool_limits("metrics")["stepSeconds"],
                 startTime=(instant(question["start"]) + timedelta(seconds=15)).isoformat().replace("+00:00", "Z"),
@@ -398,28 +368,17 @@ async def verify(probe: Probe, question: Json, note_id: str) -> Json:
                 points=sum(len(row["values"]) for data in panels.values() for row in data))
 
 
-async def calibration_lock(lab: Lab, local: bool) -> tuple[bundle.Bundle, str]:
-    config = field_profile(lab)
-    if not local:
-        return await bundle.pin(config), "delivery-lab"
-    # Remove the old local alias entirely before discovering the four external contracts.
-    del config["sources"]["second-brain"]
-    del config["groups"]["second-brain"]
-    config["environments"]["delivery-lab"].remove(CONTEXT)
-    external = await bundle.pin(config)
-    return bundle.prepare(lab.vault_path(), pair=[environment_id(lab), "metrics-lab"],
-                          external=external, scope="delivery-lab"), "investigation"
-
-
-async def calibrate(name: str, *, local: bool = False) -> Json:
+async def calibrate(name: str) -> Json:
     lab = Lab(name)
     question = read(lab.path / "question.json")
     if not lab.delivery or question["profile"] != "delivery" or question["run_id"] != lab.project:
         raise ValueError("Expected an active delivery episode")
     root = lab.vault_path()
+    selection = await asyncio.to_thread(local_dashboard, lab)
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder).resolve()
-        snapshot, mode = await calibration_lock(lab, local)
+        mode = "delivery-lab"
+        snapshot = await bundle.pin(field_profile(lab))
         snapshot.install(home, root, "")
         server = StdioServerParameters(
             command=sys.executable, cwd=str(ROOT),
@@ -434,17 +393,12 @@ async def calibrate(name: str, *, local: bool = False) -> Json:
                 routes = snapshot.routes[mode]
                 if set(visible) != set(routes):
                     raise ValueError("Unexpected Gateway catalog")
-                note_id, = visible["record_get" if local else CONTEXT]["properties"]["id"]["enum"]
-                probe = Probe(proxy, {k: r.rule.cost if r.rule else 0 for k, r in routes.items()},
+                probe = Probe(proxy, {k: r.rule.cost for k, r in routes.items()},
                               {k: r.source for k, r in routes.items()})
-                result = await verify(probe, question, note_id)
+                result = await verify(probe, question, selection)
         state = api.status(home, root)
         if any(s["allowed"] != probe.stats[s["id"]]["calls"] or s["errors"] for s in state["sources"]):
             raise ValueError("Unexpected Gateway usage")
-        if local:
-            local_stats = state["local"]["operations"]
-            if len(local_stats) != 1 or local_stats[0]["completed"] != 1 or local_stats[0]["sent"] != 1:
-                raise ValueError("Unexpected local dispatch")
         denied = Counter(e["reason"] for e in state["events"] if e["outcome"] == "denied")
         if denied != {"query": 1, "rows": 1}:
             raise ValueError("Unexpected denial history")
@@ -455,6 +409,5 @@ async def calibrate(name: str, *, local: bool = False) -> Json:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", default="calibration")
-    parser.add_argument("--local-context", action="store_true")
     options = parser.parse_args()
-    print(json.dumps(asyncio.run(calibrate(options.run, local=options.local_context)), sort_keys=True, allow_nan=False))
+    print(json.dumps(asyncio.run(calibrate(options.run)), sort_keys=True, allow_nan=False))

@@ -15,11 +15,8 @@ from referencing import Registry
 from second_brain.gateway import api
 
 from . import wire
-from .diagnostics import validate_daily
-from .effects import check_inspection, check_paths, classify, requires_approval
-from .installation import builds
 from .policy import Profile, compact, digest
-from .routes import Route, external_routes, local_routes
+from .routes import Route, external_routes
 
 Json = dict[str, Any]
 MAX_BYTES = 16 * 1024 * 1024
@@ -83,37 +80,11 @@ class Bundle:
     def __init__(self, data: Json) -> None:
         self.revision = digest(data)
         self.validators: dict[str, Draft202012Validator] = {}
-        self.catalog: dict[str, Json] = {}
-        self.local: Json | None = None
-        self.external: Profile | None = None
+        # Do not silently downgrade a mixed or local snapshot, even for an external scope.
+        if set(data) != {"config", "catalog"} or type(data["catalog"]) is not dict:
+            raise ValueError("bundle")
         self.data = data
-        if set(data) == {"version", "local", "external"} and type(data["version"]) is int and data["version"] == 2:
-            if data["external"] is not None:
-                self._load_external(data["external"])
-            self.local = data["local"]
-            modes = local_routes(data["local"], self.external, self.catalog)
-            for route in modes["daily"]:
-                if route.public in self.catalog:
-                    raise ValueError("bundle")
-                self.catalog[route.public] = route.definition
-                self.validators[route.public] = Draft202012Validator(route.definition["inputSchema"], registry=Registry())
-        else:
-            self._load_external(data)
-            modes = {key: external_routes(self.profile, key, key) for key in self.profile.environments}
-        self.routes = {mode: {route.public: route for route in entries} for mode, entries in modes.items()}
-        if any(len(entries) != len(self.routes[mode]) for mode, entries in modes.items()):
-            raise ValueError("bundle")
-
-    @property
-    def profile(self) -> Profile:
-        if self.external is None:
-            raise ValueError("scope")
-        return self.external
-
-    def _load_external(self, data: Json) -> None:
-        if type(data) is not dict or set(data) != {"config", "catalog"} or type(data["catalog"]) is not dict:
-            raise ValueError("bundle")
-        self.external = Profile.model_validate(data["config"])
+        self.profile = Profile.model_validate(data["config"])
         self.catalog = dict(data["catalog"])
         for source, spec in self.profile.sources.items():
             wire.validate_server(spec.server)
@@ -121,8 +92,8 @@ class Bundle:
                 raise ValueError("server")
             for tool, rule in spec.tools.items():
                 name = source + "__" + tool
-                expected = self.catalog[name]
-                if expected["name"] != (rule.target or tool):
+                expected = self.catalog.get(name)
+                if not isinstance(expected, dict) or expected.get("name") != (rule.target or tool):
                     raise ValueError("schema")
                 if read_only_conflict(expected):
                     raise ValueError("read_only_conflict")
@@ -137,64 +108,31 @@ class Bundle:
         if set(self.catalog) != set(self.validators):
             raise ValueError("bundle")
 
+        self.routes = {scope: external_routes(self.profile, scope) for scope in self.profile.environments}
+
     def exposed(self, environment: str) -> list[Json]:
         if environment not in self.routes:
             raise ValueError("scope")
-        return [r.definition for r in self.routes[environment].values()]
+        return [r.definition() for r in self.routes[environment].values()]
 
     def route(self, environment: str, name: str) -> Route:
         if name not in self.routes.get(environment, {}):
             raise ValueError("scope")
         return self.routes[environment][name]
 
-    def check(self, environment: str, name: str, args: Json, *, root: Path | None = None) -> str:
-        """Return the effect for policy clients that do not need approval details."""
-        return self.decision(environment, name, args, root=root)[0]
-
-    def decision(self, environment: str, name: str, args: Json, *, root: Path | None = None) -> tuple[str, bool]:
-        """Validate one request and compute its effect and approval requirement together."""
-        route = self.route(environment, name)
-        if route.rule is not None:
-            route.rule.check(args)
-        elif type(args) is not dict or len(compact(args).encode()) > 4 * 1024 * 1024:
-            raise ValueError("arguments")
-        if route.access == "daily":
-            validate_daily(self.validators[name], args)
-        else:
-            try:
-                if route.access == "context":
-                    Draft202012Validator(route.definition["inputSchema"]).validate(args)
-                self.validators[name].validate(args)
-            except Exception:
-                raise ValueError("schema") from None
-        if route.rule is not None:
-            return "read", False
-        effect = classify(name, args)
-        if name == "read_lines":
-            check_paths(root, args)
-        if name == "vault_inspect":
-            check_inspection(args)
-        return effect, effect == "write" and requires_approval(name, args)
+    def check(self, environment: str, name: str, args: Json) -> None:
+        self.route(environment, name).rule.check(args)
+        try:
+            self.validators[name].validate(args)
+        except Exception:
+            raise ValueError("schema") from None
 
     def manifest(self) -> Json:
-        public = (self.external.manifest(self.revision) if self.external else
-                  {"profile": "local", "revision": self.revision, "groups": [], "sources": []})
-        if self.local is not None:
-            visible = self.routes.get("investigation", {})
-            for source in public["sources"]:
-                source["tools"] = [t for t in source["tools"] if source["id"] + "__" + t["name"] in visible]
-            public["sources"] = [src for src in public["sources"] if src["tools"]]
-            public.update(version=2, local={"tools": list(self.routes["daily"]), "modes": list(self.routes)})
-        return public
-
-    def verify_root(self, root: Path) -> None:
-        if self.local is not None and api.vault_key(root) != self.local["binding"]:
-            raise ValueError("different_vault")
+        return self.profile.manifest(self.revision)
 
     def install(self, home: Path, root: Path, previous: str, *, previous_device: int | None = None) -> None:
         if previous_device is not None and not previous:
             raise ValueError("stale_profile")
-        self.verify_root(root)
         if not home.is_absolute() or home.is_symlink() or home.resolve().is_relative_to(root.resolve(strict=True)):
             raise ValueError("unsafe_home")
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -203,7 +141,6 @@ class Bundle:
         path = home / (self.revision + ".json")
 
         def snapshot() -> None:
-            self.verify_root(root)
             if not path.exists():
                 write_new(path, self.data)
             if digest(read(path)) != self.revision:
@@ -239,14 +176,3 @@ async def pin(config: Json) -> Bundle:
                 raise ValueError("unknown_tool")
             selected[source + "__" + name] = catalog[target]
     return Bundle({"config": config, "catalog": selected})
-
-def prepare(
-    root: Path, *, lang: str | None = None, web_port: int = 0, pair: list[str] | None = None,
-    external: Bundle | None = None, scope: str | None = None,
-) -> Bundle:
-    """An offline, explicit transition. A legacy source never supplies the child command."""
-    if external is not None and external.local is not None:
-        raise ValueError("bundle")
-    local = {"binding": api.vault_key(root), "lang": lang, "webPort": web_port,
-             "pair": pair, "build": builds(), "scope": scope}
-    return Bundle({"version": 2, "local": local, "external": deepcopy(external.data) if external else None})

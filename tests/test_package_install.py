@@ -29,6 +29,7 @@ class PackageInstallTests(unittest.TestCase):
         self.payload = self.package / "payload"
         self.payload.mkdir()
         shutil.copyfile(REPO / "tools/install.py", self.package / "install.py")
+        shutil.copyfile(REPO / "second_brain/vault/vault_starter.py", self.package / "vault_starter.py")
         self.put(SKILL, b"official skill\n")
         self.put(REF, b"version 1")
         self.put(EXTRA, b"retired")

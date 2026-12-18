@@ -13,11 +13,11 @@ Save a thought, screenshot or PDF to `Inbox/`. Extract text from attachments to 
 
 ## Repeatable text capture and verification
 
-Choose one stable key of up to 128 characters before calling `inbox_manage(action="capture_text", text=..., title=..., request_id=...)`. The standalone CLI accepts `inbox-text --request-id`. The key is optional. Different keys permit two intentional arrivals of identical text before processing. Changing the title or text with the same key causes a conflict.
+To capture text, pass it on stdin to `inbox-text --request-id KEY`. Use a stable key of up to 128 characters for one arrival. The key is optional. Different keys permit two intentional arrivals of identical text before processing. Changing the title or text with the same key causes a conflict.
 
-The file, request fingerprint and receipt in `Settings/State/arrivals/` are committed together. A replay returns the original path and revision. If someone renamed the file, locate it by revision in the queue. After verified processing the receipt points to the original with `alreadyProcessed=true`. For Gateway `unknown` or `accounting_failed`, keep the operation number and reconcile the result before further action. Never automatically repeat the write.
+The file, request fingerprint and receipt in `Settings/State/arrivals/` are committed together. A replay returns the original path and revision. If someone renamed the file, locate it by revision in the queue. After verified processing the receipt points to the original with `alreadyProcessed=true`. Verify the receipt after interruption before repeating a write.
 
-Finish a partial row with `start=n, column=nextColumn, limit=1` until the column cursor disappears. Then resume at the initial page’s `nextStart` without a column offset. After reading the rest, provide an explicit decision for a partial `prepare_chunk` row or request a new complete window with a larger `max_chars`. The UTF-8 budget applies after masking private text.
+Finish a partial row with `--start N --column nextColumn --limit 1` until the column cursor disappears. Then resume at the initial page’s `nextStart` without a column offset. After reading the rest, provide an explicit decision for a partial `inbox-prepare-chunk` row or request a new complete window with a larger `--max-chars`. The UTF-8 budget applies after masking private text.
 
 ## Local screenshot and PDF extraction (macOS Vision & PDFKit)
 
@@ -30,7 +30,7 @@ For Inbox attachments, the result is a nearby `<name>.ocr.md` file containing a 
 1. Open **Inbox** (`#inbox`), paste a screenshot from the clipboard (`⌘V`), or drop photos/PDFs.
 2. Choose **Extract text (OCR)** on the upload receipt or on any image/PDF row in the Inbox list.
 
-### Via CLI and MCP
+### Via CLI
 
 ```sh
 # Save a screenshot or PDF and extract its text immediately
@@ -40,9 +40,7 @@ second-brain --vault ~/Documents/MyVault quick-capture --file ~/Desktop/screensh
 second-brain --vault ~/Documents/MyVault extract-text "Inbox/contract.pdf"
 ```
 
-Over MCP, call `inbox_manage(action="capture_file", file_path="/path/to/file.png", ocr=true)` or `inbox_manage(action="extract_text", path="Inbox/file.png")`.
-
-Gateway asks you to approve the exact path and options before reading the file. For direct MCP, set `SECOND_BRAIN_IMPORT_DIR` to the absolute path of a dedicated folder outside your vault before starting the server. Select an ordinary file in that folder. Browser uploads and the CLI work without this setting.
+Import only the selected ordinary file. You can also upload it in the local Inbox panel.
 
 ## Keyboard quick capture on macOS (Apple Shortcuts & terminal)
 

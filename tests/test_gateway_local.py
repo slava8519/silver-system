@@ -448,7 +448,7 @@ class LocalGatewayTests(TestCase):
         }), encoding="utf-8")
         state = api.project_checks(self.home, self.root)
         self.assertEqual(state["project"], {
-            "Codex": "gateway" if sys.version_info >= (3, 11) else "unchecked",
+            "Codex": "legacy" if sys.version_info >= (3, 11) else "unchecked",
             "Claude Code": "direct", "Antigravity": "stale",
         })
         for value in (str(self.root), "PASSWORD", "do-not-export", FINGERPRINT, REV):
@@ -460,11 +460,28 @@ class LocalGatewayTests(TestCase):
     def test_project_hints_handle_launcher_and_revision_syntax(self) -> None:
         path = self.root / ".mcp.json"
         for args, expected in (
-            (["run", "second-brain-gateway", "--revision=" + REV], "gateway"),
+            (["run", "second-brain-gateway", "--revision=" + REV], "legacy"),
+            (["run", "second-brain-gateway", "serve", "--vault=/old", "--revision=" + REV], "legacy"),
             (["run", "second-brain-gateway", "--revision=" + REV, "--revision", REV], "unchecked"),
             (["run", "second-brain-gateway", "--revision=" + APPROVAL], "stale"),
             (["tool", "run", "second-brain-mcp"], "direct"),
             (["run", "second-brain", "mcp"], "direct"),
         ):
             path.write_text(json.dumps({"mcpServers": {"custom": {"command": "uv", "args": args}}}))
+            self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)
+
+
+    def test_external_profile_distinguishes_old_launch_from_current_client(self) -> None:
+        rev = "b" * 64
+        api.publish(self.home, self.root, {
+            "profile": "external", "revision": rev,
+            "groups": [{"id": "test", "concurrency": 2, "perMinute": 20, "unitsPerMinute": 40}],
+            "sources": [{"id": "logs", "group": "test", "tools": [
+                {"name": "read", "cost": 2, "maxWindow": 600, "maxRows": 30, "timeout": 12}
+            ]}],
+        }, expected=REV)
+        path = self.root / ".mcp.json"
+        for flags, expected in (([], "gateway"), (["--vault", "/old"], "legacy")):
+            args = ["-I", "-m", "second_brain_gateway", "serve", "--revision", rev, "--environment", "demo", *flags]
+            path.write_text(json.dumps({"mcpServers": {"custom": {"command": sys.executable, "args": args}}}))
             self.assertEqual(api.project_checks(self.home, self.root)["project"]["Claude Code"], expected)

@@ -7,11 +7,11 @@ from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
 
 from ...core import api as brief
+from .plan_changes import preview_options
 from ...okr.api import KeyResults
 from ...planning.api import (
     PARENT_MARKER,
     Gantt,
-    Planning,
     check_parents,
     group_title,
     legacy_parent_links,
@@ -19,8 +19,7 @@ from ...planning.api import (
     parent_links,
     set_metric,
     set_outcome,
-    set_parent,
-    set_scope,
+    plan_edit,
     validate_state_parents,
 )
 
@@ -108,6 +107,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     group.add_argument("--parent")
     group.add_argument("--clear", action="store_true")
     parent.add_argument("--revision", required=True)
+    preview_options(parent)
     metrics = commands.add_parser("gantt-metrics", help="показать метрики и контрольные точки плана")
     metrics.add_argument("id")
     selector = metrics.add_mutually_exclusive_group()
@@ -133,6 +133,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     action.add_argument("--exclude", metavar="ПРИЧИНА")
     action.add_argument("--restore", action="store_true")
     scope.add_argument("--revision", required=True)
+    preview_options(scope)
     for parser in (tree, parent, scope, metrics, metric):
         parser.set_defaults(plan_tree=True)
 
@@ -162,9 +163,11 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return set_metric(root, args.id, args.result, args.criterion, owner=args.owner,
                           points=points, revision=args.revision, short_label=args.short_label)
     if args.command == "plan-scope":
-        return set_scope(root, args.id, args.kind, args.row, args.exclude, args.revision)
+        return plan_edit(root, "set_scope", args.id, args.revision, kind=args.kind, row_id=args.row,
+                         reason=args.exclude, preview=args.preview, token=args.token)
     if args.command == "plan-parent":
-        return set_parent(Planning(root), args.id, args.task, args.parent, args.revision)
+        return plan_edit(root, "set_parent", args.id, args.revision, task_id=args.task, parent_id=args.parent,
+                         preview=args.preview, token=args.token)
     board = KeyResults(root).board(args.id)
     entries = outline(board)
     if args.result:

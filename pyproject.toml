@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "second-brain"
 version = "0.2.0"
-description = "Local-first Markdown second brain with SQLite FTS5 search, MCP server, directions workspace, Gantt/OKR planning, and web dashboard."
+description = "Local-first Markdown second brain with SQLite FTS5 search, universal agent skills, CLI, Gantt/OKR planning, and web dashboard."
 readme = "README.md"
 license = {file = "LICENSE"}
 authors = [{name = "slava8519"}]

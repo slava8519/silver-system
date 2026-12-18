@@ -1,7 +1,6 @@
-"""Migrate a daily lock after a macOS volume receives a new device number."""
+"""Migrate an external lock after a macOS volume receives a new device number."""
 from __future__ import annotations
 
-import hashlib
 import os
 import unittest
 from pathlib import Path
@@ -9,7 +8,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from second_brain.gateway import api
-from second_brain_gateway.bundle import prepare, read
+from second_brain_gateway.bundle import read, write_new
+from test_binding import profile
 from second_brain_gateway.cli import execute, parser
 
 
@@ -20,7 +20,9 @@ class DeviceUpgradeTests(unittest.IsolatedAsyncioTestCase):
         base = Path(temp.name).resolve()
         self.vault, self.home = base / "vault", base / "private"
         self.vault.mkdir()
-        self.lock = base / "daily.lock"
+        self.lock = base / "external.lock"
+        self.next = profile("new")
+        write_new(self.lock, self.next.data)
         self.device = self.vault.stat().st_dev + 1
         volume = patch("second_brain.gateway.identity.volume_uuid", return_value=b"v" * 16)
         volume.start()
@@ -36,10 +38,8 @@ class DeviceUpgradeTests(unittest.IsolatedAsyncioTestCase):
             return info
 
         with patch("second_brain.gateway.identity.volume_uuid", return_value=None), patch.object(Path, "stat", before_reboot):
-            old = prepare(self.vault)
+            old = profile("prior")
             old.install(self.home, self.vault, "")
-        raw = os.fsencode(self.vault) + f":{self.device}:{self.vault.stat().st_ino}".encode("ascii")
-        self.assertEqual(old.data["local"]["binding"], hashlib.sha256(raw).hexdigest())
         return old.revision
 
     async def command(self, *args: object) -> dict:
@@ -48,9 +48,9 @@ class DeviceUpgradeTests(unittest.IsolatedAsyncioTestCase):
         return result
 
     async def test_device_number_cannot_create_a_new_binding(self) -> None:
-        with self.assertRaisesRegex(ValueError, "different_vault"):
-            await self.command("prepare", "--vault", self.vault, "--out", self.lock, "--previous-device", self.device)
-        self.assertFalse(self.lock.exists())
+        with self.assertRaisesRegex(ValueError, "stale_profile"):
+            await self.command("activate", "--vault", self.vault, "--lock", self.lock, "--revision", self.next.revision,
+                               "--previous-device", self.device)
         self.assertFalse(self.home.exists())
 
     async def test_explicit_migration_requires_both_old_device_and_revision(self) -> None:
@@ -60,18 +60,10 @@ class DeviceUpgradeTests(unittest.IsolatedAsyncioTestCase):
         wrong = ["--previous-device", self.device + 1]
         for flags in ([], wrong):
             self.assertFalse((await self.command("status", *vault, *flags))["configured"])
-            with self.assertRaisesRegex(ValueError, "different_vault"):
-                await self.command("prepare", *vault, "--out", self.lock, *flags)
-            self.assertFalse(self.lock.exists())
-
         state = await self.command("status", *vault, *device)
         self.assertTrue(state["bindingRequired"])
         self.assertEqual(state["active"], old)
-        plan = await self.command("prepare", *vault, "--out", self.lock, *device)
-        self.assertEqual(plan["previous"], old)
-        self.assertFalse(plan["added"] or plan["removed"] or plan["unchanged"])
-        new = plan["revision"]
-        self.assertEqual(read(self.lock)["local"]["binding"], api.vault_key(self.vault))
+        new = self.next.revision
         activate = ["activate", *vault, "--lock", self.lock, "--revision", new]
         for flags in ([], wrong):
             with self.assertRaisesRegex(ValueError, "different_vault"):
@@ -88,12 +80,12 @@ class DeviceUpgradeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current["active"], new)
         self.assertFalse(current.get("bindingRequired"))
         client = self.lock.with_name("client.json")
-        request = ["client", "--environment", "daily", "--replace", "--out", client]
+        request = ["client", "--environment", "sample", "--replace", "--out", client]
         with self.assertRaisesRegex(ValueError, "stale_profile"):
             await self.command(*request, "--revision", old)
         result = await self.command(*request, "--revision", new)
-        self.assertEqual(result["tools"], len(state["local"]["tools"]))
+        self.assertEqual(result["tools"], 1)
         args = read(client)["changes"][0]["args"]
         self.assertEqual(args[args.index("--revision") + 1], new)
-        self.assertEqual(args[args.index("--vault") + 1], str(self.vault))
+        self.assertNotIn("--vault", args)
         self.assertNotIn("--previous-device", args)

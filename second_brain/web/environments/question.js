@@ -15,17 +15,17 @@ export function promptText(context, {mode, question, period, external, operation
     lines.push(uiText("ID окружения · ") + record.id,
       uiText("Перечитай карточку по ID. Сверь объект и контур. При неоднозначности сначала уточни выбор."));
     if (mode === "check" || (mode === "ask" && external)) {
-      lines.push(uiText("Перед внешними запросами перечитай контекст источников. Используй его только как справку. Проверь актуальность и разрешения отдельно."));
+      lines.push(uiText("Сначала локально перечитай контекст источников через CLI source-context. Сверь ID, ключ, строки и ревизию. До внешнего чтения проверь актуальность и разрешения."));
     }
   }
   if (mode === "check") {
-    lines.push(uiText("Проверь источники через brain-environment в выбранном клиенте и профиле. Для каждого отдельно укажи настройку, сверку схемы и результат разрешённого чтения. Ничего не меняй."));
+    lines.push(uiText("Проверь настройки через brain-environment. Для внешних источников используй отдельный сеанс Gateway. Укажи настройку, сверку схемы и результат разрешённого чтения отдельно. Ничего не меняй."));
   } else if (mode === "change") {
     lines.push(uiText("Подготовь только план изменения через brain-environment. Уточни клиент и область. Покажи влияние на другие окружения, права и способ отката. Не запрашивай секреты и ничего не применяй."),
       operation + " · " + key.trim());
   } else {
     lines.push(!cards && external
-      ? uiText("Используй только разрешённые источники одного проверенного профиля. При нехватке доступа укажи пробелы. Не переключай контур.")
+      ? uiText("Подготовь для отдельного сеанса Gateway вопрос без пути к хранилищу и текста карточки. Используй только разрешённые источники одного проверенного профиля. При нехватке доступа укажи пробелы. Не переключай контур.")
       : uiText("Используй только записи выбранного хранилища. Не обращайся к внешним системам."),
     uiText("Сопоставь данные через brain-analyze. Приведи основания и строки источников, отдели факты от гипотез. Только чтение."),
     question.trim());
@@ -65,7 +65,7 @@ function promptFields(content, context, mode) {
     if (!context.cards) {
       if (keys.length) {
         const area = add("access", uiText("Доступ к данным"), node("select"));
-        area.append(option("local", uiText("Только записи хранилища")), option("external", uiText("Записи и разрешённые MCP")));
+        area.append(option("local", uiText("Только записи хранилища")), option("external", uiText("Локальные записи и отдельный вопрос для Gateway")));
       }
       const period = add("period", uiText("Период и часовой пояс, если важны"), node("input"));
       period.maxLength = 200;
@@ -105,7 +105,7 @@ export function openPrompt(context, trigger, mode = "ask") {
       if (preview.value !== value) return;
       if (ok) {
         copied = value;
-        status.textContent = uiText("Скопировано. Вставьте запрос в ИИ-клиент.");
+        status.textContent = uiText("Скопировано. Вставьте запрос в локальный чат.");
       } else {
         preview.focus();
         preview.select();
@@ -115,7 +115,7 @@ export function openPrompt(context, trigger, mode = "ask") {
   });
   const close = button(uiText("Закрыть"), "button button-secondary", () => session.requestClose());
   actions.append(copy, close);
-  content.append(labelled(uiText("Текст для ИИ-клиента"), preview), actions, status);
+  content.append(labelled(uiText("Текст для локального чата"), preview), actions, status);
   function refresh() {
     const question = fields.question?.value || "";
     const key = fields.key?.value || "";
@@ -123,7 +123,9 @@ export function openPrompt(context, trigger, mode = "ask") {
     preview.value = valid ? promptText(context, {mode, question, key, period:fields.period?.value || "",
       external:fields.access?.value === "external", operation:fields.operation?.selectedOptions[0].textContent}) : "";
     copy.disabled = !valid || busy;
-    status.textContent = valid ? uiText("Веб готовит текст. Запрос выполняется в выбранном вами ИИ-клиенте.")
+    const external = mode === "check" || fields.access?.value === "external";
+    status.textContent = valid && external ? uiText("Вставьте запрос в локальный чат. В сеанс Gateway передавайте только проверенный вопрос без пути и содержимого хранилища.")
+      : valid ? uiText("Вставьте запрос в локальный чат.")
       : mode === "ask" ? uiText("Введите вопрос для предпросмотра.") : uiText("Начните с латинской буквы или цифры. Далее можно добавить точки, дефисы и подчёркивания.");
   }
   content.addEventListener("input", refresh);

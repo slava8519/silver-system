@@ -13,6 +13,20 @@ from ...core import api as brief
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    from ...inbox.api import DEFAULT_WINDOW_SIZE
+
+    prepare = commands.add_parser("inbox-prepare-chunk", help="подготовить окно разбора и локальные коды объектов")
+    prepare.add_argument("--path", help="файл очереди, по умолчанию первый доступный текст")
+    prepare.add_argument("--start-line", type=int)
+    prepare.add_argument("--window-size", type=int, default=DEFAULT_WINDOW_SIZE)
+    prepare.add_argument("--overlap", type=int, default=5)
+    prepare.add_argument("--direction")
+    prepare.add_argument("--include-catalog", choices=("auto", "full", "none"), default="auto")
+    prepare.add_argument("--no-krs", action="store_true")
+    prepare.add_argument("--max-chars", type=int, default=8800, help="бюджет UTF-8 в байтах")
+    prepare.set_defaults(intake=True)
+    chunk = commands.add_parser("inbox-apply-chunk", help="применить разбор окна из JSON с chunk_id и actions на stdin")
+    chunk.set_defaults(intake=True)
     capture_text = commands.add_parser("inbox-text", help="сохранить текст из stdin во входящие")
     capture_text.add_argument("--title", help="название заметки")
     capture_text.add_argument("--request-id", help="постоянный ключ одного поступления текста")
@@ -122,6 +136,31 @@ def excerpt_page(
     return page
 
 
+def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
+    from ...inbox.api import apply_chunk, prepare_chunk
+
+    if args.command == "inbox-prepare-chunk":
+        return prepare_chunk(
+            root, path=args.path, start_line=args.start_line, window_size=args.window_size,
+            overlap=args.overlap, direction=args.direction, include_krs=not args.no_krs,
+            include_catalog=args.include_catalog, max_chars=args.max_chars,
+        )
+    request = json.load(sys.stdin)
+    if not isinstance(request, dict) or request.keys() - {"chunk_id", "actions", "default_context", "suggestions"}:
+        raise ValueError("Нужен JSON с chunk_id, actions и при необходимости default_context и suggestions.")
+    key = request.get("chunk_id")
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("Укажите chunk_id полученного окна.")
+    for field in ("actions", "suggestions"):
+        if field == "suggestions" and field not in request:
+            continue
+        values = request.get(field)
+        if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
+            raise ValueError(f"{field} должен быть массивом объектов.")
+    return apply_chunk(root, chunk_id=key, actions=request["actions"],
+                       default_context=request.get("default_context", False), suggestions=request.get("suggestions"))
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...inbox.api import (
         Batch,
@@ -135,6 +174,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...people.api import People, list_people
     from ...vault.api import history_operation
 
+    if args.command in ("inbox-prepare-chunk", "inbox-apply-chunk"):
+        return _chunk(root, args)
     if args.command in {"inbox-history", "inbox-retry"}:
         data = json.load(sys.stdin)
         if not isinstance(data, dict):

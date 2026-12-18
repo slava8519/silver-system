@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from second_brain.vault import skills_install
+from second_brain.vault import skills_install, vault_starter
 from tools import build_package, install
 
 
@@ -61,6 +61,40 @@ class SkillsUpgradeTests(unittest.TestCase):
                 self.assertNotIn("вынеся на подтверждение владельца", estimates)
                 self.assertIn("Без основания сохрани дату или пустое поле", schedule)
                 self.assertNotIn("Если решение или дата неоднозначны, уточни у владельца", schedule)
+
+    def test_only_exact_gateway_starter_is_upgraded_in_both_installers(self) -> None:
+        package = self.root / "package"
+        with ZipFile(build_package.ROOT / "dist/second-brain.zip") as archive:
+            archive.extractall(package)
+        old = b"# Second Brain\nUse second-brain-gateway.\n"
+        new = "# Second Brain\nUse second-brain --vault .\n"
+        known = ((len(old), hashlib.sha256(old).hexdigest(), new),)
+        for updater in (skills_install, install):
+            with self.subTest(updater=updater), patch.object(vault_starter, "_LEGACY_STARTERS", known):
+                vault = self.root / updater.__name__
+                vault.mkdir()
+                skills_install.install_skills(vault, language="en")
+                agents = vault / "AGENTS.md"
+                before, after = b"# Local\r\n", b"Keep this.\r\n"
+                agents.write_bytes(before + old.replace(b"\n", b"\r\n") + after)
+
+                def update() -> dict:
+                    if updater is install:
+                        return install.install(package, vault)
+                    return skills_install.install_skills(vault, language="en")
+
+                if updater is install:
+                    backup = self.root / "backup"
+                    self.assertEqual(install.install(package, vault, backup)["instructionsReview"], [])
+                    self.assertEqual((backup / "AGENTS.md").read_bytes(), before + old.replace(b"\n", b"\r\n") + after)
+                else:
+                    self.assertEqual(update()["instructionsReview"], [])
+                self.assertEqual(agents.read_bytes(), before + new.encode().replace(b"\n", b"\r\n") + after)
+                self.assertEqual(update()["filesChanged"], 0)
+                edited = old.replace(b"Use", b"Always use")
+                agents.write_bytes(edited)
+                self.assertEqual(update()["instructionsReview"], ["AGENTS.md"])
+                self.assertEqual(agents.read_bytes(), edited)
 
     def test_retirement_keeps_local_overrides_in_both_installers(self) -> None:
         package = self.root / "package"
