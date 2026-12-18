@@ -93,7 +93,7 @@ export function renderMapRow(ui, card, caption, evidence = false, showPath = fal
   return li;
 }
 
-export function renderRelatedRow(ui, card, onDraw) {
+function renderRelatedRow(ui, card, onDraw) {
   const relation = relationCaption(card.relation);
   const caption = [relation !== cardType(card) && relation, cardAnnotation(card)].filter(Boolean).join(" · ");
   return renderMapRow(ui, card, caption, Boolean(card.relation), false, onDraw);

@@ -3,7 +3,7 @@ import {uiLocale, uiText, english} from "../shared/i18n.js";
 import {formatUtcDate} from "../shared/date-format.js";
 import {appendGroupLabel, goalProgress} from "./gantt-board.js";
 import {readinessLabel, repeatsMetricTitle, symbols} from "./gantt-okr-values.js";
-import {openEditorDialog} from "../shared/editor-dialog.js";
+import {openEditorDialog, rememberFocus, renderConflictAction, restoreFocus} from "../shared/editor-dialog.js";
 import {evidence} from "./gantt-detail-facts.js";
 
 const monthName = new Intl.DateTimeFormat(uiLocale, {timeZone: "UTC", month: "long"});
@@ -88,12 +88,13 @@ function appendMetrics(ui, parent, row, ctx, kind) {
   if (readings.children.length) parent.append(readings);
 }
 
-function editCell(ui, result, cell, trigger, onEdit) {
+function editCell(ui, result, cell, trigger, onEdit, onReload = null) {
   const {node, button, labelled} = ui;
   const form = node("form", "period-form");
   const controls = [];
   const feedback = node("div", "gantt-status");
   feedback.setAttribute("role", "status");
+  feedback.setAttribute("aria-live", "polite");
   for (const field of ["done", "plan"]) {
     const part = cell[field];
     if (!part) continue;
@@ -132,17 +133,26 @@ function editCell(ui, result, cell, trigger, onEdit) {
       resultId: result.id, month: cell.month, field: c.field, text: c.reset.checked ? null : c.area.value,
     }));
     if (!changes.length) { dialog.close(); return; }
-    busy = submit.disabled = true;
+    const previousFocus = rememberFocus(form);
+    busy = submit.disabled = form.inert = true;
     for (const c of controls) c.area.readOnly = c.reset.disabled = true;
     try {
       const apply = await onEdit(changes);
       dialog.close();
       apply();
     } catch (error) {
-      feedback.replaceChildren(ui.notice(error.message));
+      renderConflictAction(feedback, error, {
+        reloadLabel: uiText("Перечитать данные"),
+        buttonClass: "text-link",
+        onReload: () => dialog.requestClose(() => (onReload ? onReload() : ui.go?.(location.hash))),
+        noticeFn: ui.notice,
+        buttonFn: ui.button,
+      });
+      feedback.scrollIntoView?.({block: "nearest"});
     } finally {
-      busy = submit.disabled = false;
+      busy = submit.disabled = form.inert = false;
       for (const c of controls) c.area.readOnly = c.reset.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || submit});
     }
   });
 }
@@ -155,7 +165,7 @@ function monthBox(ui, result, cell, ctx) {
   heading.append(node("h4", "", name));
   if (cell.month === ctx.asOf.slice(0, 7)) box.setAttribute("aria-current", "date");
   if (ctx.editing && (cell.done || cell.plan)) {
-    const edit = button(uiText("Править"), "period-edit", () => editCell(ui, result, cell, edit, ctx.onEdit));
+    const edit = button(uiText("Править"), "period-edit", () => editCell(ui, result, cell, edit, ctx.onEdit, ctx.onReload));
     edit.setAttribute("aria-label", uiText("Править") + " · " + name + " · " + result.title);
     edit.dataset.month = cell.month;
     edit.dataset.result = result.id;
@@ -242,13 +252,13 @@ function objectiveFolds(ui, expanded) {
   return {add, finish};
 }
 
-export function reportContent(ui, report, scope, editing, onEdit, {expanded = new Set(), tools = null, onOutcome = null} = {}) {
+export function reportContent(ui, report, scope, editing, onEdit, {expanded = new Set(), tools = null, onOutcome = null, onReload = null} = {}) {
   const {node} = ui;
   const body = node("div", "period-body");
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", uiText("Отчёт по месяцам"));
-  const ctx = {editing, onEdit, onOutcome, asOf: report.asOf};
+  const ctx = {editing, onEdit, onOutcome, onReload, asOf: report.asOf};
   const folds = scope ? null : objectiveFolds(ui, expanded);
   for (const objective of report.objectives) {
     const results = objective.results.filter(r => !scope || scope === objective.id || scope === r.id);

@@ -1,7 +1,7 @@
 import {acceptsMetric, renderOutcomeRow} from "./gantt-outcome-row.js";
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDate} from "../shared/date-format.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {dateLabels, dateText, dayOf, isoDay, timelineDates} from "./gantt-axis.js";
 import {acceptedOn, quantity, repeatsMetricTitle, resultURL, symbols} from "./gantt-okr-values.js";
@@ -296,20 +296,23 @@ function openMetric(ctx, metric, trigger) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (!changes || save.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = save.disabled = true;
     errors.replaceChildren();
     try {
       await ui.api("plan/metric", {id:plan.id, resultId:metric.resultId, criterionId:metric.id,
         ...changes(), revision:plan.revision});
+      dialog.close();
+      await ctx.onRefreshAfterEdit(uiText("Настройки метрики сохранены."));
     } catch (error) {
-      form.inert = save.disabled = false;
       renderConflictAction(errors, error, {
         reloadLabel:uiText("Перечитать данные"), buttonClass:"text-link",
         onReload:() => dialog.requestClose(() => ui.go(location.hash)), noticeFn:ui.notice, buttonFn:ui.button,
       });
-      return;
+      errors.scrollIntoView?.({block: "nearest"});
+    } finally {
+      form.inert = save.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || save});
     }
-    dialog.close();
-    await ctx.onRefreshAfterEdit(uiText("Настройки метрики сохранены."));
   });
 }

@@ -196,3 +196,84 @@ export function svgIcon(paths, size = 15, className = "gantt-icon") {
   }
   return svg;
 }
+
+/**
+ * Capture the currently focused element before disabling controls or making a container inert.
+ * @param {Element | null} [container]
+ * @returns {Element | null}
+ */
+export function rememberFocus(container = null) {
+  const doc = container?.ownerDocument || globalThis.document;
+  const active = doc?.activeElement || null;
+  if (!active || active === doc?.body || active === doc?.documentElement) return null;
+  if (container && typeof container.contains === "function" && !container.contains(active)) return null;
+  return active;
+}
+
+function canFocus(element) {
+  if (!element?.isConnected || typeof element.focus !== "function" || element.disabled) return false;
+  let cur = element;
+  while (cur) {
+    if (cur.inert || cur.hidden || cur.hasAttribute?.("inert") || cur.hasAttribute?.("hidden")) return false;
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
+function firstFocusable(container) {
+  if (!container?.isConnected || typeof container.querySelectorAll !== "function") return null;
+  for (const candidate of container.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")) {
+    if (candidate.tagName === "INPUT" && candidate.type === "hidden") continue;
+    if (candidate.tabIndex < 0 || candidate.getAttribute?.("tabindex") === "-1") continue;
+    if (canFocus(candidate)) return candidate;
+  }
+  if (canFocus(container) && (container.tabIndex >= 0 || container.getAttribute?.("tabindex") != null)) {
+    return container;
+  }
+  return null;
+}
+
+/**
+ * Restore focus to `target` if connected and focusable, else `fallback` or first focusable in `container`.
+ * @param {Element | null | undefined} target
+ * @param {{
+ *   fallback?: Element | (() => Element | null | undefined) | null,
+ *   container?: Element | null,
+ *   preventScroll?: boolean,
+ *   afterFrame?: boolean
+ * } | Element | null} [options]
+ * @returns {Element | null}
+ */
+export function restoreFocus(target, options = {}) {
+  const opts = options && typeof options === "object" && !("tagName" in options)
+    ? options
+    : {fallback: options};
+  const {fallback = null, container = null, preventScroll = true, afterFrame = false} = opts;
+  const apply = () => {
+    const fb = typeof fallback === "function" ? fallback() : fallback;
+    const resolved = canFocus(target) ? target
+      : canFocus(fb) ? fb
+      : firstFocusable(container);
+    if (!resolved) return null;
+    resolved.focus({preventScroll});
+    return resolved;
+  };
+  if (afterFrame && typeof globalThis.requestAnimationFrame === "function") {
+    globalThis.requestAnimationFrame(apply);
+    return null;
+  }
+  return apply();
+}
+
+/**
+ * Safely check whether a popover element currently matches `:popover-open`.
+ * @param {Element | null | undefined} element
+ * @returns {boolean}
+ */
+export function isPopoverOpen(element) {
+  try {
+    return Boolean(element?.matches?.(":popover-open"));
+  } catch {
+    return false;
+  }
+}

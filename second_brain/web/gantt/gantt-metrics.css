@@ -44,7 +44,7 @@
   justify-items: center;
   gap: 2px;
   top: 1px;
-  z-index: 2;
+  z-index: var(--z-sticky);
   transform: translateX(-50%);
   padding: 0;
   border: none;
@@ -168,7 +168,7 @@ button.gantt-result-date:focus-visible { outline: 2px solid currentColor; outlin
 .gantt-result-dated .gantt-tree-span { top: calc(50% - 8px); }
 .gantt-result-dated .outcome-tick { top: calc(50% - 13px); }
 .gantt-result-dated .gantt-result-date {
-  position: absolute; top: 50%; left: 50%; transform: translateX(-50%); z-index: 2;
+  position: absolute; top: 50%; left: 50%; transform: translateX(-50%); z-index: var(--z-sticky);
   max-width: 100%; box-sizing: border-box; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; font-size: 11px; line-height: 16px;
 }

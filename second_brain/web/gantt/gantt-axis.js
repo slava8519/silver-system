@@ -246,7 +246,7 @@ export function ticks({start, size, zoom}) {
   return ticks;
 }
 
-export function windowTitle({start, size}) {
+function windowTitle({start, size}) {
   const first = new Date(start * dayMs), last = new Date((start + size - 1) * dayMs);
   if (first.getUTCFullYear() === last.getUTCFullYear()) {
     if (first.getUTCMonth() === last.getUTCMonth()) return formatUtcDate(first, "monthYear");

@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {isConflictError} from "../shared/conflict.js";
+import {rememberFocus, restoreFocus} from "../shared/dom.js";
 import {renderPager} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
 import {inboxNavigation} from "./inbox-nav.js";
@@ -109,6 +110,7 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
     event.preventDefault();
     if (save.disabled) return;
     const data = new FormData(form);
+    const previousFocus = rememberFocus(form);
     form.inert = save.disabled = true;
     feedback.replaceChildren();
     try {
@@ -117,7 +119,7 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
         person_visibilities: data.getAll("person_visibilities"), expected_revision: revision});
       const updated = ruleCard(helpers, result, pageOffset, true);
       card.replaceWith(updated);
-      updated.querySelector("summary").focus();
+      restoreFocus(updated.querySelector("summary"), {container: updated, afterFrame: true});
     } catch (error) {
       feedback.append(notice(error.message));
       if (!isConflictError(error)) { save.disabled = false; return; }
@@ -136,7 +138,13 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
             instructions.focus();
           }));
       } catch (readError) { feedback.append(notice(readError.message)); save.disabled = false; }
-    } finally { form.inert = false; }
+    } finally {
+      form.inert = false;
+      if (form.isConnected) {
+        feedback.scrollIntoView?.({block: "nearest"});
+        restoreFocus(previousFocus, {container: form, fallback: () => feedback.querySelector("button") || instructions});
+      }
+    }
   });
   return card;
 }
@@ -177,7 +185,10 @@ function triageCard(helpers, item) {
     if (!saved.applying) {
       const edit = button(uiText("Исправить уточнение"), "button button-secondary", () => editAnswer(saved));
       answer.append(edit);
-      if (focus) edit.focus({preventScroll: true});
+      if (focus) restoreFocus(edit, {container: answer, afterFrame: true});
+    } else if (focus) {
+      state.tabIndex = -1;
+      restoreFocus(state, {container: card, afterFrame: true});
     }
   }
   function editAnswer(saved) {
@@ -198,7 +209,8 @@ function triageCard(helpers, item) {
       if (save.disabled) return;
       const clarification = input.value.trim();
       if (!clarification) { feedback.replaceChildren(notice(uiText("Введите уточнение."))); input.focus(); return; }
-      input.readOnly = save.disabled = true;
+      const previousFocus = rememberFocus(form);
+      form.inert = input.readOnly = save.disabled = true;
       if (cancel) cancel.disabled = true;
       feedback.replaceChildren();
       try {
@@ -206,8 +218,11 @@ function triageCard(helpers, item) {
         show(result, true);
       } catch (error) {
         feedback.append(notice(error.message));
-        input.readOnly = save.disabled = false;
+        feedback.scrollIntoView?.({block: "nearest"});
+      } finally {
+        form.inert = input.readOnly = save.disabled = false;
         if (cancel) cancel.disabled = false;
+        if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: input});
       }
     });
     answer.replaceChildren(form);

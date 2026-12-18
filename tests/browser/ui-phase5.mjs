@@ -278,6 +278,78 @@ try {
   assert.ok(expandedCheck.statusClientHeight > 10, "Side-panel Gantt status error must be visible: " + JSON.stringify(expandedCheck));
   assert.ok(expandedCheck.statusScrollHeight <= expandedCheck.statusClientHeight + 1, "Side-panel Gantt status error must not self-clip: " + JSON.stringify(expandedCheck));
 
+  // F-01 & F-02: Real 409 conflict inside inspector brief dialog preserves draft, restores focus after inert, and returns focus to trigger on close
+  const focusConflictCheck = await evalValue(`(async () => {
+    const taskId = document.querySelector('tr[data-task]').dataset.task;
+    const trigger = document.querySelector('.gantt-brief .gantt-action');
+    trigger.focus();
+    trigger.click();
+    const dialog = document.querySelector('dialog.editor-dialog[open]');
+    const form = dialog.querySelector('form');
+    const feedback = form.querySelector('.gantt-form-feedback');
+    const textarea = form.querySelector('textarea[name="text"]');
+    const submit = form.querySelector('button[type="submit"]');
+    const initialFocusedInDialog = dialog.contains(document.activeElement);
+
+    textarea.value = 'Черновик сводки при конфликте';
+    textarea.dispatchEvent(new Event('input', {bubbles: true}));
+
+    const taskInfo = await (await fetch('/api/plan/task?id=' + encodeURIComponent(taskId))).json();
+    const vaultHeader = document.querySelector('meta[name="brain-vault"]')?.content || '';
+    const bgRes = await fetch('/api/plan/task/edit', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', ...(vaultHeader ? {'X-Brain-Vault': vaultHeader} : {})},
+      body: JSON.stringify({id: taskId, revision: taskInfo.revision, field: 'brief', text: 'Фоновая правка'}),
+    });
+    if (!bgRes.ok) throw Error('Background brief update failed: ' + bgRes.status);
+
+    submit.focus();
+    submit.click();
+    return {
+      initialFocusedInDialog,
+      feedbackLive: feedback.getAttribute('aria-live'),
+    };
+  })()`);
+  assert.equal(focusConflictCheck.initialFocusedInDialog, true);
+  assert.equal(focusConflictCheck.feedbackLive, "polite");
+  await waitFor("Boolean(document.querySelector('dialog.editor-dialog[open] .gantt-conflict'))", "409 conflict details in brief dialog");
+  const after409 = await evalValue(`(() => {
+    const dialog = document.querySelector('dialog.editor-dialog[open]');
+    const form = dialog.querySelector('form');
+    const submit = form.querySelector('button[type="submit"]');
+    const textarea = form.querySelector('textarea[name="text"]');
+    const active = document.activeElement;
+    return {
+      inert: form.inert,
+      submitDisabled: submit.disabled,
+      draftValue: textarea.value,
+      activeInsideForm: form.contains(active) && active !== document.body,
+      activeIsSubmit: active === submit,
+    };
+  })()`);
+  assert.equal(after409.inert, false);
+  assert.equal(after409.submitDisabled, false);
+  assert.equal(after409.draftValue, "Черновик сводки при конфликте");
+  assert.equal(after409.activeInsideForm, true, JSON.stringify(after409));
+  assert.equal(after409.activeIsSubmit, true, JSON.stringify(after409));
+
+  await evalValue(`document.querySelector('dialog.editor-dialog[open] .work-tools .button-secondary').click()`);
+  await waitFor("Boolean(document.querySelector('dialog.editor-discard[open]'))", "discard confirmation dialog");
+  await evalValue(`document.querySelector('dialog.editor-discard[open] .button-primary').click()`);
+  await waitFor("!document.querySelector('dialog.editor-discard[open]')", "resume editing after discard cancel");
+  const afterResumeFocus = await evalValue(`(() => {
+    const form = document.querySelector('dialog.editor-dialog[open] form');
+    return form.contains(document.activeElement) && document.activeElement !== document.body;
+  })()`);
+  assert.equal(afterResumeFocus, true);
+
+  await evalValue(`document.querySelector('dialog.editor-dialog[open] .work-tools .button-secondary').click()`);
+  await waitFor("Boolean(document.querySelector('dialog.editor-discard[open]'))", "second discard confirmation dialog");
+  await evalValue(`document.querySelector('dialog.editor-discard[open] .button-secondary').click()`);
+  await waitFor("!document.querySelector('dialog.editor-dialog[open]')", "close brief dialog after discard confirm");
+  const restoredToTrigger = await evalValue(`document.activeElement === document.querySelector('.gantt-brief .gantt-action')`);
+  assert.equal(restoredToTrigger, true);
+
   // Escape closes inspector
   await evalValue(`window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`);
   await waitFor("!document.querySelector('.gantt-workspace')?.classList.contains('has-detail')", "escape closes inspector");
@@ -295,6 +367,12 @@ try {
   // Trigger refresh -> toast appears
   await evalValue(`document.querySelector('.gantt-plan-actions .button-secondary')?.click()`);
   await waitFor("Boolean(document.querySelector('.toast-stack .toast-item'))", "toast notification");
+
+  // Verify plan report live feedback region (aria-live="polite")
+  await evalValue(`location.hash = '#plan/' + encodeURIComponent(${JSON.stringify(planId)}) + '?tab=report'`);
+  await waitFor("Boolean(document.querySelector('.period-workspace .gantt-status'))", "plan report status region");
+  const reportLive = await evalValue(`document.querySelector('.period-workspace .gantt-status')?.getAttribute('aria-live')`);
+  assert.equal(reportLive, "polite");
 
   // Verify /about.html and /guide @media print under dark mode
   await command("Page.navigate", {url: new URL("/about.html", url).toString()});
@@ -320,7 +398,7 @@ try {
   }
   await command("Emulation.setEmulatedMedia", {media: ""});
 
-  const cleanDiagnostics = diagnostics.filter(line => !line.includes("favicon"));
+  const cleanDiagnostics = diagnostics.filter(line => !line.includes("favicon") && !line.includes("/api/plan/task/edit Failed to load resource: the server responded with a status of 409"));
   assert.deepEqual(cleanDiagnostics, [], "Unexpected browser console/page errors:\n" + cleanDiagnostics.join("\n"));
   process.stdout.write(JSON.stringify({ok: true, themeAfter, recordState, inspectorCheck}));
 } finally {

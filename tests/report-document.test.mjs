@@ -226,3 +226,29 @@ test("reports open source routes in a new tab and open Markdown references in th
     assert.equal(body.elements("p")[0].elements("a").length, 0, href);
   }
 });
+
+test("recordDocument resolves both Russian and English legacy plan snapshot line citations", () => {
+  globalThis.document = createDocument();
+  const issue = {path:"Reports/Weekly/Issue.md", vaultName:"Demo"};
+  const link = (label, href) => Object.assign(makeElement("a"), {textContent:label, href});
+  const legacySnapshotLinks = {
+    "Plans/Week-42.md": {
+      "12": {plan:"plan-42", task:"task-ru"},
+      "17": {plan:"plan-42", task:"task-en"},
+      "0": {plan:"plan-42", task:"task-zero"},
+    },
+  };
+  const markdown = [
+    "[План · строка 12](<../../Plans/Week-42.md#Итог цикла>)",
+    "[Plan · line 17](<../../Plans/Week-42.md#Cycle summary>)",
+    "[Plan · line 0](<../../Plans/Week-42.md#Cycle summary>)",
+  ].join(" ");
+  const doc = recordDocument(issue, markdown, {link}, {reportLinks:true, legacySnapshotLinks});
+  const links = doc.elements("p")[0].elements("a");
+  assert.equal(links.length, 3);
+  assert.equal(links[0].href, "/source/plan-42?kind=snapshot&member=task-ru#cited-line");
+  assert.equal(links[0].textContent, "План · строка 12");
+  assert.equal(links[1].href, "/source/plan-42?kind=snapshot&member=task-en#cited-line");
+  assert.equal(links[1].textContent, "Plan · line 17");
+  assert.ok(links[2].href.startsWith("obsidian://open?"));
+});

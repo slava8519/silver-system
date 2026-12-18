@@ -1,5 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {isoDay, todayDay, dateText} from "./gantt-axis.js";
 import {outcomeOwner, outcomeParts, quarterLabel, agreedDates, dueMoved} from "./gantt-outcomes.js";
@@ -167,19 +167,22 @@ export function openOutcome(ui, plan, key, trigger, onSave) {
       dialog.close();
       return;
     }
+    const previousFocus = rememberFocus(form);
     save.disabled = form.inert = true;
     errorBox.replaceChildren();
     try {
       await ui.api("plan/outcome", {id:plan.id, ownerKey:key, revision:plan.revision, ...draft});
+      dialog.close();
+      await onSave(uiText("Настройки результата сохранены."));
     } catch (error) {
-      save.disabled = form.inert = false;
       renderConflictAction(errorBox, error, {
         reloadLabel:uiText("Перечитать данные"), buttonClass:"text-link", noticeFn:ui.notice, buttonFn:ui.button,
         onReload:() => dialog.requestClose(() => ui.go(location.hash)),
       });
-      return;
+      errorBox.scrollIntoView?.({block: "nearest"});
+    } finally {
+      save.disabled = form.inert = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errorBox.querySelector("button") || save});
     }
-    dialog.close();
-    await onSave(uiText("Настройки результата сохранены."));
   });
 }

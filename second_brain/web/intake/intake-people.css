@@ -5,7 +5,6 @@
   gap: var(--space-5);
   container: intake / inline-size;
 }
-.intake-view [hidden] { display: none !important; }
 .intake-view .work-head { margin: 0; }
 .intake-view .work-heading + .record-path { margin-top: -6px; }
 .intake-view .record-path { font: 400 12px/1.5 var(--sans); }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {installDOM, makeUI} from "./helpers/dom-fake.mjs";
+import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
 import {openPlanReport} from "../second_brain/web/gantt/gantt-report.js";
 import {reportContent, reportMonth, reportReading} from "../second_brain/web/gantt/gantt-report-content.js";
 
@@ -254,4 +255,90 @@ test("a stale or transferred filter never displays unrelated goals and clearing 
   assert.equal(view.querySelector(".period-transfer"), null);
   await view.querySelector('[data-control="chart"]').click();
   assert.equal(target, "#plan/q4?asOf=2026-11-18&okr=a");
+});
+
+test("gantt-report sets aria-live=polite, scrolls feedback, and restores focus on read error without wiping data", async t => {
+  const {doc, cleanup} = installDOM();
+  let dispose;
+  t.after(() => { dispose?.(); cleanup(); });
+  let failRead = false;
+  let scrolled = 0;
+  const ui = makeUI(doc, {
+    api: async path => {
+      if (failRead) throw Object.assign(new Error("Ошибка чтения отчёта"), {status: 500});
+      return {...report(), snapshots:[{id:"s1", asOf:"2026-11-18", createdAt:"2026-11-18T12:00:00Z"}]};
+    },
+  });
+  const view = ui.node("div");
+  doc.body.append(view);
+  await openPlanReport(ui, view, "q4", new URLSearchParams("tab=report"), fn => { dispose = fn; });
+  const feedback = view.querySelector(".gantt-status");
+  assert.equal(feedback.getAttribute("aria-live"), "polite");
+  assert.equal(feedback.tabIndex, -1);
+  feedback.scrollIntoView = () => { scrolled += 1; };
+
+  failRead = true;
+  const snapSelect = view.querySelector(".period-snapshots");
+  snapSelect.focus();
+  snapSelect.value = "s1";
+  await snapSelect.trigger("change");
+
+  assert.equal(scrolled, 1);
+  assert.ok(view.querySelector(".period-body"));
+  assert.match(feedback.textAll(), /Ошибка чтения отчёта/);
+  const reloadBtn = feedback.querySelector("button");
+  assert.ok(reloadBtn);
+  assert.equal(doc.activeElement, reloadBtn);
+});
+
+test("gantt-report-content editCell preserves textarea draft, renders 409 conflict action, and restores focus", async t => {
+  const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/q4?tab=report"});
+  t.after(() => {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  });
+  let wentTo = null;
+  let scrolled = 0;
+  const ui = makeUI(doc, {go: hash => { wentTo = hash; }});
+  const data = report();
+  const body = reportContent(ui, data, "a", true, async () => {
+    throw Object.assign(new Error("Конфликт ревизии отчёта"), {status: 409});
+  });
+  doc.body.append(body);
+  const editBtn = body.querySelector('.period-edit[data-month="2026-11"]');
+  editBtn.focus();
+  editBtn.click();
+
+  const dialog = doc.body.querySelector("dialog.editor-dialog");
+  assert.ok(dialog);
+  const form = dialog.querySelector("form.period-form");
+  const feedback = form.querySelector(".gantt-status");
+  assert.equal(feedback.getAttribute("aria-live"), "polite");
+  feedback.scrollIntoView = () => { scrolled += 1; };
+
+  const textarea = form.querySelector("textarea");
+  textarea.value = "Мой несохранённый черновик";
+  const submit = form.querySelector('button[type="submit"]');
+  submit.focus();
+  // Simulate Chromium inert blur when submitting
+  await form.trigger("submit");
+
+  assert.equal(editorDialogOpen(), true);
+  assert.equal(form.inert, false);
+  assert.equal(submit.disabled, false);
+  assert.equal(textarea.value, "Мой несохранённый черновик");
+  assert.equal(scrolled, 1);
+  assert.match(feedback.textAll(), /Конфликт ревизии отчёта/);
+  const reloadBtn = feedback.querySelector("button");
+  assert.ok(reloadBtn);
+  assert.equal(reloadBtn.textContent, "Перечитать данные");
+  assert.equal(doc.activeElement, submit);
+
+  reloadBtn.click();
+  const discard = dialog.querySelector("dialog.editor-discard");
+  assert.ok(discard);
+  discard.querySelector("button.button-secondary").click();
+  assert.equal(editorDialogOpen(), false);
+  assert.equal(wentTo, "#plan/q4?tab=report");
+  assert.equal(doc.activeElement, editBtn);
 });

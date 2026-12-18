@@ -18,7 +18,8 @@ import {
   searchResultRoute
 } from "../second_brain/web/app/command-palette.js";
 import {buildAttentionModel, renderOverviewAttention} from "../second_brain/web/overview/overview-attention.js";
-import {createDocument, createMemoryStorage, makeElement, makeUI} from "./helpers/dom-fake.mjs";
+import {createDocument, createMemoryStorage, installDOM, makeElement, makeUI} from "./helpers/dom-fake.mjs";
+import {editorDialogOpen, leaveEditor, openEditorDialog} from "../second_brain/web/shared/editor-dialog.js";
 
 test("theme helpers cycle modes, persist preferences, and update document metadata", () => {
   const storage = createMemoryStorage();
@@ -295,4 +296,43 @@ test("partial attention never shows the calm message and offers current diagnost
   assert.ok(panel.querySelector('a[href="#check"]'));
   assert.ok(panel.querySelector('[role="status"]'));
   assert.equal(panel.querySelector(".attention-calm"), null);
+});
+
+test("command palette trigger syncs disabled/aria-disabled with open editor dialog and shows toast feedback", () => {
+  const {doc, win, flushMutations, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#overview"});
+  try {
+    const container = doc.createElement("div");
+    doc.body.append(container);
+    const palette = mountCommandPalette(container, {
+      ...makeUI(doc),
+      go: () => {},
+      api: async () => ({items: []}),
+    });
+    assert.equal(palette.trigger.disabled, false);
+    assert.equal(palette.trigger.getAttribute("aria-disabled"), null);
+
+    const session = openEditorDialog({title: "Правка", content: doc.createElement("form")});
+    flushMutations();
+    assert.equal(palette.trigger.disabled, true);
+    assert.equal(palette.trigger.getAttribute("aria-disabled"), "true");
+
+    doc.dispatch("keydown", {key: "k", code: "KeyK", metaKey: true});
+    assert.equal(palette.dialog.open, false);
+    const toasts = [...doc.body.querySelectorAll(".toast-text")].map(el => el.textContent);
+    assert.ok(toasts.some(text => text.includes("Редактор уже открыт.")));
+
+    palette.open();
+    assert.equal(palette.dialog.open, false);
+
+    session.close();
+    flushMutations();
+    assert.equal(palette.trigger.disabled, false);
+    assert.equal(palette.trigger.getAttribute("aria-disabled"), null);
+
+    win.dispatchEvent({type: "hashchange"});
+    assert.equal(palette.trigger.disabled, false);
+  } finally {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  }
 });

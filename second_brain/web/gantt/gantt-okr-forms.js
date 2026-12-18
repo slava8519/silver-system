@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
 import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
+import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {previewChange} from "./gantt-edit-preview.js";
 
 // Keep unsaved inputs out of the board's replaceable DOM. The shared
@@ -202,6 +202,7 @@ export function actionDialog(ui, caption, context, trigger, submitLabel, build, 
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    const previousFocus = rememberFocus(form);
     form.inert = submit.disabled = true;
     errors.replaceChildren();
     try {
@@ -222,7 +223,10 @@ export function actionDialog(ui, caption, context, trigger, submitLabel, build, 
         buttonFn: ui.button
       });
       errors.scrollIntoView({block: "nearest"});
-    } finally { form.inert = submit.disabled = false; }
+    } finally {
+      form.inert = submit.disabled = false;
+      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
+    }
   });
 }
 
