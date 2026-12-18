@@ -101,7 +101,7 @@ class PackageBuildTests(unittest.TestCase):
             install_skills(vault)
             for name, reference, fields in (
                 ("brain-ask", "evidence.md", ("search", "--brief", "truncatedFields", "owner-context")),
-                ("brain-record", "projects.md", ("show ID", "--revision", "bodyMatches", "Drafts/")),
+                ("brain-record", "projects.md", ("show ID", "--revision", "--append", "bodyMatches", "Drafts/")),
                 ("brain-overview", "overview.md", ("--arrival-view", "--direction-title", "--project-title", "unknownItems")),
                 ("brain-plan", "plans.md", ("calculation", "effectiveWeight", "historical", "criteriaMet")),
             ):

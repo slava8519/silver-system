@@ -105,7 +105,10 @@ def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.Ar
     update = commands.add_parser("update", help="обновить поля прочитанной версии записи")
     update.add_argument("id")
     update.add_argument("--revision", required=True)
-    update.add_argument("--body")
+    text = update.add_mutually_exclusive_group()
+    text.add_argument("--body")
+    text.add_argument("--append", action="append", metavar="ТЕКСТ",
+                      help="добавить один абзац одной строкой в обычную заметку, пропустить точный повтор")
     update.add_argument("--title")
     aliases = update.add_mutually_exclusive_group()
     aliases.add_argument("--alias", action="append", dest="alias", help="новый список алиасов")
@@ -369,12 +372,17 @@ def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     else:
         if args.detach:
             fields["direction"] = None
-        if not fields:
+        if args.append and len(args.append) != 1:
+            raise ValueError("Укажите один абзац для добавления.")
+        if not fields and not args.append:
             raise ValueError("Укажите, какое поле карточки обновить.")
-        record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision})
+        record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision},
+                                       append=args.append[0] if args.append else None)
     receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
     if args.command == "update" or record["type"] == "note":
         receipt["revision"] = record["revision"]
+    if args.command == "update" and args.append:
+        receipt.update(changed=record["changed"], line=record["line"])
     if record["type"] == "note" and args.body is not None:
         # A create replay can return an edited note. Compare the saved projection,
         # preserving significant whitespace while allowing the vault's line endings.

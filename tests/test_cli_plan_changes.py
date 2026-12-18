@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import tempfile
-from typing import Any
 import unittest
+from pathlib import Path
+from typing import Any
 
 from second_brain.__main__ import command_line, run
 from second_brain.core.api import ConflictError
@@ -44,11 +44,21 @@ class PlanChangeCLI(unittest.TestCase):
         add = ("plan-add", self.plan, self.task)
         with self.assertRaises(ValueError):
             self.cli(*add, "--preview")
-        add += ("--revision", self.plan_revision(self.plan))
+        row = ("plan-show", self.plan, "--task", self.task)
+        current = self.cli(*row)
+        self.assertEqual((current["status"], current["total"]), ("active", 0))
+        add += ("--revision", current["revision"])
         proposed = self.cli(*add, "--preview")
         self.assertFalse(proposed["applied"])
-        self.assertEqual(self.cli("plan-show", self.plan)["total"], 0)
-        self.cli(*add, "--token", proposed["token"])
+        self.assertEqual(self.cli(*row)["total"], 0)
+        self.assertEqual((proposed["links"], proposed["results"], proposed["goals"]), ([], [], []))
+        self.assertEqual(proposed["before"], proposed["after"])
+        saved = self.cli(*add, "--token", proposed["token"])
+        self.assertEqual((saved["id"], saved["taskId"], saved["token"]), (self.plan, self.task, proposed["token"]))
+        self.assertTrue(saved["applied"] and saved["present"] and saved["changed"])
+        self.assertNotEqual(saved["revision"], current["revision"])
+        added = self.cli(*row)
+        self.assertEqual((added["total"], added["revision"]), (1, saved["revision"]))
         target = self.cli("plan-create", "Следующий квартал")
         move = ("plan-remove", self.plan, self.task, "--revision", self.plan_revision(self.plan),
                 "--target-plan", target["id"])
@@ -101,6 +111,24 @@ class PlanChangeCLI(unittest.TestCase):
         self.assertEqual(self.cli(*scoped)["total"], 1)
         self.cli(*unlink, "--token", preview["token"])
         self.assertEqual(self.cli(*scoped)["total"], 0)
+
+    def test_inclusion_through_kr_already_satisfies_add_if_missing(self) -> None:
+        result = self.result()
+        link = ("okr-link", result, self.task, "--revision", self.cli("okr-show", result)["revision"])
+        linked = self.cli(*link, "--token", self.cli(*link, "--preview")["token"])
+        row = ("plan-show", self.plan, "--task", self.task)
+        current = self.cli(*row)
+        self.assertEqual([item["id"] for item in current["items"]], [self.task])
+        add = ("plan-add", self.plan, self.task, "--revision", current["revision"])
+        preview = self.cli(*add, "--preview")
+        self.assertEqual((preview["changed"], preview["direct"]), (True, False))
+        self.assertEqual([item["id"] for item in preview["links"]], [result])
+        unlink = ("okr-unlink", result, self.task, "--revision", linked["revision"], "--preview")
+        self.assertTrue(self.cli(*unlink)["leavesPlan"])
+        # An explicit direct link changes what happens when the KR link is removed.
+        self.cli(*add, "--token", preview["token"])
+        self.assertFalse(self.cli(*unlink)["leavesPlan"])
+        self.assertEqual(self.cli(*row)["total"], 1)
 
     def test_parent_scope_and_stale_child(self) -> None:
         child = self.cli("task-create", "Сверить строки")["id"]

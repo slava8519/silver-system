@@ -62,7 +62,7 @@ def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     schedule.add_argument("--apply", metavar="REV", help="применить версию из предпросмотра")
     schedule.add_argument("--reason", help="сохранить пояснение в истории правки")
     schedule.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил дату или её исправление")
-    schedule.add_argument("--source", metavar="ПУТЬ", help="путь к карточке заметки или проекта")
+    schedule.add_argument("--source", metavar="ПУТЬ", help="путь к заметке, проекту или общему оригиналу Входящих")
     schedule.add_argument("--line", type=int, metavar="N", help="номер строки основания")
     schedule.add_argument("--quote", help="точная цитата из строки основания")
     _paging(schedule)
