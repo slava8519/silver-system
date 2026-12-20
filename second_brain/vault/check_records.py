@@ -16,6 +16,7 @@ from ..people import api as people_api
 from ..planning import api as planning
 from ..reports import api as reports
 from . import check_record_links as record_links
+from . import state_sync
 
 
 _FOLDERS = (*storage.KINDS.values(), "Tasks", "Plans", "People", "Reports",
@@ -46,11 +47,17 @@ _REFS: dict[str, dict[str, str]] = {
 }
 
 
-def _paths(root: Path, report: Any = None) -> Iterator[Path]:
-    def unreadable(path: Path) -> None:
+def _paths(root: Path, report: Any = None, *, unreadable_folders: set[str] | None = None) -> Iterator[Path]:
+    def unreadable(path: Path, folder: str) -> None:
+        if unreadable_folders is not None:
+            unreadable_folders.add(folder)
         if report is None:
             raise OSError(f"Не удалось прочитать раздел карточек: {path}")
-        report.unreadable("record.unreadable", path, 0, "Не удалось прочитать раздел карточек.")
+        state_sync.emit_finding(
+            report, "unreadable", "record.unreadable", path, 0,
+            "Не удалось прочитать раздел карточек.",
+            group=f"cards:unreadable:{folder}", area="cards",
+        )
 
     for folder in _FOLDERS:
         start = root / folder
@@ -59,9 +66,11 @@ def _paths(root: Path, report: Any = None) -> Iterator[Path]:
             if not start.exists():
                 continue
             if not start.is_dir():
-                unreadable(start)
+                unreadable(start, folder)
                 continue
-            for current, dirs, files in os.walk(start, onerror=lambda exc: unreadable(Path(exc.filename))):
+            def on_walk_error(exc: OSError, fld: str = folder) -> None:
+                unreadable(Path(exc.filename), fld)
+            for current, dirs, files in os.walk(start, onerror=on_walk_error):
                 cur_path = Path(current)
                 # People.paths excludes hidden names; the general Markdown reader accepts them.
                 dirs[:] = sorted(
@@ -74,7 +83,7 @@ def _paths(root: Path, report: Any = None) -> Iterator[Path]:
                     if path.suffix.lower() == ".md" and not path.is_symlink() and path.is_file():
                         yield path
         except (ValueError, OSError):
-            unreadable(start)
+            unreadable(start, folder)
 
 
 def _in_scope(root: Path, path: Path, kind: str) -> bool:
@@ -158,13 +167,23 @@ def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = 
     archive_links: list[tuple[Path, int, str]] = []
     declared_archives: set[str] = set()
     org_ctx: dict[str, Any] = {"person_status": {}, "team_parents": {}, "team_leads": []}
+    live_records: dict[tuple[str, str], tuple[Path, Mapping[str, Any]]] = {}
+    unreadable_folders: set[str] = set()
+    unreadable_kinds: set[str] = set()
+    report_evidence_issues: set[str] = set()
+    plan_seal_issues: set[str] = set()
     checked = 0
     audit = reports.ReportAudit(root)
-    for path in _paths(root, report):
+    for path in _paths(root, report, unreadable_folders=unreadable_folders):
         try:
             data = path.read_bytes()
         except OSError:
-            report.unreadable("record.unreadable", path, 1, "Не удалось прочитать файл карточки.")
+            unreadable_kinds.add("cards")
+            state_sync.emit_finding(
+                report, "unreadable", "record.unreadable", path, 1,
+                "Не удалось прочитать файл карточки.",
+                group=f"cards:unreadable:{path.relative_to(root).as_posix()}", area="cards",
+            )
             continue
         archive_links.extend(record_links.archive_references(root, path, data))
         kind = None
@@ -215,6 +234,7 @@ def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = 
                 (rec_map.get("template_id"), rec_map.get("template_version")), rec_map.get("template_revision"),
             ))
         identities[identifier].append((path, record["field_lines"]["id"], kind))
+        live_records[(kind, identifier)] = (path, record)
         ext_id = record.get("external_id")
         if kind in ("person", "team") and isinstance(ext_id, str) and ext_id:
             external_ids[(kind, ext_id)].append((path, record["field_lines"].get("external_id", 1)))
@@ -228,20 +248,47 @@ def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = 
         try:
             if kind == "report_issue":
                 for code, number, reason in audit.inspect(record):
-                    report.add(code, path, number, reason)
+                    if code == "report.evidence":
+                        report_evidence_issues.add(identifier)
+                    state_sync.emit_finding(
+                        report, "error", code, path, number, reason,
+                        group=f"entity:report_issue:{identifier}",
+                    )
             for target, expected, line in record_links.body_links(
                 root, record, path, report, declared_archives, org_ctx=org_ctx
             ):
                 links.append((path, line, target, expected))
         except OSError:
-            report.unreadable("record.unreadable", path, 0, "Не удалось прочитать состояние карточки.")
+            unreadable_kinds.add(kind)
+            state_sync.emit_finding(
+                report, "unreadable", "record.unreadable", path, 0,
+                "Не удалось прочитать состояние карточки.",
+                group=f"entity:{kind}:{identifier}", area="cards",
+            )
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
+            if kind == "plan" and planning.CYCLE_SEAL in record["field_lines"]:
+                plan_seal_issues.add(identifier)
             # The parser can embed private text in its error; publish only a known coordinate.
             coordinate = re.search(r"строк(?:а|е) (\d+)\.", str(error))
             line = int(coordinate[1]) if coordinate else min(record["body_start"], len(data.splitlines()))
-            report.add("record.structure", path, line, "Проверьте служебные разделы и разметку в теле карточки.")
-    record_links.check_owner_links(root, report, links)
-    record_links.check_state_files(root, report, identities)
+            state_sync.emit_finding(
+                report, "error", "record.structure", path, line,
+                "Проверьте служебные разделы и разметку в теле карточки.",
+                group=f"entity:{kind}:{identifier}",
+            )
+    for folder in unreadable_folders:
+        for scope_kind, scope_dirs in _SCOPES.items():
+            if folder in scope_dirs:
+                unreadable_kinds.add(scope_kind)
+    if not record_links.check_owner_links(root, report, links):
+        unreadable_kinds.add("owner")
+    record_links.check_state_files(
+        root, report, identities,
+        live_records=live_records,
+        unreadable_kinds=unreadable_kinds,
+        report_evidence_issues=report_evidence_issues,
+        plan_seal_issues=plan_seal_issues,
+    )
     record_links.finalize_collected_checks(
         root, report,
         identities=identities,

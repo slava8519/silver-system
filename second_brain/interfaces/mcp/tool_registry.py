@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from . import (
     mcp_inbox_tools,
+    mcp_ops_tools,
     mcp_people_tools,
     mcp_planning,
     mcp_record_tools,
@@ -154,6 +155,7 @@ def build_tool_handlers(
         "open_web": open_web,
         "personalization_read": lambda args: personalization.read(root, args, available_tools=available_tools),
         "personalization_manage": lambda args: personalization.propose(root, args, channel="mcp"),
+        "ops_undo": lambda args: mcp_ops_tools.tool_ops_undo(root, args),
     }
     available_tools = frozenset(handlers)
     return handlers

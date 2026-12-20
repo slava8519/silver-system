@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 import posixpath
 import re
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 from urllib.parse import unquote, urlsplit
 
-from ..core import archive_reader, evidence, linked_facts, project_layout, state_store, storage
+from ..core import archive_reader, evidence, project_layout, state_store, storage
 from ..core.markdown_sections import fenced_lines
 from ..inbox import api as routing
 from ..okr import api as okr_api
@@ -16,6 +16,7 @@ from ..people import api as people_api
 from ..planning import api as planning
 from ..project_records import api as project_records
 from ..projects import api as projects
+from . import state_sync
 
 
 _ARCHIVE_LINK = re.compile(
@@ -306,60 +307,29 @@ def body_links(
         _direction_or_project_body_links(root, record, path, report, declared_archives)
 
 
-def check_state_files(root: Path, report: Any, identities: Mapping[str, Sequence[tuple[Path, int, str]]]) -> None:
-    """Validate structured JSON state files under Settings/State/."""
-    from ..personalization.api import check as check_preferences
-
-    # This check must still run when only an orphan Markdown card survives.
-    # Do not publish IDs, file names or preferred values in the shared report.
-    for code in sorted(set(check_preferences(root))):
-        report.add(f"personalization.{code}", root / "Settings", 0,
-                   "Проверьте настройки в разделе «Персонализация».")
-    base = root / state_store.STATE_DIR
-    try:
-        storage.inside_vault(root, state_store.STATE_DIR)
-    except ValueError:
-        report.unreadable("state.unreadable", base, 0, "Раздел структурированного состояния недоступен.")
-        return
-    if not base.exists():
-        return
-    if base.is_symlink() or not base.is_dir():
-        report.unreadable("state.unreadable", base, 0, "Раздел структурированного состояния недоступен.")
-        return
-    for kind, state_path in state_store.iter_state_files(root):
-        try:
-            raw = state_path.read_bytes()
-        except OSError:
-            report.unreadable("state.unreadable", state_path, 0, "Не удалось прочитать файл структурированного состояния.")
-            continue
-        try:
-            if kind == "card_question":
-                routing.parse_card_question(root, state_path, raw)
-                continue
-            data = state_store.parse_state(root, state_path, raw, expected_kind=kind)
-            if "linkedFacts" in data:
-                linked_facts.validate_bindings(data["linkedFacts"])
-        except storage.ConflictError as error:
-            report.add("state.structure", state_path, 0, str(error))
-            continue
-        if kind == "owner":
-            owner_file = storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
-            if data["id"] != "profile" or not owner_file.is_file():
-                report.add("state.orphan", state_path, 0, "Не найден профиль владельца для файла структурированного состояния.")
-            continue
-        if kind == "capture":  # A request outlives its Inbox path.
-            continue
-        if kind == "receipt":
-            receipt_file = storage.inside_vault(root, f"Sources/Processed/{data['id']}.md")
-            if not receipt_file.is_file():
-                report.add("state.orphan", state_path, 0, "Не найдена квитанция для файла структурированного состояния.")
-            continue
-        matches = identities.get(data["id"], ())
-        if not any(found == kind for _, _, found in matches):
-            report.add("state.orphan", state_path, 0, "Не найдена карточка для файла структурированного состояния.")
+def check_state_files(
+    root: Path,
+    report: Any,
+    identities: Mapping[str, Sequence[tuple[Path, int, str]]],
+    *,
+    live_records: Mapping[tuple[str, str], tuple[Path, Mapping[str, Any]]] | None = None,
+    unreadable_kinds: Collection[str] = (),
+    report_evidence_issues: Collection[str] = (),
+    plan_seal_issues: Collection[str] = (),
+) -> dict[str, Any]:
+    """Validate structured JSON state files under Settings/State/ and Archive/State/."""
+    return state_sync.scan_state_sync(
+        root,
+        report,
+        identities,
+        live_records=live_records,
+        unreadable_kinds=unreadable_kinds,
+        report_evidence_issues=report_evidence_issues,
+        plan_seal_issues=plan_seal_issues,
+    )
 
 
-def check_owner_links(root: Path, report: Any, links: list[tuple[Path, int, str, str]]) -> None:
+def check_owner_links(root: Path, report: Any, links: list[tuple[Path, int, str, str]]) -> bool:
     path = root / people_api.OWNER_PROFILE_PATH
     try:
         storage.inside_vault(root, people_api.OWNER_PROFILE_PATH)
@@ -370,12 +340,27 @@ def check_owner_links(root: Path, report: Any, links: list[tuple[Path, int, str,
             for field, (identifier, index) in refs.items():
                 links.append((path, index + 1, identifier, "person" if field == "owner" else "team"))
     except OSError:
-        report.unreadable("record.unreadable", path, 1, "Не удалось прочитать профиль владельца.")
+        state_sync.emit_finding(
+            report, "unreadable", "record.unreadable", path, 1,
+            "Не удалось прочитать профиль владельца.",
+            group="entity:owner:profile", area="owner",
+        )
+        return False
     except ValueError:
         if path.is_symlink() or path.parent.is_symlink():
-            report.unreadable("record.unreadable", path, 1, "Профиль недоступен по обычному пути хранилища.")
+            state_sync.emit_finding(
+                report, "unreadable", "record.unreadable", path, 1,
+                "Профиль недоступен по обычному пути хранилища.",
+                group="entity:owner:profile", area="owner",
+            )
+            return False
         else:
-            report.add("record.structure", path, 1, "Проверьте разметку связей профиля владельца.")
+            state_sync.emit_finding(
+                report, "error", "record.structure", path, 1,
+                "Проверьте разметку связей профиля владельца.",
+                group="entity:owner:profile",
+            )
+    return True
 
 
 def finalize_collected_checks(
@@ -393,39 +378,71 @@ def finalize_collected_checks(
 ) -> None:
     for path, line, target in archive_links:
         if target not in declared_archives:
-            report.add("project.archive", path, line, f"В карточке проекта отсутствует служебная ссылка на квартальный архив {target}.")
+            state_sync.emit_finding(
+                report, "error", "project.archive", path, line,
+                f"В карточке проекта отсутствует служебная ссылка на квартальный архив {target}.",
+                group=f"history:{target}",
+            )
     for path, line, template, expected_revision in issue_templates:
         revision = template_versions.get(template)
         if revision is None:
-            report.add("record.template_version", path, line, "Не найдена сохранённая версия шаблона выпуска.")
+            state_sync.emit_finding(
+                report, "error", "record.template_version", path, line,
+                "Не найдена сохранённая версия шаблона выпуска.",
+                group=f"template:{template}",
+            )
         elif expected_revision and expected_revision != revision:
-            report.add("record.template_version", path, line, "Содержимое сохранённой версии шаблона изменилось.")
-    for entries in identities.values():
+            state_sync.emit_finding(
+                report, "error", "record.template_version", path, line,
+                "Содержимое сохранённой версии шаблона изменилось.",
+                group=f"template:{template}",
+            )
+    for identifier, entries in identities.items():
         if len(entries) < 2:
             continue
-        for i, (path, line, _) in enumerate(entries):
+        for i, (path, line, found_kind) in enumerate(entries):
             other = entries[1 if i == 0 else 0][0].relative_to(root).as_posix()
-            report.add("record.duplicate_id", path, line, f"Этот ID также записан в {other}.")
+            state_sync.emit_finding(
+                report, "error", "record.duplicate_id", path, line,
+                f"Этот ID также записан в {other}.",
+                group=f"entity:{found_kind}:{identifier}",
+            )
     for (ext_kind, ext_val), ext_entries in external_ids.items():
         if len(ext_entries) < 2:
             continue
         for i, (path, line) in enumerate(ext_entries):
             other = ext_entries[1 if i == 0 else 0][0].relative_to(root).as_posix()
-            report.add("record.duplicate_external_id", path, line, f"Повторяющийся external_id «{ext_val}» ({ext_kind}) также указан в {other}.")
+            state_sync.emit_finding(
+                report, "error", "record.duplicate_external_id", path, line,
+                f"Повторяющийся external_id «{ext_val}» ({ext_kind}) также указан в {other}.",
+                group=f"external_id:{ext_kind}:{ext_val}",
+            )
     parent_map = {tid: p_info[0] for tid, p_info in org_ctx["team_parents"].items()}
     for tid, (parent_id, t_path, t_line) in org_ctx["team_parents"].items():
         try:
             people_api.check_parent_cycle(parent_map, tid, parent_id)
         except ValueError:
-            report.add("org.parent_cycle", t_path, t_line, "Обнаружен цикл в подчинении подразделений.")
+            state_sync.emit_finding(
+                report, "error", "org.parent_cycle", t_path, t_line,
+                "Обнаружен цикл в подчинении подразделений.",
+                group=f"org:cycle:{tid}",
+            )
     for _, t_status, t_path, lead_entries in org_ctx["team_leads"]:
         if t_status == "archived":
             continue
         for lead_id, lead_line in lead_entries:
             p_info = org_ctx["person_status"].get(lead_id)
             if p_info and p_info[0] == "inactive":
-                report.warn("org.inactive_lead", t_path, lead_line, f"Руководитель активного подразделения имеет статус inactive ({p_info[1]}).")
+                state_sync.emit_finding(
+                    report, "warn", "org.inactive_lead", t_path, lead_line,
+                    f"Руководитель активного подразделения имеет статус inactive ({p_info[1]}).",
+                    group=f"org:inactive_lead:{lead_id}",
+                )
     for path, line, target, kind in links:
         matches = identities.get(target, ())
         if not matches or not any(found == kind for _, _, found in matches):
-            report.add("record.reference", path, line, f"По указанному ID не найдена карточка типа {kind}.")
+            state_sync.emit_finding(
+                report, "error", "record.reference", path, line,
+                f"По указанному ID не найдена карточка типа {kind}.",
+                group=f"reference:{kind}:{target}",
+            )

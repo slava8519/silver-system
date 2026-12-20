@@ -85,3 +85,82 @@ export function createRequest(send, prefix = "") {
     }
   };
 }
+
+/**
+ * Fetch operation journal list and recovery status.
+ * @param {{limit?: number, offset?: number, status?: string, personal?: boolean}} [opts]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function fetchOps({limit = 20, offset = 0, status = "", personal = true} = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+    personal: personal ? "1" : "0"
+  });
+  if (status) query.set("status", status);
+  return send("ops?" + query, undefined, vaultBinding, signal);
+}
+
+/**
+ * Fetch operation detail and optional UTF-8 paged diff.
+ * @param {{opId: string, diff?: boolean, limit?: number, offset?: number, personal?: boolean}} opts
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function fetchOpDetail({opId, diff = true, limit = 16384, offset = 0, personal = true}, send = api, vaultBinding = undefined, signal = undefined) {
+  const query = new URLSearchParams({
+    opId: String(opId || ""),
+    diff: diff ? "1" : "0",
+    limit: String(limit),
+    offset: String(offset),
+    personal: personal ? "1" : "0"
+  });
+  return send("ops/show?" + query, undefined, vaultBinding, signal);
+}
+
+/**
+ * Preview or apply an operation undo.
+ * @param {{opId: string, applyRevision?: string, requestId?: string}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function undoOperation(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("ops/undo", payload, vaultBinding, signal);
+}
+
+/**
+ * Inspect or apply operation journal recovery / keep_current resolution.
+ * @param {{apply?: boolean, resolution?: string, incidentId?: string, previewRevision?: string, opId?: string}} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function recoverOps(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("ops/recover", payload, vaultBinding, signal);
+}
+
+/**
+ * Preview or apply detaching a mismatched local operation log.
+ * @param {{apply?: boolean}} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function detachOps(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("ops/detach", payload, vaultBinding, signal);
+}
+
+/**
+ * Preview or apply operation journal garbage collection.
+ * @param {{applyRevision?: string, keepDays?: number, keepCount?: number}} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function gcOps(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("ops/gc", payload, vaultBinding, signal);
+}

@@ -246,9 +246,26 @@ test("attention dashboard builds urgent signals, upcoming tasks, and calm state"
   assert.equal(busy.upcoming[0].badge, "Просрочено");
   assert.equal(busy.upcoming[1].badge, "Сдвиг");
 
-  const calm = buildAttentionModel({inboxNew: 0, inboxQuestions: 0, ganttFeedback: 0, upcoming: [], lastCheck: {snapshot: "ok1", issuesTotal: 0}});
+  const cleanSync = {version: 1, complete: true, anomalies: 0, conflicts: 0, damaged: 0, orphans: 0, drift: 0, uncertain: 0, incompleteFields: []};
+  const baseCalm = {
+    inboxNew: 0,
+    inboxQuestions: 0,
+    ganttFeedback: 0,
+    upcoming: [],
+    lastCheck: {snapshot: "ok1", status: "ok", scope: "vault", issuesTotal: 0, sync: cleanSync},
+    snapshotReadError: null
+  };
+  const calm = buildAttentionModel(baseCalm);
   assert.equal(calm.calm, true);
-  assert.equal(calm.signals[0].valueText, "ОК");
+  assert.equal(calm.signals.find(s => s.kind === "check").valueText, "ОК");
+
+  // calm === false for absent, legacy, incomplete, partial-scope, or unreadable check snapshots
+  assert.equal(buildAttentionModel({...baseCalm, lastCheck: null}).calm, false);
+  assert.equal(buildAttentionModel({...baseCalm, lastCheck: {...baseCalm.lastCheck, sync: null}}).calm, false);
+  assert.equal(buildAttentionModel({...baseCalm, lastCheck: {...baseCalm.lastCheck, sync: {...cleanSync, complete: false}}}).calm, false);
+  assert.equal(buildAttentionModel({...baseCalm, lastCheck: {...baseCalm.lastCheck, scope: "source"}}).calm, false);
+  assert.equal(buildAttentionModel({...baseCalm, lastCheck: {...baseCalm.lastCheck, status: "incomplete"}}).calm, false);
+  assert.equal(buildAttentionModel({...baseCalm, snapshotReadError: "Ошибка чтения"}).calm, false);
 
   const dirArchive = buildAttentionModel({
     inboxNew: 0, inboxQuestions: 0, ganttFeedback: 0, directionsNeedArchive: 2, archiveDirectionId: "dir-it",

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from argparse import ArgumentParser, Namespace, _SubParsersAction
 from pathlib import Path
+import sqlite3
+import sys
 from typing import Any
 
 from ...planning.api import change_membership
-from ...projects.api import close_with_cascade, resolve_item
+from ...projects.api import resolve_item
+from ...vault import api as vault
 
 
 def preview_options(parser: ArgumentParser) -> None:
@@ -65,6 +68,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     cascade.add_argument("--no-criteria", action="store_true", help="не менять критерии КР")
     cascade.add_argument("--task", action="append", metavar="ID", help="дополнительно включить задачу (можно повторять)")
     cascade.add_argument("--apply", metavar="CASCADE_REV", help="записать весь проверенный состав по cascadeRevision")
+    cascade.add_argument("--request-id", help="устойчивый ключ запроса для идемпотентного применения")
 
 
 def membership(root: Path, args: Namespace) -> dict[str, Any]:
@@ -90,10 +94,21 @@ def resolve(root: Path, args: Namespace) -> dict[str, Any]:
         raise ValueError("Для закрытия самого проекта не указывайте --no-project или --force-project.")
     if args.no_criteria and args.kind != "key_result":
         raise ValueError("Параметр --no-criteria применяется только для КР.")
-    return close_with_cascade(
-        root, target_kind=args.kind, target_id=args.id, resolution=args.resolution, date=args.date,
-        reason=args.reason, source=source, actor="ai", owner_confirmed=args.owner_confirmed,
-        revision=args.revision, include_project=not args.no_project, include_tasks=not args.no_tasks,
-        include_criteria=not args.no_criteria, force_project=args.force_project, task_ids=args.task,
-        dry_run=args.apply is None, preview_revision=args.apply if args.apply is not None else "",
-    )
+    try:
+        result = vault.close_with_cascade(
+            root, target_kind=args.kind, target_id=args.id, resolution=args.resolution, date=args.date,
+            reason=args.reason, source=source, actor="ai", owner_confirmed=args.owner_confirmed,
+            revision=args.revision, include_project=not args.no_project, include_tasks=not args.no_tasks,
+            include_criteria=not args.no_criteria, force_project=args.force_project, task_ids=args.task,
+            dry_run=args.apply is None, preview_revision=args.apply,
+            request_id=args.request_id, interface="cli",
+        )
+    except (OSError, ValueError, sqlite3.Error):
+        raise
+    except Exception as exc:
+        raise OSError(str(exc)) from exc
+    if result.get("status") == "applied_pending_history" or result.get("appliedPendingHistory"):
+        op_id = result.get("opId") or (result.get("operation") or {}).get("opId") or ""
+        warning = result.get("warning") or "Изменения применены, но локальный журнал операций не подтвердил запись."
+        print(f"ПРЕДУПРЕЖДЕНИЕ [applied_pending_history] opId={op_id}: {warning}", file=sys.stderr)
+    return result

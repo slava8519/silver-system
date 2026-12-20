@@ -119,6 +119,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "okr_manage": WRITE_ANNOTATIONS,
     "report_manage": WRITE_ANNOTATIONS,
     "vault_check": WRITE_ANNOTATIONS,
+    "ops_undo": WRITE_ANNOTATIONS,
     "open_web": WRITE_ANNOTATIONS,
 }
 WEB_VIEWS = (

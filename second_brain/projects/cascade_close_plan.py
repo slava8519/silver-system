@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from datetime import date as date_cls
+import hashlib
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -357,6 +358,202 @@ def _evaluate_candidate_projects(
     return projects_to_close, project_previews, warnings
 
 
+def _kr_guard_dict(
+    root: Path,
+    kr_path: Path,
+    kr_rec: Mapping[str, Any],
+    *,
+    open_criteria: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    ledger_rows, _ = okr_api.read_ledger(kr_rec, root=root)
+    _, crit_events = okr_api.read_events(kr_rec, root=root)
+    return {
+        "id": kr_rec["id"],
+        "path": kr_path.relative_to(root).as_posix(),
+        "revision": kr_rec["revision"],
+        "mdRevision": kr_rec.get("md_revision", kr_rec["revision"]),
+        "openCriteria": list(open_criteria),
+        "criteriaEventCount": len(crit_events),
+        "measurementCount": len(ledger_rows),
+    }
+
+
+def _scan_kr_guard_context(
+    root: Path,
+    *,
+    kr_svc: okr_api.KeyResults,
+    kr_entry: tuple[Path, bytes, Mapping[str, Any], bytes] | None,
+    candidate_set: set[str],
+    all_projects: Mapping[str, ProjectEntry],
+    projects_to_close: Sequence[ProjectEntry],
+) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]], set[str], set[str], list[dict[str, Any]]]:
+    obj_by_id = {str(o["id"]): dict(o) for o in kr_svc.iter_objectives()}
+    kr_tasks_by_plan: dict[str, set[str]] = defaultdict(set)
+    relevant_plan_ids: set[str] = set()
+    relevant_obj_ids: set[str] = set()
+    linked_krs: list[dict[str, Any]] = []
+    primary_kr_id = str(kr_entry[2]["id"]) if kr_entry is not None else None
+    if kr_entry is not None and kr_entry[2].get("objective_id"):
+        oid = str(kr_entry[2]["objective_id"])
+        relevant_obj_ids.add(oid)
+        if oid in obj_by_id and obj_by_id[oid].get("planId"):
+            relevant_plan_ids.add(str(obj_by_id[oid]["planId"]))
+    proj_cache = {
+        pid: {"id": pid, "title": r["title"], "path": p.relative_to(root).as_posix()}
+        for pid, (p, _, r, _) in all_projects.items()
+    }
+    closed_project_ids = {str(rec["id"]) for _, _, rec, _ in projects_to_close}
+    for kr_path, _, kr_rec, _ in kr_svc.entries():
+        kr_id = str(kr_rec["id"])
+        kr_task_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec, card_path=kr_path)
+        kr_task_set = {str(tid) for tid in kr_task_ids}
+        obj_id = str(kr_rec.get("objective_id") or "")
+        obj = obj_by_id.get(obj_id)
+        plan_id = str(obj["planId"]) if obj and obj.get("planId") else ""
+        if plan_id:
+            kr_tasks_by_plan[plan_id].update(kr_task_set)
+        is_primary = primary_kr_id is not None and kr_id == primary_kr_id
+        project_overlap = bool(closed_project_ids) and any(
+            str(ctx["id"]) in closed_project_ids for ctx in okr_api.context_projects(root, kr_rec, proj_cache)
+        )
+        if is_primary or (kr_task_set & candidate_set) or project_overlap:
+            if plan_id:
+                relevant_plan_ids.add(plan_id)
+            if obj_id:
+                relevant_obj_ids.add(obj_id)
+            if not is_primary:
+                linked_krs.append(_kr_guard_dict(root, kr_path, kr_rec))
+    return obj_by_id, kr_tasks_by_plan, relevant_plan_ids, relevant_obj_ids, linked_krs
+
+
+def _collect_guard_inputs(
+    root: Path,
+    *,
+    target_kind: str,
+    target_id: str,
+    status: str,
+    res_date: str | None,
+    checked_source: EvidenceRef | None,
+    include_project: bool,
+    include_tasks: bool,
+    include_criteria: bool,
+    force_project: bool,
+    task_ids: Sequence[str] | None,
+    plan_svc: planning.Planning,
+    kr_svc: okr_api.KeyResults,
+    resolved: Mapping[str, Any],
+    all_tasks: Mapping[str, TaskEntry],
+    all_projects: Mapping[str, ProjectEntry],
+    open_tasks: Sequence[TaskEntry],
+    projects_to_close: Sequence[ProjectEntry],
+    project_previews: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    candidate_set = set(resolved["candidate_task_ids"]) | ({target_id} if target_kind == "task" else set())
+    kr_entry = resolved["kr_entry"]
+    obj_by_id, kr_tasks_by_plan, relevant_plan_ids, relevant_obj_ids, linked_krs = _scan_kr_guard_context(
+        root, kr_svc=kr_svc, kr_entry=kr_entry, candidate_set=candidate_set,
+        all_projects=all_projects, projects_to_close=projects_to_close,
+    )
+    kr_obj = obj_by_id.get(str(kr_entry[2].get("objective_id") or "")) if kr_entry is not None else None
+    plans_info: list[dict[str, Any]] = []
+    parent_tasks: list[dict[str, Any]] = []
+    for p_path, _, p_rec, _ in plan_svc.entries("plan"):
+        plan_id = str(p_rec["id"])
+        is_closed = planning.closed_metadata(p_rec) is not None
+        direct_members = set(planning.membership(p_rec["body"], root=root, record=p_rec, card_path=p_path)[0])
+        members = direct_members | kr_tasks_by_plan.get(plan_id, set())
+        parents = planning.parent_links(p_rec["body"], root=root, plan_id=plan_id)
+        overlap = sorted(members & candidate_set)
+        if not overlap and plan_id not in relevant_plan_ids:
+            continue
+        relevant_plan_ids.add(plan_id)
+        plans_info.append({
+            "id": plan_id,
+            "path": p_path.relative_to(root).as_posix(),
+            "revision": p_rec["revision"],
+            "closed": is_closed,
+            "memberTaskIds": overlap,
+            "parentLinks": {str(k): str(v) for k, v in parents.items() if k in candidate_set or v in candidate_set},
+        })
+        if target_kind == "task" and not is_closed and target_id in parents:
+            parent_id = str(parents[target_id])
+            if parent_id in all_tasks:
+                pt_path, _, pt_rec, _ = all_tasks[parent_id]
+                parent_tasks.append({
+                    "id": parent_id, "planId": plan_id,
+                    "path": pt_path.relative_to(root).as_posix(), "revision": pt_rec["revision"],
+                })
+    objectives_info = [
+        {"id": o["id"], "planId": o["planId"], "path": o["path"], "revision": o["revision"]}
+        for o in obj_by_id.values()
+        if str(o.get("planId") or "") in relevant_plan_ids or str(o["id"]) in relevant_obj_ids
+    ]
+    parent_info: dict[str, Any] = {"parentTasks": parent_tasks}
+    if target_kind == "task" and target_id in all_tasks:
+        proj_id = all_tasks[target_id][2].get("project")
+        if proj_id and proj_id in all_projects:
+            pp_path, _, pp_rec, _ = all_projects[proj_id]
+            parent_info["parentProject"] = {
+                "id": str(proj_id), "path": pp_path.relative_to(root).as_posix(),
+                "revision": pp_rec["revision"], "status": pp_rec.get("status"),
+            }
+    if kr_obj is not None:
+        parent_info["parentObjective"] = {
+            "id": kr_obj["id"], "planId": kr_obj["planId"],
+            "path": kr_obj["path"], "revision": kr_obj["revision"],
+        }
+    kr_guard = _kr_guard_dict(root, kr_entry[0], kr_entry[2], open_criteria=resolved["kr_open_criteria"]) if kr_entry is not None else None
+    remaining_open: list[dict[str, Any]] = []
+    for p_prev in project_previews:
+        for item in p_prev.get("remainingOpenTasks", ()):
+            tid = str(item["id"])
+            t_entry = all_tasks.get(tid)
+            remaining_open.append({
+                "projectId": p_prev["id"], "taskId": tid, "title": item["title"],
+                "path": t_entry[0].relative_to(root).as_posix() if t_entry else None,
+                "revision": t_entry[2]["revision"] if t_entry else None,
+            })
+    sources_info: list[dict[str, Any]] = []
+    if checked_source is not None:
+        src_rel = checked_source.get("path")
+        src_sha = None
+        if isinstance(src_rel, str):
+            src_path = storage.inside_vault(root, src_rel)
+            if src_path.is_file() and not src_path.is_symlink():
+                src_sha = hashlib.sha256(src_path.read_bytes()).hexdigest()
+        sources_info.append({
+            "path": src_rel, "line": checked_source.get("line"),
+            "quote": checked_source.get("quote"), "sha256": src_sha,
+        })
+    affected = [
+        {"kind": "project", "id": rec["id"], "path": path.relative_to(root).as_posix(),
+         "revision": rec["revision"], "mdRevision": rec.get("md_revision", rec["revision"])}
+        for path, _, rec, _ in projects_to_close
+    ] + [
+        {"kind": "task", "id": rec["id"], "path": path.relative_to(root).as_posix(),
+         "revision": rec["revision"], "mdRevision": rec.get("md_revision", rec["revision"])}
+        for path, _, rec, _ in open_tasks
+    ]
+    if kr_entry is not None:
+        kr_path, _, kr_rec, _ = kr_entry
+        affected.append({
+            "kind": "key_result", "id": kr_rec["id"], "path": kr_path.relative_to(root).as_posix(),
+            "revision": kr_rec["revision"], "mdRevision": kr_rec.get("md_revision", kr_rec["revision"]),
+        })
+    return {
+        "plans": plans_info, "parent": parent_info, "objectives": objectives_info,
+        "keyResult": kr_guard, "linkedKeyResults": linked_krs,
+        "remainingOpenTasks": remaining_open, "sources": sources_info,
+        "affectedRecords": affected,
+        "inputs": {
+            "targetKind": target_kind, "targetId": target_id, "resolution": status, "date": res_date,
+            "includeProject": include_project, "includeTasks": include_tasks,
+            "includeCriteria": include_criteria, "forceProject": force_project,
+            "taskIds": list(task_ids) if task_ids is not None else None,
+        },
+    }
+
+
 def build_cascade_plan(
     root: Path,
     *,
@@ -369,6 +566,8 @@ def build_cascade_plan(
     include_criteria: bool,
     force_project: bool,
     task_ids: Sequence[str] | None,
+    res_date: str | None = None,
+    checked_source: EvidenceRef | None = None,
 ) -> dict[str, Any]:
     plan_svc = planning.Planning(root)
     kr_svc = okr_api.KeyResults(root)
@@ -397,6 +596,14 @@ def build_cascade_plan(
         root, target_kind, status, force_project, candidate_project_ids, set(candidate_task_ids),
         all_projects, all_tasks, tasks_by_project,
     )
+    guards = _collect_guard_inputs(
+        root, target_kind=target_kind, target_id=target_id, status=status, res_date=res_date,
+        checked_source=checked_source, include_project=include_project, include_tasks=include_tasks,
+        include_criteria=include_criteria, force_project=force_project, task_ids=task_ids,
+        plan_svc=plan_svc, kr_svc=kr_svc, resolved=resolved, all_tasks=all_tasks,
+        all_projects=all_projects, open_tasks=open_tasks, projects_to_close=projects_to_close,
+        project_previews=project_previews,
+    )
     return {
         "target_summary": resolved["target_summary"],
         "kr_entry": resolved["kr_entry"],
@@ -406,6 +613,7 @@ def build_cascade_plan(
         "task_previews": task_previews,
         "projects_to_close": projects_to_close,
         "project_previews": project_previews,
+        "guards": guards,
         "warnings": [*task_warnings, *proj_warnings],
     }
 

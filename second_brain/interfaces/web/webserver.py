@@ -20,7 +20,7 @@ from ...core.api import ConflictError, vault_language
 from ...inbox.api import Capture, CaptureTooLarge, MAX_FILE_BYTES, MAX_TEXT_BYTES
 from ...people.api import People
 from ...search.api import WorkspaceQuery
-from ...vault.api import Workspace
+from ...vault.api import OpLogStorageUnavailableError, OpLogVisibilityError, Workspace
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 
@@ -218,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
             work_control=self.server.work_control,
         )
         if plan_res is not None:
-            self._send(200, plan_res)
+            status = 202 if plan_res.get("appliedPendingHistory") or plan_res.get("status") == "applied_pending_history" else 200
+            self._send(status, plan_res)
             return
         ws_res = workspace_web.post_workspace_route(
             self.server.vault, self.server.reader, self.server.people, path, data, language=self.language
@@ -259,7 +260,8 @@ class Handler(BaseHTTPRequestHandler):
             work_control=self.server.work_control,
         )
         if plan_res is not None:
-            self._send(200, plan_res)
+            status = 202 if plan_res.get("appliedPendingHistory") or plan_res.get("status") == "applied_pending_history" else 200
+            self._send(status, plan_res)
             return
         ws_res = workspace_web.get_workspace_route(self.server.vault, path, params, language=self.language)
         if ws_res is not None:
@@ -335,7 +337,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
         restricted = self.server.gateway is not None and self.server.gateway.restricted
         settings = path.startswith("/api/personalization/")
-        private = params.get("personal") == "1" or (post and (
+        is_ops = path == "/api/ops" or path.startswith("/api/ops/")
+        private = is_ops or params.get("personal") == "1" or (post and (
             settings
             or self.server.gateway is not None
             or (self.server.dashboard is not None and path != "/api/work/stop")
@@ -373,6 +376,10 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch(post)
         except CaptureTooLarge as error:
             self._send(413, {"error": str(error)})
+        except OpLogVisibilityError as error:
+            self._send(403, {"error": str(error)})
+        except OpLogStorageUnavailableError as error:
+            self._send(503, {"error": str(error)})
         except ConflictError as error:
             self._send(409, {"error": str(error)})
         except FileNotFoundError:

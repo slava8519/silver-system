@@ -266,6 +266,7 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
     except (OSError, ValueError):
         incomplete.add("ownerAnchor")
 
+    last_check, snapshot_read_error = check_snapshots.latest_status(vault_root)
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
     result: dict[str, Any] = {
@@ -286,7 +287,8 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
         "directionsNeedArchive": directions_need_archive,
         "archiveDirectionId": archive_direction_id,
         "ownerAnchor": owner_anchor,
-        "lastCheck": check_snapshots.latest(vault_root),
+        "lastCheck": last_check,
+        "snapshotReadError": snapshot_read_error,
     }
     # Positive counts in a partial section represent confirmed observations only.
     for field in incomplete:

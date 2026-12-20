@@ -50,6 +50,10 @@ from .teams import remove_marked_link as remove_marked_link
 from .teams import require_revision as require_revision
 from .teams import strip_legacy_owner_markers as strip_legacy_owner_markers
 from .teams import strip_legacy_team_markers as strip_legacy_team_markers
+from .visibility_api import indexed_private_refs as indexed_private_refs
+from .visibility_api import private_fact_lines as private_fact_lines
+from .visibility_api import require_shared_sources as require_shared_sources
+from .visibility_api import resolve_event_source as resolve_event_source
 
 __all__ = [
     "CONTEXT_MARKERS",
@@ -73,6 +77,7 @@ __all__ = [
     "format_clean_fact_block",
     "format_marker",
     "identity_link",
+    "indexed_private_refs",
     "insert_fact_into_section",
     "is_single_line",
     "link_marker",
@@ -88,6 +93,7 @@ __all__ = [
     "parse_facts",
     "parse_markup",
     "person_placement",
+    "private_fact_lines",
     "read_group_leads",
     "read_group_links",
     "read_group_parent",
@@ -97,6 +103,8 @@ __all__ = [
     "refresh_people",
     "remove_marked_link",
     "require_revision",
+    "require_shared_sources",
+    "resolve_event_source",
     "selected_id",
     "strip_legacy_owner_markers",
     "strip_legacy_team_markers",

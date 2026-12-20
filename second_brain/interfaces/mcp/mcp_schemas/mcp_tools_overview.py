@@ -306,7 +306,8 @@ def tool_vault_inspect() -> dict[str, Any]:
         "name": "vault_inspect",
         "description": (
             "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
-            "(action='verify_citations'), incoming links (action='find_references'). "
+            "(action='verify_citations'), incoming links (action='find_references'), "
+            "or operation journal reads (action='ops_list' and action='ops_show', strictly personal=false, persist=false). "
             "For a read-only preview use rename_preview with id, current revision and new_title, "
             "or delete_preview with id and current revision. No other fields. These previews never apply "
             "or authorize a change. A rename result shows the projected revision."
@@ -316,17 +317,41 @@ def tool_vault_inspect() -> dict[str, Any]:
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["check", "verify_citations", "find_references", "rename_preview", "delete_preview"],
+                    "enum": [
+                        "check",
+                        "verify_citations",
+                        "find_references",
+                        "rename_preview",
+                        "delete_preview",
+                        "ops_list",
+                        "ops_show",
+                    ],
                     "default": "check",
                 },
                 "id": {"type": "string"},
+                "op_id": {"type": "string", "description": "Operation ID for action='ops_show'."},
+                "diff": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include paged UTF-8 text diff for action='ops_show' when permitted.",
+                },
+                "persist": {
+                    "type": "boolean",
+                    "const": False,
+                    "description": "Read-only inspection only; must be false or omitted.",
+                },
                 "revision": {"type": "string", "description": "Current target revision for lifecycle previews."},
                 "new_title": {"type": "string", "description": "Required only for rename_preview."},
                 "snapshot": {"type": "string"},
                 "links": {"type": "boolean", "default": False,
                           "description": "Check local Markdown and wiki links only. Omit snapshot."},
                 "citations": _citations(),
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65536,
+                    "description": "Page size (1..100 for check/ops_list; up to 65536 UTF-8 bytes for ops_show diff).",
+                },
                 "offset": {"type": "integer", "minimum": 0},
             },
         },

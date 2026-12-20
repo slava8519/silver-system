@@ -25,6 +25,7 @@ EXPECTED_TOOLS = [
     "okr_read",
     "report_read",
     "vault_inspect",
+    "ops_undo",
     "personalization_read",
     "personalization_manage",
     "open_web",

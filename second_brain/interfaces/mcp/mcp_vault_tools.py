@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 from typing import Any, Callable
 
 from . import mcp_budgets
@@ -350,6 +351,15 @@ def tool_vault_check(
     raise ValueError(f"Unsupported vault_check action '{action}'.")
 
 
+def _call_vault_read(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
+    try:
+        return fn(*f_args, **f_kwargs)
+    except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError):
+        raise
+    except Exception as exc:
+        raise OSError(str(exc)) from exc
+
+
 def tool_vault_inspect(
     root: Path,
     args: dict[str, Any],
@@ -357,9 +367,11 @@ def tool_vault_inspect(
     default_lang: str | None,
     effective_lang: str,
 ) -> dict[str, Any] | list[dict[str, Any]]:
+    if optional_bool(args, "persist", False):
+        raise ValueError("vault_inspect is read-only; persist must be false.")
     action = optional_str(args, "action") or "check"
     if action in ("rename_preview", "delete_preview"):
-        fields = {"action", "id", "revision"}
+        fields = {"action", "id", "revision", "persist"}
         if action == "rename_preview":
             fields.add("new_title")
         if args.keys() - fields:
@@ -370,13 +382,47 @@ def tool_vault_inspect(
         return vault_api.delete_record(root, record_id, revision, dry_run=True)
     if {"revision", "new_title"} & args.keys():
         raise ValueError("Revision and new_title are only for lifecycle previews.")
+    if action == "ops_list":
+        allowed = {"action", "limit", "offset", "persist"}
+        if args.keys() - allowed:
+            raise ValueError("Unexpected option for vault_inspect(action='ops_list').")
+        return _call_vault_read(
+            vault_api.ops_list,
+            root,
+            personal=False,
+            limit=int_arg(args, "limit", 20, minimum=1, maximum=100),
+            offset=int_arg(args, "offset", 0, minimum=0),
+        )
+    if action == "ops_show":
+        allowed = {"action", "op_id", "id", "diff", "limit", "offset", "persist"}
+        if args.keys() - allowed:
+            raise ValueError("Unexpected option for vault_inspect(action='ops_show').")
+        op_id = optional_str(args, "op_id")
+        alt_id = optional_str(args, "id")
+        if op_id is not None and alt_id is not None and op_id != alt_id:
+            raise ValueError("Provide a single operation identifier via 'op_id'.")
+        resolved_op_id = op_id or alt_id
+        if not resolved_op_id or not resolved_op_id.strip():
+            raise ValueError("Missing or invalid string parameter 'op_id'.")
+        return _call_vault_read(
+            vault_api.ops_show,
+            root,
+            resolved_op_id,
+            personal=False,
+            diff=optional_bool(args, "diff", False),
+            limit=int_arg(args, "limit", 16384, minimum=1, maximum=65536),
+            offset=int_arg(args, "offset", 0, minimum=0),
+        )
+    if {"op_id", "diff"} & args.keys():
+        raise ValueError("Parameters 'op_id' and 'diff' apply only to ops_show.")
     if action == "check":
         snapshot = optional_str(args, "snapshot")
         if snapshot == "new":
             raise ValueError("Creating a check snapshot writes to disk; omit snapshot or use vault_check.")
+        clean_args = {k: v for k, v in args.items() if k != "persist"}
         return tool_vault_check(
             root,
-            {**args, "action": "check"},
+            {**clean_args, "action": "check"},
             default_lang=default_lang,
             effective_lang=effective_lang,
         )

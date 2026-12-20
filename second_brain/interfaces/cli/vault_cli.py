@@ -2,16 +2,60 @@
 
 from __future__ import annotations
 
-from argparse import ArgumentParser, Namespace, _SubParsersAction
+from argparse import ArgumentParser, ArgumentTypeError, Namespace, _SubParsersAction
 import json
 from pathlib import Path
+import sqlite3
 import sys
-from typing import Any
+from typing import Any, Callable
 
 from ...core import api as core
 from ...search import api as search
 from ...vault import api as vault
 from ..record_access import full_record, verify_citations
+
+
+def _diff_limit(value: Any) -> int:
+    size = int(value)
+    if not 1 <= size <= 65536:
+        raise ArgumentTypeError("Размер фрагмента diff должен быть от 1 до 65536 байт.")
+    return size
+
+
+def _add_ops_commands(command: Callable[[str, str], ArgumentParser]) -> None:
+    ops = command("ops", "просмотр, восстановление, отмена, отсоединение и очистка журнала операций")
+    sub = ops.add_subparsers(dest="ops_action", required=True)
+
+    ops_list = sub.add_parser("list", help="показать последние операции журнала", allow_abbrev=False)
+    ops_list.add_argument("--limit", type=core.result_limit, default=20, help="число операций (1–100)")
+    ops_list.add_argument("--offset", type=core.offset, default=0, help="сколько операций пропустить")
+
+    ops_show = sub.add_parser("show", help="показать детали операции и её обратимость", allow_abbrev=False)
+    ops_show.add_argument("op_id")
+    ops_show.add_argument("--diff", action="store_true", help="показать текстовый diff постранично")
+    ops_show.add_argument("--limit", type=_diff_limit, default=16384, help="размер страницы diff в байтах UTF-8 (1–65536)")
+    ops_show.add_argument("--offset", type=core.offset, default=0, help="смещение в байтах diff")
+
+    ops_undo = sub.add_parser("undo", help="предпросмотр или применение безопасной отмены операции", allow_abbrev=False)
+    ops_undo.add_argument("op_id")
+    ops_undo.add_argument("--apply", metavar="PREVIEW_REV", default=None, help="применить отмену по токену previewRevision")
+    ops_undo.add_argument("--request-id", metavar="ID", default=None, help="устойчивый ключ запроса при --apply")
+
+    ops_recover = sub.add_parser("recover", help="проверить или применить восстановление журнала операций", allow_abbrev=False)
+    ops_recover.add_argument("--apply", nargs="?", const=True, default=None, metavar="PREVIEW_REV",
+                             help="применить безопасное восстановление (или подтвердить --resolution keep_current)")
+    ops_recover.add_argument("--resolution", choices=("keep_current",), default=None,
+                             help="ручное завершение инцидента INCOMPLETE")
+    ops_recover.add_argument("--incident-id", metavar="ID", default=None, help="идентификатор инцидента для keep_current")
+    ops_recover.add_argument("--op-id", metavar="OP_ID", default=None, help="ID операции INCOMPLETE при нескольких инцидентах")
+
+    ops_detach = sub.add_parser("detach", help="отсоединить старую локальную базу журнала после восстановления из копии", allow_abbrev=False)
+    ops_detach.add_argument("--apply", action="store_true", help="переместить старую базу в архив и начать новую")
+
+    ops_gc = sub.add_parser("gc", help="спланировать или выполнить очистку старых версий журнала", allow_abbrev=False)
+    ops_gc.add_argument("--apply", metavar="PREVIEW_REV", default=None, help="применить очистку по previewRevision")
+    ops_gc.add_argument("--keep-days", type=int, default=30, help="сколько дней сохранять полные версии")
+    ops_gc.add_argument("--keep-count", type=int, default=200, help="минимум последних завершённых операций")
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -57,6 +101,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     promote.add_argument("--request-id", required=True, help="устойчивый ключ этого запроса на создание")
     for name in ("summary", "status", "due", "project-start", "next-step"):
         promote.add_argument("--" + name)
+    _add_ops_commands(command)
 
 
 def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
@@ -84,7 +129,71 @@ def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
     return {"items": results, "total": len(results), "errors": errors}
 
 
+def _call_vault_ops(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
+    try:
+        return fn(*f_args, **f_kwargs)
+    except (OSError, ValueError, sqlite3.Error):
+        raise
+    except Exception as exc:
+        raise OSError(str(exc)) from exc
+
+
+def _warn_pending_history(result: dict[str, Any]) -> None:
+    if result.get("status") == "applied_pending_history" or result.get("appliedPendingHistory"):
+        op_id = result.get("opId") or (result.get("operation") or {}).get("opId") or ""
+        warning = result.get("warning") or "Изменения применены, но локальный журнал операций не подтвердил запись."
+        print(f"ПРЕДУПРЕЖДЕНИЕ [applied_pending_history] opId={op_id}: {warning}", file=sys.stderr)
+
+
+def _run_ops(root: Path, args: Namespace) -> dict[str, Any]:
+    action = args.ops_action
+    if action == "list":
+        return _call_vault_ops(vault.ops_list, root, personal=False, limit=args.limit, offset=args.offset)
+    if action == "show":
+        return _call_vault_ops(
+            vault.ops_show, root, args.op_id, personal=False, diff=args.diff, limit=args.limit, offset=args.offset,
+        )
+    if action == "undo":
+        if args.apply is None and args.request_id is not None:
+            raise ValueError("Параметр --request-id используется только вместе с --apply <previewRevision>.")
+        if args.apply is not None and (not isinstance(args.request_id, str) or not args.request_id.strip()):
+            raise ValueError("Для применения отмены укажите --apply <previewRevision> и --request-id <ID>.")
+        result = _call_vault_ops(
+            vault.ops_undo, root, args.op_id, apply_revision=args.apply, request_id=args.request_id,
+            personal=False, interface="cli", actor="ai", owner_confirmed=False,
+        )
+        _warn_pending_history(result)
+        return result
+    if action == "recover":
+        if args.resolution == "keep_current":
+            if not isinstance(args.incident_id, str) or not args.incident_id.strip():
+                raise ValueError("Для --resolution keep_current укажите --incident-id <ID>.")
+            if not isinstance(args.apply, str) or not args.apply.strip():
+                raise ValueError("Для --resolution keep_current укажите --apply <previewRevision>.")
+            return _call_vault_ops(
+                vault.ops_recover, root, apply=True, resolution="keep_current",
+                incident_id=args.incident_id, preview_revision=args.apply, op_id=args.op_id, personal=False,
+            )
+        if isinstance(args.apply, str):
+            raise ValueError("Ревизия в --apply используется только с --resolution keep_current.")
+        if args.incident_id is not None or args.op_id is not None:
+            raise ValueError("Параметры --incident-id и --op-id используются только с --resolution keep_current.")
+        result = _call_vault_ops(vault.ops_recover, root, apply=bool(args.apply), personal=False)
+        if args.apply and result.get("conflictError"):
+            raise core.ConflictError(str(result["conflictError"]))
+        return result
+    if action == "detach":
+        return _call_vault_ops(vault.ops_detach, root, apply=args.apply)
+    if action == "gc":
+        return _call_vault_ops(
+            vault.ops_gc, root, apply_revision=args.apply, keep_count=args.keep_count, keep_days=args.keep_days,
+        )
+    raise ValueError(f"Неизвестная подкоманда ops: {action}.")
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
+    if args.command == "ops":
+        return _run_ops(root, args)
     if args.command == "show":
         if args.brief:
             return core.record(vault.Workspace(root).get_record(args.id, current=True))

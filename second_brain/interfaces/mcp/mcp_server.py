@@ -298,7 +298,7 @@ class SecondBrainMCPServer:
     def call_tool(self, name: str, arguments: Any, *, meta: Any = None) -> dict[str, Any]:
         if not self._current_directory():
             return self._tool_error(self._directory_error())
-        if self.binding is not None and self.binding.restricted and name != "record_get":
+        if self.binding is not None and ((self.binding.restricted and name != "record_get") or name == "ops_undo"):
             return self._tool_error("Method not found")
         handlers = tool_registry.build_tool_handlers(
             self.root,
@@ -410,6 +410,8 @@ class SecondBrainMCPServer:
             tools = tool_definitions()
             if restricted:
                 tools = [tool for tool in tools if tool["name"] == "record_get"]
+            elif self.binding is not None:
+                tools = [tool for tool in tools if tool["name"] != "ops_undo"]
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
         if restricted and (method != "tools/call" or not isinstance(params, dict) or params.get("name") != "record_get"):

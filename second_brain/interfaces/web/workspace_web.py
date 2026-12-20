@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from . import report_web, teams_web
+from . import ops_web, report_web, teams_web
 from ...core import api as brief
 from ...core.citations import line_ref
 from ...gateway import api as gateway
@@ -238,6 +238,9 @@ def post_workspace_route(
     team = teams_web.team_request(vault.root, path, data, post=True)
     if team is not None:
         return team
+    ops_res = ops_web.ops_post(vault.root, path, data)
+    if ops_res is not None:
+        return ops_res
     if path == "/api/gateway":
         if (data.keys() == {"operation", "revision"}
                 or (data.keys() == {"operation", "revision", "confirmation"} and type(data["confirmation"]) is str)):
@@ -289,6 +292,9 @@ def get_workspace_route(
     team = teams_web.team_request(vault.root, path, params, post=False)
     if team is not None:
         return team
+    ops_res = ops_web.ops_get(root, path, params)
+    if ops_res is not None:
+        return ops_res
     if path == "/api/gateway":
         if params.get("inspect") == "1":
             return 200, gateway.project_checks(gateway.default_home(), root)

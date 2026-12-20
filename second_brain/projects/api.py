@@ -9,6 +9,7 @@ from ..core.project_layout import parse_layout as parse_layout
 from ..project_records.api import ProjectFeedback as ProjectFeedback
 from ..project_records.api import redact_card as redact_card
 from .cascade_close import close_with_cascade as close_with_cascade
+from .cascade_close import plan_close_with_cascade as plan_close_with_cascade
 from .cascade_close import resolve_item as resolve_item
 from .direction_analytics import period_events as period_events
 from .direction_analytics import person_review_packet as person_review_packet
@@ -54,6 +55,7 @@ __all__ = [
     "parse_layout",
     "period_events",
     "person_review_packet",
+    "plan_close_with_cascade",
     "project_status_group",
     "read_members",
     "read_updates",

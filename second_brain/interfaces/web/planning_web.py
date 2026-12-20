@@ -31,6 +31,7 @@ from ...planning.api import (
 from ...projects import api as projects_api
 from ...projects.api import ProjectActivity, ProjectFeedback, ProjectGantt, ProjectMembership
 from ...reports.api import published_issues
+from ...vault.api import close_with_cascade
 
 _EDIT_FIELDS = {
     "/api/plan/okr/link": {"taskId"}, "/api/plan/okr/unlink": {"taskId"},
@@ -422,10 +423,11 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             "targetKind", "id", "resolution", "date", "reason", "source",
             "ownerConfirmed", "revision", "includeProject", "includeTasks",
             "includeCriteria", "forceProject", "taskIds", "dryRun",
+            "cascadeRevision", "requestId",
         }
         if not {"targetKind", "id"} <= data.keys() or data.keys() - allowed:
             raise ValueError("Для каскадного закрытия укажите targetKind и id.")
-        return projects_api.close_with_cascade(
+        return close_with_cascade(
             root,
             target_kind=data["targetKind"],
             target_id=data["id"],
@@ -442,6 +444,9 @@ def plan_structure_write(root: Path, path: str, data: Mapping[str, Any], *, gant
             force_project=data.get("forceProject", False),
             task_ids=data.get("taskIds"),
             dry_run=data.get("dryRun", False),
+            preview_revision=data.get("cascadeRevision"),
+            request_id=data.get("requestId"),
+            interface="web",
         )
     if path == "/api/plan/resolution":
         allowed = {"kind", "id", "resolution", "date", "reason", "source", "ownerConfirmed", "revision"}

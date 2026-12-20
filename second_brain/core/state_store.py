@@ -27,6 +27,8 @@ from .types import Record, StateDocument
 
 STATE_DIR = "Settings/State"
 ARCHIVE_STATE_DIR = "Archive/State"
+OP_RECEIPTS_SUBDIR = "op_receipts"
+OP_RECEIPTS_REL_DIR = f"{STATE_DIR}/{OP_RECEIPTS_SUBDIR}"
 SCHEMA_VERSION = 1
 
 BUCKETS = {
@@ -318,6 +320,8 @@ def iter_state_files(root: Path, kind: str | None = None, *, include_captures: b
     else:
         buckets = [(k, bucket) for k, bucket in BUCKETS.items() if k != "preference"]
     for item_kind, bucket in buckets:
+        if bucket == OP_RECEIPTS_SUBDIR:
+            continue
         if item_kind in ("capture", "card_question") and not include_captures:
             continue
         folder = base / bucket

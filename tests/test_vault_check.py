@@ -30,9 +30,13 @@ class VaultCheckTests(unittest.TestCase):
         self.assertEqual(result["checked"]["rules"], 3)
         self.assertGreaterEqual(result["checked"]["receipts"], 3)
         self.assertGreater(result["checked"]["cards"], 10)
+        self.assertEqual(result["sync"], {
+            "version": 1, "complete": True, "anomalies": 0, "conflicts": 0,
+            "damaged": 0, "orphans": 0, "drift": 0, "uncertain": 0, "incompleteFields": [],
+        })
         self.assertEqual(result, check_vault(self.root))
         self.assertEqual(snapshot(), before)
-        self.assertLess(len(json.dumps(result).encode()), 300)
+        self.assertLess(len(json.dumps(result).encode()), 512)
 
     def test_partial_vault_and_independent_problems_paginate(self):
         storage.initialize(self.root)

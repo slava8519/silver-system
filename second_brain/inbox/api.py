@@ -48,6 +48,7 @@ from .inbox_core import window_remaining as window_remaining
 from .receipt_authors import clarification_authors as clarification_authors
 from .receipt_authors import correct_clarification_author as correct_clarification_author
 from .receipt_visibility import private_receipt_lines as private_receipt_lines, private_source_lines as private_source_lines
+from .receipt_visibility import response_mask as response_mask, visible_step as visible_step
 from .receipt_authors import verified_desk_event as verified_desk_event
 from .receipt_routes import link_existing_route as link_existing_route
 from .receipt_routes import receipt_routes as receipt_routes
@@ -89,6 +90,8 @@ __all__ = [
     "prepare_chunk",
     "private_receipt_lines",
     "private_source_lines",
+    "response_mask",
+    "visible_step",
     "read_metadata",
     "receipt_routes",
     "record_arrival",

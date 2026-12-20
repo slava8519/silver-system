@@ -174,6 +174,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False, "description": "Preview set_scope, set_parent, remove_task or close_with_cascade. For closing a plan use close_preview."},
+                "cascade_revision": {"type": "string", "description": "Optional cascadeRevision from dry_run=true preview when applying close_with_cascade."},
                 "title": {"type": "string"},
                 "present": {"type": "boolean"},
                 "pending": {"type": "boolean", "default": False},
@@ -249,6 +250,7 @@ def tool_task_manage() -> dict[str, Any]:
                     "type": "boolean", "default": False,
                     "description": "Only for close_with_cascade or revision-free schedule/scenario previews. Unsupported uses, including create, fail before writing.",
                 },
+                "cascade_revision": {"type": "string", "description": "Optional cascadeRevision from dry_run=true preview when applying close_with_cascade."},
                 "project": {"type": "string"},
                 "direction": {"type": "string"},
                 "due": {"type": "string"},
@@ -355,6 +357,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "include_criteria": {"type": "boolean", "default": True},
                 "force_project": {"type": "boolean", "default": False},
                 "dry_run": {"type": "boolean", "default": False, "description": "Preview close_with_cascade or active plan link, unlink and weight."},
+                "cascade_revision": {"type": "string", "description": "Optional cascadeRevision from dry_run=true preview when applying close_with_cascade."},
                 "token": {"type": "string", "description": "For link, unlink and weight, repeat the preview inputs with this token and omit dry_run. Unlink removes only this KR edge."},
                 "actor": {"type": "string", "enum": ["ai", "manual"], "default": "ai"},
                 "present": {"type": "boolean"},
@@ -530,5 +533,35 @@ def tool_okr_read() -> dict[str, Any]:
                 "offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
+        },
+    }
+
+
+def tool_ops_undo() -> dict[str, Any]:
+    return {
+        "name": "ops_undo",
+        "description": (
+            "Preview or apply guarded undo (action='undo'), journal recovery (action='recover'), "
+            "mismatched journal detach (action='detach'), or journal garbage collection (action='gc'). "
+            "action='undo' is read-only preview by default; applying requires both apply_revision and request_id."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["undo", "recover", "detach", "gc"],
+                    "default": "undo",
+                },
+                "op_id": {"type": "string", "description": "Operation ID for undo (or optional disambiguator for recover keep_current)."},
+                "apply_revision": {"type": "string", "description": "Exact previewRevision from preview to apply undo or gc."},
+                "request_id": {"type": "string", "description": "Required idempotency key when applying undo with apply_revision."},
+                "apply": {"type": "boolean", "default": False, "description": "Apply safe recovery (recover) or archive mismatched journal (detach)."},
+                "resolution": {"type": "string", "enum": ["keep_current"], "description": "Manual resolution for INCOMPLETE operations in recover."},
+                "incident_id": {"type": "string", "description": "Incident ID required with resolution='keep_current'."},
+                "preview_revision": {"type": "string", "description": "Preview revision required with resolution='keep_current'."},
+                "keep_days": {"type": "integer", "minimum": 0, "description": "Retention window in days for gc (default 30)."},
+                "keep_count": {"type": "integer", "minimum": 0, "description": "Minimum recent completed operations to retain for gc (default 200)."},
+            },
         },
     }

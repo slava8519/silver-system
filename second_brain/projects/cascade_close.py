@@ -325,6 +325,235 @@ def _cascade_revision(plan: Mapping[str, Any], preview: Mapping[str, Any]) -> st
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def _validate_cascade_args(
+    target_kind: str,
+    *,
+    include_project: bool,
+    include_tasks: bool,
+    include_criteria: bool,
+    force_project: bool,
+    dry_run: bool,
+    revision: str | None,
+    task_ids: list[str] | None,
+) -> None:
+    if target_kind not in ("project", "key_result", "task"):
+        raise ValueError("Укажите target_kind: project, key_result или task.")
+    for val, label in (
+        (include_project, "include_project"),
+        (include_tasks, "include_tasks"),
+        (include_criteria, "include_criteria"),
+        (force_project, "force_project"),
+        (dry_run, "dry_run"),
+    ):
+        cascade_close_plan.validate_bool(val, label)
+    if revision is not None:
+        valid_revision(revision)
+    if task_ids is not None:
+        if not isinstance(task_ids, list) or any(not isinstance(t, str) or not t.strip() for t in task_ids):
+            raise ValueError("Параметр task_ids должен быть списком непустых ID задач.")
+
+
+def _tx_change_metadata(
+    root: Path,
+    op: tuple[Any, ...],
+    *,
+    record_kind: str,
+    record_id: str,
+) -> dict[str, Any]:
+    path, before, after = op[0], op[1], op[2]
+    paired = op[3] if len(op) == 4 else None
+    action = "create" if before is None else ("delete" if after is None else "update")
+    return {
+        "relPath": path.relative_to(root).as_posix(),
+        "recordKind": record_kind,
+        "recordId": record_id,
+        "action": action,
+        "beforeBytes": before,
+        "afterBytes": after,
+        "pairedPath": paired.relative_to(root).as_posix() if paired is not None else None,
+    }
+
+
+def _plan_cascade_under_lock(
+    root: Path,
+    *,
+    target_kind: str,
+    target_id: str,
+    resolution: str,
+    date: str | None,
+    reason: str | None,
+    source: dict[str, Any] | None,
+    actor: str,
+    owner_confirmed: bool,
+    revision: str | None,
+    include_project: bool,
+    include_tasks: bool,
+    include_criteria: bool,
+    force_project: bool,
+    task_ids: list[str] | None,
+    dry_run: bool,
+    preview_revision: str | None,
+    stamp: str | None = None,
+) -> dict[str, Any]:
+    status, res_date, clean_reason, checked_source = cascade_close_plan.prepare_resolution_request(
+        root,
+        resolution=resolution,
+        date=date,
+        reason=reason,
+        source=source,
+        actor=actor,
+        owner_confirmed=owner_confirmed,
+        dry_run=dry_run,
+    )
+    plan = cascade_close_plan.build_cascade_plan(
+        root,
+        target_kind=target_kind,
+        target_id=target_id,
+        status=status,
+        revision=revision,
+        include_project=include_project,
+        include_tasks=include_tasks,
+        include_criteria=include_criteria,
+        force_project=force_project,
+        task_ids=task_ids,
+        res_date=res_date,
+        checked_source=checked_source,
+    )
+    preview = cascade_close_plan.format_dry_run_result(
+        status, res_date, clean_reason, checked_source, plan,
+    )
+    current_cascade_rev = _cascade_revision(plan, preview)
+    preview["cascadeRevision"] = current_cascade_rev
+    if not dry_run and preview_revision is not None and current_cascade_rev != preview_revision:
+        raise storage.ConflictError("План каскадного закрытия изменился. Повторите предпросмотр.")
+    if dry_run:
+        return {
+            "dryRun": True,
+            "preview": preview,
+            "cascadeRevision": current_cascade_rev,
+            "previewConfirmed": False,
+            "status": status,
+            "date": res_date,
+            "reason": clean_reason,
+            "source": checked_source,
+            "target": plan["target_summary"],
+            "txOps": [],
+            "changes": [],
+            "guards": plan["guards"],
+            "result": preview,
+        }
+
+    op_stamp = stamp or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    tx_ops: list[tuple[Any, ...]] = []
+    changes: list[dict[str, Any]] = []
+    updated_projects: list[dict[str, Any]] = []
+    updated_tasks: list[dict[str, Any]] = []
+    resolved_criteria: list[dict[str, Any]] = []
+
+    for p_path, p_raw, p_rec, p_hdr in plan["projects_to_close"]:
+        ops, info = _prepare_project_close(
+            root, p_path, p_raw, p_rec, p_hdr,
+            status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
+            actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
+        )
+        tx_ops.extend(ops)
+        changes.extend(_tx_change_metadata(root, op, record_kind="project", record_id=p_rec["id"]) for op in ops)
+        updated_projects.append(info)
+
+    for t_path, t_raw, t_rec, t_hdr in plan["open_tasks"]:
+        ops, info = _prepare_task_close(
+            root, t_path, t_raw, t_rec, t_hdr,
+            status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
+            actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
+        )
+        tx_ops.extend(ops)
+        changes.extend(_tx_change_metadata(root, op, record_kind="task", record_id=t_rec["id"]) for op in ops)
+        updated_tasks.append(info)
+
+    kr_entry = plan["kr_entry"]
+    kr_open_criteria = plan["kr_open_criteria"]
+    if kr_entry is not None and kr_open_criteria:
+        c_ops, resolved_criteria = _prepare_kr_criteria_ops(
+            root, kr_entry, kr_open_criteria,
+            status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
+            actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
+        )
+        tx_ops.extend(c_ops)
+        changes.extend(_tx_change_metadata(root, op, record_kind="key_result", record_id=kr_entry[2]["id"]) for op in c_ops)
+
+    updated_paths = list(dict.fromkeys(op[0].relative_to(root).as_posix() for op in tx_ops))
+    result = {
+        "action": "close_with_cascade",
+        "dryRun": False,
+        "resolution": status,
+        "date": res_date,
+        "reason": clean_reason,
+        "source": checked_source,
+        "target": plan["target_summary"],
+        "projectsUpdated": updated_projects,
+        "projectsSkipped": [p for p in plan["project_previews"] if not p["willClose"]],
+        "tasksUpdated": updated_tasks,
+        "tasksAlreadyClosed": plan["already_closed_tasks"],
+        "criteriaResolved": resolved_criteria,
+        "warnings": plan["warnings"],
+        "updatedPaths": updated_paths,
+    }
+    return {
+        "dryRun": False,
+        "preview": preview,
+        "cascadeRevision": current_cascade_rev,
+        "previewConfirmed": preview_revision is not None,
+        "status": status,
+        "date": res_date,
+        "reason": clean_reason,
+        "source": checked_source,
+        "stamp": op_stamp,
+        "target": plan["target_summary"],
+        "txOps": tx_ops,
+        "changes": changes,
+        "guards": plan["guards"],
+        "result": result,
+    }
+
+
+def plan_close_with_cascade(
+    root: Path,
+    *,
+    target_kind: str,
+    target_id: str,
+    resolution: str = "measured",
+    date: str | None = None,
+    reason: str | None = None,
+    source: dict[str, Any] | None = None,
+    actor: str = "manual",
+    owner_confirmed: bool = True,
+    revision: str | None = None,
+    include_project: bool = True,
+    include_tasks: bool = True,
+    include_criteria: bool = True,
+    force_project: bool = False,
+    task_ids: list[str] | None = None,
+    dry_run: bool = False,
+    preview_revision: str | None = None,
+    stamp: str | None = None,
+) -> dict[str, Any]:
+    """Non-mutating cascade close planner returning preview, cascadeRevision, txOps, changes, and guards."""
+    _validate_cascade_args(
+        target_kind, include_project=include_project, include_tasks=include_tasks,
+        include_criteria=include_criteria, force_project=force_project, dry_run=dry_run,
+        revision=revision, task_ids=task_ids,
+    )
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        return _plan_cascade_under_lock(
+            vault_root, target_kind=target_kind, target_id=target_id, resolution=resolution,
+            date=date, reason=reason, source=source, actor=actor, owner_confirmed=owner_confirmed,
+            revision=revision, include_project=include_project, include_tasks=include_tasks,
+            include_criteria=include_criteria, force_project=force_project, task_ids=task_ids,
+            dry_run=dry_run, preview_revision=preview_revision, stamp=stamp,
+        )
+
+
 def close_with_cascade(
     root: Path,
     *,
@@ -346,112 +575,23 @@ def close_with_cascade(
     preview_revision: str | None = None,
 ) -> dict[str, Any]:
     """Close a project, key result, or task with synchronized Gantt ↔ Project cascade."""
-    if target_kind not in ("project", "key_result", "task"):
-        raise ValueError("Укажите target_kind: project, key_result или task.")
-    for val, label in (
-        (include_project, "include_project"),
-        (include_tasks, "include_tasks"),
-        (include_criteria, "include_criteria"),
-        (force_project, "force_project"),
-        (dry_run, "dry_run"),
-    ):
-        cascade_close_plan.validate_bool(val, label)
-    if revision is not None:
-        valid_revision(revision)
-    if task_ids is not None:
-        if not isinstance(task_ids, list) or any(not isinstance(t, str) or not t.strip() for t in task_ids):
-            raise ValueError("Параметр task_ids должен быть списком непустых ID задач.")
-
-    root = Path(root).expanduser().resolve()
-    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
+    _validate_cascade_args(
+        target_kind, include_project=include_project, include_tasks=include_tasks,
+        include_criteria=include_criteria, force_project=force_project, dry_run=dry_run,
+        revision=revision, task_ids=task_ids,
+    )
+    vault_root = Path(root).expanduser().resolve()
+    lock = storage.vault_lock(vault_root, write=False) if dry_run else storage.write_lock(vault_root)
     with lock:
-        status, res_date, clean_reason, checked_source = cascade_close_plan.prepare_resolution_request(
-            root,
-            resolution=resolution,
-            date=date,
-            reason=reason,
-            source=source,
-            actor=actor,
-            owner_confirmed=owner_confirmed,
-            dry_run=dry_run,
+        planned = _plan_cascade_under_lock(
+            vault_root, target_kind=target_kind, target_id=target_id, resolution=resolution,
+            date=date, reason=reason, source=source, actor=actor, owner_confirmed=owner_confirmed,
+            revision=revision, include_project=include_project, include_tasks=include_tasks,
+            include_criteria=include_criteria, force_project=force_project, task_ids=task_ids,
+            dry_run=dry_run, preview_revision=preview_revision,
         )
-        plan = cascade_close_plan.build_cascade_plan(
-            root,
-            target_kind=target_kind,
-            target_id=target_id,
-            status=status,
-            revision=revision,
-            include_project=include_project,
-            include_tasks=include_tasks,
-            include_criteria=include_criteria,
-            force_project=force_project,
-            task_ids=task_ids,
-        )
-        if dry_run or preview_revision is not None:
-            preview = cascade_close_plan.format_dry_run_result(
-                status, res_date, clean_reason, checked_source, plan,
-            )
-            if preview_revision is not None:
-                # Check the very plan used below, under the write lock, before preparing any changes.
-                current = _cascade_revision(plan, preview)
-                if dry_run:
-                    preview["cascadeRevision"] = current
-                elif current != preview_revision:
-                    raise storage.ConflictError("План каскадного закрытия изменился. Повторите предпросмотр.")
-            if dry_run:
-                return preview
-
-        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        tx_ops: list[tuple[Any, ...]] = []
-        updated_projects: list[dict[str, Any]] = []
-        updated_tasks: list[dict[str, Any]] = []
-        resolved_criteria: list[dict[str, Any]] = []
-
-        for p_path, p_raw, p_rec, p_hdr in plan["projects_to_close"]:
-            ops, info = _prepare_project_close(
-                root, p_path, p_raw, p_rec, p_hdr,
-                status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
-                actor=actor, owner_confirmed=owner_confirmed, stamp=stamp,
-            )
-            tx_ops.extend(ops)
-            updated_projects.append(info)
-
-        for t_path, t_raw, t_rec, t_hdr in plan["open_tasks"]:
-            ops, info = _prepare_task_close(
-                root, t_path, t_raw, t_rec, t_hdr,
-                status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
-                actor=actor, owner_confirmed=owner_confirmed, stamp=stamp,
-            )
-            tx_ops.extend(ops)
-            updated_tasks.append(info)
-
-        kr_entry = plan["kr_entry"]
-        kr_open_criteria = plan["kr_open_criteria"]
-        if kr_entry is not None and kr_open_criteria:
-            c_ops, resolved_criteria = _prepare_kr_criteria_ops(
-                root, kr_entry, kr_open_criteria,
-                status=status, res_date=res_date, reason=clean_reason, checked_source=checked_source,
-                actor=actor, owner_confirmed=owner_confirmed, stamp=stamp,
-            )
-            tx_ops.extend(c_ops)
-
-        if tx_ops:
-            storage.publish_transaction(root, tx_ops)
-
-        updated_paths = list(dict.fromkeys(op[0].relative_to(root).as_posix() for op in tx_ops))
-        return {
-            "action": "close_with_cascade",
-            "dryRun": False,
-            "resolution": status,
-            "date": res_date,
-            "reason": clean_reason,
-            "source": checked_source,
-            "target": plan["target_summary"],
-            "projectsUpdated": updated_projects,
-            "projectsSkipped": [p for p in plan["project_previews"] if not p["willClose"]],
-            "tasksUpdated": updated_tasks,
-            "tasksAlreadyClosed": plan["already_closed_tasks"],
-            "criteriaResolved": resolved_criteria,
-            "warnings": plan["warnings"],
-            "updatedPaths": updated_paths,
-        }
+        if dry_run:
+            return dict(planned["preview"])
+        if planned["txOps"]:
+            storage.publish_transaction(vault_root, planned["txOps"])
+        return dict(planned["result"])

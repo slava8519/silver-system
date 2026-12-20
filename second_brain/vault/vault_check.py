@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, TypedDict
+from typing import Any, Collection, Mapping, Sequence, TypedDict
 from datetime import datetime, timezone
 from pathlib import Path
 import re
 
-from . import check_snapshots
+from . import check_snapshots, ops_recovery
 from .lifecycle.navigation import check_navigation
 from .check_records import check_records
 from ..inbox.receipts_api import Finding, QuoteRequest, SourceFindings, check_after_intake, check_quotes, check_sources
@@ -16,6 +16,74 @@ from ..core import brief, storage
 from ..reports.api import report_coverage
 from ..inbox import api as inbox_core
 from ..inbox.api import Routing, parse_rule_parts
+
+
+SYNC_VERSION = 1
+SYNC_PRECEDENCE = ("conflicts", "damaged", "orphans", "drift")
+CONFLICT_CODES = frozenset({
+    "state.sync_conflict", "record.duplicate_id", "record.duplicate_external_id",
+    "personalization.conflict", "personalization.duplicate",
+})
+ORPHAN_CODES = frozenset({
+    "state.orphan", "record.reference", "record.template_version", "receipt_target_missing",
+    "receipt_missing", "source_missing", "fact_source_missing", "personalization.missing_card",
+    "personalization.missing_state", "personalization.missing_control", "personalization.unpaired",
+})
+DRIFT_CODES = frozenset({
+    "state.pair_drift", "report.evidence", "report.source_unavailable", "project.archive",
+    "gantt.snapshot", "intake_rule_direction", "fact_quote_mismatch", "fact_source_path",
+    "receipt_source_path", "org.parent_cycle", "okr.source_unavailable", "gantt.source_unavailable",
+    "completion.source_unavailable", "readiness.source_unavailable", "resolution.source_unavailable",
+})
+
+
+def _finding_category(code: str) -> str:
+    if code in CONFLICT_CODES:
+        return "conflicts"
+    if code in ORPHAN_CODES:
+        return "orphans"
+    return "drift" if code in DRIFT_CODES else "damaged"
+
+
+def build_sync_summary(
+    item_entries: Sequence[tuple[Mapping[str, Any], str]],
+    warning_entries: Sequence[tuple[Mapping[str, Any], str]],
+    *,
+    incomplete_areas: Collection[str],
+) -> dict[str, Any]:
+    """Aggregate deduplicated logical groups into the canonical §2.4 `sync` object."""
+    group_cats: defaultdict[str, set[str]] = defaultdict(set)
+    for finding, group_key in item_entries:
+        group_cats[group_key].add(_finding_category(str(finding["code"])))
+    counts: dict[str, int | None] = {"conflicts": 0, "damaged": 0, "orphans": 0, "drift": 0}
+    for cats in group_cats.values():
+        cat = next(c for c in SYNC_PRECEDENCE if c in cats)
+        counts[cat] = int(counts[cat] or 0) + 1
+    anomalies: int | None = sum(int(v or 0) for v in counts.values())
+    uncertain: int | None = len({g for f, g in warning_entries if f["code"] == "state.uncertain"})
+    areas = sorted(set(incomplete_areas))
+    if "transaction.pending" in areas:
+        return {
+            "version": SYNC_VERSION, "complete": False, "anomalies": None, "conflicts": None,
+            "damaged": None, "orphans": None, "drift": None, "uncertain": None, "incompleteFields": areas,
+        }
+    if areas:
+        full_areas = {"check_interrupted", "vault_folder", "cards", "state", "settingsState", "archiveState", "archive", "records"}
+        affected = {"anomalies", "conflicts", "damaged", "orphans", "drift", "uncertain"} if (
+            full_areas.intersection(areas) or any(a.startswith("vault_folder:") for a in areas)
+        ) else {"anomalies", "damaged", "orphans", "drift"}
+        if "anomalies" in affected and anomalies == 0:
+            anomalies = None
+        if "uncertain" in affected and uncertain == 0:
+            uncertain = None
+        for key in SYNC_PRECEDENCE:
+            if key in affected and counts[key] == 0:
+                counts[key] = None
+    return {
+        "version": SYNC_VERSION, "complete": not areas, "anomalies": anomalies, "conflicts": counts["conflicts"],
+        "damaged": counts["damaged"], "orphans": counts["orphans"], "drift": counts["drift"],
+        "uncertain": uncertain, "incompleteFields": areas,
+    }
 
 
 class FactSource(TypedDict):
@@ -27,11 +95,94 @@ class FactSource(TypedDict):
     quote: str
 
 
+def _infer_incomplete_area(code: str, rel: str) -> str:
+    if code == "transaction.pending":
+        return "transaction.pending"
+    if code == "check_interrupted":
+        return "check_interrupted"
+    if code == "vault_folder":
+        return f"vault_folder:{rel}"
+    if code in ("source_directory_unreadable", "source_unreadable", "receipt_unreadable", "fact_source_unreadable"):
+        return "sources"
+    if code == "intake_rule_unreadable":
+        return "intakeRules"
+    return code
+
+
 class Findings(SourceFindings):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self._ids: defaultdict[str, set[str]] = defaultdict(set)
         self._fact_sources: defaultdict[str, defaultdict[int, list[QuoteRequest]]] = defaultdict(lambda: defaultdict(list))
+        self._item_entries: list[tuple[Finding, str]] = []
+        self._warning_entries: list[tuple[Finding, str]] = []
+        self.incomplete_areas: set[str] = set()
+
+    def _rel_path(self, path: Path) -> str:
+        try:
+            return path.relative_to(self.root).as_posix()
+        except ValueError:
+            return path.as_posix()
+
+    def add(self, code: str, path: Path, line: int, message: str) -> None:
+        self.emit("error", code, path, line, message)
+
+    def warn(self, code: str, path: Path, line: int, message: str) -> None:
+        self.emit("warn", code, path, line, message)
+
+    def unreadable(self, code: str, path: Path, line: int, message: str) -> None:
+        self.emit("unreadable", code, path, line, message)
+
+    def emit(
+        self,
+        severity: str,
+        code: str,
+        path: Path,
+        line: int,
+        message: str,
+        *,
+        group: str | None = None,
+        area: str | None = None,
+    ) -> None:
+        rel = self._rel_path(path)
+        finding: Finding = {"code": code, "path": rel, "line": line, "message": message}
+        group_key = group or (f"personalization:{code}" if code.startswith("personalization.") else f"{code}:{rel}:{line}")
+        if severity == "warn":
+            self.warnings.append(finding)
+            self._warning_entries.append((finding, group_key))
+            return
+        if severity == "unreadable":
+            self.incomplete = True
+            self.incomplete_areas.add(area or _infer_incomplete_area(code, rel))
+        self.items.append(finding)
+        self._item_entries.append((finding, group_key))
+
+    def finalize_sync(self) -> dict[str, Any]:
+        deduped_items: list[tuple[Finding, str]] = []
+        seen_state_items: set[tuple[str, str, str]] = set()
+        for finding, group_key in self._item_entries:
+            if finding["code"].startswith(("state.", "personalization.")):
+                key = (finding["code"], finding["path"], group_key)
+                if key in seen_state_items:
+                    continue
+                seen_state_items.add(key)
+            deduped_items.append((finding, group_key))
+
+        deduped_warnings: list[tuple[Finding, str]] = []
+        seen_warnings: set[tuple[str, str, str]] = set()
+        for finding, group_key in self._warning_entries:
+            if finding["code"].startswith("state."):
+                wkey = (finding["code"], finding["path"], group_key)
+                if wkey in seen_warnings:
+                    continue
+                seen_warnings.add(wkey)
+            deduped_warnings.append((finding, group_key))
+
+        deduped_items.sort(key=lambda pair: (pair[0]["path"], pair[0]["line"], pair[0]["code"], pair[0]["message"], pair[1]))
+        deduped_warnings.sort(key=lambda pair: (pair[0]["path"], pair[0]["line"], pair[0]["code"], pair[0]["message"], pair[1]))
+        self.items = [finding for finding, _ in deduped_items]
+        self.warnings = [finding for finding, _ in deduped_warnings]
+        return build_sync_summary(deduped_items, deduped_warnings, incomplete_areas=self.incomplete_areas)
 
     def record_id(self, kind: str, identifier: str) -> None:
         self._ids[kind].add(identifier)
@@ -100,10 +251,21 @@ def _scan(root: Path, source_id: str | None) -> tuple[dict[str, object], list[Fi
     try:
         with storage.vault_lock(root, write=False):
             journal = storage.tx_journal(root)
-            if journal.exists():
-                report.unreadable("transaction.pending", journal, 0,
-                                  "Незавершённая запись. Повторите проверку после восстановления при следующей записи.")
-                return {"status": "incomplete", "scope": "vault", "checked": checked}, report.items
+            if journal.exists() or journal.is_symlink():
+                report.emit(
+                    "unreadable", "transaction.pending", journal, 0,
+                    "Незавершённая запись. Повторите проверку после восстановления при следующей записи.",
+                    group="transaction.pending", area="transaction.pending",
+                )
+                sync = report.finalize_sync()
+                pending_summary: dict[str, object] = {
+                    "status": "incomplete",
+                    "scope": "source" if source_id is not None else "vault",
+                    "checked": checked,
+                }
+                if source_id is None:
+                    pending_summary["sync"] = sync
+                return pending_summary, report.items
             folders = ["Sources/Processed", "Sources/Originals"]
             if source_id is None:
                 folders.extend(["Inbox", *storage.KINDS.values()])
@@ -113,19 +275,28 @@ def _scan(root: Path, source_id: str | None) -> tuple[dict[str, object], list[Fi
                 except (OSError, ValueError):
                     valid = False
                 if not valid:
-                    report.unreadable("vault_folder", root / folder, 0,
-                                      "Для проверки нужна доступная папка хранилища.")
+                    report.emit(
+                        "unreadable", "vault_folder", root / folder, 0,
+                        "Для проверки нужна доступная папка хранилища.",
+                        group=f"vault_folder:{folder}", area=f"vault_folder:{folder}",
+                    )
             checked.update(check_sources(root, report, source_id=source_id))
             if source_id is None:
                 checked["cards"] = check_records(root, report, coverage=checked)
                 checked["rules"] = report.check_rules()
                 report.check_evidence()
+                ops_recovery.audit_ops_state(root, report)
     except (ValueError, OSError):
-        report.unreadable("check_interrupted", root, 0, "Не удалось завершить чтение хранилища.")
-    status = "incomplete" if report.incomplete else "issues" if report.items else "ok"
-    report.items.sort(key=lambda item: (item["path"], item["line"], item["code"], item["message"]))
-    report.warnings.sort(key=lambda item: (item["path"], item["line"], item["code"], item["message"]))
+        report.emit(
+            "unreadable", "check_interrupted", root, 0,
+            "Не удалось завершить чтение хранилища.",
+            group="check_interrupted", area="check_interrupted",
+        )
+    sync = report.finalize_sync()
+    status = "incomplete" if (report.incomplete or not sync["complete"]) else "issues" if report.items else "ok"
     summary: dict[str, object] = {"status": status, "scope": "source" if source_id is not None else "vault", "checked": checked}
+    if source_id is None:
+        summary["sync"] = sync
     if report.warnings:
         summary["warnings"] = report.warnings
     return summary, report.items

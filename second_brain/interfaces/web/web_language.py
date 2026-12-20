@@ -60,11 +60,73 @@ def _warning(item: Any) -> Any:
     return item
 
 
+def _translate_op(op: Any) -> Any:
+    if not isinstance(op, dict):
+        return op
+    out = dict(op)
+    if out.get("targetId") == "[скрыто]":
+        out["targetId"] = "[redacted]"
+    summary = out.get("summary")
+    if isinstance(summary, dict) and isinstance(summary.get("label"), str):
+        out["summary"] = {**summary, "label": english_message(summary["label"])}
+    entries = out.get("entries")
+    if isinstance(entries, list):
+        translated_entries = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                translated_entries.append(entry)
+                continue
+            item = dict(entry)
+            if item.get("relPath") == "[скрытый путь]":
+                item["relPath"] = "[redacted path]"
+            if item.get("pairedPath") == "[скрытый путь]":
+                item["pairedPath"] = "[redacted path]"
+            if item.get("recordId") == "[скрыто]":
+                item["recordId"] = "[redacted]"
+            translated_entries.append(item)
+        out["entries"] = translated_entries
+    return out
+
+
+def _translate_ops_response(path: str, data: Mapping[str, Any], result: dict[str, Any]) -> None:
+    if path == "/api/ops" and isinstance(data.get("items"), list):
+        result["items"] = [_translate_op(item) for item in data["items"]]
+    elif path == "/api/ops/show":
+        if isinstance(data.get("operation"), dict):
+            result["operation"] = _translate_op(data["operation"])
+        if isinstance(data.get("diff"), dict) and isinstance(data["diff"].get("reason"), str):
+            result["diff"] = {**data["diff"], "reason": english_message(data["diff"]["reason"])}
+    elif path == "/api/ops/recover":
+        if isinstance(data.get("conflictError"), str):
+            result["conflictError"] = english_message(data["conflictError"])
+        if isinstance(data.get("dbError"), str):
+            result["dbError"] = english_message(data["dbError"])
+        if isinstance(data.get("prepared"), list):
+            result["prepared"] = [
+                {**row, "operation": _translate_op(row["operation"])}
+                if isinstance(row, dict) and isinstance(row.get("operation"), dict) else row
+                for row in data["prepared"]
+            ]
+        if isinstance(data.get("incomplete"), list):
+            result["incomplete"] = [_translate_op(item) for item in data["incomplete"]]
+        for key in ("foreignReceipts", "unreadableReceipts"):
+            if isinstance(data.get(key), list):
+                result[key] = [
+                    {**row, "error": english_message(row["error"])}
+                    if isinstance(row, dict) and isinstance(row.get("error"), str) else row
+                    for row in data[key]
+                ]
+    if isinstance(data.get("conflicts"), list):
+        result["conflicts"] = [_warning(c) for c in data["conflicts"]]
+
+
 def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """Translate transport-owned fields only. An answer or saved reason is source data."""
     if "error" in data:
         return {**data, "error": english_message(str(data["error"]))}
     result: dict[str, Any] = dict(data)
+    if isinstance(data.get("warning"), str):
+        result["warning"] = english_message(data["warning"])
     if "warnings" in data and isinstance(data["warnings"], list):
         result["warnings"] = [_warning(w) for w in data["warnings"]]
         if path.startswith("/api/reports/"):
@@ -88,6 +150,8 @@ def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
         result["weeklyReviewError"] = english_message(data["weeklyReviewError"])
     if path == "/api/plan/scenario/preview" and "rows" in data:
         result["rows"] = [{**row, "reason": english_message(row["reason"])} for row in data["rows"]]
+    if path == "/api/ops" or path.startswith("/api/ops/"):
+        _translate_ops_response(path, data, result)
     return result
 
 
