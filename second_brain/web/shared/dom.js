@@ -234,20 +234,25 @@ function firstFocusable(container) {
 }
 
 /**
- * Restore focus to `target` if connected and focusable, else `fallback` or first focusable in `container`.
- * @param {Element | null | undefined} target
- * @param {{
+ * @typedef {{
  *   fallback?: Element | (() => Element | null | undefined) | null,
  *   container?: Element | null,
  *   preventScroll?: boolean,
  *   afterFrame?: boolean
- * } | Element | null} [options]
+ * }} RestoreFocusOptions
+ */
+
+/**
+ * Restore focus to `target` if connected and focusable, else `fallback` or first focusable in `container`.
+ * @param {Element | null | undefined} target
+ * @param {RestoreFocusOptions | Element | null} [options]
  * @returns {Element | null}
  */
 export function restoreFocus(target, options = {}) {
+  /** @type {RestoreFocusOptions} */
   const opts = options && typeof options === "object" && !("tagName" in options)
     ? options
-    : {fallback: options};
+    : {fallback: /** @type {Element | null | undefined} */ (options)};
   const {fallback = null, container = null, preventScroll = true, afterFrame = false} = opts;
   const apply = () => {
     const fb = typeof fallback === "function" ? fallback() : fallback;

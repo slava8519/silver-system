@@ -219,7 +219,7 @@ async function read(ctx, asOf = "", snapshot = "", save = false, keepEdit = fals
   if (ctx.busy) return;
   const {ui, id, view, feedback} = ctx;
   const previousFocus = rememberFocus(view);
-  const focusControl = previousFocus?.dataset?.control;
+  const focusControl = /** @type {HTMLElement | null} */ (previousFocus)?.dataset?.control;
   const isMetricWindow = previousFocus?.classList?.contains("metric-window");
   const isPeriodDate = previousFocus?.classList?.contains("period-date") && !isMetricWindow;
   const isSnapshots = previousFocus?.classList?.contains("period-snapshots");
