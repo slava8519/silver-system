@@ -36,7 +36,7 @@ _SKILLS_INVENTORY = {
     "brain-intake": ("references/queue.md",),
     "brain-overview": ("references/overview.md",),
     "brain-person": ("references/teams.md", "references/org-structure.md"),
-    "brain-personalize": (),
+    "brain-personalize": ("references/context-skills.md",),
     "brain-plan": (
         "references/cycles.md",
         "references/dependencies.md",

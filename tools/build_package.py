@@ -31,7 +31,7 @@ SKILLS = {
     "brain-intake": "references/queue.md",
     "brain-overview": "references/overview.md",
     "brain-person": "references/teams.md references/org-structure.md",
-    "brain-personalize": "",
+    "brain-personalize": "references/context-skills.md",
     "brain-plan": """
         references/cycles.md references/dependencies.md references/gantt.md references/okr-progress.md
         references/okr.md references/plans.md references/readiness-estimates.md references/schedule.md
