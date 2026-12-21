@@ -602,5 +602,11 @@ def main() -> int:
         ):
             return 1
         return 0
-    checking = args.command == "check" or (args.command == "personalization" and args.action == "check")
+    checking = args.command == "check" or (
+        args.command == "personalization"
+        and (
+            args.action == "check"
+            or (args.action == "context" and getattr(args, "context_action", None) == "check")
+        )
+    )
     return 1 if checking and result["status"] != "ok" else 0

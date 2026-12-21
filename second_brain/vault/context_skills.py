@@ -162,6 +162,66 @@ def _validate_view_filters(filters: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _empty_selection_result(action: str, status: str) -> dict[str, Any]:
+    if action == "candidates":
+        return {"status": status, "candidates": []}
+    return {"status": status, "selected": [], "omitted": []}
+
+
+def _run_context_selection(
+    root: str | Path,
+    query: Mapping[str, Any],
+    *,
+    action: str,
+    now: str | None = None,
+) -> dict[str, Any]:
+    vault_root = _vault_root(root)
+    with storage.vault_lock(vault_root, write=False):
+        if action == "candidates":
+            norm = personalization_api.validate_candidates_query(query)
+        else:
+            norm = personalization_api.validate_resolve_query(query)
+        if norm["audience"] != "owner" or norm["withoutPersonalization"]:
+            return _empty_selection_result(action, "disabled")
+        ctrl_status = personalization_api.read_context_control_status(vault_root, use_lock=False)
+        status = ctrl_status.get("status")
+        if status in ("damaged", "incompatible"):
+            return _empty_selection_result(action, str(status))
+        if not ctrl_status.get("enabled", False):
+            return _empty_selection_result(action, "disabled")
+        try:
+            target_resolution = _resolve_target(vault_root, norm["target"])
+        except context_targets.ContextScopeError:
+            return _empty_selection_result(action, "invalid_scope")
+        book = personalization_api.load_context_book(
+            vault_root,
+            now=now,
+            scope_checker=_make_scope_checker(vault_root),
+            require_scopes=True,
+            use_lock=False,
+        )
+        if action == "candidates":
+            return personalization_api.context_candidates(book, norm, target_resolution)
+        if action == "resolve":
+            return personalization_api.context_resolve(book, norm, target_resolution, include_bodies=True)
+        return personalization_api.context_verify(book, norm, target_resolution)
+
+
+def context_candidates(root: str | Path, query: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
+    """Return paginated situational context skill candidates under a shared vault read lock."""
+    return _run_context_selection(root, query, action="candidates", now=now)
+
+
+def context_resolve(root: str | Path, query: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
+    """Resolve and return verified situational context skill bodies under a shared vault read lock."""
+    return _run_context_selection(root, query, action="resolve", now=now)
+
+
+def context_verify(root: str | Path, query: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
+    """Re-verify selected situational context skills without bodies under a shared vault read lock."""
+    return _run_context_selection(root, query, action="verify", now=now)
+
+
 def context_check(root: str | Path) -> dict[str, Any]:
     """Run full situational context integrity diagnostics under a shared vault read lock."""
     vault_root = _vault_root(root)

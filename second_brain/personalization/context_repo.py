@@ -268,8 +268,8 @@ def _walk_versions_dir(versions_root: Path, versions: storage.PreviousVersions) 
     return out
 
 
-def _collect_context_files(book: ContextBook, versions: storage.PreviousVersions) -> tuple[dict[str, dict[Path, bytes]], dict[Path, bytes], dict[Path, bytes]]:
-    wf_dir = storage.inside_vault(book.root, CONTEXT_WORKFLOW_DIR)
+def _validate_workflows_context_dir(root: Path) -> None:
+    wf_dir = storage.inside_vault(root, CONTEXT_WORKFLOW_DIR)
     if os.path.lexists(wf_dir):
         if not _check_safe_dir_entry(wf_dir):
             raise ValueError("damaged")
@@ -285,6 +285,10 @@ def _collect_context_files(book: ContextBook, versions: storage.PreviousVersions
             if folded in seen_top:
                 raise ValueError("damaged")
             seen_top.add(folded)
+
+
+def _collect_context_files(book: ContextBook, versions: storage.PreviousVersions) -> tuple[dict[str, dict[Path, bytes]], dict[Path, bytes], dict[Path, bytes]]:
+    _validate_workflows_context_dir(book.root)
 
     cards_raw: dict[str, dict[Path, bytes]] = {kind: {} for kind in RECORD_KINDS}
     for kind, folder_rel in _CARD_FOLDERS.items():
@@ -521,6 +525,45 @@ def _load_context_unlocked(
     book.control = ctrl
     _verify_loaded_members(book, cards_raw, versions_raw, states_raw, scope_checker, require_scopes)
     return book
+
+
+def _read_context_control_status_unlocked(vault_root: Path) -> dict[str, Any]:
+    try:
+        versions = storage.previous_versions(vault_root)
+    except (OSError, ValueError):
+        return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+    if not _has_context_presence(vault_root, versions):
+        return {"initialized": False, "enabled": True, "proposals": True, "status": "ok"}
+    try:
+        _validate_workflows_context_dir(vault_root)
+        st_dir = storage.inside_vault(vault_root, CONTEXT_STATE_DIR)
+        visible_st = _walk_flat_dir(st_dir, versions, expected_suffix=".json", require_uuid_stem=True, allow_control=True)
+        ctrl_path = storage.inside_vault(vault_root, CONTEXT_CONTROL_PATH)
+        if ctrl_path not in visible_st:
+            return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+        ctrl_raw = storage.read_version(ctrl_path, versions)
+        ctrl = parse_json_bytes(ctrl_raw)
+        validate_control_dict(ctrl)
+    except ValueError as exc:
+        status = "incompatible" if str(exc) == "incompatible" else "damaged"
+        return {"initialized": True, "enabled": False, "proposals": False, "status": status}
+    except OSError:
+        return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+    return {
+        "initialized": True,
+        "enabled": bool(ctrl["enabled"]),
+        "proposals": bool(ctrl["proposals"]),
+        "status": "ok",
+    }
+
+
+def read_context_control_status(root: Path, *, use_lock: bool = False) -> dict[str, Any]:
+    """Read autonomous context-skills control flags without reading cards or creating files."""
+    vault_root = Path(root).resolve()
+    if use_lock:
+        with storage.vault_lock(vault_root, write=False):
+            return _read_context_control_status_unlocked(vault_root)
+    return _read_context_control_status_unlocked(vault_root)
 
 
 def load_context(

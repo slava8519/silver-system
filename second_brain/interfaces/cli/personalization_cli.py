@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...personalization import api
+from . import context_skills_cli
 
 _CLI_COMMANDS = {
     "show": "record_get",
@@ -73,9 +74,12 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     receipt = actions.add_parser("receipt", help="сверить квитанцию без повторной записи")
     receipt.add_argument("--request-id", required=True, metavar="UUIDv4")
     actions.add_parser("check", help="проверить целостность настроек без выдачи содержимого")
+    context_skills_cli.add_commands(actions)
 
 
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    if args.action == "context":
+        return context_skills_cli.run(root, args)
     if args.action == "check":
         issues = api.check(root)
         return {"status": "needs_review" if issues else "ok", "issues": issues}
