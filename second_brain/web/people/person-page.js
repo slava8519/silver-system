@@ -4,6 +4,7 @@ import {rememberFocus, restoreFocus} from "../shared/dom.js";
 import {readSessionJson, writeSessionJson} from "../shared/storage.js";
 import {checkSummary, issueLocation} from "../overview/vault-check.js";
 import {icon} from "../shared/icons.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 
 const kinds = {role: uiText("Роль"), fact: uiText("Факт"), observation: uiText("Наблюдение")};
 const access = {personal: uiText("Личное"), shared: uiText("Для общего поиска")};
@@ -207,4 +208,13 @@ export async function openPersonPage(helpers, state, personTeams, view, {id, par
     getDraft: () => draft
   });
   await personTeams(layout, current);
+  const skillsHost = node("div");
+  view.append(skillsHost);
+  const boundApi = binding ? (ep, payload) => api(ep, payload, binding) : api;
+  await mountTargetContextSkills(skillsHost, {
+    api: boundApi,
+    target: {kind: "person", id},
+    targetTitle: current.name || id,
+    vaultName: vault || "",
+  });
 }

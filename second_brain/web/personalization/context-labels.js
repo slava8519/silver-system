@@ -87,10 +87,14 @@ export const contextActions = {
   return_approved: uiText("Вернуть одобренное"),
   confirm_scope: uiText("Подтвердить область"),
   accept: uiText("Принять"),
+  accept_edited: uiText("Принять с уточнением"),
   reject: uiText("Отклонить"),
   forget: uiText("Забыть"),
   configure: uiText("Применить режим"),
   propose: uiText("Предложено"),
+  scope_broken: uiText("Нарушена область"),
+  reconcile_accept: uiText("Принята правка файла"),
+  reconcile_return: uiText("Возвращён одобренный снимок"),
 };
 
 export const contextOmittedReasons = {
@@ -207,4 +211,110 @@ export function describeContextError(error) {
   if (error?.status === 409) return uiText("Конфликт изменений. Обновите состояние и повторите проверку.");
   if (error?.status === 400) return uiText("Некорректные параметры запроса.");
   return error?.message || uiText("Не удалось выполнить запрос.");
+}
+
+export function buildSaveSkillPayload({id = null, revision = null, title, body}) {
+  const skill = {title: String(title || "").trim(), body: String(body || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "")};
+  if (id) skill.id = id;
+  if (id && revision) skill.revision = revision;
+  return {action: "save_skill", skill};
+}
+
+export function buildSaveBindingPayload({
+  id = null, revision = null, skillId, target, coverage = "self", operations = ["*"],
+  purpose = "owner", match = "always", condition = "", group = "", order = 100, validUntil = null,
+}) {
+  const cleanOps = operations.includes("*") ? ["*"] : [...new Set(operations)].sort();
+  const binding = {
+    skillId,
+    target,
+    coverage,
+    operations: cleanOps,
+    purpose,
+    match,
+    order: Number.isFinite(Number(order)) ? Math.trunc(Number(order)) : 100,
+  };
+  if (id) binding.id = id;
+  if (id && revision) binding.revision = revision;
+  if (match === "when") binding.condition = String(condition || "").trim();
+  const cleanGroup = String(group || "").trim();
+  if (cleanGroup) binding.group = cleanGroup;
+  if (validUntil) binding.validUntil = validUntil;
+  return {action: "save_binding", binding};
+}
+
+export function buildSavePairPayload({skill, binding}) {
+  const {skillId: _sid, id: _bid, revision: _brev, ...bindingRest} = buildSaveBindingPayload({
+    ...binding, skillId: "00000000-0000-4000-8000-000000000000",
+  }).binding;
+  const cleanSkill = buildSaveSkillPayload(skill).skill;
+  delete cleanSkill.id;
+  delete cleanSkill.revision;
+  return {action: "save_pair", skill: cleanSkill, binding: bindingRest};
+}
+
+export function buildForkPayload({bindingId, title, body}) {
+  const cleanSkill = buildSaveSkillPayload({title, body}).skill;
+  return {action: "fork", id: bindingId, skill: cleanSkill};
+}
+
+export function collectExistingGroups(items = []) {
+  const seen = new Set();
+  for (const item of items) {
+    if (item?.group && typeof item.group === "string" && item.group.trim()) seen.add(item.group.trim());
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b));
+}
+
+export function consequenceText(mode, opts = {}) {
+  const map = {
+    configure: !opts.enabled
+      ? uiText("Все ситуативные навыки и приём предложений из чата остановятся. Сохранённые карточки останутся.")
+      : !opts.proposals
+        ? uiText("Действующие ситуативные навыки продолжат работать, но новые предложения из чата приниматься не будут.")
+        : uiText("Ситуативные навыки и приём предложений из чата будут включены независимо от общих настроек P5."),
+    pause: opts.kind === "context_skill"
+      ? uiText("Навык и все его привязки перестанут применяться, пока вы его не возобновите. Собственный статус каждой привязки сохранится, а более общее правило сможет вступить в силу.")
+      : uiText("Эта привязка перестанет применяться для выбранной области. Общий навык и соседние привязки продолжат работать; более общее правило может вступить в силу."),
+    resume: opts.kind === "context_skill"
+      ? uiText("Навык и его активные привязки снова начнут участвовать в подборе с сохранением текущих версий.")
+      : uiText("Эта привязка снова начнёт действовать с сохранением текущей версии."),
+    revoke: opts.kind === "context_skill"
+      ? uiText("Навык и все его привязки будут отключены с сохранением истории и версий. Вернуть их можно только через восстановление версии навыка.")
+      : uiText("Эта привязка будет отключена с сохранением истории и версий. Вернуть её можно только через восстановление версии."),
+    forget: opts.kind === "context_skill"
+      ? uiText("Навык, все его версии, связанные предложения и все привязки к нему будут удалены без возможности отмены.")
+      : uiText("Привязка, её версии и связанные предложения будут удалены. Сам текст навыка сохранится в библиотеке."),
+    fork: uiText("Будет создана независимая копия навыка для этой карточки с новым ID. Соседние привязки не изменятся."),
+    reconcile: uiText("Сверка зафиксирует выбранное состояние между файлом в Obsidian и одобренной версией."),
+    restore: uiText("Выбранный снимок будет восстановлен как новая версия без перезаписи истории."),
+    accept: uiText("Предложение будет принято и станет действующей записью после вашей проверки."),
+    accept_edit: uiText("Изменённый вариант предложения будет сохранён как действующая запись."),
+    reject: uiText("Предложение будет отклонено. Действующие навыки и привязки не изменятся."),
+  };
+  return map[mode] || "";
+}
+
+export function formatSnapshotSummary(snap, targetTitles) {
+  if (!snap) return "—";
+  if (typeof snap === "string") return snap;
+  if (snap.skill || snap.binding) {
+    return [snap.skill && formatSnapshotSummary(snap.skill, targetTitles),
+      snap.binding && formatSnapshotSummary(snap.binding, targetTitles)].filter(Boolean).join(" · ");
+  }
+  const parts = [];
+  if (snap.record) parts.push(formatSnapshotSummary(snap.record, targetTitles));
+  if (Array.isArray(snap.records) && snap.records.length) {
+    parts.push(snap.records.map(r => formatSnapshotSummary(r, targetTitles)).join("; "));
+  }
+  if (snap.title) parts.push(snap.title);
+  if (snap.status) parts.push(contextStatuses[snap.status] || snap.status);
+  if (snap.version != null && !snap.record) parts.push(`v${snap.version}`);
+  if (snap.target) parts.push(buildTargetLabel(snap.target, targetTitles));
+  if (snap.match) parts.push(snap.match === "always" ? contextMatches.always : snap.condition || contextMatches.when);
+  if (snap.coverage) parts.push(contextCoverages[snap.coverage] || snap.coverage);
+  if (snap.enabled !== undefined) parts.push(`${uiText("Навыки")}: ${snap.enabled ? uiText("Вкл") : uiText("Выкл")}`);
+  if (snap.proposals !== undefined) parts.push(`${uiText("Предложения")}: ${snap.proposals ? uiText("Вкл") : uiText("Выкл")}`);
+  if (snap.body) parts.push(snap.body.slice(0, 140) + (snap.body.length > 140 ? "…" : ""));
+  return parts.join(" · ") || JSON.stringify(snap);
 }

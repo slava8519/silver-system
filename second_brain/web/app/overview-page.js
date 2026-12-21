@@ -78,7 +78,7 @@ export async function overviewPage(main, {data, directions, api, render, binding
   if (directions.length) primary.append(areaSummaries(directions, api));
   sidebar.append(overviewComposer(main, data.root, api, refreshFeed, binding));
   if (!empty) sidebar.append(projectShortcuts(data, directions));
-  sidebar.append(overviewTools(data));
+  sidebar.append(overviewTools(data, api, binding));
   layout.append(primary, sidebar);
   main.append(layout);
   await refreshFeed();

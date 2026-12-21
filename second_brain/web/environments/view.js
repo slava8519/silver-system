@@ -1,10 +1,13 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, link, notice, recordURL} from "../shared/dom.js";
-import {environmentNav, environmentsURL, newEnvironmentURL, environmentKeys, referenceText, userAliases} from "../shared/environment.js";
+import {environmentNav, environmentsURL, newEnvironmentURL, environmentKeys, mcpSourceKeys, referenceText, userAliases} from "../shared/environment.js";
 import {recordDocument} from "../shared/record-document.js";
 import {openPrompt} from "./question.js";
 import {contextStates, sourceProse} from "./source-context.js";
 import {icon} from "../shared/icons.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
+
+export {mountTargetContextSkills};
 
 export function displayRole(record) {
   if (record.environment) return uiText("Окружение");
@@ -101,13 +104,38 @@ function sourceHints(record, rows) {
   return block;
 }
 
-function sourceView(record) {
+function sourceSkills(record, api, keys) {
+  const block = node("section", "env-block env-source-skills");
+  block.append(node("h3", "", uiText("Навыки источников MCP")));
+  for (const key of keys) {
+    const item = node("div", "env-source-skill-group");
+    item.dataset.sourceKey = key;
+    item.append(node("h4", "", key));
+    if (api && record.id) {
+      mountTargetContextSkills(item, {
+        api,
+        target: {kind:"source", id:record.id, sourceKey:key},
+        targetTitle: record.title || record.id,
+        directionId: record.direction || "",
+        root: record.root || "",
+        vaultName: record.vaultName || "",
+        compact: true,
+      });
+    }
+    block.append(item);
+  }
+  return block;
+}
+
+function sourceView(record, api) {
   const {sources, objects} = record.environment.sections;
   const hints = record.environment.sourceContexts || [];
+  const mcpKeys = mcpSourceKeys(record.environment);
   const view = node("div", "env-tab-content");
   if (!sources.trim()) view.append(node("p", "muted", uiText("Источники пока не указаны. Добавьте документы или ключи в редакторе.")));
   else section(view, record, uiText("Источники из карточки"), referenceText(sourceProse(sources, hints), {keepFences:true}));
   if (hints.length) view.append(sourceHints(record, hints));
+  if (mcpKeys.length) view.append(sourceSkills(record, api, mcpKeys));
   section(view, record, uiText("Объекты"), objects);
   if (!environmentKeys(record.environment).length) return view;
   const external = node("details", "env-access");
@@ -187,7 +215,7 @@ function savedView(record, api) {
 function tabs(record, panel, api, requested) {
   const count = record.environment.analyses.length;
   const panes = [
-    ["sources", uiText("Источники"), () => sourceView(record)],
+    ["sources", uiText("Источники"), () => sourceView(record, api)],
     ["saved", uiText("Разборы") + " · " + count, () => savedView(record, api)],
     ["rules", uiText("Правила"), () => rulesView(record)]
   ];

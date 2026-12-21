@@ -1,5 +1,6 @@
 export {cardLinks, evidenceLink} from "./gantt-detail-facts.js";
 export {projectInspector, rowInspector, rowInspector as taskInspector} from "./gantt-detail-panel.js";
+export {mountTargetContextSkills} from "../personalization/context-card.js";
 
 export function journalFor(api, planId, group) {
   const address = {kind: group.kind, id: group.id};

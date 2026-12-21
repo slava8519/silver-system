@@ -66,6 +66,7 @@ export function directSourceLines(text) {
 const keySpace = "[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]";
 const declaration = new RegExp("^[-*][ \\t]+(?:mcp:[ \\t]+(" + SOURCE_KEY_PATTERN +
   ")(?=" + keySpace + "|$)|(" + SOURCE_KEY_PATTERN + "-lab)" + keySpace + "+—" + keySpace + "+)", "i");
+const mcpDeclaration = new RegExp("^[-*][ \\t]+mcp:[ \\t]+(" + SOURCE_KEY_PATTERN + ")(?=" + keySpace + "|$)", "i");
 
 // read_lines counts these as breaks inside a single Markdown row.
 export function hasSourceBreak(line) {
@@ -85,6 +86,26 @@ export function sourceKeys(text) {
 
 export function environmentKeys(info) {
   return info?.sourceKeys ?? sourceKeys(info?.sections?.sources);
+}
+
+export function mcpSourceKeys(info) {
+  if (!info) return [];
+  const allowed = Array.isArray(info.sourceKeys) ? new Set(info.sourceKeys) : null;
+  if (allowed && allowed.size === 0) return [];
+  const text = info.sections?.sources;
+  if (typeof text === "string") {
+    const keys = new Set();
+    for (const line of directSourceLines(text)) {
+      if (hasSourceBreak(line)) continue;
+      const match = mcpDeclaration.exec(line);
+      const key = match?.[1];
+      if (key && key.length >= 1 && key.length <= 64 && (!allowed || allowed.has(key))) {
+        keys.add(key);
+      }
+    }
+    return [...keys];
+  }
+  return (info.sourceKeys || []).filter(k => typeof k === "string" && k.length >= 1 && k.length <= 64 && !/-lab$/i.test(k));
 }
 
 function hasRole(record, marker, other) {

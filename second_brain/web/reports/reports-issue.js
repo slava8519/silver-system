@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError, renderConflictAction} from "../shared/conflict.js";
 import {documentForm} from "../shared/document-form.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
-import {cardLinks} from "../gantt/gantt-detail.js";
+import {cardLinks, mountTargetContextSkills} from "../gantt/gantt-detail.js";
 import {copyControls, reportPlainText} from "../shared/report-document.js";
 import {sourceList} from "./report-forms.js";
 import {editionBadge, issueStatusNames, period, route} from "./reports-catalog.js";
@@ -195,5 +195,14 @@ export async function readIssue(ui, catalog, view, id, vault) {
   if (!issue.evidenceWarning && (issue.editorialStatus === "draft" || issue.approvalState === "legacy")) {
     renderFinalizeAction(ui, catalog, view, aside, status, approvalNotice, issue, id, unavailable);
   }
-  layout.append(paper, aside); view.append(layout);
+  layout.append(paper, aside);
+  const skillsHost = node("div");
+  view.append(layout, skillsHost);
+  await mountTargetContextSkills(skillsHost, {
+    api: ui.api,
+    target: {kind: issue.kind === "weekly_review" ? "weekly_review" : "report_issue", id: issue.id || id},
+    targetTitle: issue.title || id,
+    root: vault?.root || "",
+    vaultName: vault?.name || "",
+  });
 }

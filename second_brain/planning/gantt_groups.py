@@ -50,8 +50,13 @@ def _display(fields: Mapping[str, Any], *, offset: int, limit: int, manual: bool
 def _metadata(
     root: Path, kind: str, identifier: str, plan_id: str | None, path: Path, record: Mapping[str, Any],
 ) -> dict[str, Any]:
-    return {"id": identifier, "kind": kind, "planId": plan_id, "title": record["title"],
-            "path": path.relative_to(root).as_posix(), "revision": record["revision"]}
+    out: dict[str, Any] = {
+        "id": identifier, "kind": kind, "planId": plan_id, "title": record["title"],
+        "path": path.relative_to(root).as_posix(), "revision": record["revision"],
+    }
+    if kind == "group" and record.get("id"):
+        out["cardId"] = str(record["id"])
+    return out
 
 
 class GanttGroups:

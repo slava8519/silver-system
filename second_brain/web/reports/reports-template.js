@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {templateForm} from "./report-forms.js";
 import {templateChanges} from "./report-template-changes.js";
 import {route} from "./reports-catalog.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 
 const primary = "button button-primary", secondary = "button button-secondary";
 
@@ -45,4 +46,13 @@ export async function readTemplate(ui, catalog, formUI, view, id, version, vault
   if (versions.some(row => row.version === current)) aside.append(edit);
   if (current === item.version) aside.append(link(uiText("Создать серию"), route("new-series", {template: id}), secondary));
   layout.append(paper, aside); view.append(layout, catalog.prompt(vault, () => ({template: item})));
+  const skillsHost = node("div");
+  view.append(skillsHost);
+  await mountTargetContextSkills(skillsHost, {
+    api: ui.api,
+    target: {kind: "report_template", id, version: Number(item.version) || 1},
+    targetTitle: item.title || id,
+    root: vault?.root || "",
+    vaultName: vault?.name || "",
+  });
 }

@@ -3,7 +3,7 @@ import {button, counted, labelled, link, node, notice, pageHead, recordURL, sect
 import {icon} from "../shared/icons.js";
 import {mountRecordContextSkills, recordActions, recordFacts, showRecordText} from "./record-reading.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {displayRole, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
+import {displayRole, mountTargetContextSkills, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
 import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
 import {editPage} from "./record-editor.js";
 
@@ -122,4 +122,17 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
   if (openEditor && edit.isConnected) await openCardEditor();
   const directionTitle = await loadRecordRelations(main, ctx, record, id, version, areaLine);
   if (isStream) await mountRecordContextSkills(main, ctx, record, version, directionTitle || "");
+  else if (record.type === "note" && record.id) {
+    await mountTargetContextSkills(main, {
+      api,
+      target: {kind: "note", id: record.id},
+      targetTitle: record.title || record.id,
+      directionId: record.direction || "",
+      directionTitle: directionTitle || "",
+      root: record.root || "",
+      vaultName: record.vaultName || "",
+      getPageVersion,
+      pageVersion: version,
+    });
+  }
 }

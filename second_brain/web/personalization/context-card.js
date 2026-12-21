@@ -13,6 +13,7 @@ import {
 } from "./context-labels.js";
 import {openContextEditor} from "./context-editor.js";
 import {openContextSimulation} from "./context-simulate.js";
+import {openContextDetail} from "./context-panel.js";
 
 export function splitDirectAndInherited(items = [], target) {
   const direct = [];
@@ -65,7 +66,10 @@ function buildBindingRow(ctx, item, target, globalEnabled) {
     if (item.status === "needs_review") {
       const recMode = item.brokenScope ? "confirm_scope" : "accept_edit";
       tools.append(button(uiText("Сверить"), "button button-secondary", () =>
-        openContextEditor(ctx, "reconcile", {id: item.id, reconcileMode: recMode, target})));
+        openContextEditor(ctx, "reconcile", {id: item.id, kind: "context_binding", brokenScope: item.brokenScope, reconcileMode: recMode, target})));
+    } else if (item.status === "revoked" || item.status === "expired") {
+      tools.append(button(uiText("Восстановить"), "text-link", () =>
+        openContextEditor(ctx, "restore", {id: item.id, version: item.version, kind: "context_binding", validUntil: item.validUntil, target})));
     } else if (item.status === "active" || item.status === "paused") {
       tools.append(
         button(uiText("Изменить связь"), "text-link", () =>
@@ -78,6 +82,7 @@ function buildBindingRow(ctx, item, target, globalEnabled) {
           openContextEditor(ctx, item.status === "active" ? "pause" : "resume", {id: item.id, kind: "context_binding", target})),
       );
     }
+    tools.append(button(uiText("Подробнее"), "text-link", () => openContextDetail(ctx, item)));
   } else {
     tools.append(
       button(uiText("Почему так?"), "text-link", () => openContextSimulation(ctx, target)),
@@ -87,6 +92,30 @@ function buildBindingRow(ctx, item, target, globalEnabled) {
   actionsCell.append(tools);
   row.append(actionsCell);
   return row;
+}
+
+function buildSectionBody(ctx, data, target, rows) {
+  const nodes = [];
+  if (!data.enabled) {
+    nodes.push(el("p", {className: "pref-caution"},
+      uiText("Ситуативные навыки на паузе и не участвуют в ответах. "),
+      link(uiText("Перейти к настройке режима"), "#personalization?section=context", "text-link")));
+  }
+  if (!rows.length) {
+    nodes.push(node("p", "empty-state",
+      uiText("Связанных навыков пока нет. Создайте методику или привяжите существующую, чтобы ИИ учитывал её при работе с этой карточкой.")));
+    return nodes;
+  }
+  const table = el("table", {className: "ctx-table"},
+    el("thead", {}, el("tr", {},
+      node("th", "", uiText("Действует")),
+      node("th", "", uiText("Навык")),
+      node("th", "", uiText("Когда")),
+      node("th", "", uiText("Откуда")),
+      node("th", "", uiText("Доступные действия")))),
+    el("tbody", {}, ...rows.map(item => buildBindingRow(ctx, item, target, data.enabled))));
+  nodes.push(el("div", {className: "ctx-table-wrap"}, table));
+  return nodes;
 }
 
 export async function mountTargetContextSkills(host, {
@@ -99,40 +128,43 @@ export async function mountTargetContextSkills(host, {
   vaultName = "",
   getPageVersion = null,
   pageVersion = null,
+  compact = false,
 }) {
-  if (!host || !api || !target?.kind || !target?.id) return;
+  if (!host || !api || !target?.kind || (target.kind !== "vault" && !target?.id)) return;
+  if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("data-owner") === "0") return;
   const request = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload);
   const targetTitles = new Map();
-  targetTitles.set(targetKey(target), targetTitle || target.id);
+  targetTitles.set(targetKey(target), targetTitle || target.id || uiText("Всё хранилище"));
   if (directionId) targetTitles.set(targetKey({kind: "direction", id: directionId}), directionTitle || directionId);
 
-  const section = el("section", {className: "work-panel ctx-card-section", "aria-label": uiText("Связанные навыки")});
+  const ownerDoc = host.ownerDocument || globalThis.document;
+  const section = el("section", {
+    className: compact ? "work-panel ctx-card-section ctx-card-compact" : "work-panel ctx-card-section",
+    "aria-label": uiText("Связанные навыки"),
+  });
   host.append(section);
+  let compactOpen = false;
+  const stillActive = () => section.isConnected
+    && (!ownerDoc || globalThis.document === ownerDoc)
+    && (!getPageVersion || pageVersion == null || getPageVersion() === pageVersion);
 
   async function refresh() {
-    if (!section.isConnected) return;
-    if (getPageVersion && pageVersion != null && getPageVersion() !== pageVersion) return;
+    if (!section.isConnected) await Promise.resolve();
+    if (!stillActive()) return;
     try {
       const data = await request("view", {target, limit: 50});
-      if (!section.isConnected) return;
-      if (getPageVersion && pageVersion != null && getPageVersion() !== pageVersion) return;
+      if (!stillActive()) return;
       if (!data || !Array.isArray(data.items)) {
         section.remove();
         return;
       }
       const ctx = {
-        request,
-        refresh,
-        vault: vaultName,
-        root,
-        targetTitles,
-        revision: data.revision,
-        items: data.items,
-        skills: [],
+        request, refresh, vault: vaultName, root, targetTitles,
+        revision: data.revision, items: data.items, skills: [],
       };
       renderSection(ctx, data);
     } catch (error) {
-      if (!section.isConnected) return;
+      if (!stillActive()) return;
       if ((error?.status === 403 || error?.status === 404) && !error?.payload?.code) {
         section.remove();
         return;
@@ -148,38 +180,30 @@ export async function mountTargetContextSkills(host, {
   function renderSection(ctx, data) {
     const {direct, inherited} = splitDirectAndInherited(data.items, target);
     const countsLabel = `${uiText("Прямых")}: ${direct.length} · ${uiText("Унаследованных")}: ${inherited.length}`;
-    const head = el("div", {className: "pref-bar"},
-      el("div", {className: "ctx-badges"},
-        node("h2", "work-heading", uiText("Связанные навыки")),
-        node("span", "ctx-badge", countsLabel)),
-      el("div", {className: "work-tools"},
-        button(uiText("Создать навык"), "button button-primary", () => openContextEditor(ctx, "save_pair", {target})),
-        button(uiText("Привязать существующий"), "button button-secondary", () => openContextEditor(ctx, "save_binding", {target})),
-        button(uiText("Почему так?"), "button button-secondary", () => openContextSimulation(ctx, target))));
-
-    section.replaceChildren(head);
-    if (!data.enabled) {
-      section.append(el("p", {className: "pref-caution"},
-        uiText("Ситуативные навыки на паузе и не участвуют в ответах. "),
-        link(uiText("Перейти к настройке режима"), "#personalization?section=context", "text-link")));
-    }
-
     const rows = [...direct, ...inherited];
-    if (!rows.length) {
-      section.append(node("p", "empty-state",
-        uiText("Связанных навыков пока нет. Создайте методику или привяжите существующую, чтобы ИИ учитывал её при работе с этой карточкой.")));
+    const tools = el("div", {className: "work-tools"},
+      button(uiText("Создать навык"), "button button-primary", () => openContextEditor(ctx, "save_pair", {target})),
+      button(uiText("Привязать существующий"), "button button-secondary", () => openContextEditor(ctx, "save_binding", {target})),
+      button(uiText("Почему так?"), "button button-secondary", () => openContextSimulation(ctx, target)));
+    const bodyNodes = buildSectionBody(ctx, data, target, rows);
+
+    if (compact) {
+      const summary = el("summary", {className: "ctx-compact-summary"},
+        node("strong", "", uiText("Связанные навыки")),
+        node("span", "ctx-badge", countsLabel),
+        !data.enabled ? node("span", "ctx-badge", uiText("На паузе")) : null,
+        rows.some(r => r.status === "needs_review") ? node("span", "ctx-badge", uiText("Нужна сверка")) : null);
+      const fold = el("details", {className: "ctx-compact-fold", open: compactOpen},
+        summary, el("div", {className: "ctx-compact-body"}, tools, ...bodyNodes));
+      fold.addEventListener("toggle", () => { compactOpen = fold.open; });
+      section.replaceChildren(fold);
       return;
     }
 
-    const table = el("table", {className: "ctx-table"},
-      el("thead", {}, el("tr", {},
-        node("th", "", uiText("Действует")),
-        node("th", "", uiText("Навык")),
-        node("th", "", uiText("Когда")),
-        node("th", "", uiText("Откуда")),
-        node("th", "", uiText("Доступные действия")))),
-      el("tbody", {}, ...rows.map(item => buildBindingRow(ctx, item, target, data.enabled))));
-    section.append(el("div", {className: "ctx-table-wrap"}, table));
+    const head = el("div", {className: "pref-bar"},
+      el("div", {className: "ctx-badges"}, node("h2", "work-heading", uiText("Связанные навыки")), node("span", "ctx-badge", countsLabel)),
+      tools);
+    section.replaceChildren(head, ...bodyNodes);
   }
 
   await refresh();

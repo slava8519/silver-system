@@ -105,6 +105,9 @@ test("a deep link opens the detail, its back button selects the initiative and i
   const plan = fixture();
   const writes = [];
   const api = async (url, payload) => {
+    if (url === "personalization/context/view") {
+      return {enabled: true, proposals: true, revision: "0".repeat(64), items: []};
+    }
     if (payload) {
       writes.push({url, payload});
       return {};

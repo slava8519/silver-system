@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {renderOrgBreadcrumbs, renderOrgChainPanel} from "./org-tree.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 import {
   endpoint,
   pageSize,
@@ -65,6 +66,14 @@ export async function renderTeamCard(ui, view, id, vault) {
         () => changeMember(ui, id, item.id, false, page.revision)), rowFeedback);
       return row;
     }
+  });
+  const skillsHost = node("div");
+  view.append(skillsHost);
+  await mountTargetContextSkills(skillsHost, {
+    api,
+    target: {kind: "team", id},
+    targetTitle: team.name || id,
+    vaultName: vault || "",
   });
 }
 

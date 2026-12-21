@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from .context_proposals import context_preview as context_preview
+from .context_proposals import context_propose as context_propose
+from .context_proposals import context_receipt as context_receipt
 from .context_skills import context_apply_owner_action as context_apply_owner_action
 from .context_skills import context_candidates as context_candidates
 from .context_skills import context_check as context_check
@@ -85,6 +88,9 @@ __all__ = [
     "context_owner_preview",
     "context_owner_proposals",
     "context_owner_view",
+    "context_preview",
+    "context_propose",
+    "context_receipt",
     "context_resolve",
     "context_target_chain",
     "context_verify",

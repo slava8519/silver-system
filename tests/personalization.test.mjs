@@ -65,6 +65,7 @@ test("personalization and Inbox use the same vault binding and separate projecti
       calls.push([endpoint,payload,binding]);
       if (endpoint === "planning-vault") return {name:"Test",binding:"vault",root:"/Test"};
       if (endpoint === "personalization/proposals") return {...state,items:[{...item,status:"proposed"}]};
+      if (endpoint === "personalization/context/proposals") return {enabled:true,proposals:true,revision:"0".repeat(64),items:[]};
       return state;
     };
     await personalizationPage(view, new URLSearchParams(), api);
@@ -76,6 +77,11 @@ test("personalization and Inbox use the same vault binding and separate projecti
     assert.equal(inbox.querySelectorAll(".pref-card").length, 1);
     assert.match(inbox.textContent, /Принять/);
     assert.doesNotMatch(inbox.textContent, /Мои правки/);
-    assert.deepEqual(calls, [["planning-vault",undefined,undefined],["personalization/view",{},"vault"],["personalization/proposals",{},"vault"]]);
+    assert.deepEqual(calls, [
+      ["planning-vault",undefined,undefined],
+      ["personalization/view",{},"vault"],
+      ["personalization/proposals",{},"vault"],
+      ["personalization/context/proposals",{},"vault"],
+    ]);
   } finally { cleanup(); }
 });

@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {membershipButton, planScopeButton, planScopeLabel} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
-import {cardLinks} from "./gantt-detail.js";
+import {cardLinks, mountTargetContextSkills} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {acceptedOn, boardURL, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, readinessLabel, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-okr-source.js";
@@ -307,6 +307,18 @@ export async function cardPage(ui, view, id, planId, planURL) {
       context.append(list); view.append(context);
     }
     if (!historical && !card.objectiveId) view.append(assignmentEditor(ui,card,options));
+    const skillsHost = node("div");
+    view.append(skillsHost);
+    await mountTargetContextSkills(skillsHost, {
+      api,
+      target: {kind: "key_result", id: card.id || id},
+      targetTitle: card.title || id,
+      directionId: card.direction || "",
+      directionTitle: card.directionTitle || "",
+      root: card.root || "",
+      getPageVersion: () => version,
+      pageVersion: call,
+    });
     if (focus) (focus === "criteria" ? criteria : initiatives).querySelector("h2").focus();
   }
   const requestedSection = new URLSearchParams(location.hash.split("?")[1]).get("section");

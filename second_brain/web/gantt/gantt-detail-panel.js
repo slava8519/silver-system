@@ -135,7 +135,7 @@ function okrWorkPane(ui, work, facts, dependencies) {
   return body;
 }
 
-export function projectInspector(ui, {project, facts, root, deselect, afterSave, pane}) {
+export function projectInspector(ui, {project, facts, root, deselect, afterSave, pane, mountContextSkills = null, api = null, vault = ""}) {
   const label = project.type === "direction" ? uiText("Направление") : uiText("Проект");
   const panel = ui.node("section", "gantt-inspector gantt-project-inspector project-updates");
   panel.setAttribute("aria-label", label);
@@ -144,11 +144,50 @@ export function projectInspector(ui, {project, facts, root, deselect, afterSave,
   history.classList.add("gantt-pane", "gantt-history");
   brief.prepend(...warnings);
   if (desk) facts.append(desk);
+  if (mountContextSkills && project?.id && (api || ui.api)) {
+    const skillsBox = ui.node("div");
+    facts.append(skillsBox);
+    mountContextSkills(skillsBox, {
+      api: api || ui.api,
+      target: {kind: project.type === "direction" ? "direction" : "project", id: project.id},
+      targetTitle: project.title || project.id,
+      root: root || "",
+      vaultName: vault || project.vaultName || "",
+      compact: true,
+    });
+  }
   mountInspector(ui, {
     panel, task: project, label, tabLabel: label, facts, brief, latest: history, initialPane: pane, deselect,
     openCard: root && project.path ? cardLinks(ui, root) : null,
   });
   return panel;
+}
+
+function appendInspectorContextSkills(ui, facts, settings, hasCard) {
+  const {task, group, root, mountContextSkills} = settings;
+  if (group?.kind === "group" && task.stored === false) {
+    facts.append(ui.node("p", "ctx-virtual-hint",
+      uiText("Связанные навыки: карточка группы создаётся при первом сохранении сводки, события или зависимости в плане.")));
+    return;
+  }
+  const api = settings.planApi || ui.api;
+  if (!mountContextSkills || !api) return;
+  let target = null;
+  if (!group && task?.id) target = {kind: "task", id: task.id};
+  else if (group?.kind === "objective" && group.id) target = {kind: "objective", id: group.id};
+  else if (group?.kind === "key_result" && group.id) target = {kind: "key_result", id: group.id};
+  else if (group?.kind === "group" && hasCard && (task?.cardId || task?.id)) target = {kind: "gantt_group", id: task.cardId || task.id};
+  if (!target) return;
+  const skillsBox = ui.node("div");
+  facts.append(skillsBox);
+  mountContextSkills(skillsBox, {
+    api,
+    target,
+    targetTitle: task.title || group?.title || target.id,
+    root: root || "",
+    vaultName: settings.vault || "",
+    compact: true,
+  });
 }
 
 export function rowInspector(ui, settings) {
@@ -205,6 +244,7 @@ export function rowInspector(ui, settings) {
     }));
   }
   appendParticipationScope(ui, facts, settings);
+  appendInspectorContextSkills(ui, facts, settings, hasCard);
 
   const brief = createBriefPane(ui, {
     task, root, readOnly, prose,

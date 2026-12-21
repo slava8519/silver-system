@@ -3,6 +3,7 @@ import {todayLocalIso} from "../shared/date-format.js";
 import {copyControls} from "../shared/report-document.js";
 import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
 import {cadenceNames, period, route} from "./reports-catalog.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 
 const primary = "button button-primary";
 
@@ -27,6 +28,15 @@ export async function readSeries(ui, catalog, view, id, vault) {
   box.append(node("h3", "report-subhead", uiText("Выпуски серии")));
   view.append(box);
   await catalog.list(box, "issues", {seriesId: id});
+  const skillsHost = node("div");
+  view.append(skillsHost);
+  await mountTargetContextSkills(skillsHost, {
+    api: ui.api,
+    target: {kind: "report_series", id},
+    targetTitle: series.title || id,
+    root: vault?.root || "",
+    vaultName: vault?.name || "",
+  });
   if (!template) return;
   const request = catalog.prompt(vault, () => ({template, series, start: series.nextStart, end: series.nextEnd}));
   view.append(request);

@@ -69,6 +69,9 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
         ("candidates", "получить кандидатов ситуативных навыков по цели"),
         ("resolve", "отобрать и выдать тексты ситуативных навыков"),
         ("verify", "повторно проверить выбранные ситуативные навыки без тел"),
+        ("preview", "проверить предложение или ссылку на запись перед передачей"),
+        ("propose", "передать предложение ситуативного навыка или привязки владельцу"),
+        ("receipt", "сверить квитанцию предложения по requestId"),
         ("check", "проверить целостность ситуативных навыков без выдачи содержимого"),
     ):
         cmd = sub.add_parser(action, help=help_text, allow_abbrev=False)
@@ -78,7 +81,10 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Execute a `personalization context` CLI subcommand."""
     action = getattr(args, "context_action", None)
-    if action not in ("candidates", "resolve", "verify", "check") or not getattr(args, "stdin", False):
+    if (
+        action not in ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
+        or not getattr(args, "stdin", False)
+    ):
         raise ValueError("invalid_fields")
     data = _read_stdin_json_object()
     if action == "check":
@@ -89,4 +95,10 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         return vault_api.context_candidates(root, data)
     if action == "resolve":
         return vault_api.context_resolve(root, data)
-    return vault_api.context_verify(root, data)
+    if action == "verify":
+        return vault_api.context_verify(root, data)
+    if action == "preview":
+        return vault_api.context_preview(root, data)
+    if action == "propose":
+        return vault_api.context_propose(root, data, channel="cli")
+    return vault_api.context_receipt(root, data)

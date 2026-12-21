@@ -12,6 +12,8 @@ import {
   toLocalDateTimeInput,
   fromLocalDateTimeInput,
   describeContextError,
+  consequenceText,
+  formatSnapshotSummary,
 } from "../second_brain/web/personalization/context-labels.js";
 import {
   buildCandidatesPayload,
@@ -32,8 +34,11 @@ import {
   buildTargetTitlesMap,
   filterContextItems,
   openContextDetail,
+  renderContextProposalCard,
   mountContextPanel,
 } from "../second_brain/web/personalization/context-panel.js";
+import {proposalInbox} from "../second_brain/web/personalization/panel.js";
+import {mcpSourceKeys} from "../second_brain/web/shared/environment.js";
 import {
   splitDirectAndInherited,
   sourceScopeLabel,
@@ -388,6 +393,80 @@ test("context-card splits direct vs inherited bindings and mounts target section
     });
     assert.match(emptyHost.textContent, /Связанных навыков пока нет/);
     assert.match(emptyHost.textContent, /на паузе/);
+
+    const vaultHost = doc.createElement("div");
+    doc.body.append(vaultHost);
+    await mountTargetContextSkills(vaultHost, {
+      api: async () => ({enabled: true, revision: "rev-v", items: []}),
+      target: {kind: "vault"}, targetTitle: "Хранилище", compact: true,
+    });
+    assert.ok(vaultHost.querySelector("details.ctx-compact-fold"));
+    assert.match(vaultHost.querySelector(".ctx-compact-summary").textContent, /Прямых: 0 · Унаследованных: 0/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("CS6.B helpers: consequences, snapshot summaries, mcpSourceKeys, and side-by-side proposalInbox", async () => {
+  assert.match(consequenceText("configure", {enabled: false, proposals: false}), /остановятся/);
+  assert.match(consequenceText("configure", {enabled: true, proposals: false}), /не будут/);
+  assert.match(consequenceText("forget", {kind: "context_skill"}), /все привязки/);
+  assert.match(consequenceText("forget", {kind: "context_binding"}), /сохранится в библиотеке/);
+  assert.match(consequenceText("fork"), /независимая копия/);
+  assert.equal(formatSnapshotSummary(null), "—");
+  assert.match(formatSnapshotSummary({enabled: true, proposals: false}), /Навыки: Вкл · Предложения: Выкл/);
+  assert.match(
+    formatSnapshotSummary({skill: {title: "Стойкость", version: 2, status: "active"}, binding: {match: "always", coverage: "self"}}),
+    /Стойкость · Действует · v2 · Всегда · Только выбранный объект/,
+  );
+  assert.deepEqual(
+    filterContextItems([{kind: "context_binding", target: {kind: "plan", id: "pl-1"}}, {kind: "context_skill"}], "", "plan").length,
+    1,
+  );
+
+  // mcpSourceKeys keeps only `- mcp: <key>` declarations and excludes `-lab` resources even with empty sourceContexts.
+  assert.deepEqual(mcpSourceKeys({
+    sourceKeys: ["metrics", "logs-lab"],
+    sourceContexts: [],
+    sections: {sources: "- mcp: metrics — Метрики\n* logs-lab — Логи лаборатории\n- metrics-lab — Тоже не MCP"},
+  }), ["metrics"]);
+
+  const {doc, cleanup} = installDOM();
+  try {
+    const pCard = renderContextProposalCard({targetTitles: new Map()}, {
+      id: "prop-1", kind: "context_proposal", status: "needs_review", action: "save_pair",
+      origin: "agent_proposal", title: "Стойкость", snippet: "Замер 2ч и 24ч", createdAt: "2026-05-10T12:00:00Z",
+    });
+    assert.match(pCard.textContent, /ситуативный навык/);
+    assert.match(pCard.textContent, /Простое принятие заблокировано/);
+    assert.equal(pCard.querySelectorAll("button").length, 2);
+
+    const inboxHost = doc.createElement("main");
+    doc.body.append(inboxHost);
+    const api = async endpoint => {
+      if (endpoint === "personalization/proposals") {
+        return {
+          enabled: true, learning: false, proposals: true, revision: "p5-rev",
+          directions: [{id: "d1", title: "ИТ"}], projects: [],
+          items: [{id: "p5-1", status: "proposed", scope: "direction", scope_id: "d1",
+            operation: "ask", key: "answer.detail", value: "brief", origin: "agent_proposal"}],
+        };
+      }
+      if (endpoint === "personalization/context/proposals") {
+        return {
+          enabled: true, proposals: true, revision: "ctx-rev",
+          items: [{id: "ctx-1", kind: "context_proposal", status: "proposed", action: "save_pair",
+            origin: "agent_proposal", title: "Проба стойкости", target: {kind: "direction", id: "d1"},
+            snippet: "Разделить замеры 2ч и 24ч", createdAt: "2026-05-10T12:00:00Z"}],
+        };
+      }
+      return {};
+    };
+    await proposalInbox(inboxHost, api, "vault");
+    assert.equal(inboxHost.querySelectorAll(".pref-card").length, 1);
+    assert.equal(inboxHost.querySelectorAll(".ctx-card").length, 1);
+    assert.match(inboxHost.textContent, /предпочтение P5/);
+    assert.match(inboxHost.textContent, /ситуативный навык/);
   } finally {
     cleanup();
   }

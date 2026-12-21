@@ -73,9 +73,16 @@ test("saved hints render once as inert text with line citations, outside the que
   const record = {id:"env", title:"Area", type:"note", aliases:["environment/v1"], revision:"a".repeat(64),
     environment:{sourceKeys:["metrics"], sourceContexts:hints, sections:{sources}, analyses:[], warnings:["Review me"]}};
   const calls = [];
-  await recordPage(main, {getPageVersion:() => 1, api(route) { calls.push(route); return record; }}, record.id,
+  await recordPage(main, {getPageVersion:() => 1, api(route) {
+    calls.push(route);
+    if (route === "personalization/context/view") {
+      return {enabled:true, proposals:true, revision:"0".repeat(64), items:[]};
+    }
+    return record;
+  }}, record.id,
     new URLSearchParams(), 1);
-  assert.deepEqual(calls, ["record?id=env&view=current"]);
+  assert.deepEqual(calls.filter(c => !c.startsWith("personalization/context/")), ["record?id=env&view=current"]);
+  assert.ok(calls.includes("personalization/context/view"));
   assert.match(main.textAll(), /Manual prose/);
   assert.match(main.textAll(), /Review me/);
   assert.doesNotMatch(main.textAll(), /context:/);

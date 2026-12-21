@@ -5,6 +5,7 @@ import {icon} from "../shared/icons.js";
 import {projectStatusGroup, formatProjectStatus, projectStatusSortRank} from "../shared/project-status.js";
 import {renderOverviewCommands} from "./overview-commands.js";
 import {renderOverviewFolders} from "./overview-folders.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 
 const drafts = new WeakMap();
 
@@ -64,7 +65,7 @@ export function projectShortcuts(data, directions) {
   return panel;
 }
 
-export function overviewTools(data) {
+export function overviewTools(data, api = null, binding = null) {
   const commands = node("details", "work-panel overview-commands-fold");
   const analysis = node("div", "work-tools");
   analysis.append(link(uiText("Окружения"), "#environments", "text-link"),
@@ -77,5 +78,18 @@ export function overviewTools(data) {
   folders.firstElementChild.prepend(icon("database"));
   const tools = node("div", "overview-tools");
   tools.append(commands, folders);
+  if (api) {
+    const skillsBox = node("div", "overview-context-skills");
+    tools.append(skillsBox);
+    const boundApi = binding ? (endpoint, payload) => api(endpoint, payload, binding) : api;
+    mountTargetContextSkills(skillsBox, {
+      api: boundApi,
+      target: {kind: "vault"},
+      targetTitle: data?.name || uiText("Всё хранилище"),
+      root: data?.root || "",
+      vaultName: data?.name || "",
+      compact: true,
+    });
+  }
   return tools;
 }

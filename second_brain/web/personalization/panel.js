@@ -5,7 +5,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {actions, aspects, dateTime, describeError, operations, origins, scopeLabel, states, valueLabel} from "./labels.js";
 import {scopeCode, scopeFields, scopePicker, selectField} from "./controls.js";
 import {previewExample, review} from "./review.js";
-import {mountContextPanel} from "./context-panel.js";
+import {buildTargetTitlesMap, mountContextPanel, renderContextProposalCard} from "./context-panel.js";
 
 const primary = "button button-primary";
 const secondary = "button button-secondary";
@@ -133,7 +133,9 @@ function ruleCard(ctx, item) {
   const title = [operations[item.operation], aspects[item.key]].join(" · ");
   const card = el("article", {className:"pref-card", dataset:{status:item.status, id:item.id}});
   if (!ctx.enabled && item.status === "active") card.classList.add("pref-paused");
-  card.append(el("div", {className:"pref-labels"}, node("span", "pref-tag", status), node("strong", "", scopeLabel(ctx, item)),
+  card.append(el("div", {className:"pref-labels"}, node("span", "pref-tag", status),
+    ctx.inbox ? node("span", "pref-tag", uiText("предпочтение P5")) : null,
+    node("strong", "", scopeLabel(ctx, item)),
     node("span", "muted", title)), node("h3", "", valueLabel(item)));
   const origin = origins[item.origin] + (item.signal_count ? " · " + item.signal_count : "");
   const end = item.valid_until ? uiText("До ") + dateTime(item.valid_until) : uiText("Без срока");
@@ -355,6 +357,7 @@ export async function proposalInbox(view, api, binding) {
   // A public Inbox page can still show its ordinary questions.
   if (document.querySelector?.('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0") return;
   const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
+  const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
   const panel = node("section", "work-panel pref-library");
   view.append(panel);
   let revision = 0;
@@ -362,15 +365,38 @@ export async function proposalInbox(view, api, binding) {
     if (!panel.isConnected) return;
     const ticket = ++revision;
     try {
-      const data = await request("proposals");
+      const [data, ctxData] = await Promise.all([
+        request("proposals"),
+        ctxRequest("proposals").catch(error => ({_err: error})),
+      ]);
       if (!panel.isConnected || ticket !== revision) return;
+      const p5Items = Array.isArray(data?.items) ? data.items : [];
+      const ctxItems = (Array.isArray(ctxData?.items) ? ctxData.items : []).filter(item => item?.kind === "context_proposal");
       const ctx = {...data, request, refresh, inbox:true};
-      panel.hidden = !data.items.length && !result;
+      const ctxCtx = {
+        request: ctxRequest,
+        refresh,
+        revision: ctxData?.revision || "",
+        directions: data?.directions || [],
+        projects: data?.projects || [],
+        targetTitles: buildTargetTitlesMap(data?.directions || [], data?.projects || []),
+        items: ctxItems,
+        vault: data?.vault || "",
+      };
+      const ctxErr = ctxData?._err && (ctxData._err.payload?.code || ctxData._err.status !== 404) ? ctxData._err : null;
+      panel.hidden = !p5Items.length && !ctxItems.length && !result && !ctxErr;
       panel.replaceChildren(el("div", {className:"pref-bar"}, node("h2", "work-heading", uiText("Предложения по персонализации")),
-        link(uiText("Все настройки"), "#personalization?view=proposed", "text-link")));
-      if (!data.enabled && data.items.length) panel.append(node("p", "pref-caution", uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение.")));
+        el("div", {className:"work-tools"},
+          link(uiText("Все настройки"), "#personalization?view=proposed", "text-link"),
+          link(uiText("Ситуативные навыки"), "#personalization?section=context", "text-link"))));
+      if (!data?.enabled && p5Items.length) panel.append(node("p", "pref-caution", uiText("Персонализация на паузе. Чтобы создавать и принимать настройки, включите их применение.")));
+      if (ctxData && !ctxData._err && !ctxData.enabled && ctxItems.length) {
+        panel.append(node("p", "pref-caution", uiText("Ситуативные навыки на паузе. После принятия они не применятся, пока режим не включён.")));
+      }
+      if (ctxErr) panel.append(notice(describeError(ctxErr)));
       if (result) panel.append(el("p", {role:"status", className:"pref-saved"}, savedMessage(result)));
-      for (const item of data.items) panel.append(ruleCard(ctx, item));
+      for (const item of p5Items) panel.append(ruleCard(ctx, item));
+      for (const item of ctxItems) panel.append(renderContextProposalCard(ctxCtx, item));
     } catch (error) {
       if (!panel.isConnected || ticket !== revision) return;
       panel.hidden = false;

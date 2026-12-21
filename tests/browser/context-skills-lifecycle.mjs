@@ -1,0 +1,370 @@
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {readFileSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+import {connectPage} from "./chromium.mjs";
+
+const [portFile, url, rawFixture] = process.argv.slice(2);
+const {vaultRoot, ids, targets, cli: [python, ...cliArgs]} = JSON.parse(rawFixture);
+const {command, diagnostics, close} = await connectPage(portFile);
+
+const cli = (argv, payload) => JSON.parse(execFileSync(python, [...cliArgs, ...argv], {
+  encoding: "utf8",
+  input: payload === undefined ? undefined : JSON.stringify(payload),
+}));
+
+const evaluate = async expr => {
+  const {result, exceptionDetails} = await command("Runtime.evaluate", {expression: expr, returnByValue: true});
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  return result.value;
+};
+
+async function until(expr) {
+  const end = Date.now() + 9000;
+  do {
+    if (await evaluate(expr)) return;
+    await delay(35);
+  } while (Date.now() < end);
+  throw Error(expr + " · " + await evaluate("document.body.innerText.slice(-1400)") + diagnostics.join(" "));
+}
+
+const sel = s => `document.querySelector(${JSON.stringify(s)})`;
+
+async function clickByText(containerSel, label) {
+  await until(`[...document.querySelectorAll(${JSON.stringify(containerSel + " button")})].some(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`);
+  await evaluate(`[...document.querySelectorAll(${JSON.stringify(containerSel + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled).click()`);
+}
+
+async function clickTrusted(selector) {
+  await until(`${sel(selector)} && !${sel(selector)}.disabled && ${sel(selector)}.getClientRects().length`);
+  await evaluate(`${sel(selector)}.scrollIntoView({block: "center"})`);
+  const pt = await evaluate(`(() => { const r = ${sel(selector)}.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await command("Input.dispatchMouseEvent", {type, ...pt, button: "left", clickCount: 1});
+  }
+}
+
+async function setField(name, value, container = "dialog.editor-dialog[open]") {
+  const field = `${sel(container)}?.querySelector('[name=' + ${JSON.stringify(name)} + ']')`;
+  await until(`${field}?.getClientRects().length`);
+  await evaluate(`(() => {
+    const f = ${field};
+    if (f.type === "checkbox") f.checked = Boolean(${JSON.stringify(value)});
+    else f.value = ${JSON.stringify(value)};
+    f.dispatchEvent(new Event("input", {bubbles: true}));
+    f.dispatchEvent(new Event("change", {bubbles: true}));
+  })()`);
+}
+
+async function goHash(hash) {
+  await evaluate(`location.hash = ${JSON.stringify(hash)}`);
+  await until(`location.hash === ${JSON.stringify(hash)} && !document.querySelector('#content[aria-busy="true"]')`);
+}
+
+async function confirmDialog(mode) {
+  await until(`${sel(`[data-context-apply="${mode}"]:not([disabled])`)}`);
+  await clickTrusted(`[data-context-apply="${mode}"]`);
+  await until(`!${sel("dialog.editor-dialog[open]")}`);
+}
+
+function proposeViaCli(change) {
+  const prev = cli(["personalization", "context", "preview", "--stdin"], {audience: "owner", change});
+  assert.equal(prev.status, "preview");
+  return cli(["personalization", "context", "propose", "--stdin"], {
+    audience: "owner",
+    change,
+    revision: prev.revision,
+    requestId: crypto.randomUUID(),
+  });
+}
+
+function reparentProjectP(directionId) {
+  const py = [
+    "import sys; from second_brain.core import storage",
+    "r, pid, did = sys.argv[1:4]",
+    "rec = storage.read_record(storage.find_record(r, pid))",
+    "storage.edit(r, pid, rec['revision'], {'direction': did})",
+  ].join("; ");
+  execFileSync(python, ["-c", py, vaultRoot, ids.P, directionId], {encoding: "utf8"});
+}
+
+try {
+  await command("Emulation.setDeviceMetricsOverride", {width: 1280, height: 860, deviceScaleFactor: 1, mobile: false});
+  await command("Page.navigate", {url});
+  await until(`document.querySelector('meta[name="brain-vault"]')?.dataset.owner === '1'`);
+
+  // 1. Submit tri-domain proposals via CLI (Perfumery, Personal, IT)
+  const propPerf = proposeViaCli({
+    action: "save_pair",
+    skill: {title: "Проверка стойкости", body: "Разделить замеры на 2 и 24 часа."},
+    binding: {
+      target: targets.Perf, coverage: "subtree", operations: ["analyze"], purpose: "owner",
+      match: "when", condition: "Когда сравниваешь стойкость", order: 100,
+    },
+  });
+  const propHome = proposeViaCli({
+    action: "save_pair",
+    skill: {title: "Маршрут поездки", body: "Не более 1 пересадки."},
+    binding: {target: targets.Trip, coverage: "self", operations: ["prepare"], purpose: "owner", match: "always"},
+  });
+  const propIT = proposeViaCli({
+    action: "save_pair",
+    skill: {title: "Готовность релиза", body: "Проверь блокеры и регресс."},
+    binding: {
+      target: targets.P, coverage: "subtree", operations: ["analyze"], purpose: "owner",
+      match: "when", condition: "Когда оцениваем выпуск", order: 100,
+    },
+  });
+
+  // 2. #inbox?view=questions shows P5 ("предпочтение P5") and situational skills ("ситуативный навык") side-by-side
+  await goHash("#inbox?view=questions");
+  await until(`${sel('.pref-card')} && document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 3`);
+  const inboxText = await evaluate(`${sel(".pref-library")}.textContent`);
+  assert.match(inboxText, /предпочтение P5/);
+  assert.match(inboxText, /ситуативный навык/);
+
+  // Accept Perfumery proposal as-is
+  await clickByText(`.ctx-card[data-id="${propPerf.proposalId}"]`, "Принять");
+  await confirmDialog("accept");
+  await until(`!${sel(`.ctx-card[data-id="${propPerf.proposalId}"]`)}`);
+
+  // Accept Personal proposal with edit (accept_edit)
+  await clickByText(`.ctx-card[data-id="${propHome.proposalId}"]`, "Уточнить и принять");
+  await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
+  await setField("body", "Предпочитать не более 1 пересадки и запас 30 минут.");
+  await evaluate(`${sel('[data-context-preview="accept_edit"]')}.click()`);
+  await confirmDialog("accept_edit");
+  await until(`!${sel(`.ctx-card[data-id="${propHome.proposalId}"]`)}`);
+
+  // Accept IT proposal as-is; P5 card stays in Inbox untouched
+  await clickByText(`.ctx-card[data-id="${propIT.proposalId}"]`, "Принять");
+  await confirmDialog("accept");
+  await until(`document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 0 && ${sel('.pref-card')}`);
+
+  // 3. CLI verification across all 3 domains
+  const cPerf = cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Sample, operation: "analyze", audience: "owner", purpose: "owner",
+  });
+  const perfSkillId = cPerf.candidates[0].skillId;
+  assert.equal(cPerf.candidates[0].title, "Проверка стойкости");
+  const rPerf = cli(["personalization", "context", "resolve", "--stdin"], {
+    target: targets.Sample, operation: "analyze", audience: "owner", purpose: "owner",
+    revision: cPerf.revision, votes: {[cPerf.candidates[0].bindingId]: "yes"},
+  });
+  assert.match(rPerf.selected[0].body, /2 и 24 часа/);
+
+  const cTrip = cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Trip, operation: "prepare", audience: "owner", purpose: "owner",
+  });
+  const homeSkillId = cTrip.candidates[0].skillId;
+  const rTrip = cli(["personalization", "context", "resolve", "--stdin"], {
+    target: targets.Trip, operation: "prepare", audience: "owner", purpose: "owner",
+    revision: cTrip.revision, votes: {},
+  });
+  assert.equal(rTrip.selected[0].body, "Предпочитать не более 1 пересадки и запас 30 минут.");
+
+  const cP = cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.P, operation: "analyze", audience: "owner", purpose: "owner",
+  });
+  const itSkillId = cP.candidates[0].skillId;
+  const itBindP = cP.candidates[0].bindingId;
+
+  // 4. Bind existing IT skill onto Q, then fork P's binding to an independent copy
+  await goHash(`#record/${ids.Q}`);
+  await until(`${sel(".ctx-card-section")}`);
+  await clickByText(".ctx-card-section", "Привязать существующий");
+  await until(`${sel(`dialog.editor-dialog[open] select[name="skillId"] option[value="${itSkillId}"]`)}`);
+  await setField("skillId", itSkillId);
+  await setField("match", "always");
+  await setField("opAll", false);
+  await setField("op_analyze", true);
+  await evaluate(`${sel('[data-context-preview="save_binding"]')}.click()`);
+  await confirmDialog("save_binding");
+  await until(`${sel('.ctx-card-section tbody tr[data-status="active"]')}`);
+
+  await goHash(`#record/${ids.P}`);
+  await until(`${sel('.ctx-card-section tbody tr[data-status="active"]')}`);
+  await clickByText(".ctx-card-section tbody", "Создать копию");
+  await until(`${sel('dialog.editor-dialog[open] input[name="title"]')}`);
+  await setField("title", "Независимый релиз P");
+  await setField("body", "Особая методика только для P.");
+  await evaluate(`${sel('[data-context-preview="fork"]')}.click()`);
+  await confirmDialog("fork");
+  await until(`${sel(".ctx-card-section tbody tr")}?.textContent.includes("Независимый релиз P")`);
+
+  const cPFork = cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.P, operation: "analyze", audience: "owner", purpose: "owner",
+  });
+  assert.equal(cPFork.candidates[0].title, "Независимый релиз P");
+  assert.notEqual(cPFork.candidates[0].skillId, itSkillId);
+  const cQAfterFork = cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Q, operation: "analyze", audience: "owner", purpose: "owner",
+  });
+  assert.equal(cQAfterFork.candidates[0].skillId, itSkillId);
+
+  // 5. Pause binding vs pause skill vs global pause + revoke/restore
+  await goHash("#personalization?section=context");
+  await until(`${sel(`.ctx-panel .ctx-card[data-id="${itBindP}"]`)}`);
+
+  // Pause binding on P -> P none, Q still active -> Resume
+  await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Приостановить");
+  await confirmDialog("pause");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.P, operation: "analyze", audience: "owner", purpose: "owner",
+  }).status, "none");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Q, operation: "analyze", audience: "owner", purpose: "owner",
+  }).status, "ok");
+  await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="paused"]`)}`);
+  await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Возобновить");
+  await confirmDialog("resume");
+
+  // Pause Perfumery skill -> Sample none -> Resume
+  await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="active"]`)}`);
+  await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Приостановить");
+  await confirmDialog("pause");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Sample, operation: "analyze", audience: "owner", purpose: "owner",
+  }).status, "none");
+  await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="paused"]`)}`);
+  await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Возобновить");
+  await confirmDialog("resume");
+
+  // Global pause -> all disabled -> re-enable
+  await until(`${sel('[data-ctx-mode="enabled"][aria-checked="true"]')}`);
+  await evaluate(`${sel('[data-ctx-mode="enabled"]')}.click()`);
+  await confirmDialog("configure");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.P, operation: "analyze", audience: "owner", purpose: "owner",
+  }).status, "disabled");
+  await until(`${sel('[data-ctx-mode="enabled"][aria-checked="false"]')}`);
+  await evaluate(`${sel('[data-ctx-mode="enabled"]')}.click()`);
+  await confirmDialog("configure");
+  await until(`${sel('[data-ctx-mode="enabled"][aria-checked="true"]')}`);
+
+  // Revoke & restore Personal skill
+  await clickByText(`.ctx-card[data-id="${homeSkillId}"]`, "Отозвать");
+  await confirmDialog("revoke");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Trip, operation: "prepare", audience: "owner", purpose: "owner",
+  }).status, "none");
+  await until(`${sel(`.ctx-card[data-id="${homeSkillId}"][data-status="revoked"]`)}`);
+  await clickByText(`.ctx-card[data-id="${homeSkillId}"]`, "Восстановить");
+  await until(`${sel('[data-context-preview="restore"]')}`);
+  await evaluate(`${sel('[data-context-preview="restore"]')}.click()`);
+  await confirmDialog("restore");
+  assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
+    target: targets.Trip, operation: "prepare", audience: "owner", purpose: "owner",
+  }).status, "ok");
+
+  // 6. External Obsidian edit without changing H1 + reconcile (accept_edit, return_approved, confirm_scope)
+  const perfPath = join(vaultRoot, "Settings/Workflows/Context/Skills", `${perfSkillId}.md`);
+  writeFileSync(perfPath, readFileSync(perfPath, "utf8").replace("24 часа", "48 часов"), "utf8");
+  await goHash("#inbox");
+  await goHash("#personalization?section=context");
+  await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="needs_review"]`)}`);
+  await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Сверить");
+  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
+  const diffTxt = await evaluate(`${sel("dialog.editor-dialog[open] .ctx-diff")}.textContent`);
+  assert.ok(diffTxt.includes("24 часа") && diffTxt.includes("48 часов"), diffTxt);
+  await confirmDialog("reconcile");
+  await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="active"]`)}?.textContent.includes("v2")`);
+
+  writeFileSync(perfPath, readFileSync(perfPath, "utf8").replace("48 часов", "72 часа"), "utf8");
+  await goHash("#inbox");
+  await goHash("#personalization?section=context");
+  await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="needs_review"]`)}`);
+  await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Сверить");
+  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
+  await setField("reconcileMode", "return_approved");
+  await until(`${sel('[data-context-apply="reconcile"]:not([disabled])')}`);
+  await confirmDialog("reconcile");
+  assert.match(readFileSync(perfPath, "utf8"), /48 часов/);
+
+  // Re-parent P -> reconcile on forked binding (and seed follow-up proposal on Perfumery skill)
+  reparentProjectP(ids.Home);
+  const perfFollowUp = proposeViaCli({
+    action: "save_binding",
+    binding: {skillId: perfSkillId, target: targets.Sample, coverage: "self", operations: ["answer"], purpose: "owner", match: "always"},
+  });
+  await goHash("#inbox");
+  await goHash("#personalization?section=context");
+  await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="needs_review"]`)}`);
+  await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Сверить");
+  await until(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"] option[value="accept_edit"]')}`);
+  await confirmDialog("reconcile");
+  await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="active"]`)}`);
+
+  // 7. Forget Perfumery skill -> consequence list -> CLI receipt returns "gone"
+  await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Забыть");
+  await until(`${sel("dialog.editor-dialog[open] .pref-preview .pref-example")}`);
+  const forgetSummary = await evaluate(`${sel("dialog.editor-dialog[open] .pref-preview .pref-example")}.textContent`);
+  assert.match(forgetSummary, /Будет удалено безвозвратно/);
+  assert.match(forgetSummary, /Записей: 3/);
+  assert.match(forgetSummary, /Снимков версий: 3/);
+  assert.match(forgetSummary, /Привязок: 1/);
+  assert.match(forgetSummary, /Предложений: 1/);
+  await confirmDialog("forget");
+  await until(`!${sel(`.ctx-card[data-id="${perfSkillId}"]`)}`);
+  assert.equal(cli(["personalization", "context", "receipt", "--stdin"], {
+    audience: "owner", requestId: perfFollowUp.requestId,
+  }).status, "gone");
+
+  // 8. Target-type selector in #personalization?section=context
+  await setField("ctxTargetKind", "source", ".ctx-panel");
+  await until(`${sel('.ctx-panel input[name="ctxSourceKey"]')}?.getClientRects().length > 0`);
+  await setField("ctxTargetKind", "report_template", ".ctx-panel");
+  await until(`${sel('.ctx-panel input[name="ctxTemplateVersion"]')}?.getClientRects().length > 0`);
+  await setField("ctxTargetKind", "project", ".ctx-panel");
+  await setField("ctxTargetProj", ids.Q, ".ctx-panel");
+  await until(`${sel(`.ctx-panel .ctx-card[data-kind="context_binding"]`)}?.textContent.includes("Витрина заказов")`);
+
+  // 9. Verify "Связанные навыки" mounts cleanly (no error notice) across all remaining target views
+  const mountedOk = (scope = "") => `${sel(scope ? scope + " .ctx-card-section .empty-state, " + scope + " .ctx-card-section .ctx-table" : ".ctx-card-section .empty-state, .ctx-card-section .ctx-table")}`;
+  await goHash("#overview");
+  await until(`${sel(".overview-context-skills .ctx-card-section details.ctx-compact-fold")} && ${mountedOk(".overview-context-skills")}`);
+
+  // Environment note + declared `- mcp: metrics` with empty sourceContexts (no `-lab` block!)
+  await goHash(`#record/${ids.Blue}`);
+  await until(`${mountedOk('.env-source-skill-group[data-source-key="metrics"]')}`);
+  assert.equal(await evaluate(`${sel('.env-source-skill-group[data-source-key="logs-lab"]')}`), null);
+  await until(`document.querySelectorAll('.ctx-card-section .empty-state, .ctx-card-section .ctx-table').length >= 2`);
+
+  // Plan, task, objective, saved gantt_group, unsaved virtual gantt_group hint
+  await goHash(`#plan/${ids.plan_a}`);
+  await until(`${mountedOk(".gantt-plan-skills")}`);
+  await goHash(`#plan/${ids.plan_a}?task=${ids.T}`);
+  await until(`${mountedOk(".gantt-inspector")}`);
+  await goHash(`#plan/${ids.plan_a}?row=${encodeURIComponent("objective/" + ids.objective_a)}`);
+  await until(`${mountedOk(".gantt-inspector")}`);
+  await goHash(`#plan/${ids.plan_a}?row=${encodeURIComponent("group/project/" + ids.P)}`);
+  await until(`${mountedOk(".gantt-inspector")}`);
+  await goHash(`#plan/${ids.plan_a}?row=${encodeURIComponent("group/project/" + ids.Q)}`);
+  await until(`${sel(".gantt-inspector .ctx-virtual-hint")}?.textContent.includes("Связанные навыки")`);
+
+  // OKR key_result
+  await goHash(`#okr/${ids.kr_linked}`);
+  await until(`${mountedOk()}`);
+
+  // Reports: report_issue, weekly_review, report_series, report_template
+  for (const hash of [
+    `#reports/issue?id=${ids.report_issue_a}`,
+    `#reports/issue?id=${ids.weekly_review_a}`,
+    `#reports/series-detail?id=${ids.report_series_a}`,
+    `#reports/template?id=${ids.report_template_custom}&version=2`,
+  ]) {
+    await goHash(hash);
+    await until(`${mountedOk()}`);
+  }
+
+  // People: person, team
+  await goHash(`#person/${ids.person_a}`);
+  await until(`${mountedOk()}`);
+  await goHash(`#people?team=${ids.team_a}`);
+  await until(`${mountedOk()}`);
+
+  assert.deepEqual(diagnostics, []);
+} finally {
+  await close();
+}

@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {dateText, dayOf, timelineDates, upcomingDeadline} from "./gantt-axis.js";
-import {cardLinks, journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
+import {cardLinks, journalFor, mountTargetContextSkills, projectInspector, rowInspector} from "./gantt-detail.js";
 import {snapshotInspector} from "./gantt-cycle.js";
 import {describeRow} from "./gantt-rows.js";
 import {editParent, membershipButton, planScopeButton} from "./gantt-scope.js";
@@ -68,6 +68,7 @@ function renderProjectInspector(ctx, pane) {
   facts.append(counts);
   detailPlace.replaceChildren(projectInspector(ui, {
     project: {...detail, vaultName: vault}, facts, root, pane, deselect: () => choose(null),
+    mountContextSkills: mountTargetContextSkills, api: ui.api, vault,
     afterSave: presenting ? undefined : () => refreshAfterEdit(uiText("Сводка проекта сохранена.")),
   }));
 }
@@ -93,6 +94,9 @@ function renderGroupInspector(ctx, group, pane, scopeSettings) {
       choose(member);
     },
     journal: journalFor(ui.api, planId, group),
+    mountContextSkills: mountTargetContextSkills,
+    planApi: ui.api,
+    vault: ctx.vault,
   });
   detailPlace.replaceChildren(inspector.element);
   return inspector;
@@ -113,7 +117,8 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
   };
   const inspector = rowInspector(rowUI, {
     task: detail, row, plan, root, urlFor,
-    choose, presenting, today: ctx.today, planApi: api,
+    choose, presenting, today: ctx.today, planApi: api, vault: ctx.vault,
+    mountContextSkills: mountTargetContextSkills,
     ...scopeSettings("task", selected, row.title, entry?.exclusion || row.exclusion),
     detach: trigger => editParent(ui, plan, row, trigger, refreshAfterEdit, true),
     membershipButton: presenting || projectView ? null : membershipButton(ui, plan, row, refreshAfterEdit),
@@ -153,7 +158,7 @@ function renderTaskInspector(ctx, pane, scopeSettings) {
 }
 
 function renderPlanOverviewFold(ctx) {
-  const {ui, scopeRows, scope, closed, projectView, archive, today, overviewOpen, setOverviewOpen, choose, detailPlace} = ctx;
+  const {ui, scopeRows, scope, closed, projectView, planId, plan, vault, root, archive, today, overviewOpen, setOverviewOpen, choose, detailPlace} = ctx;
   const {node, button, counted} = ui;
   const fold = node("details", "gantt-overview-fold");
   const overview = node("section", "gantt-overview");
@@ -175,6 +180,18 @@ function renderPlanOverviewFold(ctx) {
     for (const row of undated) open.append(button(row.title, "gantt-action", () => choose(row.id)));
   } else open.append(node("p", "empty-state gantt-empty", uiText("Таких задач нет.")));
   overview.append(next, open);
+  if (!projectView && planId) {
+    const skillsBox = node("div", "gantt-plan-skills");
+    overview.append(skillsBox);
+    mountTargetContextSkills(skillsBox, {
+      api: ui.api,
+      target: {kind: "plan", id: planId},
+      targetTitle: plan?.title || planId,
+      root: root || "",
+      vaultName: vault || "",
+      compact: true,
+    });
+  }
   fold.append(summary, overview);
   fold.open = overviewOpen;
   fold.addEventListener("toggle", () => { if (fold.isConnected) setOverviewOpen(fold.open); });
