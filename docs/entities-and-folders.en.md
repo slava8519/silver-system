@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-12
+updated: 2026-12-21
 status: active
 ---
 
@@ -36,7 +36,9 @@ Run `init` to create the basic structure. Additional folders and state files app
 | Arrival date | `Sources/Arrivals/` | The first recorded date the material arrived, its Inbox path, and its SHA-256 digest. The arrival date for older material may be unknown. |
 | Archive | `Archive/` | Material set aside for safekeeping. A closed plan’s snapshot stays in its original file in `Plans/`. |
 | Formats and rules | `Settings/` | Personal settings, templates, and enabled features. |
-| Personalization | `Settings/Preferences/`, `Settings/Glossary/`, `Settings/Workflows/` | Preferences, terms and workflows. Related machine state lives in `Settings/State/preferences/`. |
+| Personalization | `Settings/Preferences/`, `Settings/Glossary/`, `Settings/Workflows/` | Response preferences (P5), glossary terms, and named workflows. Related machine state lives in `Settings/State/preferences/`. |
+| [Situational skills (cards)](guide.en.md#situational-skills) | `Settings/Workflows/Context/` | Human-readable Markdown cards for methodologies (`Skills/<id>.md`), target bindings (`Bindings/<id>.md`), immutable approved snapshots (`Versions/<id>/<version>.md`), and chat proposals (`Proposals/<id>.md`); editable via the dashboard or Obsidian with reconciliation. |
+| Situational skills (state) | `Settings/State/preferences/context/` | Machine-managed JSON state: `control.json` (autonomous `enabled` and `proposals` switches, `generation`, `members`, `receipts`, forgotten-request `gone` markers, and `seal` digest) plus per-record `<id>.json` files (lifecycle status, versions, `scopeFingerprint`, approval metadata, and event history). |
 | Inbox rules | `Settings/Intake/` | Processing rules for each area. |
 | Structured state | `Settings/State/` | Canonical JSON files for machine-managed state: link graphs and closed-plan snapshots (`plans`), OKR metadata (`objectives`, `key_results`), tasks and Gantt entries (`tasks`, `gantt_groups`), stream entries, audited resolutions, and history pointers (`projects`, `directions`), people facts (`people`), teams and owner profile (`teams`, `owner`), report sources (`reports`), and Inbox receipt journals (`receipts`). |
 | Archived state | `Archive/State/` | JSON metadata for archived tasks (`Archive/State/tasks/`) and immutable history parts (`Archive/State/history/`: `ranges`, `originalLines`, and frozen `entries` for `Archive/ProjectHistory/` and `Archive/DirectionHistory/`). |

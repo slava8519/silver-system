@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-12
+updated: 2026-12-21
 status: active
 ---
 
@@ -36,7 +36,9 @@ status: active
 | Дата поступления | `Sources/Arrivals/` | Первая зафиксированная дата получения материала, его путь во входящих и SHA-256. У старых материалов дата может быть неизвестна |
 | Архив | `Archive/` | Отложенные на хранение материалы. Снимок закрытого плана доступен в его исходном файле в `Plans/` |
 | Форматы и правила | `Settings/` | Персональные настройки, шаблоны и подключённые возможности |
-| Персонализация | `Settings/Preferences/`, `Settings/Glossary/`, `Settings/Workflows/` | Настройки, словарь и рабочие процедуры. Связанное машинное состояние хранится в `Settings/State/preferences/` |
+| Персонализация | `Settings/Preferences/`, `Settings/Glossary/`, `Settings/Workflows/` | Настройки подачи ответа (P5), словарь и именованные сценарии. Связанное машинное состояние хранится в `Settings/State/preferences/` |
+| [Ситуативные навыки (карточки)](guide.md#ситуативные-навыки) | `Settings/Workflows/Context/` | Человекочитаемые Markdown-карточки методик (`Skills/<id>.md`), привязок к целям (`Bindings/<id>.md`), неизменяемых одобренных снимков (`Versions/<id>/<version>.md`) и предложений из диалога (`Proposals/<id>.md`); редактируются через панель или в Obsidian с обязательной сверкой |
+| Ситуативные навыки (состояние) | `Settings/State/preferences/context/` | Машинное JSON-состояние: `control.json` (автономные режимы `enabled` и `proposals`, поколение `generation`, состав `members`, квитанции `receipts`, метки забытых запросов `gone`, контрольная сумма `seal`) и файлы `<id>.json` (статусы, версии, отпечатки области `scopeFingerprint`, одобрения и журнал событий по каждой записи) |
 | Правила разбора | `Settings/Intake/` | Правила обработки входящих для каждого направления |
 | Структурированное состояние | `Settings/State/` | Канонические JSON-файлы машинного состояния: графы связей и снимки закрытых планов (`plans`), метаданные OKR (`objectives`, `key_results`), задачи и записи Ганта (`tasks`, `gantt_groups`), записи `entries`, резолюции и указатели архивов (`projects`, `directions`), факты людей (`people`), команды и профиль владельца (`teams`, `owner`), основания отчётов (`reports`) и журналы квитанций Inbox (`receipts`) |
 | Архивное состояние | `Archive/State/` | JSON-метаданные архивных задач (`Archive/State/tasks/`) и неизменяемых томов истории (`Archive/State/history/`: координаты `ranges`, `originalLines` и записи `entries` для `Archive/ProjectHistory/` и `Archive/DirectionHistory/`) |

@@ -2,7 +2,7 @@
 type: doc
 schema_version: 1
 updated: 2026-12-21
-status: draft
+status: candidate
 ---
 
 # Ситуативные навыки. Протокол проверок и результатов (CS0–CS7)
@@ -139,6 +139,19 @@ status: draft
 
 ---
 
+## CS7. Документация, поставка, репетиция отката, замеры и итоги приёмки
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, базовый коммит `732142a` (`CS6`), CS7.A–CS7.C — **выполнено** (`PASS`), клиентские испытания `A16` — **открыто (профили недоступны в среде)**; финальные проверки Gate 1 (**1722/1722** Python, **426/426** Node, **146/146** lab/analyst, **349+7** `mypy`, `0` skipped) и Gate 2 пройдены (затем переподтверждены после правки этого отчёта и метки кнопки в `docs/guide.md`). |
+| Реализация | • `CS7.A` документация: [docs/guide.md](guide.md#ситуативные-навыки), [docs/guide.en.md](guide.en.md#situational-skills) (раздел «Ситуативные навыки» / «Situational skills», маршруты без терминала в интерфейсе `work` и CLI-сценарий ИИ-клиента `create -> check -> fix -> disable`), [docs/entities-and-folders.md](entities-and-folders.md), [docs/entities-and-folders.en.md](entities-and-folders.en.md) (`Settings/Workflows/Context/` и `Settings/State/preferences/context/`), [docs/direct-skills.md](direct-skills.md#ситуативные-навыки-в-универсальных-навыках) (правила подбора `10/5/1` навыков и границы [context_skills_cli.py](../second_brain/interfaces/cli/context_skills_cli.py)/[context_skills_web.py](../second_brain/interfaces/web/context_skills_web.py)), [README.md](../README.md), [ROADMAP.md](../ROADMAP.md) и локальный `NEXT-SESSION.md` (`pyproject.toml` и `len(docs) == 13` сохранены).<br>• `CS7.B` чистая сборка, обновление и 4-шаговая репетиция отката ([docs/context-skills-delivery.md#rollback](context-skills-delivery.md#rollback)) во временных каталогах (`TemporaryDirectory`, пути с пробелами `"Test Vault CS7"`, `"Test Vault CS7 Upgrade"`, `"Test Vault CS7 Rollback"`).<br>• `CS7.C` стенд замеров объёма и скорости (`0`, `10`, `100`, `1000` привязок в режимах постоянного совпадения и полного попадания в область + сравнение с P5 + профилирование по этапам на `N=1000`). |
+| Проверка | • `CS7.A`: проверка локальных ссылок и якорей (`439/439`, `0` битых), [tests/test_translated_help.py](../tests/test_translated_help.py), [tests/test_packaging.py](../tests/test_packaging.py), [tests/test_package_build.py](../tests/test_package_build.py), [tests/test_context_skills_package.py](../tests/test_context_skills_package.py), [tests/test_about.py](../tests/test_about.py), [tests/test_about_en.py](../tests/test_about_en.py) (**28/28**, `0` skipped), `git diff --check` (`0`).<br>• `CS7.B` (чистая сборка и установка): `/opt/homebrew/bin/uv build --offline --wheel` → `second_brain-0.2.0-py3-none-any.whl` (`2,364,716` Б, `605` записей, `Requires-Python: >=3.9`, `Requires-Dist: None`, `43` файла навыков, `13` документов, `0` утечек `private/`/`tests/`/`examples/`/`plugins/`/`tools/`/`lab/`); `dist/second-brain.zip` (`631,884` Б, `43` файла в `manifest.json`, побайтное совпадение SHA-256 с [tools/build_package.py](../tools/build_package.py)). Изолированный `venv` + `"Test Vault CS7"` (`16` навыков), обновление `"Test Vault CS7 Upgrade"` с базы `8dcbed7` (`filesChanged: 15`, сохранённые `Owner custom rule CS7`, `Home.md` и локальные правки `brain-ask/SKILL.md` → `filesChanged: 0` при повторном запуске).<br>• `CS7.B` (4-шаговая репетиция отката на `"Test Vault CS7 Rollback"`): (1) снимок P5 (`3` карточки, `4` state-файла) + CS (`1` навык, `1` привязка, `1` предложение с квитанцией, `5` + `4` файлов); (2) оперативная пауза `enabled=false` → `context check` `status: "ok"`, `candidates`/`resolve` → `status: "disabled"`, P5 `personalization check` `issues: []`, `personalization resolve --operation glossary --term релиз` `status: "ok"`, `selected: 1`; (3) возврат ядра к `8dcbed7` (`git archive 8dcbed7` в изолированном каталоге): при оставленных CS-папках на ядре `8dcbed7` `personalization check` дал код `1` (`damaged`) и `resolve` — `partial`, после выноса обеих CS-папок во внешний приватный каталог `8dcbed7` `check` (`issues: []`), `resolve` (`status: "ok"`) и `overview --brief` (`0`) работают без сбоев; (4) возврат обеих CS-папок на ядро HEAD → `context check` `status: "ok"` (`skills: 1, bindings: 1, proposals: 1`), включение восстанавливает `[cs_bid]` и `receipt`, внешняя правка навыка + `reconcile(accept_edit)` → `context check: ok`, P5 `issues: []`.<br>• `CS7.C`: замеры на `0`/`10`/`100`/`1000` привязок (`macOS-27.3-arm64`, `Python 3.15.2`, `Node v24.22.2`) — см. [Замеры объёма и скорости](#замеры-объёма-и-скорости).<br>• Полный прогон CS7: `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` (**426/426**, `0` skipped); `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` (**1722/1722**, `0` skipped, включая все Chromium CDP); `python3 -m unittest discover -s lab/analyst/tests -v` (**146/146**, `0` skipped); `.venv/bin/mypy --strict second_brain` (**349**, `0` ошибок); `.venv/bin/mypy --explicit-package-bases --python-version 3.11 tools .agents/skills` (**7**, `0` ошибок); `git diff --check` (`0`). |
+| Доказательство | См. [Матрица приёмки (A01–A16)](#матрица-приёмки-a01a16), [Замеры объёма и скорости](#замеры-объёма-и-скорости) и [Разбор по этапам при N=1000](#разбор-по-этапам-при-n1000-all-match-и-варианты-устранения): подтверждены соблюдение бюджетов (`PAGE_MAX_ITEMS=8`, `PAGE_MAX_BYTES=4096`, `MAX_CANDIDATES=32`, `RESOLVE_MAX_SKILLS=4`, `RESOLVE_MAX_BYTES=40960`), неизменность выборки при росте посторонних правил (`1,235` Б / `959` Б) и обратимость 4-шагового отката с `0` потерей P5 и CS записей. |
+| Ограничения | Утилиты `ruff` и `tsc` не установлены в текущей среде (`command not found`); клиенты `codex`, `claude`, `gemini` отсутствуют в `PATH`, поэтому живые испытания `A16` (и оценка полезности владельцем) не проводились и не имитировались; при `N=1000` выявлено узкое место I/O (`_verify_loaded_members` пересканирует заголовки хранилища `N` раз → `64,060` открытий `io.open`, `~4.3–5.1 с` против `137.7 мс` у P5; документирован воспроизводимый замер и способ устранения без изменения корректности). |
+| Передача | Финальная приёмка Gate 1 / Gate 2 по CS7 и последующая передача владельцу для живых испытаний доступных ИИ-клиентов (`A16`) и при необходимости оптимизации `_verify_loaded_members` на базе замеров CS7.C. |
+
+---
+
 ## Дорожная карта этапов (CS1–CS7)
 
 | Этап | Статус | Ключевые deliverables и критерии | Ссылка |
@@ -149,7 +162,7 @@ status: draft
 | **CS4** | **Выполнено** (`PASS`) | Бэкенд `/api/personalization/context/*` (`context_skills_web.py`, `context_owner_preview`, `skillVersion` в `context_owner.py`, `webserver.py` 65536 Б, `web_language.py` + `web-messages.en.json`), фронтенд библиотеки и карточки проекта/направления (`context-{labels,simulate,editor,panel,card}.js`, `record-{reading,page}.js`, `personalization.en.js`); [tests/test_context_skills_web.py](../tests/test_context_skills_web.py) (`4/4`), [tests/context-skills.test.mjs](../tests/context-skills.test.mjs) (`5/5`), [tests/browser/context-skills.mjs](../tests/browser/context-skills.mjs) + [tests/test_context_skills_browser.py](../tests/test_context_skills_browser.py) (`1/1`) (`A08`, `A09`, `A14`). | [CS4](context-skills-delivery.md#cs4) |
 | **CS5** | **Выполнено** (`PASS`) | Справка [context-skills.md](../.agents/skills/brain-personalize/references/context-skills.md) (`17213` Б), маршрутизация 10 выбирающих и 5 невыбирающих навыков (`brain-plan`/`ask`/`overview`/`record` `<= 6144` Б), стартеры `_START_RU` (`4578` Б) / `_START_EN` (`3489` Б) + `_LEGACY_STARTERS`, синхронные реестры, пересобранный `dist/second-brain.zip`; [tests/test_context_skills_package.py](../tests/test_context_skills_package.py) (`6/6`), [tests/test_package_build.py](../tests/test_package_build.py) (`10/10`), [tests/test_packaging.py](../tests/test_packaging.py) (`3/3`) (`A06`, `A12`, `A15`). | [CS5](context-skills-delivery.md#cs5) |
 | **CS6** | **Выполнено** (`PASS`) | Агентские [context_proposals.py](../second_brain/vault/context_proposals.py) / CLI `preview`/`propose`/`receipt`, [gantt_groups.py](../second_brain/planning/gantt_groups.py) (`cardId`), [context-skills.md](../.agents/skills/brain-personalize/references/context-skills.md), `dist/second-brain.zip`; проекция предложений в Inbox ([panel.js](../second_brain/web/personalization/panel.js), [context-panel.js](../second_brain/web/personalization/context-panel.js)), полный жизненный цикл и привязки на всех 16 целях (включая `- mcp:` в [environments/view.js](../second_brain/web/environments/view.js)); [tests/test_context_skills_proposals.py](../tests/test_context_skills_proposals.py) (`5/5`), [tests/context-skills.test.mjs](../tests/context-skills.test.mjs) (`6/6`), [tests/browser/context-skills-lifecycle.mjs](../tests/browser/context-skills-lifecycle.mjs) + [tests/test_context_skills_lifecycle_browser.py](../tests/test_context_skills_lifecycle_browser.py) (`1/1`) (`A06`, `A08`–`A10`, `A12`, `A14`). | [CS6](context-skills-delivery.md#cs6) |
-| **CS7** | Не начато | Документация (`guide.md`, `guide.en.md`, `entities-and-folders.md`, `direct-skills.md`, `README.md`, `ROADMAP.md`), чистая сборка wheel/ZIP, репетиция обновления и отката, полная матрица `A01`–`A16`, замеры и испытания ИИ-клиентов. | [CS7](context-skills-delivery.md#cs7) |
+| **CS7** | **Выполнено с открытым A16** (`PASS` по CS7.A–CS7.C) | Документация (`guide.md`, `guide.en.md`, `entities-and-folders.md`, `entities-and-folders.en.md`, `direct-skills.md`, `README.md`, `ROADMAP.md`, `NEXT-SESSION.md`), чистая сборка wheel/ZIP (`uv build`, `build_package.py`), установка и обновление с `8dcbed7` в путях с пробелами, 4-шаговая репетиция отката (`A15`), замеры `0`/`10`/`100`/`1000` привязок и профилирование; испытания ИИ-клиентов (`A16`) открыты до запуска в среде с `codex`/`claude`/`gemini`. | [CS7](context-skills-delivery.md#cs7) |
 
 ---
 
@@ -171,25 +184,104 @@ status: draft
 | **A12** | Выполнено (CS5–CS6) | CS5 ([tests/test_context_skills_package.py](../tests/test_context_skills_package.py): маршрутизация `report` и защита адресата/снимка), CS6 ([tests/browser/context-skills-lifecycle.mjs](../tests/browser/context-skills-lifecycle.mjs): привязки и отображение на `report_issue`, `report_series`, `report_template` с `version`, `weekly_review`, `person`, `team`) | Маршрутизация `report`, сохранность требований шаблона/адресата/закрытого снимка и привязки на всех отчётных/персональных целях подтверждены |
 | **A13** | Выполнено (CS3) | CS3 ([tests/test_context_skills_selection.py](../tests/test_context_skills_selection.py), [tests/test_context_skills_selection_cli.py](../tests/test_context_skills_selection_cli.py): `4096` Б / `32` кандидата, `40960` Б / `4` навыка, неверные голоса, смена фильтров/ревизии между страницами) | Подтверждены точные границы страниц и тел, `over_budget`, `stale_revision` и `invalid_decisions` без частичных тел и ложного `none` |
 | **A14** | Выполнено (CS4, CS6) | CS4 ([tests/test_context_skills_web.py](../tests/test_context_skills_web.py), [tests/browser/context-skills.mjs](../tests/browser/context-skills.mjs)), CS6 ([tests/browser/context-skills-lifecycle.mjs](../tests/browser/context-skills-lifecycle.mjs) + [tests/test_context_skills_lifecycle_browser.py](../tests/test_context_skills_lifecycle_browser.py): RU/EN, полный жизненный цикл, все 16 типов целей, трёхнаправленный сценарий, `reconcile`, отклонение устаревшего предложения, XSS) | Полный цикл управления владельца, привязки на всех 16 типах целей, проекция Inbox, сверка с Obsidian, симуляция и защита от XSS подтверждены |
-| **A15** | Частично (CS5) | CS5 ([tests/test_context_skills_package.py](../tests/test_context_skills_package.py), [tests/test_package_build.py](../tests/test_package_build.py), [tests/test_packaging.py](../tests/test_packaging.py), [tests/test_skills_upgrade.py](../tests/test_skills_upgrade.py), [tests/test_skill_update_compare.py](../tests/test_skill_update_compare.py): установка из `dist/second-brain.zip` и wheel в путь с пробелами, обновление `4439`/`3286` Б, `compare.py`), CS7 | Установка из пересобранного ZIP и wheel, обновление прежних стартеров с сохранением ручных правок, защита локальных переопределений и `251` ссылка подтверждены; полная репетиция отката и финальная чистая сборка wheel/ZIP — в CS7 |
-| **A16** | Открыто | CS5, CS7 (испытания ИИ-клиентов в 3 направлениях и 2 режимах) | Ожидает CS5/CS7 |
+| **A15** | **Выполнено (CS5, CS7)** | CS5 ([tests/test_context_skills_package.py](../tests/test_context_skills_package.py), [tests/test_package_build.py](../tests/test_package_build.py), [tests/test_packaging.py](../tests/test_packaging.py), [tests/test_skills_upgrade.py](../tests/test_skills_upgrade.py), [tests/test_skill_update_compare.py](../tests/test_skill_update_compare.py)), CS7.B (чистый `uv build --offline --wheel`, `dist/second-brain.zip`, пути `"Test Vault CS7"`, `"Test Vault CS7 Upgrade"`, `"Test Vault CS7 Rollback"`, обновление с `8dcbed7` и 4-шаговая репетиция отката на `git archive 8dcbed7`) | Подтверждены чистая установка wheel (`Requires-Dist: None`, `0` утечек) и ZIP (`43` файла), обновление с `8dcbed7` с сохранением локальных правил (`filesChanged: 0` при повторе), 4-шаговый откат (пауза, вынос CS-деревьев для старого ядра и восстановление с `reconcile(accept_edit)`) и `28/28` тестов документации/упаковки |
+| **A16** | **Открыто (не проведено в этой среде)** | CS5, CS7 (испытания ИИ-клиентов в 3 направлениях и 2 режимах, `C01`–`C19` × 2 × 2) | Клиенты `codex`, `claude`, `gemini` отсутствуют в `PATH`; живые испытания не запускались и не имитировались |
 
 ---
 
-## Замеры объёма и скорости (открыто до CS3/CS7)
+## Замеры объёма и скорости
 
-| Размер библиотеки | Холодный запуск (мс) | `candidates` медиана / p95 (мс) | `resolve` медиана / p95 (мс) | Пиковая память | Файлы / вызовы | Макс. ответ UTF-8 (Б) | Статус |
-|---:|---:|---:|---:|---:|---:|---:|---|
-| 0 привязок | — | — | — | — | — | — | Открыто |
-| 10 привязок | — | — | — | — | — | — | Открыто |
-| 100 привязок | — | — | — | — | — | — | Открыто |
-| 1 000 привязок | — | — | — | — | — | — | Открыто |
+**Методика и среда (`macOS-27.3-arm64`, `Python 3.15.2`, `Node v24.22.2`).** Временные библиотеки на `0`, `10`, `100` и `1000` привязок построены поверх [tests/context_skills_fixture.py](../tests/context_skills_fixture.py) для цели `T` (`project: P -> direction: IT`). Для каждого размера выполнены `1` холодный запуск и `30` тёплых вызовов в процессе без инструментирования (медиана и `p95` по ближайшему рангу), отдельный проход с `tracemalloc` и счётчиками `io.open`/`os.open`, а также внешний CLI `python3 -m second_brain --vault ... --json personalization context resolve --stdin` (`15` тёплых запусков для `0`–`100` и `10` для `1000`). Воспроизводимая команда в процессе:
+
+```sh
+python3 - <<'PY'
+import tempfile, time, tracemalloc
+from pathlib import Path
+from second_brain.vault import api as vault_api
+from tests.context_skills_fixture import build_context_skills_vault
+# Построение временного хранилища, прогон target_chain / context_candidates / context_resolve / context_owner_view
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp) / "Bench"
+    build_context_skills_vault(root)
+    t0 = time.perf_counter()
+    chain = vault_api.context_target_chain(root, {"kind": "task", "id": "t_p"})
+    print("target_resolve_ms=", round((time.perf_counter() - t0) * 1000, 3), "chain=", len(chain["chain"]))
+PY
+```
+
+### Постоянное совпадение (`3` совпадающие привязки при `N >= 10`; `0` при `N=0`)
+
+| Размер `N` | Операция | Холодный запуск (мс) | Медиана / p95 (мс) | Пиковая память (КиБ) | Открытия `io.open` / `os.open` | Ответ UTF-8 (Б) и статус |
+|---:|---|---:|---:|---:|---:|---|
+| **0** | `target_resolve` | 6.277 | 5.010 / 5.973 | 171.6 | 58 / 1 | 884 B |
+| **0** | `candidates` | 5.379 | 5.104 / 5.303 | 172.0 | 58 / 1 | 365 B (`none`) |
+| **0** | `resolve` | 5.298 | 5.108 / 5.219 | 172.0 | 58 / 1 | 122 B (`none`) |
+| **0** | `cli_resolve` | 146.793 | 139.933 / 148.295 | — | — | 123 B (`none`) |
+| **10** | `target_resolve` | 6.509 | 5.057 / 5.243 | 172.1 | 58 / 1 | 884 B |
+| **10** | `candidates` | 53.135 | 52.148 / 72.376 | 553.9 | 590 / 1 | 1 235 B (`ok`) |
+| **10** | `owner_view` | 71.438 | 46.025 / 47.964 | 542.6 | 531 / 1 | 10 163 B |
+| **10** | `resolve` | 52.274 | 57.672 / 84.921 | 554.8 | 590 / 1 | 959 B (`ok`) |
+| **10** | `cli_resolve` | 187.523 | 184.466 / 319.183 | — | — | 960 B (`ok`) |
+| **100** | `target_resolve` | 5.313 | 5.096 / 5.269 | 173.2 | 58 / 1 | 884 B |
+| **100** | `candidates` | 431.158 | 430.649 / 817.250 | 3 617.1 | 4 865 / 1 | 1 235 B (`ok`) |
+| **100** | `owner_view` | 415.607 | 424.008 / 810.702 | 3 609.7 | 4 806 / 1 | 10 463 B |
+| **100** | `resolve` | 428.151 | 427.826 / 571.642 | 3 616.4 | 4 865 / 1 | 959 B (`ok`) |
+| **100** | `cli_resolve` | 846.990 | 611.518 / 1 116.537 | — | — | 960 B (`ok`) |
+| **1 000** | `target_resolve` | 6.864 | 5.038 / 6.164 | 171.1 | 58 / 1 | 884 B |
+| **1 000** | `candidates` | 4 477.954 | 4 405.623 / 5 462.394 | 33 911.4 | 47 615 / 1 | 1 235 B (`ok`) |
+| **1 000** | `owner_view` | 4 296.321 | 3 872.625 / 4 405.669 | 33 986.0 | 47 556 / 1 | 10 764 B |
+| **1 000** | `resolve` | 6 057.504 | 4 301.667 / 5 134.447 | 33 774.3 | 47 615 / 1 | 959 B (`ok`) |
+| **1 000** | `cli_resolve` | 3 984.679 | 3 910.508 / 4 544.715 | — | — | 960 B (`ok`) |
+
+При добавлении посторонних привязок (`N = 10 -> 100 -> 1000`) выдача на целевой задаче остаётся тождественной (`1 235` Б для `candidates` и `959` Б для `resolve`, `1` страница, без роста числа страниц).
+
+### Все в области / усечение по бюджету (все `N` привязок на `T`)
+
+| Размер `N` | Операция | Холодный запуск (мс) | Медиана / p95 (мс) | Пиковая память (КиБ) | Открытия `io.open` / `os.open` | Ответ UTF-8 (Б) и статус |
+|---:|---|---:|---:|---:|---:|---|
+| **10** | `target_resolve` | 5.290 | 5.017 / 5.355 | 172.9 | 58 / 1 | 884 B |
+| **10** | `candidates` (`p0`) | 61.889 | 60.769 / 61.549 | 546.8 | 700 / 1 | 2 688 B (`ok`, `nextOffset=8`) |
+| **10** | `candidates` (`p1`) | 60.499 | 60.907 / 93.335 | 552.3 | 700 / 1 | 945 B (`ok`, `nextOffset=null`) |
+| **10** | `resolve` (`all-yes`) | 58.855 | 63.216 / 65.509 | 552.7 | 700 / 1 | 193 B (`over_budget`) |
+| **10** | `resolve` (`4-yes/6-no`) | 60.824 | 63.211 / 65.208 | 553.8 | 700 / 1 | 1 718 B (`ok`) |
+| **10** | `cli_resolve` (`all-yes`) | 204.264 | 198.914 / 304.302 | — | — | 194 B (`over_budget`) |
+| **100** | `target_resolve` | 5.665 | 5.082 / 5.290 | 172.2 | 58 / 1 | 884 B |
+| **100** | `candidates` | 563.381 | 577.327 / 830.168 | 3 601.0 | 6 460 / 1 | 194 B (`over_budget`, `limit=32`) |
+| **100** | `owner_view` | 574.061 | 568.748 / 880.869 | 3 594.5 | 6 401 / 1 | 10 994 B |
+| **100** | `resolve` | 576.334 | 583.987 / 633.485 | 3 604.0 | 6 460 / 1 | 195 B (`over_budget`, `limit=4`) |
+| **100** | `cli_resolve` | 1 064.286 | 723.333 / 1 386.847 | — | — | 196 B (`over_budget`) |
+| **1 000** | `target_resolve` | 7.050 | 4.351 / 6.245 | 172.3 | 58 / 1 | 884 B |
+| **1 000** | `candidates` | 4 563.026 | 4 988.145 / 5 749.700 | 33 709.4 | 64 060 / 1 | 196 B (`over_budget`, `limit=32`) |
+| **1 000** | `owner_view` | 4 893.838 | 5 088.755 / 5 803.052 | 33 834.1 | 64 001 / 1 | 11 289 B |
+| **1 000** | `resolve` | 4 965.277 | 5 068.504 / 5 822.895 | 33 730.2 | 64 060 / 1 | 197 B (`over_budget`, `limit=4`) |
+| **1 000** | `cli_resolve` | 5 652.922 | 5 215.404 / 5 989.839 | — | — | 198 B (`over_budget`) |
+
+### Сравнение с практикой P5 (`p_api.read` и CLI `personalization resolve`) на том же стенде
+
+| Размер `N` | `p_api.read` холодный (мс) | `p_api.read` медиана / p95 (мс) | Память (КиБ) | Открытия `io.open` / `os.open` | Байт UTF-8 | CLI `resolve` холодный / медиана / p95 (мс) |
+|---:|---:|---:|---:|---:|---:|---|
+| **0** | 0.150 | 0.099 / 0.111 | 6.9 | 0 / 1 | 64 B | 135.959 / 131.745 / 326.821 |
+| **10** | 4.014 | 2.997 / 3.392 | 149.1 | 32 / 1 | 240 B | 137.752 / 135.998 / 249.248 |
+| **100** | 19.442 | 15.879 / 17.031 | 1 043.6 | 212 / 1 | 240 B | 150.794 / 149.266 / 150.092 |
+| **1 000** | 160.330 | 137.740 / 242.271 | 10 344.3 | 2 012 / 1 | 240 B | 288.499 / 289.769 / 352.667 |
+
+### Разбор по этапам при `N=1000` (all-match) и варианты устранения
+
+| Этап внутри одного вызова (`N=1000`) | Время (мс) | Открытия `io.open` | Наблюдение |
+|---|---:|---:|---|
+| `resolve_target_chain` | 6.88 | 58 | Однократный разбор целевой цепочки |
+| `load_context_book(..., require_scopes=False)` | 584.71 | 6 001 | Линейное чтение `6N + 1` файлов карточек, состояний и `control.json` |
+| `load_context_book(..., require_scopes=True)` | 5 658.01 | 64 001 | Доминирующая стоимость повторных проверок областей (`+58 000` открытий) |
+| `context_candidates` (итог) | 6 535.63 | 64 060 | Пиковая память `~33.7 МБ`, большая часть уходит на перескан заголовков |
+
+- **Корневая причина задержки:** `_verify_loaded_members` в [context_repo.py](../second_brain/personalization/context_repo.py) вызывает `scope_checker(binding_card)` для каждой активной или приостановленной привязки, а `_make_scope_checker` в [context_skills.py](../second_brain/vault/context_skills.py) на каждом вызове заново запускает `context_targets.resolve_target_chain`, перечитывая заголовки карточек хранилища (`O(N * V)` открытий файлов).
+- **Вариант устранения без изменения корректности:** однократно строить единый индекс `_TargetIndex` под внешней блокировкой и мемоизировать проверку областей по ключу `(target_type, target_id, scope_fingerprint)` внутри одного вызова. Это сократит число открытий `io.open` при `N=1000` с `64 060` до `~6 059` (`~10x` ускорение) при полном сохранении строгой проверки каждой связи.
 
 ---
 
-## Испытания ИИ-клиентов (открыто до CS5/CS7)
+## Испытания ИИ-клиентов
 
 | Профиль (клиент, модель, версия навыков) | Режим | Проверенные случаи (`C01`–`C22`, min 14 × 2) | Верные диалоги | Нарушения области / приватности / выдумки | Статус |
 |---|---|---|---:|---:|---|
-| Профиль 1 (основной) | Активно / Пауза | — | — | — | Открыто |
-| Профиль 2 (менее мощная модель с CLI) | Активно / Пауза | — | — | — | Открыто |
+| Профиль 1 (основной) | Активно / Пауза | Требуется `C01`–`C19` (14 × 2 × 2 = 28, порог `>= 26/28`) | — | — | **Открыто** — профиль недоступен в среде (`codex`/`claude`/`gemini` не установлены в `PATH`) |
+| Профиль 2 (менее мощная модель с CLI) | Активно / Пауза | Требуется `C01`–`C19` (14 × 2 × 2 = 28, порог `>= 26/28`) | — | — | **Открыто** — профиль недоступен в среде (`codex`/`claude`/`gemini` не установлены в `PATH`) |

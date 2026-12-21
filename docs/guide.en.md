@@ -19,7 +19,7 @@ For example, ask “What evidence supports this deadline?” The assistant finds
 
 | Ask in your own words | Skill or guide |
 |---|---|
-| “Remember that I start project reviews with risks” or “Why was that so brief?” | [Personalization](#personalization-and-feedback) · [Skill](../.agents/skills/brain-personalize/SKILL.md) |
+| “Remember that I start project reviews with risks” or “Why was that so brief?” | [Personalization](#personalization-and-feedback) · [Situational skills](#situational-skills) · [Skill](../.agents/skills/brain-personalize/SKILL.md) |
 | “This is my first visit. Help me save a note and find it by asking a question.” | [Getting started](../.agents/skills/brain-start/SKILL.md) |
 | “What did we decide for Маяк and Орбита? Where was it recorded?” | [Questions and sources](../.agents/skills/brain-ask/SKILL.md) |
 | “Compare two booking confirmations” or “Investigate a spike using the panel and logs.” | [Compare several sources](#digital-environments-and-the-analyst) |
@@ -66,6 +66,48 @@ All three switches start off. **Use preferences** lets the AI client receive mat
 - **Pause** can reveal a more general setting. **Revoke** retains history. Restoring creates a proposal. **Forget** previews the related versions and corrections and removes them after confirmation. Deleted request IDs block replay for 30 days. Backups, chat history and reports are separate.
 
 Cards live under `Settings/Preferences/`, `Settings/Glossary/` and `Settings/Workflows/`. Decisions live in `Settings/State/preferences/`. Changes in Obsidian require review. Compare the fields and version history. Run a vault check if a pair looks incomplete. The standalone command is `second-brain --vault "$VAULT" personalization check`. Keep the cards and state together when moving your vault. Upgrade the core and skills together. [Setup guide](macos-setup.md)
+
+### Situational skills
+
+Situational skills (`Settings/Workflows/Context/`) are reusable owner-authored Markdown methodologies bound to a specific target and trigger condition. Unlike legacy P5 answer preferences, they run autonomously through their own registry `Settings/State/preferences/context/control.json` (`enabled` and `proposals` default to on and do not depend on P5 pauses). Until the owner approves a skill and its binding in the dashboard, the AI client never receives its body.
+
+When to use each mechanism:
+- **`Settings/Workflows/Context/` (situational skills)** — when you want a domain methodology attached to a card or subtree (any of the 16 supported target kinds: vault, area, project, task, note, MCP source, person, team, plan, OKR objective, key result, saved Gantt group, weekly review, report issue, report series, or report template), with a plain-language condition (**When condition matches** or **Always**), inheritance (**Target and children**), and two-step selection before loading full bodies.
+- **`Settings/Preferences/` (legacy P5 preferences), `Settings/Glossary/`, `Settings/Workflows/`** — for global or area/project response formatting (`answer.detail`, `arrivals.basis`, `retrospective.order`), local glossary terms, and named read-only check workflows invoked by name.
+- **`Settings/Intake/`, `AGENTS.md`, and Gateway policies** — for mandatory per-area Inbox processing rules, client routing instructions in `AGENTS.md`, and external MCP read limits (system rules governing processing and access rather than target-bound methodologies).
+
+#### Without a terminal: create → check → fix → disable
+
+1. **Create.** Open the target card in the local dashboard (`work`, for example a project or area) and scroll to **Linked skills**. Choose **Create skill** (or **Bind existing** to attach a methodology from your library without duplicating its text). Enter a title, Markdown methodology text, select **When condition matches** (for instance, *“When assessing release readiness”*), applicable operations, and coverage (**Selected target only** or **Target and children**). Choose **Check changes**, review the **Client payload example** and affected bindings, then apply via the one-time preview token (**Create skill and binding**). Proposals submitted by an AI client from chat appear separately in **Inbox → Questions for the owner → Personalization suggestions** (labeled `context skill` separately from `P5 preference`, without changing the unread Inbox count), where you can **Accept**, **Edit and accept**, or **Reject** them.
+2. **Check.** In **Linked skills** on the card (or under **Personalization → Context skills**), choose **Why this choice?**. Inspect the target chain, set **Matches** / **Does not match** / **Unclear** for conditional rules, and click **Simulate selection** to reproduce the core decision with zero writes and zero AI calls.
+3. **Fix.** Open **Personalization → Context skills** and choose **Open full details** (or **Details**). Choose **Edit** (updates the shared skill to a new version across all its bindings), **Edit binding**, or **Fork for this card** for an independent copy. If a file under `Settings/Workflows/Context/` was edited in Obsidian or its parent changed, choose **Review**, inspect the diff, and apply **Accept edit**, **Restore approved**, or **Confirm scope**.
+4. **Disable.** To stop a rule without losing history, choose **Pause** on a single binding, on the skill, or toggle **Use context skills** (or **Chat suggestions**) off under **Context skills mode**. To retire or remove it, choose **Revoke** (retains version snapshots for **Restore**) or **Forget** (previews exact counts of deleted records, versions, and bindings first).
+
+#### Via AI client and CLI: create → check → fix → disable
+
+1. **Create (propose).** Ask in chat: *“Remember for project p-example a ‘Release readiness’ methodology: when assessing release risk, check blockers and test status.”* The assistant runs a preview, shows the draft and target to you, and only then submits a proposal (using `receipt` with the same `requestId` on uncertain outcomes; the CLI has no owner-approval command — only the owner approves in the dashboard):
+
+```sh
+second-brain --vault "$VAULT" --json personalization context preview --stdin <<'JSON'
+{"audience":"owner","change":{"action":"save_pair","skill":{"title":"Release readiness","body":"Check blockers and the latest test result."},"binding":{"target":{"kind":"project","id":"p-example"},"coverage":"self","operations":["analyze"],"purpose":"owner","match":"when","condition":"When assessing release readiness"}}}
+JSON
+```
+
+The client then passes the returned `revision` and a fresh UUIDv4 `requestId` to `personalization context propose --stdin`, and the owner accepts the proposal in `work` (Inbox or Personalization).
+
+2. **Check.** Run non-disclosing integrity diagnostics with `check`, or inspect two-step selection via `candidates` → `resolve` (and `verify` before dependent writes):
+
+```sh
+second-brain --vault "$VAULT" --json personalization context check --stdin <<< '{}'
+second-brain --vault "$VAULT" --json personalization context candidates --stdin <<'JSON'
+{"target":{"kind":"project","id":"p-example"},"operation":"analyze","audience":"owner","purpose":"owner"}
+JSON
+```
+
+After evaluating `when` conditions, the client sends `revision` and `votes` to `personalization context resolve --stdin` to load only the winning bodies.
+
+3. **Fix.** To refine an existing skill from chat, the assistant first fetches its `id` and `revision` without loading the body using `preview` with `lookup` (`{"audience":"owner","lookup":{"kind":"context_skill","title":"Release readiness"}}`), then submits the updated `change` via `preview` → `propose` for owner approval in the dashboard. If `context check` flags drift after an Obsidian edit (`needs_review`), reconcile it with **Review** in the dashboard.
+4. **Disable.** For a one-off exclusion in chat, say *“Without my methodologies today”* (`withoutPersonalization: true`) or skip a single skill by name (`skipSkillIds`). To disable permanently, pause the binding, the skill, or **Use context skills** in the dashboard (`#personalization?section=context`); `candidates` then returns `disabled` or `none` with zero bodies exposed. See [Entities and vault folders](entities-and-folders.en.md) and the [selection protocol reference](../.agents/skills/brain-personalize/references/context-skills.md).
 
 ## Connections and limits
 
