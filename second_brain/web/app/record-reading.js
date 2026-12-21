@@ -4,6 +4,7 @@ import {uiText} from "../shared/i18n.js";
 import {node, link, notice, recordURL} from "../shared/dom.js";
 import {renderSourceLines, sourceTextLines} from "../shared/source-lines.js";
 import {recordDocument, recordSection} from "../shared/record-document.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 
 const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
 
@@ -94,4 +95,21 @@ export function showRecordText(main, record, params, panel, meta) {
     if (heading) heading.scrollIntoView({block: "start"});
     else meta.append(node("p", "muted", uiText("Раздел «") + params.get("section") + uiText("» не найден.")));
   }
+}
+
+export async function mountRecordContextSkills(main, ctx, record, version, directionTitle = "") {
+  if (!record || (record.type !== "project" && record.type !== "direction")) return;
+  if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("data-owner") === "0") return;
+  if (ctx.getPageVersion && version !== ctx.getPageVersion()) return;
+  await mountTargetContextSkills(main, {
+    api: ctx.api,
+    target: {kind: record.type, id: record.id},
+    targetTitle: record.title || record.id,
+    directionId: record.type === "project" ? (record.direction || "") : "",
+    directionTitle,
+    root: record.root || "",
+    vaultName: record.vaultName || "",
+    getPageVersion: ctx.getPageVersion,
+    pageVersion: version,
+  });
 }

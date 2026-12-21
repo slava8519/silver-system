@@ -5,6 +5,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {actions, aspects, dateTime, describeError, operations, origins, scopeLabel, states, valueLabel} from "./labels.js";
 import {scopeCode, scopeFields, scopePicker, selectField} from "./controls.js";
 import {previewExample, review} from "./review.js";
+import {mountContextPanel} from "./context-panel.js";
 
 const primary = "button button-primary";
 const secondary = "button button-secondary";
@@ -240,18 +241,57 @@ function savedMessage(result) {
   return uiText("Изменения сохранены.");
 }
 
+function sectionNav(active, onSelect) {
+  const nav = el("nav", {className:"ctx-section-nav", "aria-label":uiText("Разделы персонализации")});
+  for (const [id, label] of [["preferences", uiText("Предпочтения и сценарии")], ["context", uiText("Ситуативные навыки")]]) {
+    const tab = button(label, "", () => onSelect(id));
+    tab.dataset.ctxSection = id;
+    if (active === id) tab.setAttribute("aria-current", "page");
+    nav.append(tab);
+  }
+  return nav;
+}
+
 export async function personalizationPage(view, params, api) {
   const {name, root, binding} = await api("planning-vault");
   if (!view.isConnected) return;
   const request = (endpoint, payload = {}) => api("personalization/" + endpoint, payload, binding);
+  const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
   const filter = {scope:"", operation:"", tab:Object.hasOwn(tabTitles, params.get("view")) ? params.get("view") : "active"};
+  let activeSection = params.get("section") === "context" || params.get("view") === "context" ? "context" : "preferences";
+  let cachedAreas = null;
   let revision = 0;
+
+  function switchSection(next) {
+    if (activeSection === next) return;
+    activeSection = next;
+    if (typeof globalThis.location === "object" && globalThis.location.hash?.startsWith("#personalization")) {
+      globalThis.history?.replaceState?.(globalThis.history.state, "", next === "context" ? "#personalization?section=context" : "#personalization");
+    }
+    refresh();
+  }
+
   async function refresh(action = "", result = null) {
     if (!view.isConnected) return;
     const ticket = ++revision;
     try {
+      if (activeSection === "context") {
+        const areas = cachedAreas || await request("view").catch(() => ({directions:[], projects:[]}));
+        if (!view.isConnected || ticket !== revision) return;
+        cachedAreas = {directions: areas.directions || [], projects: areas.projects || []};
+        const head = pageHead(name, uiText("Персонализация"));
+        head.classList.add("pref-head");
+        const ctxHost = node("div", "ctx-host");
+        view.replaceChildren(head, sectionNav("context", switchSection), ctxHost);
+        await mountContextPanel(ctxHost, {
+          request: ctxRequest, vault: name, root,
+          directions: cachedAreas.directions, projects: cachedAreas.projects,
+        });
+        return;
+      }
       const data = await request("view");
       if (!view.isConnected || ticket !== revision) return;
+      cachedAreas = {directions: data.directions || [], projects: data.projects || []};
       const updated = data.items.find(row => row.id === result?.id);
       if (updated && ["save", "accept", "signal", "restore"].includes(action)) {
         filter.tab = tabFor(updated);
@@ -266,7 +306,7 @@ export async function personalizationPage(view, params, api) {
       why.dataset.action = "resolve";
       const head = pageHead(name, uiText("Персонализация"), why, add);
       head.classList.add("pref-head");
-      view.replaceChildren(head);
+      view.replaceChildren(head, sectionNav("preferences", switchSection));
       const paused = !ctx.enabled && ctx.items.length > 0;
       const modes = modePanel(ctx);
       add.disabled = paused;

@@ -175,7 +175,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(415, {"error": "Ожидался запрос JSON."})
             return
         # JSON escapes can use six bytes for one character of pasted text.
-        json_limit = 6 * MAX_TEXT_BYTES + 4096 if capture_text else 64000
+        json_limit = 65536 if path.startswith("/api/personalization/") else (
+            6 * MAX_TEXT_BYTES + 4096 if capture_text else 64000
+        )
         if path in (
             "/api/reports/issue",
             "/api/reports/template",

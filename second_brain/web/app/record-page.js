@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "../shared/dom.js";
 import {icon} from "../shared/icons.js";
-import {recordActions, recordFacts, showRecordText} from "./record-reading.js";
+import {mountRecordContextSkills, recordActions, recordFacts, showRecordText} from "./record-reading.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {displayRole, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
 import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
@@ -21,9 +21,11 @@ async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
     const context = await api("workspace/context?directions=1").catch(() => null);
     if (version !== getPageVersion() || !context) return;
     const direction = context.directions.find(item => item.id === record.direction);
-    if (direction) area.textContent = direction.title;
-    else area.replaceWith(uiText("Направление не найдено"));
-    return;
+    if (direction) {
+      area.textContent = direction.title;
+      return direction.title;
+    } else area.replaceWith(uiText("Направление не найдено"));
+    return "";
   }
   const related = section(uiText("Связанные карточки"));
   const shortcuts = node("div", "work-tools");
@@ -118,5 +120,6 @@ export async function recordPage(main, ctx, recordId, params, version, openEdito
     if (!showEnvironment(record, ctx, params, header, panel, meta, full)) showRecordText(main, record, params, panel, meta);
   }
   if (openEditor && edit.isConnected) await openCardEditor();
-  await loadRecordRelations(main, ctx, record, id, version, areaLine);
+  const directionTitle = await loadRecordRelations(main, ctx, record, id, version, areaLine);
+  if (isStream) await mountRecordContextSkills(main, ctx, record, version, directionTitle || "");
 }

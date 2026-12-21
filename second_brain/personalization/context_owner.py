@@ -113,6 +113,7 @@ def context_owner_view_data(
             skill_card = _card_or_snapshot(book, skill_item) if skill_item else None
             row["skillId"] = card.get("skillId") if card else None
             row["skillTitle"] = skill_card.get("title") if skill_card else None
+            row["skillVersion"] = skill_item["version"] if skill_item else None
             row["target"] = card.get("target") if card else None
             row["coverage"] = card.get("coverage") if card else None
             row["operations"] = card.get("operations") if card else None

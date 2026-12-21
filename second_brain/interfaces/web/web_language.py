@@ -187,6 +187,15 @@ def _translate_draft_response(data: Mapping[str, Any], result: dict[str, Any]) -
 
 def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """Translate transport-owned fields only. An answer or saved reason is source data."""
+    if path.startswith("/api/personalization/context/"):
+        context_out: dict[str, Any] = dict(data)
+        if "error" in data:
+            context_out["error"] = english_message(str(data["error"]))
+        if isinstance(data.get("message"), str):
+            context_out["message"] = english_message(data["message"])
+        if isinstance(data.get("warnings"), list):
+            context_out["warnings"] = [_warning(w) for w in data["warnings"]]
+        return context_out
     if "error" in data:
         return {**data, "error": english_message(str(data["error"]))}
     result: dict[str, Any] = dict(data)

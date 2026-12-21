@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import hmac
 import json
@@ -18,6 +19,39 @@ class OwnerPanel:
     def __init__(self) -> None:
         self.lock = Lock()
         self.pending: dict[str, tuple[float, bytes]] = {}
+        self.context_pending: dict[str, tuple[float, bytes, dict[str, str], str | None]] = {}
+
+    def issue_context_token(
+        self,
+        digest: bytes,
+        reserved_ids: Mapping[str, str],
+        target_fp: str | None,
+    ) -> str:
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            now = monotonic()
+            self.context_pending = {k: v for k, v in self.context_pending.items() if v[0] > now}
+            if len(self.context_pending) >= 128:
+                del self.context_pending[next(iter(self.context_pending))]
+            self.context_pending[token] = (now + 300, digest, dict(reserved_ids), target_fp)
+        return token
+
+    def consume_context_token(self, token: str, digest: bytes) -> tuple[dict[str, str], str | None]:
+        with self.lock:
+            entry = self.context_pending.get(token)
+            if not entry:
+                raise ValueError("review_required")
+            if entry[0] <= monotonic():
+                self.context_pending.pop(token, None)
+                raise ValueError("review_required")
+            if not hmac.compare_digest(entry[1], digest):
+                raise ValueError("review_required")
+            self.context_pending.pop(token, None)
+        return dict(entry[2]), entry[3]
+
+    def clear_context_tokens(self) -> None:
+        with self.lock:
+            self.context_pending.clear()
 
     def _issue(self, digest: bytes) -> str:
         token = secrets.token_urlsafe(32)
@@ -38,6 +72,10 @@ class OwnerPanel:
     def request(
         self, root: Path, endpoint: str, data: dict[str, Any],
     ) -> tuple[int, dict[str, Any]]:
+        if endpoint.startswith("context/"):
+            from . import context_skills_web
+
+            return context_skills_web.handle_context_request(self, root, endpoint.removeprefix("context/"), data)
         try:
             return 200, self._dispatch(root, endpoint, data)
         except ValueError as exc:
