@@ -69,7 +69,7 @@
       "coverage": "self", "purpose": "owner", "group": "priorities", "order": 100
     },
     "b12": {
-      "scope": "V", "skill": "attribution", "operations": ["create", "change", "intake"], "match": "always",
+      "scope": "V", "skill": "attribution", "operations": ["change", "create", "intake"], "match": "always",
       "coverage": "subtree", "purpose": "owner", "group": "attribution", "order": 0
     },
     "b13": {
