@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .policy import Profile, Rule
+from .policy import Profile, Rule, RuleV2
 
 Json = dict[str, Any]
 
@@ -13,7 +13,7 @@ Json = dict[str, Any]
 class Route:
     source: str
     tool: str
-    rule: Rule
+    rule: Rule | RuleV2
 
     @property
     def target(self) -> str:

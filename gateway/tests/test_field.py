@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from mcp import types
-from second_brain_gateway.defaults import group_limits, tool_limits
+from second_brain_gateway.bundle import Bundle
+from second_brain_gateway.defaults import VERSION_V2, group_limits, tool_limits
 from second_brain_gateway.policy import Profile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -184,3 +185,65 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError, "ambiguous"):
                     await start("sample")
                 pin.assert_not_awaited()
+
+
+class V2FieldTests(unittest.TestCase):
+    def test_field_profile_v2_builder_and_tools_list_isolation(self) -> None:
+        lab = Mock(project=RUN, path=Path("."))
+        lab.name = "delivery"
+        exported = {k: {"args": [str(gateway_check.HERE / "bridge.py"), lab.name, k]} for k in gateway_check.RULES}
+        with patch.object(gateway_check, "read", return_value={"mcpServers": exported}):
+            raw_cfg = field.field_profile_v2(lab)
+        profile = Profile.model_validate(raw_cfg)
+        self.assertEqual(profile.policyVersion, VERSION_V2)
+
+        orders_rule = profile.rule("logs-lab__orders")
+        self.assertEqual(orders_rule.queryMode, "builder")
+        self.assertEqual(orders_rule.textFields, ["data[].line"])
+        self.assertEqual(orders_rule.queryBuilder.format, "json")
+
+        kube_rule = profile.rule("logs-lab__kube_state")
+        self.assertEqual(kube_rule.queryMode, "builder")
+        self.assertEqual(kube_rule.queryBuilder.format, "raw")
+        self.assertEqual(kube_rule.queryBuilder.allowedFilters, {})
+        self.assertEqual(kube_rule.queryBuilder.requiredFilters, [])
+
+        v2_cat = gateway_check.v2_catalog()
+        field_cat = {
+            "metrics-lab__get_dashboard_panel_queries": v2_cat["metrics__dashboard"],
+            "metrics-lab__query_prometheus": v2_cat["metrics__panels"],
+            "logs-lab__orders": v2_cat["logs__orders"],
+            "logs-lab__kube_state": v2_cat["logs__kube_state"],
+            "logs-lab__service_logs": v2_cat["logs__orders"],
+            "traces-lab__get_tempo_trace": v2_cat["traces__by_id"],
+            "code-lab__get_file_contents": v2_cat["code__excerpt"],
+        }
+        gw_bundle = Bundle({"config": raw_cfg, "catalog": field_cat})
+        exposed = {item["name"]: item["inputSchema"] for item in gw_bundle.exposed("delivery-lab")}
+        for log_name in ("logs-lab__orders", "logs-lab__kube_state", "logs-lab__service_logs"):
+            self.assertNotIn("logql", exposed[log_name]["properties"])
+            self.assertIn("service", exposed[log_name]["properties"])
+        self.assertIn("filters", exposed["logs-lab__orders"]["properties"])
+        self.assertNotIn("filters", exposed["logs-lab__kube_state"]["properties"])
+
+    def test_summarize_log_completeness_and_offline_v2_check(self) -> None:
+        at_limit = field.summarize_log_completeness([{"line": "x"}] * 25, 25)
+        self.assertTrue(at_limit["incomplete"])
+        self.assertEqual(at_limit["reason"], "page_limit_reached")
+
+        proven_more = field.summarize_log_completeness([{"line": "x"}] * 5, 25, total_available=12)
+        self.assertTrue(proven_more["incomplete"])
+
+        complete = field.summarize_log_completeness([{"line": "x"}] * 5, 25, total_available=5)
+        self.assertFalse(complete["incomplete"])
+        self.assertEqual(complete["reason"], "")
+
+        with patch("socket.socket.connect", side_effect=AssertionError("offline check must not touch network")):
+            summary = gateway_check.offline_v2_check(RUN)
+        self.assertEqual(summary["mode"], "offline_controlled")
+        self.assertFalse(summary["liveStack"])
+        self.assertEqual(summary["preset"], VERSION_V2)
+        self.assertEqual(summary["preparedOk"], 5)
+        self.assertEqual(summary["rejectedOk"], 6)
+        self.assertEqual(summary["redactions"], {"FIELD_REMOVED": 1, "SECRET_BEARER": 1})
+        self.assertTrue(summary["incompleteOnLimit"])

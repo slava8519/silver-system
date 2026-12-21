@@ -9,16 +9,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from second_brain.gateway import api
 
 from . import wire
+from .builder import self_check_builder, validate_shop_lab_labels
 from .bundle import Bundle, Json, installed, pin, read, read_only_conflict, write_new
-from .defaults import VERSION, defaults
+from .defaults import VERSION, VERSION_V2, defaults
 from .draft import draft
-from .policy import Profile, compact, digest
-from .runtime import Runtime
+from .policy import Profile, RuleV2, compact, digest
+from .redaction import compile_custom_key_pattern
+from .runtime import Runtime, clean
 
 
 def parser() -> argparse.ArgumentParser:
@@ -39,6 +42,8 @@ def parser() -> argparse.ArgumentParser:
         "resume": "Reopen admission for a route.",
     }.items():
         sub = commands.add_parser(name, help=help_text)
+        if name == "defaults":
+            sub.add_argument("--preset", choices=(VERSION, VERSION_V2), default=VERSION)
         if name == "draft":
             sub.add_argument("--spec", type=Path, required=True)
         if name == "inspect":
@@ -72,23 +77,88 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
-def cases(bundle: Bundle, environment: str, data: Json) -> Json:
-    bundle.exposed(environment)
-    if set(data) != {"cases"} or not isinstance(data["cases"], list) or not data["cases"]:
+def _evaluate_policy_cases(bundle: Bundle, environment: str, raw_cases: Any) -> list[Json]:
+    if not isinstance(raw_cases, list) or not raw_cases:
         raise ValueError("invalid_cases")
-    decisions = []
-    for case in data["cases"]:
-        if (set(case) != {"tool", "arguments", "expect"} or case["expect"] not in ("allow", "deny")
-                or not isinstance(case["arguments"], dict) or not isinstance(case["tool"], str)):
+    allowed_keys = {"tool", "arguments", "expect", "expectReason", "expectDetail"}
+    required_keys = {"tool", "arguments", "expect"}
+    decisions: list[Json] = []
+    for case in raw_cases:
+        if not isinstance(case, dict) or not required_keys <= set(case) <= allowed_keys:
             raise ValueError("invalid_cases")
-        verdict, reason = "allow", ""
+        if case["expect"] not in ("allow", "deny") or not isinstance(case["arguments"], dict) or not isinstance(case["tool"], str):
+            raise ValueError("invalid_cases")
+        if case["expect"] == "allow" and ("expectReason" in case or "expectDetail" in case):
+            raise ValueError("invalid_cases")
+        if "expectReason" in case and not isinstance(case["expectReason"], str):
+            raise ValueError("invalid_cases")
+        if "expectDetail" in case and not isinstance(case["expectDetail"], str):
+            raise ValueError("invalid_cases")
+        verdict, reason, detail = "allow", "", ""
         try:
             bundle.check(environment, case["tool"], case["arguments"])
         except ValueError as exc:
             verdict = "deny"
             reason = str(exc) if str(exc) in {"scope", "window", "rows", "arguments", "schema", "query"} else "policy"
-        decisions.append({"decision": verdict, "reason": reason, "matched": case["expect"] == verdict})
-    return {"ok": all(row["matched"] for row in decisions), "revision": bundle.revision, "decisions": decisions}
+            detail = str(getattr(exc, "detail", "") or "")
+        matched = case["expect"] == verdict
+        if "expectReason" in case:
+            matched = matched and (case["expectReason"] == reason)
+        if "expectDetail" in case:
+            matched = matched and (case["expectDetail"] == detail)
+        row: Json = {"decision": verdict, "reason": reason, "matched": matched}
+        if detail or "expectDetail" in case:
+            row["detail"] = detail
+        decisions.append(row)
+    return decisions
+
+
+def _evaluate_redaction_cases(bundle: Bundle, environment: str, raw_cases: Any) -> list[Json]:
+    if not isinstance(raw_cases, list):
+        raise ValueError("invalid_cases")
+    allowed_keys = {"tool", "reply", "expectResult", "expectError"}
+    decisions: list[Json] = []
+    for case in raw_cases:
+        if not isinstance(case, dict) or not set(case) <= allowed_keys:
+            raise ValueError("invalid_cases")
+        if not isinstance(case.get("tool"), str) or not isinstance(case.get("reply"), dict):
+            raise ValueError("invalid_cases")
+        has_result = "expectResult" in case
+        has_error = "expectError" in case
+        if has_result == has_error:
+            raise ValueError("invalid_cases")
+        if has_result and not isinstance(case["expectResult"], dict):
+            raise ValueError("invalid_cases")
+        if has_error and not isinstance(case["expectError"], str):
+            raise ValueError("invalid_cases")
+        route = bundle.route(environment, case["tool"])
+        try:
+            actual = clean(case["reply"], route.rule)
+        except ValueError as exc:
+            err_reason = str(exc) if str(exc) in {"redaction", "response_size", "upstream"} else "redaction"
+            matched = has_error and (err_reason == case["expectError"])
+            decisions.append({"matched": matched, "decision": "error", "reason": err_reason})
+        else:
+            matched = has_result and (actual == case["expectResult"])
+            decisions.append({"matched": matched, "decision": "ok", "reason": ""})
+    return decisions
+
+
+def cases(bundle: Bundle, environment: str, data: Json) -> Json:
+    bundle.exposed(environment)
+    if not isinstance(data, dict) or not {"cases"} <= set(data) <= {"cases", "redactionCases"}:
+        raise ValueError("invalid_cases")
+    decisions = _evaluate_policy_cases(bundle, environment, data["cases"])
+    if "redactionCases" not in data:
+        return {"ok": all(row["matched"] for row in decisions), "revision": bundle.revision, "decisions": decisions}
+    redaction_decisions = _evaluate_redaction_cases(bundle, environment, data["redactionCases"])
+    ok = all(row["matched"] for row in decisions) and all(row["matched"] for row in redaction_decisions)
+    return {
+        "ok": ok,
+        "revision": bundle.revision,
+        "decisions": decisions,
+        "redactionDecisions": redaction_decisions,
+    }
 
 
 def changes(home: Path, bundle: Bundle, environment: str, replace: bool) -> Json:
@@ -136,14 +206,56 @@ def _status(args: argparse.Namespace) -> Json:
     return api.status(args.home, args.vault, include_active=True, previous_device=getattr(args, "previous_device", None))
 
 
+def _lint_profile(data: Json, profile: Profile) -> Json:
+    is_shop_lab = profile.profile == "delivery-lab" or any(
+        isinstance(rule, RuleV2)
+        and rule.queryBuilder is not None
+        and rule.queryBuilder.fixedLabels.get("environment") == "shop-lab"
+        for source in profile.sources.values()
+        for rule in source.tools.values()
+    )
+    query_modes: set[str] = set()
+    categories: set[str] = set()
+    limits: dict[str, Json] = {}
+    for src_name, source in profile.sources.items():
+        wire.validate_server(source.server)
+        for tool_name, rule in source.tools.items():
+            Draft202012Validator.check_schema(rule.input_schema())
+            Draft202012Validator.check_schema(rule.upstream_schema())
+            if isinstance(rule, RuleV2):
+                compile_custom_key_pattern(rule.redactText.customKeyNames)
+                query_modes.add(rule.queryMode)
+                categories.update(rule.redactText.categories)
+                if rule.queryMode == "builder" and rule.queryBuilder is not None:
+                    self_check_builder(rule.queryBuilder)
+                    if is_shop_lab:
+                        validate_shop_lab_labels(rule.queryBuilder.fixedLabels)
+                limits[f"{src_name}__{tool_name}"] = {
+                    "kind": rule.kind,
+                    "queryMode": rule.queryMode,
+                    "responseFormat": rule.responseFormat,
+                    "windowSeconds": rule.window.seconds if rule.window else 0,
+                    "maxRows": rule.rows.maximum if rule.rows else rule.lines.count if rule.lines else 0,
+                    "maxBytes": rule.maxBytes,
+                }
+    summary: Json = {"ok": True, "config": digest(data), "sources": len(profile.sources)}
+    if profile.policyVersion:
+        summary["policyVersion"] = profile.policyVersion
+        summary["queryModes"] = sorted(query_modes)
+        summary["categories"] = sorted(categories)
+        summary["limits"] = limits
+    return summary
+
+
 async def execute(args: argparse.Namespace) -> Json | None:
     action = args.action
     if action == "defaults":
-        return defaults()
+        return defaults(args.preset)
     if action == "draft":
-        config = draft(read(args.spec))
+        spec_data = read(args.spec)
+        config = draft(spec_data)
         write_new(args.out, config)
-        return {"ok": True, "preset": VERSION, "config": digest(config), "sources": len(config["sources"])}
+        return {"ok": True, "preset": spec_data.get("preset", VERSION), "config": digest(config), "sources": len(config["sources"])}
     if action == "inspect":
         report = await inspect(read(args.server))
         write_new(args.out, report)
@@ -152,9 +264,7 @@ async def execute(args: argparse.Namespace) -> Json | None:
     if action == "lint":
         data = read(args.config)
         profile = Profile.model_validate(data)
-        for source in profile.sources.values():
-            wire.validate_server(source.server)
-        return {"ok": True, "config": digest(data), "sources": len(profile.sources)}
+        return _lint_profile(data, profile)
     if action == "pin":
         bundle = await pin(read(args.config))
         write_new(args.out, bundle.data)

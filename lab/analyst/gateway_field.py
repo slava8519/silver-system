@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from second_brain_gateway import bundle
-from second_brain_gateway.defaults import VERSION, tool_limits
+from second_brain_gateway.defaults import VERSION, VERSION_V2, tool_limits
 from second_brain_gateway.draft import draft
 
 from second_brain.gateway import api
@@ -112,6 +112,147 @@ def field_profile(lab: Lab) -> Json:
     return draft(dict(preset=VERSION, profile="delivery-lab", sources=routes,
                       groups={"grafana": "observability", "code-lab": "code"},
                       environments={"delivery-lab": tools}))
+
+
+def v2_logs_orders_binding(run: str, *, require_operation: bool = True) -> Json:
+    """Build a bounded-read-v2 + logql-builder-v1 (json) binding for order logs."""
+    scope(run)
+    return {
+        "kind": "logs",
+        "target": "query_loki_logs",
+        "description": "Sample master-api order logs via logql-builder-v1.",
+        "values": {"datasourceUid": ["shop-loki"]},
+        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+        "rowsField": "limit",
+        "queryMode": "builder",
+        "queryField": "logql",
+        "responseFormat": "json",
+        "redact": ["authorization", "session_token"],
+        "textFields": ["data[].line"],
+        "redactText": {"ruleset": "text-v1", "customKeyNames": ["client_secret"]},
+        "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "json",
+            "fixedLabels": {"environment": "shop-lab", "run_id": run},
+            "allowedServices": ["master-api"],
+            "allowedFilters": {
+                "operation": ["POST /orders"],
+                "shop_id": ["1", "2"],
+                "item_count": ["2", "8"],
+            },
+            "requiredFilters": ["operation"] if require_operation else [],
+        },
+    }
+
+
+def v2_logs_kube_state_binding(run: str) -> Json:
+    """Build a bounded-read-v2 + logql-builder-v1 (raw) binding for kube-state."""
+    scope(run)
+    return {
+        "kind": "logs",
+        "target": "query_loki_logs",
+        "description": "Read unstructured kube-state snapshots for this run.",
+        "values": {"datasourceUid": ["shop-loki"]},
+        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+        "rowsField": "limit",
+        "queryMode": "builder",
+        "queryField": "logql",
+        "responseFormat": "json",
+        "redact": [],
+        "textFields": ["data[].line"],
+        "redactText": {"ruleset": "text-v1"},
+        "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "raw",
+            "fixedLabels": {"environment": "shop-lab", "run_id": run},
+            "allowedServices": ["kube-state"],
+            "allowedFilters": {},
+            "requiredFilters": [],
+        },
+    }
+
+
+def v2_logs_service_binding(run: str) -> Json:
+    """Build a bounded-read-v2 + logql-builder-v1 (json) binding across delivery services."""
+    scope(run)
+    return {
+        "kind": "logs",
+        "target": "query_loki_logs",
+        "description": "Sample one delivery service stream with bounded filters.",
+        "values": {"datasourceUid": ["shop-loki"]},
+        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+        "rowsField": "limit",
+        "queryMode": "builder",
+        "queryField": "logql",
+        "responseFormat": "json",
+        "redact": ["authorization", "session_token"],
+        "textFields": ["data[].line"],
+        "redactText": {"ruleset": "text-v1"},
+        "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "json",
+            "fixedLabels": {"environment": "shop-lab", "run_id": run},
+            "allowedServices": ["master-api", "assembly", "products", "shops", "courier"],
+            "allowedFilters": {
+                "operation": ["POST /orders", "orders consume", "POST /deliver", "POST /shops", "POST /products"],
+                "shop_id": ["1", "2"],
+                "item_count": ["2", "8"],
+            },
+            "requiredFilters": [],
+        },
+    }
+
+
+def field_profile_v2(lab: Lab) -> Json:
+    """Rebuild lab routes under bounded-read-v2 + logql-builder-v1 without raw logql."""
+    routes = profile(lab)["sources"]
+    routes["metrics-lab"]["tools"] = {
+        "get_dashboard_panel_queries": {
+            "kind": "metadata", "description": "Check the approved delivery dashboard.",
+            "values": {"uid": [DASHBOARD_UID]}, "responseFormat": "json",
+        },
+        "query_prometheus": {
+            "kind": "metrics", "description": "Read bounded delivery panel series for this run.",
+            "values": {"datasourceUid": ["shop-prom"], "queryType": ["range"]},
+            "stepField": "stepSeconds", "stepSeconds": tool_limits("metrics")["stepSeconds"],
+            "query": {"field": "expr", "templates": list(metric_templates(lab.project).values())},
+            "window": {"start": "startTime", "end": "endTime"},
+            "queryMode": "templates", "responseFormat": "json",
+        },
+    }
+    routes["logs-lab"]["tools"] = {
+        "orders": v2_logs_orders_binding(lab.project),
+        "kube_state": v2_logs_kube_state_binding(lab.project),
+        "service_logs": v2_logs_service_binding(lab.project),
+    }
+    routes["traces-lab"]["tools"] = {"get_tempo_trace": {
+        "kind": "trace", "description": "Verify a full trace ID inside the episode.",
+        "values": {"datasourceUid": ["shop-tempo"]}, "traceField": "trace_id",
+        "window": {"start": "start", "end": "end"}, "responseFormat": "json",
+    }}
+    routes["code-lab"]["tools"] = {"get_file_contents": {
+        "kind": "code", "description": "Read numbered lines of assembly.py at the serving SHA.",
+        "values": {"owner": ["shop"], "repo": ["orders"], "path": ["assembly.py"], "with_lines": [True]},
+        "shaField": "sha", "lines": {"start": "start_line", "end": "end_line"}, "responseFormat": "json",
+    }}
+    tools = [source + "__" + name for source, route in routes.items() for name in route["tools"]]
+    return draft(dict(preset=VERSION_V2, profile="delivery-lab", sources=routes,
+                      groups={"grafana": "observability", "code-lab": "code"},
+                      environments={"delivery-lab": tools}))
+
+
+def summarize_log_completeness(rows: list[Any], limit: int, *, total_available: int | None = None) -> Json:
+    """Flag incomplete: true when a query hits the page limit without proof of completeness."""
+    hit_limit = len(rows) >= limit or (total_available is not None and total_available > len(rows))
+    return {
+        "rowsReturned": len(rows),
+        "limit": limit,
+        "incomplete": bool(hit_limit),
+        "reason": "page_limit_reached" if hit_limit else "",
+    }
 
 
 class Probe:

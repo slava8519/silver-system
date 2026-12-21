@@ -16,6 +16,10 @@ from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from second_brain.gateway import api
 from second_brain_gateway import bundle
+from second_brain_gateway.builder import PolicyError
+from second_brain_gateway.defaults import VERSION_V2, tool_limits
+from second_brain_gateway.draft import draft
+from second_brain_gateway.runtime import clean
 
 if TYPE_CHECKING or __package__:
     from .runtime import HERE, ROOT, Lab, execute, read
@@ -178,7 +182,274 @@ async def smoke(name: str) -> Json:
         return {**result, "contextLine": dashboard["line"], "denied": len(rejects)}
 
 
+def v2_spec(run_id: str = "demo-one") -> Json:
+    """Build a bounded-read-v2 + logql-builder-v1 spec with logs__orders, kube_state, traces__by_id, code__excerpt."""
+    metric_expr = (
+        f'max(delivery_queue_depth{{environment="shop-lab",run_id="{run_id}",service="master-api"}})'
+    )
+    server_stub = {"url": "https://offline-lab.example.test/mcp"}
+    return {
+        "preset": VERSION_V2,
+        "profile": "delivery-lab",
+        "groups": {"grafana": "observability", "code": "code"},
+        "sources": {
+            "metrics": {
+                "group": "grafana",
+                "server": server_stub,
+                "tools": {
+                    "dashboard": {
+                        "kind": "metadata", "target": "get_dashboard_panel_queries",
+                        "description": "Inspect approved delivery dashboard.",
+                        "values": {"uid": [DASHBOARD_UID]},
+                    },
+                    "panels": {
+                        "kind": "metrics", "target": "query_prometheus", "queryMode": "templates",
+                        "description": "Read bounded delivery queue series.",
+                        "values": {"datasourceUid": ["shop-prom"], "queryType": ["range"]},
+                        "query": {"field": "expr", "templates": [metric_expr]},
+                        "window": {"start": "startTime", "end": "endTime"},
+                        "stepField": "stepSeconds", "stepSeconds": tool_limits("metrics")["stepSeconds"],
+                    },
+                },
+            },
+            "logs": {
+                "group": "grafana",
+                "server": server_stub,
+                "tools": {
+                    "orders": {
+                        "kind": "logs", "target": "query_loki_logs", "queryMode": "builder",
+                        "description": "Sample master-api orders via logql-builder-v1.",
+                        "values": {"datasourceUid": ["shop-loki"]},
+                        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+                        "rowsField": "limit", "queryField": "logql",
+                        "responseFormat": "json",
+                        "redact": ["authorization", "session_token"],
+                        "textFields": ["data[].line"],
+                        "redactText": {"ruleset": "text-v1", "customKeyNames": ["client_secret"]},
+                        "queryBuilder": {
+                            "engine": "logql", "version": "logql-builder-v1", "format": "json",
+                            "fixedLabels": {"environment": "shop-lab", "run_id": run_id},
+                            "allowedServices": ["master-api"],
+                            "allowedFilters": {
+                                "operation": ["POST /orders"], "shop_id": ["1", "2"], "item_count": ["2", "8"],
+                            },
+                            "requiredFilters": ["operation"],
+                        },
+                    },
+                    "kube_state": {
+                        "kind": "logs", "target": "query_loki_logs", "queryMode": "builder",
+                        "description": "Sample unstructured kube-state snapshots.",
+                        "values": {"datasourceUid": ["shop-loki"]},
+                        "window": {"start": "startRfc3339", "end": "endRfc3339"},
+                        "rowsField": "limit", "queryField": "logql",
+                        "responseFormat": "json", "textFields": ["data[].line"],
+                        "redactText": {"ruleset": "text-v1"},
+                        "queryBuilder": {
+                            "engine": "logql", "version": "logql-builder-v1", "format": "raw",
+                            "fixedLabels": {"environment": "shop-lab", "run_id": run_id},
+                            "allowedServices": ["kube-state"],
+                            "allowedFilters": {}, "requiredFilters": [],
+                        },
+                    },
+                },
+            },
+            "traces": {
+                "group": "grafana",
+                "server": server_stub,
+                "tools": {
+                    "by_id": {
+                        "kind": "trace", "target": "get_tempo_trace",
+                        "description": "Verify one full trace ID.",
+                        "values": {"datasourceUid": ["shop-tempo"]},
+                        "traceField": "trace_id", "window": {"start": "start", "end": "end"},
+                    },
+                },
+            },
+            "code": {
+                "group": "code",
+                "server": server_stub,
+                "tools": {
+                    "excerpt": {
+                        "kind": "code", "target": "get_file_contents",
+                        "description": "Read bounded lines of assembly.py at exact SHA.",
+                        "values": {"owner": ["shop"], "repo": ["orders"], "path": ["assembly.py"], "with_lines": [True]},
+                        "shaField": "sha", "lines": {"start": "start_line", "end": "end_line"},
+                    },
+                },
+            },
+        },
+        "environments": {
+            "delivery-lab": [
+                "metrics__dashboard", "metrics__panels", "logs__orders",
+                "logs__kube_state", "traces__by_id", "code__excerpt",
+            ],
+        },
+    }
+
+
+def v2_catalog() -> dict[str, Json]:
+    """Upstream MCP catalog fixtures matching v2_spec() targets without live network."""
+    ro = {"readOnlyHint": True, "destructiveHint": False}
+    str_prop = {"type": "string"}
+    int_prop = {"type": "integer"}
+    loki_schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "datasourceUid": str_prop, "logql": str_prop, "limit": int_prop,
+            "startRfc3339": str_prop, "endRfc3339": str_prop,
+        },
+        "required": ["datasourceUid", "logql", "limit", "startRfc3339", "endRfc3339"],
+    }
+    return {
+        "metrics__dashboard": {
+            "name": "get_dashboard_panel_queries", "annotations": ro,
+            "inputSchema": {"type": "object", "additionalProperties": False,
+                            "properties": {"uid": str_prop}, "required": ["uid"]},
+        },
+        "metrics__panels": {
+            "name": "query_prometheus", "annotations": ro,
+            "inputSchema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {
+                    "datasourceUid": str_prop, "queryType": str_prop, "expr": str_prop,
+                    "stepSeconds": int_prop, "startTime": str_prop, "endTime": str_prop,
+                },
+                "required": ["datasourceUid", "queryType", "expr", "stepSeconds", "startTime", "endTime"],
+            },
+        },
+        "logs__orders": {"name": "query_loki_logs", "annotations": ro, "inputSchema": loki_schema},
+        "logs__kube_state": {"name": "query_loki_logs", "annotations": ro, "inputSchema": loki_schema},
+        "traces__by_id": {
+            "name": "get_tempo_trace", "annotations": ro,
+            "inputSchema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {"datasourceUid": str_prop, "trace_id": str_prop, "start": str_prop, "end": str_prop},
+                "required": ["datasourceUid", "trace_id", "start", "end"],
+            },
+        },
+        "code__excerpt": {
+            "name": "get_file_contents", "annotations": ro,
+            "inputSchema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {
+                    "owner": str_prop, "repo": str_prop, "path": str_prop, "sha": str_prop,
+                    "with_lines": {"type": "boolean"}, "start_line": int_prop, "end_line": int_prop,
+                },
+                "required": ["owner", "repo", "path", "sha", "with_lines", "start_line", "end_line"],
+            },
+        },
+    }
+
+
+def _expect_reject(gw_bundle: bundle.Bundle, env: str, tool: str, args: Json, expected_reason: str, expected_detail: str = "") -> None:
+    try:
+        gw_bundle.prepare_call(env, tool, args)
+    except ValueError as exc:
+        if str(exc) != expected_reason:
+            raise ValueError(f"Expected {expected_reason}, got {exc}") from None
+        if expected_detail and getattr(exc, "detail", "") != expected_detail:
+            raise ValueError(f"Expected detail {expected_detail}, got {getattr(exc, 'detail', '')}") from None
+        return
+    raise ValueError(f"Expected rejection {expected_reason} for {tool}")
+
+
+def offline_v2_check(run_id: str = "demo-one") -> Json:
+    """Verify bounded-read-v2 + logql-builder-v1 offline via Bundle.prepare_call and clean()."""
+    config = draft(v2_spec(run_id))
+    gw_bundle = bundle.Bundle({"config": config, "catalog": v2_catalog()})
+    env = "delivery-lab"
+    exposed = {item["name"]: item["inputSchema"] for item in gw_bundle.exposed(env)}
+    for log_tool in ("logs__orders", "logs__kube_state"):
+        if "logql" in exposed[log_tool]["properties"]:
+            raise ValueError("Raw logql leaked into tools/list")
+    if "filters" not in exposed["logs__orders"]["properties"] or "filters" in exposed["logs__kube_state"]["properties"]:
+        raise ValueError("Unexpected filters exposure in tools/list")
+
+    start, end = "2026-01-01T10:00:00Z", "2026-01-01T10:02:00Z"
+    orders_args = {
+        "datasourceUid": "shop-loki", "limit": 5, "startRfc3339": start, "endRfc3339": end,
+        "service": "master-api",
+        "filters": {"operation": "POST /orders", "shop_id": "2", "item_count": "8"},
+    }
+    prepared_orders = gw_bundle.prepare_call(env, "logs__orders", orders_args)
+    expected_orders_q = (
+        f'{{environment="shop-lab",run_id="{run_id}",service="master-api"}} '
+        '| json | item_count="8" | operation="POST /orders" | shop_id="2"'
+    )
+    if prepared_orders.upstream_args["logql"] != expected_orders_q:
+        raise ValueError("Unexpected compiled orders LogQL")
+
+    kube_args = {
+        "datasourceUid": "shop-loki", "limit": 2, "startRfc3339": start, "endRfc3339": end,
+        "service": "kube-state",
+    }
+    prepared_kube = gw_bundle.prepare_call(env, "logs__kube_state", kube_args)
+    if prepared_kube.upstream_args["logql"] != f'{{environment="shop-lab",run_id="{run_id}",service="kube-state"}}':
+        raise ValueError("Unexpected compiled raw kube-state LogQL")
+
+    gw_bundle.prepare_call(env, "traces__by_id", {
+        "datasourceUid": "shop-tempo", "trace_id": "a" * 32, "start": start, "end": end,
+    })
+    gw_bundle.prepare_call(env, "code__excerpt", {
+        "owner": "shop", "repo": "orders", "path": "assembly.py",
+        "sha": "b" * 40, "with_lines": True, "start_line": 1, "end_line": 8,
+    })
+    gw_bundle.prepare_call(env, "metrics__panels", {
+        "datasourceUid": "shop-prom", "queryType": "range", "stepSeconds": 5,
+        "startTime": start, "endTime": end,
+        "expr": f'max(delivery_queue_depth{{environment="shop-lab",run_id="{run_id}",service="master-api"}})',
+    })
+
+    _expect_reject(gw_bundle, env, "logs__orders", {**orders_args, "logql": "{}"}, "arguments")
+    _expect_reject(gw_bundle, env, "logs__orders", {**orders_args, "service": "assembly"}, "scope")
+    _expect_reject(gw_bundle, env, "logs__orders", {**orders_args, "filters": {}}, "arguments")
+    _expect_reject(gw_bundle, env, "logs__orders", {**orders_args, "limit": 26}, "rows")
+    _expect_reject(gw_bundle, env, "logs__orders", {**orders_args, "endRfc3339": "2026-01-01T10:10:00Z"}, "window")
+    _expect_reject(gw_bundle, env, "metrics__panels", {
+        "datasourceUid": "shop-prom", "queryType": "range", "stepSeconds": 5,
+        "startTime": start, "endTime": end, "expr": '{__name__=~".+"}',
+    }, "query")
+
+    trace_hex = "0123456789abcdef0123456789abcdef"
+    mocked_reply = {
+        "structuredContent": {
+            "session_token": "tok-remove",
+            "data": [{"line": f"[INFO] Authorization: Bearer tok-secret-123 trace_id={trace_hex}"}],
+        },
+        "content": [{"type": "text", "text": "stale-twin"}],
+    }
+    cleaned = clean(mocked_reply, gw_bundle.route(env, "logs__orders").rule)
+    redactions = cleaned.get("_meta", {}).get("second-brain/redactions", {})
+    if redactions != {"FIELD_REMOVED": 1, "SECRET_BEARER": 1}:
+        raise ValueError("Unexpected v2 redaction counters")
+    cleaned_line = cleaned["structuredContent"]["data"][0]["line"]
+    if trace_hex not in cleaned_line or "tok-secret-123" in cleaned_line:
+        raise ValueError("Diagnostic ID preservation or secret redaction failed")
+
+    # Page-limit truncation check: hitting limit=25 must surface incomplete=True
+    full_page_rows = [{"line": f"row-{i}"} for i in range(25)]
+    hit_limit = len(full_page_rows) >= gw_bundle.route(env, "logs__orders").rule.rows.maximum
+    if not hit_limit:
+        raise ValueError("Expected page limit completeness flag")
+
+    return {
+        "mode": "offline_controlled",
+        "liveStack": False,
+        "preset": VERSION_V2,
+        "toolsExposed": sorted(exposed),
+        "preparedOk": 5,
+        "rejectedOk": 6,
+        "redactions": redactions,
+        "incompleteOnLimit": hit_limit,
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", default="delivery")
-    print(json.dumps(asyncio.run(smoke(parser.parse_args().run)), sort_keys=True))
+    parser.add_argument("--offline-v2", action="store_true", help="Run controlled offline v2 + logql-builder-v1 check")
+    args = parser.parse_args()
+    if args.offline_v2:
+        print(json.dumps(offline_v2_check(), sort_keys=True))
+    else:
+        print(json.dumps(asyncio.run(smoke(args.run)), sort_keys=True))

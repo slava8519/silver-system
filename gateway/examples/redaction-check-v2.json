@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "tool": "logs__orders",
+      "arguments": {
+        "datasourceUid": "shop-loki",
+        "startRfc3339": "2026-01-01T10:00:00Z",
+        "endRfc3339": "2026-01-01T10:02:00Z",
+        "limit": 5,
+        "service": "master-api",
+        "filters": {"operation": "POST /orders", "shop_id": "2", "item_count": "8"}
+      },
+      "expect": "allow"
+    },
+    {
+      "tool": "logs__orders",
+      "arguments": {
+        "datasourceUid": "shop-loki",
+        "startRfc3339": "2026-01-01T10:00:00Z",
+        "endRfc3339": "2026-01-01T10:02:00Z",
+        "limit": 5,
+        "service": "assembly",
+        "filters": {"operation": "POST /orders"}
+      },
+      "expect": "deny",
+      "expectReason": "scope"
+    },
+    {
+      "tool": "logs__orders",
+      "arguments": {
+        "datasourceUid": "shop-loki",
+        "startRfc3339": "2026-01-01T10:00:00Z",
+        "endRfc3339": "2026-01-01T10:02:00Z",
+        "limit": 50,
+        "service": "master-api",
+        "filters": {"operation": "POST /orders"}
+      },
+      "expect": "deny",
+      "expectReason": "rows"
+    }
+  ],
+  "redactionCases": [
+    {
+      "tool": "logs__orders",
+      "reply": {
+        "structuredContent": {"session_token": "demo", "password": 42, "status": "ok"},
+        "content": [{"type": "text", "text": "old text copy"}]
+      },
+      "expectResult": {
+        "structuredContent": {"password": "[REDACTED:CREDENTIAL_PASSWORD]", "status": "ok"},
+        "content": [{"type": "text", "text": "{\"password\":\"[REDACTED:CREDENTIAL_PASSWORD]\",\"status\":\"ok\"}"}],
+        "_meta": {"second-brain/redactions": {"FIELD_REMOVED": 1, "CREDENTIAL_PASSWORD": 1}}
+      }
+    },
+    {
+      "tool": "logs__orders",
+      "reply": {
+        "structuredContent": {"data": [{"line": "[INFO] Bearer secret-token-123"}]}
+      },
+      "expectResult": {
+        "structuredContent": {"data": [{"line": "[INFO] [REDACTED:SECRET_BEARER]"}]},
+        "content": [{"type": "text", "text": "{\"data\":[{\"line\":\"[INFO] [REDACTED:SECRET_BEARER]\"}]}"}],
+        "_meta": {"second-brain/redactions": {"SECRET_BEARER": 1}}
+      }
+    },
+    {
+      "tool": "logs__orders",
+      "reply": {
+        "structuredContent": {"payload": "{broken"}
+      },
+      "expectError": "redaction"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import json
 import tempfile
 from pathlib import Path
@@ -10,8 +11,11 @@ from typing import Any
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
-from second_brain_gateway.bundle import Bundle
-from second_brain_gateway.policy import digest
+from second_brain_gateway.bundle import Bundle, write_new
+from second_brain_gateway.cli import execute, parser
+from second_brain_gateway.defaults import TEXT_V1_DEFAULT_CATEGORIES, VERSION_V2
+from second_brain_gateway.draft import draft
+from second_brain_gateway.policy import Profile, digest
 from second_brain_gateway.runtime import Runtime
 
 from second_brain.gateway import api
@@ -137,3 +141,224 @@ class SharedTargetTests(IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             api.reserve(*fixed)
         api.finish(self.home, lease, "ok")
+
+
+def _v2_shared_data(*, session_units: int = 180) -> dict[str, Any]:
+    redact_text = {
+        "ruleset": "text-v1",
+        "categories": list(TEXT_V1_DEFAULT_CATEGORIES),
+        "customKeyNames": [],
+        "nationalIdProfiles": ["ru_snils", "ru_inn"],
+        "preserveHexIds": True,
+        "maxDepth": 32,
+        "maxDecodedBytes": 524288,
+    }
+    common = {
+        "kind": "logs",
+        "target": "query_loki_logs",
+        "description": "Shared Loki orders query",
+        "cost": 5,
+        "cacheSeconds": 30,
+        "responseFormat": "json",
+        "textFields": ["data[].line"],
+        "redactText": redact_text,
+        "values": {"datasourceUid": ["shop-loki"]},
+        "window": {"start": "startRfc3339", "end": "endRfc3339", "seconds": 300},
+        "rows": {"field": "limit", "maximum": 25},
+    }
+    builder_rule = {
+        **common,
+        "queryMode": "builder",
+        "redact": ["secret_token"],
+        "queryField": "logql",
+        "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "json",
+            "fixedLabels": {"environment": "shop-lab", "run_id": "demo-one"},
+            "allowedServices": ["master-api"],
+            "allowedFilters": {"operation": ["POST /orders"], "shop_id": ["1", "2"]},
+            "requiredFilters": ["operation"],
+        },
+    }
+    canon_tmpl = (
+        '{environment="shop-lab",run_id="demo-one",service="master-api"} '
+        '| json | operation="POST /orders" | shop_id="<<id>>"'
+    )
+    tmpl_rule = {
+        **common,
+        "queryMode": "templates",
+        "redact": [],
+        "query": {"field": "logql", "templates": [canon_tmpl]},
+    }
+    schema = {
+        "type": "object",
+        "required": ["datasourceUid", "startRfc3339", "endRfc3339", "limit", "logql"],
+        "properties": {
+            "datasourceUid": {"type": "string"},
+            "startRfc3339": {"type": "string"},
+            "endRfc3339": {"type": "string"},
+            "limit": {"type": "integer", "maximum": 25},
+            "logql": {"type": "string"},
+        },
+    }
+    config = {
+        "policyVersion": VERSION_V2,
+        "profile": "shared-v2",
+        "sessionUnits": session_units,
+        "groups": {"obs": {"concurrency": 2, "perMinute": 40, "unitsPerMinute": 80}},
+        "sources": {"logs": {"group": "obs", "server": {"url": "https://logs.example.test/mcp"},
+                             "tools": {"orders": builder_rule, "orders_tmpl": tmpl_rule}}},
+        "environments": {"builder_env": ["logs__orders"], "tmpl_env": ["logs__orders_tmpl"],
+                         "all": ["logs__orders", "logs__orders_tmpl"]},
+    }
+    catalog = {name: {"name": "query_loki_logs", "inputSchema": schema} for name in ("logs__orders", "logs__orders_tmpl")}
+    return {"config": config, "catalog": catalog}
+
+
+class SharedBuilderTargetTests(IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.vault, self.home = base / "vault", base / "state"
+        self.vault.mkdir()
+        self.data = _v2_shared_data()
+        self.bundle = Bundle(self.data)
+        self.bundle.install(self.home, self.vault, "")
+        self.b_args = {
+            "datasourceUid": "shop-loki",
+            "startRfc3339": "2026-01-01T10:00:00Z",
+            "endRfc3339": "2026-01-01T10:02:00Z",
+            "limit": 10,
+            "service": "master-api",
+            "filters": {"operation": "POST /orders", "shop_id": "2"},
+        }
+        self.t_args = {
+            "datasourceUid": "shop-loki",
+            "startRfc3339": "2026-01-01T10:00:00Z",
+            "endRfc3339": "2026-01-01T10:02:00Z",
+            "limit": 10,
+            "logql": '{environment="shop-lab",run_id="demo-one",service="master-api"} | json | operation="POST /orders" | shop_id="2"',
+        }
+
+    def test_mixed_builder_and_template_fingerprint_and_rejections(self) -> None:
+        prep_b = self.bundle.prepare_call("all", "logs__orders", self.b_args)
+        prep_t = self.bundle.prepare_call("all", "logs__orders_tmpl", self.t_args)
+        self.assertEqual(prep_b.upstream_args, prep_t.upstream_args)
+        self.assertEqual(prep_b.canonical_args, prep_t.canonical_args)
+        self.assertEqual(prep_b.fingerprint, prep_t.fingerprint)
+        self.assertNotEqual(prep_b.cache_key, prep_t.cache_key)
+        self.assertEqual(set(prep_b.legacy_fingerprints), set(prep_t.legacy_fingerprints))
+
+        bad_variants = (
+            {"query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"}  | json | operation="POST /orders"']}},
+            {"query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"} |= "<<id>>"']}},
+            {"query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"} | json | operation="POST /orders" | unapproved_secret_col="x"']}},
+            {"query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"} | json | shop_id="1"']}},
+            {"query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"} | json | operation="POST /orders" | shop_id="999"']}},
+            {"window": {"start": "startRfc3339", "end": "endRfc3339", "seconds": 600}},
+            {"rows": {"field": "limit", "maximum": 50}},
+        )
+        for patch_rule in bad_variants:
+            with self.subTest(patch_rule=patch_rule), self.assertRaises(ValueError):
+                bad_cfg = deepcopy(self.data["config"])
+                bad_cfg["sources"]["logs"]["tools"]["orders_tmpl"].update(patch_rule)
+                Profile.model_validate(bad_cfg)
+
+        # lint and draft accept canonical mixed target
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "mixed.json"
+            write_new(cfg_path, self.data["config"])
+            lint_res = asyncio.run(execute(parser().parse_args(["lint", "--config", str(cfg_path)])))
+            assert lint_res is not None
+            self.assertEqual(lint_res["queryModes"], ["builder", "templates"])
+        draft_spec = {
+            "preset": VERSION_V2,
+            "profile": "mixed",
+            "groups": {"obs": "observability"},
+            "sources": {"logs": {
+                "group": "obs",
+                "server": {"url": "https://logs.example.test/mcp"},
+                "tools": {
+                    "orders": {"kind": "logs", "description": "b", "target": "query_loki_logs", "queryMode": "builder",
+                               "values": {"datasourceUid": ["shop-loki"]}, "window": {"start": "s", "end": "e"},
+                               "rowsField": "limit", "queryField": "logql",
+                               "queryBuilder": self.data["config"]["sources"]["logs"]["tools"]["orders"]["queryBuilder"]},
+                    "orders_tmpl": {"kind": "logs", "description": "t", "target": "query_loki_logs", "queryMode": "templates",
+                                    "values": {"datasourceUid": ["shop-loki"]}, "window": {"start": "s", "end": "e"},
+                                    "rowsField": "limit",
+                                    "query": {"field": "logql", "templates": ['{environment="shop-lab",run_id="demo-one",service="master-api"} | json | operation="POST /orders"']}},
+                },
+            }},
+            "environments": {"all": ["logs__orders", "logs__orders_tmpl"]},
+        }
+        Profile.model_validate(draft(draft_spec))
+
+    async def test_shared_dedup_retry_cache_pause_budget_and_accounting_v2(self) -> None:
+        started, release = asyncio.Event(), asyncio.Event()
+        reply = {"structuredContent": {"secret_token": "hidden", "ok": True}}
+
+        async def slow_call(*_a: object) -> dict:
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            return reply
+
+        with patch("second_brain_gateway.wire.call", side_effect=slow_call):
+            rt_b = Runtime(self.home, self.bundle, "builder_env")
+            rt_t = Runtime(self.home, self.bundle, "tmpl_env")
+            pending = asyncio.create_task(rt_b.invoke("logs__orders", self.b_args))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+                dup = await rt_t.invoke("logs__orders_tmpl", self.t_args)
+                self.assertIn("gateway/duplicate.", str(dup))
+            finally:
+                release.set()
+                await pending
+
+        # Alias-specific cache & masking across builder and templates
+        rt_all = Runtime(self.home, self.bundle, "all")
+        with patch("second_brain_gateway.wire.call", return_value=reply) as call:
+            b_out = await rt_all.invoke("logs__orders", self.b_args)
+            t_out = await rt_all.invoke("logs__orders_tmpl", self.t_args)
+            self.assertNotIn("hidden", str(b_out))
+            self.assertIn("hidden", str(t_out))
+            self.assertEqual(call.await_count, 2)
+
+        # Shared retry_limit after 2 errors + legacy alias reservation + accounting_failed
+        err_args_b = {**self.b_args, "limit": 9}
+        err_args_t = {**self.t_args, "limit": 9}
+        with patch("second_brain_gateway.wire.call", return_value={"isError": True}) as call:
+            await rt_all.invoke("logs__orders", err_args_b)
+            await rt_all.invoke("logs__orders_tmpl", err_args_t)
+            locked = await rt_all.invoke("logs__orders", err_args_b)
+            self.assertIn("gateway/retry_limit.", str(locked))
+            self.assertEqual(call.await_count, 2)
+
+        leg_args_b = {**self.b_args, "limit": 8}
+        leg_args_t = {**self.t_args, "limit": 8}
+        prep_t = self.bundle.prepare_call("all", "logs__orders_tmpl", leg_args_t)
+        lease = api.reserve(self.home, self.bundle.revision, "logs", "orders_tmpl", digest(["logs__orders_tmpl", prep_t.upstream_args]))
+        self.assertIn("gateway/duplicate.", str(await rt_all.invoke("logs__orders", leg_args_b)))
+        api.finish(self.home, lease, "ok")
+
+        with patch.object(api, "finish", side_effect=OSError("disk")), \
+                patch("second_brain_gateway.wire.call", return_value=reply):
+            acct = await rt_all.invoke("logs__orders", {**self.b_args, "limit": 7})
+            self.assertIn("accounting_failed", acct["_meta"]["second-brain/warning"])
+            self.assertEqual(len(acct["content"]), 1)
+
+        # Pause, session_budget exhaustion, and stale revision
+        st = api.status(self.home, self.vault)
+        api.pause(self.home, self.vault, "logs", True, st["revision"])
+        self.assertIn("gateway/paused.", str(await rt_all.invoke("logs__orders", {**self.b_args, "limit": 6})))
+        api.pause(self.home, self.vault, "logs", False, api.status(self.home, self.vault)["revision"])
+
+        low_budget = Bundle(_v2_shared_data(session_units=5))
+        low_budget.install(self.home, self.vault, self.bundle.revision)
+        self.assertIn("stale_profile", str(await rt_all.invoke("logs__orders", self.b_args)))
+        rt_low = Runtime(self.home, low_budget, "builder_env")
+        with patch("second_brain_gateway.wire.call", return_value=reply):
+            await rt_low.invoke("logs__orders", self.b_args)
+            self.assertIn("session_budget", str(await rt_low.invoke("logs__orders", {**self.b_args, "limit": 5})))

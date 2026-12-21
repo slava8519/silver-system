@@ -2,7 +2,26 @@
 from __future__ import annotations
 
 VERSION = "bounded-read-v1"
+VERSION_V2 = "bounded-read-v2"
 SESSION_UNITS = 180
+
+TEXT_V1_RULESET = "text-v1"
+TEXT_V1_DEFAULT_CATEGORIES: tuple[str, ...] = (
+    "SECRET_BEARER",
+    "SECRET_API_KEY",
+    "SECRET_PRIVATE_KEY",
+    "SECRET_CONN_STR",
+    "CREDENTIAL_PASSWORD",
+    "CREDENTIAL_COOKIE",
+    "PII_EMAIL",
+    "PII_PHONE",
+    "PII_CARD",
+    "PII_NATIONAL_ID",
+)
+TEXT_V1_ALL_CATEGORIES: tuple[str, ...] = (*TEXT_V1_DEFAULT_CATEGORIES, "PII_IP")
+TEXT_V1_DEFAULT_NATIONAL_ID_PROFILES: tuple[str, ...] = ("ru_snils", "ru_inn")
+TEXT_V1_ALL_NATIONAL_ID_PROFILES: tuple[str, ...] = ("ru_snils", "ru_inn", "us_ssn")
+
 _GROUPS = {
     # simultaneous calls, requests in a sliding minute, weight in a sliding minute
     "observability": (2, 30, 90),
@@ -31,7 +50,30 @@ def tool_limits(kind: str) -> dict[str, int]:
             "rows": rows, "stepSeconds": step, "lines": lines}
 
 
-def defaults() -> dict[str, object]:
-    return {"preset": VERSION, "sessionUnits": SESSION_UNITS,
+def defaults(preset: str = VERSION) -> dict[str, object]:
+    if preset == VERSION:
+        return {
+            "preset": VERSION,
+            "sessionUnits": SESSION_UNITS,
             "groups": {key: group_limits(key) for key in _GROUPS},
-            "tools": {key: tool_limits(key) for key in _TOOLS}}
+            "tools": {key: tool_limits(key) for key in _TOOLS},
+        }
+    if preset == VERSION_V2:
+        return {
+            "preset": VERSION_V2,
+            "sessionUnits": SESSION_UNITS,
+            "groups": {key: group_limits(key) for key in _GROUPS},
+            "tools": {key: tool_limits(key) for key in _TOOLS},
+            "redactText": {
+                "ruleset": TEXT_V1_RULESET,
+                "categories": list(TEXT_V1_DEFAULT_CATEGORIES),
+                "customKeyNames": [],
+                "nationalIdProfiles": list(TEXT_V1_DEFAULT_NATIONAL_ID_PROFILES),
+                "preserveHexIds": True,
+                "maxDepth": 32,
+                "maxDecodedBytesFactor": 4,
+            },
+            "supportedKinds": ["metadata", "code", "trace", "metrics", "logs"],
+            "supportedQueryModes": ["none", "templates", "builder"],
+        }
+    raise ValueError("policy")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -10,13 +11,15 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from second_brain.gateway import api
 from second_brain_gateway import wire
 from second_brain_gateway.bundle import Bundle, installed, pin, write_new
 from second_brain_gateway.cli import changes, execute, parser
-from second_brain_gateway.policy import digest
+from second_brain_gateway.defaults import TEXT_V1_DEFAULT_CATEGORIES, VERSION_V2
+from second_brain_gateway.policy import Profile, digest
+from second_brain_gateway.runtime import Runtime
 from test_binding import profile
 
 Json = dict[str, Any]
@@ -130,3 +133,110 @@ class ExternalOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(api.status(self.home, self.vault)["sources"][0]["paused"])
         with self.assertRaisesRegex(ValueError, "stale_profile"):
             installed(self.home, new.revision)
+
+    async def test_builder_schema_isolation_union_check_route_and_zero_calls(self) -> None:
+        redact_text = {
+            "ruleset": "text-v1",
+            "categories": list(TEXT_V1_DEFAULT_CATEGORIES),
+            "nationalIdProfiles": ["ru_snils", "ru_inn"],
+            "maxDepth": 32,
+            "maxDecodedBytes": 524288,
+        }
+        builder_rule = {
+            "kind": "logs",
+            "queryMode": "builder",
+            "target": "query_loki_logs",
+            "description": "Builder logs",
+            "cost": 5,
+            "responseFormat": "json",
+            "redactText": redact_text,
+            "values": {"datasourceUid": ["shop-loki"]},
+            "window": {"start": "startRfc3339", "end": "endRfc3339", "seconds": 300},
+            "rows": {"field": "limit", "maximum": 25},
+            "queryField": "logql",
+            "queryBuilder": {
+                "engine": "logql",
+                "version": "logql-builder-v1",
+                "format": "json",
+                "fixedLabels": {"environment": "shop-lab", "run_id": "demo-one"},
+                "allowedServices": ["master-api"],
+                "allowedFilters": {"operation": ["POST /orders"]},
+                "requiredFilters": ["operation"],
+            },
+        }
+        upstream_schema = {
+            "type": "object",
+            "required": ["datasourceUid", "startRfc3339", "endRfc3339", "limit", "logql"],
+            "properties": {
+                "datasourceUid": {"type": "string"},
+                "startRfc3339": {"type": "string"},
+                "endRfc3339": {"type": "string"},
+                "limit": {"type": "integer", "maximum": 10},
+                "logql": {"type": "string"},
+            },
+            "additionalProperties": False,
+        }
+        data = {
+            "config": {
+                "policyVersion": VERSION_V2,
+                "profile": "ext-v2",
+                "groups": {"obs": {"concurrency": 2, "perMinute": 30, "unitsPerMinute": 90}},
+                "sources": {"logs": {"group": "obs", "server": {"url": "https://logs.example.test/mcp"},
+                                     "tools": {"orders": builder_rule}}},
+                "environments": {"delivery": ["logs__orders"]},
+            },
+            "catalog": {"logs__orders": {"name": "query_loki_logs", "inputSchema": upstream_schema}},
+        }
+        snapshot = Bundle(data)
+        exposed, = snapshot.exposed("delivery")
+        self.assertNotIn("logql", exposed["inputSchema"]["properties"])
+        self.assertIn("service", exposed["inputSchema"]["properties"])
+        self.assertIn("filters", exposed["inputSchema"]["properties"])
+
+        # check_route inspects union of input_schema and upstream_schema (e.g. queryField="source_key")
+        local_smuggle = json.loads(json.dumps(data))
+        local_smuggle["config"]["sources"]["logs"]["tools"]["orders"]["target"] = "record_get"
+        local_smuggle["config"]["sources"]["logs"]["tools"]["orders"]["queryField"] = "source_key"
+        with self.assertRaisesRegex(ValueError, "local_source"):
+            Profile.model_validate(local_smuggle["config"])
+
+        # Catalog upstream_schema mismatches fail at Bundle init or prepare_call with 0 wire calls
+        missing_logql = json.loads(json.dumps(data))
+        del missing_logql["catalog"]["logs__orders"]["inputSchema"]["properties"]["logql"]
+        with self.assertRaisesRegex(ValueError, "unknown_field"):
+            Bundle(missing_logql)
+
+        extra_req = json.loads(json.dumps(data))
+        extra_req["catalog"]["logs__orders"]["inputSchema"]["required"].append("hidden_req")
+        with self.assertRaisesRegex(ValueError, "missing_required"):
+            Bundle(extra_req)
+
+        snapshot.install(self.home, self.vault, "")
+        rt = Runtime(self.home, snapshot, "delivery")
+        with patch("second_brain_gateway.wire.call", new_callable=AsyncMock) as call:
+            # limit=15 passes rule.rows(25) but violates upstream catalog maximum(10) -> schema, 0 calls
+            res = await rt.invoke(
+                "logs__orders",
+                {
+                    "datasourceUid": "shop-loki",
+                    "startRfc3339": "2026-01-01T10:00:00Z",
+                    "endRfc3339": "2026-01-01T10:02:00Z",
+                    "limit": 15,
+                    "service": "master-api",
+                    "filters": {"operation": "POST /orders"},
+                },
+            )
+            self.assertIn("gateway/schema.", str(res))
+            bad_prep = await rt.invoke(
+                "logs__orders",
+                {
+                    "datasourceUid": "shop-loki",
+                    "startRfc3339": "2026-01-01T10:00:00Z",
+                    "endRfc3339": "2026-01-01T10:02:00Z",
+                    "limit": 5,
+                    "service": "other",
+                    "filters": {"operation": "POST /orders"},
+                },
+            )
+            self.assertIn("gateway/scope.", str(bad_prep))
+            call.assert_not_awaited()

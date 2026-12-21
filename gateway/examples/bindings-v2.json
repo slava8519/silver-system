@@ -1,0 +1,99 @@
+{
+  "preset": "bounded-read-v2",
+  "profile": "delivery-lab",
+  "groups": {
+    "telemetry": "observability",
+    "code": "code"
+  },
+  "sources": {
+    "metrics": {
+      "group": "telemetry",
+      "server": {"url": "https://metrics.example.test/mcp", "bearerEnv": "METRICS_READER"},
+      "tools": {
+        "dashboard": {
+          "kind": "metadata",
+          "target": "get_dashboard_panel_queries",
+          "description": "Verify the approved delivery dashboard.",
+          "values": {"uid": ["delivery-flow"]},
+          "responseFormat": "json"
+        },
+        "queue": {
+          "kind": "metrics",
+          "target": "query_prometheus",
+          "description": "Read queue depth for the training environment.",
+          "values": {"datasourceUid": ["shop-prom"], "queryType": ["range"]},
+          "query": {
+            "field": "expr",
+            "templates": ["max(delivery_queue_depth{environment=\"shop-lab\",service=\"master-api\"})"]
+          },
+          "window": {"start": "startTime", "end": "endTime"},
+          "stepField": "stepSeconds",
+          "stepSeconds": 15,
+          "queryMode": "templates",
+          "responseFormat": "json"
+        }
+      }
+    },
+    "logs": {
+      "group": "telemetry",
+      "server": {"url": "https://logs.example.test/mcp", "bearerEnv": "LOGS_READER"},
+      "tools": {
+        "orders": {
+          "kind": "logs",
+          "target": "query_loki_logs",
+          "description": "Sample master-api orders using logql-builder-v1 and text-v1 redaction.",
+          "values": {"datasourceUid": ["shop-loki"]},
+          "window": {"start": "startRfc3339", "end": "endRfc3339"},
+          "rowsField": "limit",
+          "queryMode": "builder",
+          "queryField": "logql",
+          "responseFormat": "json",
+          "redact": ["authorization", "session_token"],
+          "textFields": ["data[].line"],
+          "redactText": {
+            "ruleset": "text-v1",
+            "customKeyNames": ["client_secret"]
+          },
+          "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "json",
+            "fixedLabels": {"environment": "shop-lab", "run_id": "demo-one"},
+            "allowedServices": ["master-api"],
+            "allowedFilters": {
+              "operation": ["POST /orders"],
+              "shop_id": ["1", "2"],
+              "item_count": ["2", "8"]
+            },
+            "requiredFilters": ["operation"]
+          }
+        },
+        "kube_state": {
+          "kind": "logs",
+          "target": "query_loki_logs",
+          "description": "Read unstructured kube-state snapshots with raw stream selector.",
+          "values": {"datasourceUid": ["shop-loki"]},
+          "window": {"start": "startRfc3339", "end": "endRfc3339"},
+          "rowsField": "limit",
+          "queryMode": "builder",
+          "queryField": "logql",
+          "responseFormat": "json",
+          "textFields": ["data[].line"],
+          "redactText": {"ruleset": "text-v1"},
+          "queryBuilder": {
+            "engine": "logql",
+            "version": "logql-builder-v1",
+            "format": "raw",
+            "fixedLabels": {"environment": "shop-lab", "run_id": "demo-one"},
+            "allowedServices": ["kube-state"],
+            "allowedFilters": {},
+            "requiredFilters": []
+          }
+        }
+      }
+    }
+  },
+  "environments": {
+    "env-demo": ["metrics__dashboard", "metrics__queue", "logs__orders", "logs__kube_state"]
+  }
+}

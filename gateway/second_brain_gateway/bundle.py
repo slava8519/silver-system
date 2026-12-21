@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
+from dataclasses import dataclass
 import json
 import os
-import re
-from copy import deepcopy
 from pathlib import Path
+import re
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -15,11 +16,23 @@ from referencing import Registry
 from second_brain.gateway import api
 
 from . import wire
+from .builder import PolicyError
+from .external import check_route
 from .policy import Profile, compact, digest
 from .routes import Route, external_routes
 
 Json = dict[str, Any]
 MAX_BYTES = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class PreparedCall:
+    route: Route
+    upstream_args: Json
+    canonical_args: Json
+    cache_key: str
+    fingerprint: str
+    legacy_fingerprints: tuple[str, ...]
 
 
 def _unique(items: list[tuple[str, Any]]) -> Json:
@@ -79,6 +92,7 @@ def read_only_conflict(entry: Json) -> bool:
 class Bundle:
     def __init__(self, data: Json) -> None:
         self.revision = digest(data)
+        self.client_validators: dict[str, Draft202012Validator] = {}
         self.validators: dict[str, Draft202012Validator] = {}
         # Do not silently downgrade a mixed or local snapshot, even for an external scope.
         if set(data) != {"config", "catalog"} or type(data["catalog"]) is not dict:
@@ -98,12 +112,19 @@ class Bundle:
                 if read_only_conflict(expected):
                     raise ValueError("read_only_conflict")
                 schema = expected["inputSchema"]
-                fields = rule.input_schema()
-                if not set(schema.get("required", [])) <= set(fields["required"]):
+                client_schema = rule.input_schema()
+                upstream_schema = rule.upstream_schema()
+                client_props = set(client_schema["properties"])
+                upstream_props = set(upstream_schema["properties"])
+                if len(client_props) > 100 or len(upstream_props) > 100:
+                    raise ValueError("fields")
+                check_route(source, rule.target or tool, client_props | upstream_props)
+                if not set(schema.get("required", [])) <= set(upstream_schema["required"]):
                     raise ValueError("missing_required")
                 if ((schema.get("additionalProperties") is False or schema.get("properties"))
-                        and not set(fields["properties"]) <= set(schema.get("properties", {}))):
+                        and not upstream_props <= set(schema.get("properties", {}))):
                     raise ValueError("unknown_field")
+                self.client_validators[name] = Draft202012Validator(client_schema, registry=Registry())
                 self.validators[name] = validator(expected)
         if set(self.catalog) != set(self.validators):
             raise ValueError("bundle")
@@ -120,12 +141,64 @@ class Bundle:
             raise ValueError("scope")
         return self.routes[environment][name]
 
-    def check(self, environment: str, name: str, args: Json) -> None:
-        self.route(environment, name).rule.check(args)
+    def prepare_call(self, environment: str, name: str, args: Json) -> PreparedCall:
+        route = self.route(environment, name)
+        if type(args) is not dict:
+            raise ValueError("arguments")
         try:
-            self.validators[name].validate(args)
+            raw_bytes = compact(args).encode("utf-8")
+        except (UnicodeEncodeError, ValueError, TypeError, OverflowError):
+            raise ValueError("arguments") from None
+        if len(raw_bytes) > 65536:
+            raise ValueError("arguments")
+
+        route.rule.check(args)
+        try:
+            self.client_validators[name].validate(args)
+        except Exception:
+            raise ValueError("arguments") from None
+
+        upstream_args = route.rule.compile_args(args)
+        if getattr(route.rule, "queryMode", None) == "builder":
+            query_field = route.rule.queryField
+            expected_common = {k: v for k, v in args.items() if k not in ("service", "filters")}
+            actual_common = {k: v for k, v in upstream_args.items() if k != query_field}
+            if actual_common != expected_common:
+                raise PolicyError("query", "query_syntax")
+            compiled_query = upstream_args.get(query_field)
+            if type(compiled_query) is not str or len(compiled_query) > 4096:
+                raise PolicyError("query", "query_limit")
+        try:
+            upstream_bytes = compact(upstream_args).encode("utf-8")
+        except (UnicodeEncodeError, ValueError, TypeError, OverflowError):
+            raise ValueError("arguments") from None
+        if len(upstream_bytes) > 65536:
+            raise ValueError("arguments")
+
+        try:
+            self.validators[name].validate(upstream_args)
         except Exception:
             raise ValueError("schema") from None
+
+        canonical_args = upstream_args
+        cache_key = digest([name, canonical_args])
+        fingerprint = digest([route.source, route.target, canonical_args])
+        legacy_fingerprints = tuple(
+            cache_key if alias == route.tool else digest([route.source + "__" + alias, upstream_args])
+            for alias, operation in self.profile.sources[route.source].tools.items()
+            if (operation.target or alias) == route.target
+        )[:64]
+        return PreparedCall(
+            route=route,
+            upstream_args=upstream_args,
+            canonical_args=canonical_args,
+            cache_key=cache_key,
+            fingerprint=fingerprint,
+            legacy_fingerprints=legacy_fingerprints,
+        )
+
+    def check(self, environment: str, name: str, args: Json) -> None:
+        self.prepare_call(environment, name, args)
 
     def manifest(self) -> Json:
         return self.profile.manifest(self.revision)

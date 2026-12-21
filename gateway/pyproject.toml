@@ -12,5 +12,6 @@ dependencies = ["second-brain>=0.2.0", "anyio>=4,<5", "mcp>=1.30,<2", "pydantic>
 [project.scripts]
 second-brain-gateway = "second_brain_gateway.cli:main"
 
-[tool.setuptools]
-packages = ["second_brain_gateway"]
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["second_brain_gateway", "second_brain_gateway.*"]
