@@ -1,0 +1,117 @@
+---
+type: doc
+schema_version: 1
+updated: 2026-12-21
+status: draft
+---
+
+# Ситуативные навыки. Протокол проверок и результатов (CS0–CS7)
+
+[Основное ТЗ](context-skills-spec.md) · [Контракт v1](context-skills-contract.md) · [План разработки и приёмки](context-skills-delivery.md) · [Контрольные случаи (22)](context-skills-cases.json) · [Прежний протокол P5](personalization-results.md)
+
+Настоящий протокол ведётся по шаблону [плана разработки](context-skills-delivery.md#commands) и разделяет зафиксированное исходное состояние (`CS0`), реализованные и проверенные шаги, открытую матрицу приёмки (`A01`–`A16`), замеры производительности и клиентские испытания.
+
+---
+
+## CS0. Исходное состояние, фабрика фикстур и валидация эталонов
+
+### CS0.1 — Исходная база (Baseline Snapshot)
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, базовый коммит `8dcbed74f4c66b5dbc8b425382834fa6ea3ac30d` — **выполнено** (`PASS`, чтение без изменения файлов репозитория) |
+| Реализация | Исходное дерево чистое по отслеживаемым файлам (`git status --short`: только pre-existing неотслеживаемый `AUDIT-REPORT-2026-12-18.md`, не затрагивается). Подтверждена неизменность [36 прежних случаев P5](personalization-cases.json), [фикстуры P5](../tests/personalization_fixture.py) и [учебного примера](../examples/working_vault.py). |
+| Проверка | macOS `Darwin 27.3.0 arm64` (`RELEASE_ARM64_T6050`), системный Python `3.9.6`, `.venv` Python `3.13.12`, `mypy 1.18.2 (compiled: yes)`, Node `v24.22.2`, Google Chrome `158.0.8127.89` (`/Applications/Google Chrome.app/MacOS/Google Chrome`).<br>• `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` — **420/420**, `0` failed, `0` errors, `0` skipped (`4270.98ms`).<br>• `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` — **1665/1665**, `0` failed, `0` errors, `0` skipped (`253.866s`).<br>• `python3 -m unittest discover -s lab/analyst/tests -v` — **146/146**, `0` failed, `0` errors, `0` skipped (`13.205s`).<br>• `.venv/bin/mypy --strict second_brain` — **332** файла, `0` ошибок (`0.26s`).<br>• `.venv/bin/mypy --explicit-package-bases --python-version 3.11 tools .agents/skills` — **7** файлов, `0` ошибок (`0.25s`).<br>• `git diff --check` — код выхода `0`. |
+| Доказательство | Профильный контрольный набор (`40/40`, `0` skipped за `19.007s`): [test_personalization_protocol.py](../tests/test_personalization_protocol.py) (`5/5`, все **36** эталонов P5 через MCP и CLI), [test_personalization_isolation.py](../tests/test_personalization_isolation.py) (`7/7`), [test_package_build.py](../tests/test_package_build.py) (`10/10`), [test_packaging.py](../tests/test_packaging.py) (`3/3`), [test_domain_boundaries.py](../tests/test_domain_boundaries.py) (`4/4`), [test_architecture.py](../tests/test_architecture.py) (`11/11`). |
+| Ограничения | Исполняемые файлы `google-chrome`, `chromium`, `chromium-browser` не находятся в `PATH` (браузер обнаружен по стандартному пути macOS `/Applications/Google Chrome.app/MacOS/Google Chrome`). Утилиты `ruff` и `tsc` не установлены в текущей среде (`command not found`) и не запускались. Клиентские испытания ИИ, ситуативные правила CS1–CS7 и замеры объёма на данном этапе ещё не выполнялись. |
+| Передача | Базовый ориентир зафиксирован на `8dcbed74f4c66b5dbc8b425382834fa6ea3ac30d`. После закрытия CS0.2 и CS0.3 переходить к `CS1`. |
+
+### CS0.2 — Синтетическая фабрика фикстур (`tests/context_skills_fixture.py`)
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, база `8dcbed74f4c66b5dbc8b425382834fa6ea3ac30d`, CS0.2 — **выполнено** |
+| Реализация | Создан [tests/context_skills_fixture.py](../tests/context_skills_fixture.py) (`<= 500` строк, `from __future__ import annotations`, аннотации Python `>= 3.9`). Предоставляет `FIXED_NOW = "2026-05-10T12:00:00Z"`, `BINDING_UUIDS` (`b01`–`b16` → строго возрастающие строчные UUIDv4 `00000001-0000-4000-8000-000000000001`..`00000016-0000-4000-8000-000000000016`), `SKILL_UUIDS` (детерминированные UUIDv4 для всех навыков из `docs/context-skills-cases.json`), `build_context_skills_vault(root, *, fixed_now=FIXED_NOW)` и `build_dual_colliding_vaults(parent_dir)`. Файлы [examples/working_vault.py](../examples/working_vault.py), [tests/personalization_fixture.py](../tests/personalization_fixture.py) и [docs/context-skills-cases.json](context-skills-cases.json) не изменялись. |
+| Проверка | На временных каталогах проверены: строгая монотонность и формат RFC 4122 UUIDv4 для `BINDING_UUIDS` и `SKILL_UUIDS`; побайтная детерминированность всех 39 создаваемых файлов между независимыми запусками; `.venv/bin/mypy --strict tests/context_skills_fixture.py` (`0` ошибок); `vault.api.check_vault` (`status == "ok"`, `0` замечаний) и `check_records` (`checked=30`, `0` ошибок) на основном хранилище и на паре конфликтующих хранилищ `vault_a` / `vault_b`. |
+| Доказательство | Хранилище содержит все 16 типов целей контракта: `V`, 3 направления (`IT`, `Home`, `Perf`), проекты `P`, `Q`, `Trip`, заметку `Sample`, задачу `T` в двух открытых планах (`plan_a`, `plan_b`), задачу `T_direct` напрямую в `IT`, веху `M` в `P`, двух тёзок `person_a` (в `team_a` и `team_child`) и `person_namesake`, иерархию `team_parent` → `team_child`, два окружения `Blue` и `Green` с `- mcp: metrics`, закрытый план `closed_plan` с `weekly_review_a`, цель `objective_a`, самостоятельный КР `kr_standalone` и связанный `kr_linked`, сохранённую карточку `gantt_group_a` в `Plans/Groups/`, серию `report_series_a`, выпуск `report_issue_a`, пользовательский шаблон v1/v2 и незамороженный встроенный `free-report` v1. Папки `Settings/Workflows/Context` и `Settings/State/preferences/context` по умолчанию не создаются. |
+| Ограничения | Проверяет синтетический граф целей до внедрения самого резолвера CS1 и хранилища правил CS2. |
+| Передача | Фикстура готова к использованию в [tests/test_context_skills_cases.py](../tests/test_context_skills_cases.py) (CS0.3), `tests/test_context_skills_targets.py` (CS1) и последующих этапах CS2–CS7. |
+
+### CS0.3 — Валидация эталонных случаев (`docs/context-skills-cases.json`, `tests/test_context_skills_cases.py`)
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, база `8dcbed74f4c66b5dbc8b425382834fa6ea3ac30d`, CS0.3 — **выполнено** (`PASS`) |
+| Реализация | Создан [tests/test_context_skills_cases.py](../tests/test_context_skills_cases.py) (`8/8` тестов пройдены) и проверено содержимое [docs/context-skills-cases.json](context-skills-cases.json) без изменения самого файла (`schema_version: 1`, ключи `targets`, `bindings`, `cases`) и без изменения [examples/working_vault.py](../examples/working_vault.py) и [tests/personalization_fixture.py](../tests/personalization_fixture.py). |
+| Проверка | Итоговый прогон Gate 1 после CS0.2 и CS0.3:<br>• `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` — **420/420** passed, `0` failed, `0` skipped (`4.24s`).<br>• `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` — **1673/1673** passed, `0` failed, `0` skipped (`252.04s`, включая `8/8` в [tests/test_context_skills_cases.py](../tests/test_context_skills_cases.py)).<br>• `python3 -m unittest discover -s lab/analyst/tests -v` — **146/146** passed, `0` failed, `0` skipped (`12.57s`).<br>• `.venv/bin/mypy --strict second_brain` — `0` ошибок в **332** файлах; `.venv/bin/mypy --explicit-package-bases --python-version 3.11 tools .agents/skills` — `0` ошибок в **7** файлах.<br>• `git diff --check` — код выхода `0`. |
+| Доказательство | В автоматических тестах [tests/test_context_skills_cases.py](../tests/test_context_skills_cases.py) подтверждены: `0` дублирующихся ключей JSON (`object_pairs_hook`); `13` валидных ациклических цепочек `targets`; `16` привязок `b01`–`b16` с корректными `scope`, отсортированными `operations`, `coverage`, `purpose`, `match`/`condition`, `order` (`0..999`) и `group`; **22/22** эталонных случая `C01`–`C22` по независимому оракулу; дымовые проверки `build_context_skills_vault` и `build_dual_colliding_vaults`. Пример `C01` на `CS0` проверяет только входы; сравнение с продуктом начинается на `CS3`. |
+| Ограничения | Прямое сопоставление продукта с `C01`–`C22` начинается на `CS3`. В общей среде CS0 утилиты `ruff` и `tsc` не установлены (`command not found`) и не запускались. |
+| Передача | Этап `CS0` (`CS0.1`–`CS0.3`) закрыт (`1673/1673` unittest, `420/420` node, `146/146` lab/analyst, `0` skipped). Переходить к `CS1`. |
+
+### Итоговая сводка этапа CS0
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, база `8dcbed74f4c66b5dbc8b425382834fa6ea3ac30d`, CS0 (`CS0.1`–`CS0.3`) — **выполнено** (`PASS`) |
+| Реализация | Подготовлены [tests/context_skills_fixture.py](../tests/context_skills_fixture.py), [tests/test_context_skills_cases.py](../tests/test_context_skills_cases.py) и настоящий протокол `docs/context-skills-results.md`. Защищённые файлы ([docs/context-skills-cases.json](context-skills-cases.json), [examples/working_vault.py](../examples/working_vault.py), [tests/personalization_fixture.py](../tests/personalization_fixture.py), `tests/architecture_baseline.json`, `tests/frontend_architecture_baseline.json`) не изменялись. |
+| Проверка | `node --test tests/*.mjs`: **420/420** (`0` skipped, `4.24s`); `unittest discover -s tests`: **1673/1673** (`0` skipped, `252.04s`); `lab/analyst/tests`: **146/146** (`0` skipped, `12.57s`); `mypy --strict second_brain`: `332` files, `0` issues; `mypy tools .agents/skills`: `7` files, `0` issues; `git diff --check`: exit `0`. |
+| Доказательство | Все **36** прежних эталонов P5 и все **22** контрольных случая `C01`–`C22` (на уровне входного эталона и оракула) подтверждены при нулевых пропусках тестов, включая браузерные E2E через Chrome `158.0.8127.89`. |
+| Ограничения | Утилиты `ruff` и `tsc` не установлены в текущей среде (`command not found`) и не запускались; `google-chrome`/`chromium` отсутствуют в `PATH` (использован `/Applications/Google Chrome.app/MacOS/Google Chrome`). |
+| Передача | Следующий этап — [CS1](context-skills-delivery.md#cs1) (узкие фасады и резолвер всех 16 типов целей в `vault/context_targets.py`). |
+
+---
+
+## Дорожная карта этапов (CS1–CS7)
+
+| Этап | Статус | Ключевые deliverables и критерии | Ссылка |
+|---|---|---|---|
+| **CS1** | Не начато | Узкие фасады `core/environment_notes.py`, `people/api.py`, `planning/api.py`, `reports/api.py`; `vault/context_targets.py` для всех 16 типов целей и `scopeFingerprint`; `tests/test_context_skills_targets.py` (`A03`, часть `A04`, `A11`). | [CS1](context-skills-delivery.md#cs1) |
+| **CS2** | Не начато | Модули `personalization/context_{model,cards,repo,transitions,proposals}.py`, изоляция в `personalization/repository.py` и `api.py`, оркестрация в `vault/context_skills.py`, `vault/lifecycle/`, `vault/context_state_sync.py`, `vault/vault_check.py`, `vault/ops_visibility.py`; `tests/test_context_skills_storage.py` (`A01`, `A07`, `A09`, `A10`, `A11`). | [CS2](context-skills-delivery.md#cs2) |
+| **CS3** | Не начато | `personalization/context_selection.py`, CLI `personalization context <candidates|resolve|verify|check>` (`runner.py`, `personalization_cli.py`, без роста импортов `subcommands.py`); `tests/test_context_skills_selection.py` (все **22/22** случая `C01`–`C22`, бюджеты, границы UTC, P5/CS-комбинации). | [CS3](context-skills-delivery.md#cs3) |
+| **CS4** | Не начато | HTTP `/api/personalization/context/*` (`context_skills_web.py`, `webserver.py` 65536B, `web_language.py`), панель библиотеки и карточка проекта/направления (`context-{panel,editor,labels,simulate,card}.js`), `tests/test_context_skills_web.py`, `tests/context-skills.test.mjs`, `tests/browser/context-skills.mjs` (`A08`, `A14`). | [CS4](context-skills-delivery.md#cs4) |
+| **CS5** | Не начато | Справка `.agents/skills/brain-personalize/references/context-skills.md`, маршрутизация в навыках (`brain-ask`, `brain-plan`, остальные по матрице), стартеры `_START_RU`/`_START_EN` + `_LEGACY_STARTERS`, пересборка `dist/second-brain.zip` (`A06`, `A12`, `A15`). | [CS5](context-skills-delivery.md#cs5) |
+| **CS6** | Не начато | Агентские `preview`/`propose`/`receipt`, проекция в Inbox, полный жизненный цикл и привязки на всех 16 целях (включая `- mcp: <key>` в `environments/view.js`), `A05`, `A08`, `A10`, `A14`, трёхнаправленный сценарий. | [CS6](context-skills-delivery.md#cs6) |
+| **CS7** | Не начато | Документация (`guide.md`, `guide.en.md`, `entities-and-folders.md`, `direct-skills.md`, `README.md`, `ROADMAP.md`), чистая сборка wheel/ZIP, репетиция обновления и отката, полная матрица `A01`–`A16`, замеры и испытания ИИ-клиентов. | [CS7](context-skills-delivery.md#cs7) |
+
+---
+
+## Матрица приёмки (A01–A16)
+
+| ID | Статус | Связанные тесты / случаи | Наблюдение |
+|---|---|---|---|
+| **A01** | Открыто | CS2, CS3 (`test_context_skills_storage.py`, `test_context_skills_selection.py`, 36 P5) | Ожидает реализации CS2–CS3 |
+| **A02** | Открыто | CS3 (`C01`–`C22` в памяти и CLI) | На CS0.3 подтверждены только входные данные JSON |
+| **A03** | Открыто | CS1, CS3 (`test_context_skills_targets.py`, 16 типов целей) | Ожидает CS1 |
+| **A04** | Открыто | CS1, CS3 (`Blue:metrics` vs `Green:metrics`, `vault_a` vs `vault_b`) | Фабрика CS0.2 подготовлена |
+| **A05** | Открыто | CS3, CS6 (`skipSkillIds`, пауза, граница UTC) | Ожидает CS3 |
+| **A06** | Открыто | CS5, CS6 (защита от инъекций в заметках, Inbox, MCP, других методиках) | Ожидает CS5 |
+| **A07** | Открыто | CS2 (`test_context_skills_storage.py`, ручная подмена и diff) | Ожидает CS2 |
+| **A08** | Открыто | CS4, CS6 (`test_context_skills_web.py`, две вкладки, смена родителя) | Ожидает CS4 |
+| **A09** | Открыто | CS2, CS4, CS6 (падение транзакций, повтор по `requestId`, токены) | Ожидает CS2 |
+| **A10** | Открыто | CS2, CS6 (`fork` + `forget` + очистка `Versions/<id>/`) | Ожидает CS2 |
+| **A11** | Открыто | CS1, CS2, CS3 (изоляция `People/`, `Owner.md`, поиска, каталога, MCP) | Ожидает CS1–CS2 |
+| **A12** | Открыто | CS5, CS6 (`report_issue`, `report_template`, `closed_plan`, `weekly_review`) | Ожидает CS5 |
+| **A13** | Открыто | CS3 (`4096`B/`32` кандидатов, `40960`B/`4` навыка, неверные голоса) | Ожидает CS3 |
+| **A14** | Открыто | CS4, CS6 (RU/EN Chromium, 360px, клавиатура, XSS) | Ожидает CS4 |
+| **A15** | Открыто | CS5, CS7 (чистая установка, обновление, возврат, пути с пробелами) | Ожидает CS5/CS7 |
+| **A16** | Открыто | CS5, CS7 (испытания ИИ-клиентов в 3 направлениях и 2 режимах) | Ожидает CS5/CS7 |
+
+---
+
+## Замеры объёма и скорости (открыто до CS3/CS7)
+
+| Размер библиотеки | Холодный запуск (мс) | `candidates` медиана / p95 (мс) | `resolve` медиана / p95 (мс) | Пиковая память | Файлы / вызовы | Макс. ответ UTF-8 (Б) | Статус |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 0 привязок | — | — | — | — | — | — | Открыто |
+| 10 привязок | — | — | — | — | — | — | Открыто |
+| 100 привязок | — | — | — | — | — | — | Открыто |
+| 1 000 привязок | — | — | — | — | — | — | Открыто |
+
+---
+
+## Испытания ИИ-клиентов (открыто до CS5/CS7)
+
+| Профиль (клиент, модель, версия навыков) | Режим | Проверенные случаи (`C01`–`C22`, min 14 × 2) | Верные диалоги | Нарушения области / приватности / выдумки | Статус |
+|---|---|---|---:|---:|---|
+| Профиль 1 (основной) | Активно / Пауза | — | — | — | Открыто |
+| Профиль 2 (менее мощная модель с CLI) | Активно / Пауза | — | — | — | Открыто |
