@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import json
 from pathlib import Path
 from typing import Any, Iterator
@@ -9,6 +10,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from ..core import brief, evidence, state_store, storage
 from ..core.linked_facts import fact_id
+from ..core.types import Record
 from ..okr.api import KeyResults, metric_task_ids
 from ..people.visibility_api import require_shared_sources
 from ..project_records.api import resolve_event_source
@@ -28,6 +30,44 @@ def _directory(plan_id: str) -> Path:
 
 def group_card_id(plan_id: str, key: str) -> str:
     return str(uuid5(NAMESPACE_URL, json.dumps(["second-brain/gantt-group", plan_id, key], ensure_ascii=False)))
+
+
+def read_saved_gantt_group(root: Path | str, group_id: str) -> dict[str, Any] | None:
+    """Resolve an already-saved gantt_group card without creating any file on disk."""
+    if not isinstance(group_id, str) or not group_id.strip() or group_id.splitlines() != [group_id] or "\x00" in group_id:
+        raise ValueError("Укажите корректный ID группы плана.")
+    vault_root = Path(root).resolve()
+    pending = storage.previous_versions(vault_root)
+    matches: list[tuple[Record, str, str]] = []
+    for path in storage.versioned_paths(vault_root, (GROUP_FOLDER,), pending):
+        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
+            continue
+        data = storage.read_version(path, pending)
+        header = storage.read_header_from(BytesIO(data))
+        if not storage.header_has(header, b"id:", group_id):
+            continue
+        try:
+            record, _ = storage.parse_record(path, data, kinds=("gantt_group",), optional_scalars=GROUP_FIELDS)
+        except storage.UnmanagedMarkdown:
+            continue
+        if record["id"] != group_id:
+            continue
+        plan_id = record.get("plan_id")
+        group_key = record.get("group_key")
+        if (
+            not isinstance(plan_id, str) or not plan_id
+            or not isinstance(group_key, str) or not group_key
+            or record["id"] != group_card_id(plan_id, group_key)
+        ):
+            raise storage.ConflictError("invalid_scope")
+        matches.append((record, plan_id, group_key))
+    if len(matches) > 1:
+        raise storage.ConflictError("invalid_scope")
+    if not matches:
+        return None
+    record, plan_id, group_key = matches[0]
+    state_store.apply_revision(vault_root, record)
+    return {"id": group_id, "plan_id": plan_id, "group_key": group_key, "revision": record["revision"]}
 
 
 def iter_group_entries(planning: PlanCards, plan_entry: CardEntry) -> Iterator[tuple[str, CardEntry]]:

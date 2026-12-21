@@ -61,11 +61,24 @@ status: draft
 
 ---
 
+## CS1. Определение цели и допустимых родителей
+
+| Поле | Фактическое значение |
+|---|---|
+| Состояние | `2026-12-21`, базовый коммит `c9e3e07` (`c9e3e07e40ed2365acb72b0e4c0e4f03b0eddbd6`, CS0), CS1.1–CS1.4 — **выполнено** (`PASS`) |
+| Реализация | • [second_brain/core/environment_notes.py](../second_brain/core/environment_notes.py): `validate_source_key`, `declared_source_lines` (точное извлечение строк объявления `- mcp: <key> ...` в единственном разделе источников, исключая `-lab`, `- context:` и мягкие переносы).<br>• [second_brain/people/target_lookup.py](../second_brain/people/target_lookup.py) + [second_brain/people/api.py](../second_brain/people/api.py): узкая функция `resolve_context_target(root, kind, identifier)` (возвращает только `(kind, id, revision)` без чтения личных фактов и `Settings/Owner.md`).<br>• [second_brain/planning/gantt_group_cards.py](../second_brain/planning/gantt_group_cards.py) + [second_brain/planning/api.py](../second_brain/planning/api.py): `read_saved_gantt_group` (чтение сохранённых карточек `Plans/Groups/` с учётом `previous_versions(root)` без создания файлов на диске).<br>• [second_brain/reports/report_formats.py](../second_brain/reports/report_formats.py), [report_catalog.py](../second_brain/reports/report_catalog.py), [reports.py](../second_brain/reports/reports.py), [api.py](../second_brain/reports/api.py): `resolve_report_template_target`, `resolve_report_series_target`, `resolve_report_issue_target` (включая незамороженные встроенные шаблоны `v1` без материализации на диске).<br>• [second_brain/vault/context_targets.py](../second_brain/vault/context_targets.py) + [second_brain/vault/api.py](../second_brain/vault/api.py): `ContextScopeError` и `context_target_chain` (реестр всех 16 типов целей, учёт `storage.previous_versions(root)`, проверка согласованности `direction`/`project`/`objective`/`plan_id`, `scopeFingerprint`).<br>• [tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py): `581` строка, `8` тестовых методов. |
+| Проверка | • `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` — **420/420** passed, `0` failed, `0` skipped (`4.29s`).<br>• `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` — **1681/1681** passed, `0` failed, `0` skipped (`256.02s`, включая **8/8** в [tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py)).<br>• `python3 -m unittest discover -s lab/analyst/tests -v` — **146/146** passed, `0` failed, `0` skipped (`13.00s`).<br>• `.venv/bin/mypy --strict second_brain` — **334** файла, `0` ошибок; `.venv/bin/mypy --explicit-package-bases --python-version 3.11 tools .agents/skills` — **7** файлов, `0` ошибок.<br>• `git diff --check` — код выхода `0`.<br>• Gate 2 cold-start review (`PASS`) и эмпирическая adversarial-проверка (`PASS`: границы длины ID `128`/`129` и `sourceKey` `64`/`65`, инвариантность встроенного `v1` для RU/EN, конкурентные чтения). |
+| Доказательство | Подтверждены все **16** типов целей матрицы (`vault`, `direction`, `project`, `task`, `note`, `source`, `person`, `team`, `plan`, `objective`, `key_result`, `gantt_group`, `weekly_review`, `report_issue`, `report_series`, `report_template`), отсутствие планов в цепочке задачи `T` из двух планов, различение `Blue:metrics` и `Green:metrics`, несогласованные `task`/`project` и `key_result`/`objective`, дубликаты ID и тёзки, `previous_versions(root)` в незавершённой транзакции, нулевая запись на диск, изоляция двух хранилищ с совпадающими ID и барьер приватности (`People/` и `Settings/Owner.md`). Покрытие приёмки: `A03` (матрица целей и запрещённые переходы), `A04` (частично: два хранилища с совпадающими ID и `Blue:metrics` vs `Green:metrics`), `A11` (частично: барьер приватности `People/` и `Settings/Owner.md`). |
+| Ограничения | Утилиты `ruff` и `tsc` не установлены в текущей среде (`command not found`) и не запускались; хранение/переходы ситуативных навыков (`CS2`) и атомарная отметка разрыва связей внутри `vault/lifecycle/` (`CS2.B`) выполняются на следующем этапе. |
+| Передача | Следующий этап — [CS2](context-skills-delivery.md#cs2) (`context_model`, `context_cards`, `context_repo`, `context_transitions`, `context_proposals`, `vault/context_skills.py`, `vault/context_state_sync.py`, `vault/lifecycle/`, `vault/vault_check.py`, `vault/ops_visibility.py`). |
+
+---
+
 ## Дорожная карта этапов (CS1–CS7)
 
 | Этап | Статус | Ключевые deliverables и критерии | Ссылка |
 |---|---|---|---|
-| **CS1** | Не начато | Узкие фасады `core/environment_notes.py`, `people/api.py`, `planning/api.py`, `reports/api.py`; `vault/context_targets.py` для всех 16 типов целей и `scopeFingerprint`; `tests/test_context_skills_targets.py` (`A03`, часть `A04`, `A11`). | [CS1](context-skills-delivery.md#cs1) |
+| **CS1** | **Выполнено** (`PASS`) | Узкие фасады `core/environment_notes.py`, `people/{target_lookup,api}.py`, `planning/{gantt_group_cards,api}.py`, `reports/{report_formats,report_catalog,reports,api}.py`; `vault/context_targets.py` и `vault/api.py` для всех 16 типов целей и `scopeFingerprint`; [tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py) (`8/8`, `A03`, часть `A04`, часть `A11`). | [CS1](context-skills-delivery.md#cs1) |
 | **CS2** | Не начато | Модули `personalization/context_{model,cards,repo,transitions,proposals}.py`, изоляция в `personalization/repository.py` и `api.py`, оркестрация в `vault/context_skills.py`, `vault/lifecycle/`, `vault/context_state_sync.py`, `vault/vault_check.py`, `vault/ops_visibility.py`; `tests/test_context_skills_storage.py` (`A01`, `A07`, `A09`, `A10`, `A11`). | [CS2](context-skills-delivery.md#cs2) |
 | **CS3** | Не начато | `personalization/context_selection.py`, CLI `personalization context <candidates|resolve|verify|check>` (`runner.py`, `personalization_cli.py`, без роста импортов `subcommands.py`); `tests/test_context_skills_selection.py` (все **22/22** случая `C01`–`C22`, бюджеты, границы UTC, P5/CS-комбинации). | [CS3](context-skills-delivery.md#cs3) |
 | **CS4** | Не начато | HTTP `/api/personalization/context/*` (`context_skills_web.py`, `webserver.py` 65536B, `web_language.py`), панель библиотеки и карточка проекта/направления (`context-{panel,editor,labels,simulate,card}.js`), `tests/test_context_skills_web.py`, `tests/context-skills.test.mjs`, `tests/browser/context-skills.mjs` (`A08`, `A14`). | [CS4](context-skills-delivery.md#cs4) |
@@ -81,15 +94,15 @@ status: draft
 |---|---|---|---|
 | **A01** | Открыто | CS2, CS3 (`test_context_skills_storage.py`, `test_context_skills_selection.py`, 36 P5) | Ожидает реализации CS2–CS3 |
 | **A02** | Открыто | CS3 (`C01`–`C22` в памяти и CLI) | На CS0.3 подтверждены только входные данные JSON |
-| **A03** | Открыто | CS1, CS3 (`test_context_skills_targets.py`, 16 типов целей) | Ожидает CS1 |
-| **A04** | Открыто | CS1, CS3 (`Blue:metrics` vs `Green:metrics`, `vault_a` vs `vault_b`) | Фабрика CS0.2 подготовлена |
+| **A03** | Частично (CS1) | CS1 ([tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py), 16 типов целей), CS3 | На CS1 проверены матрица целей и запрещённые переходы; подбор на CS3 |
+| **A04** | Частично (CS1) | CS1 ([tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py): `Blue:metrics` vs `Green:metrics`, `vault_a` vs `vault_b`), CS3 | Разделение цепочек и отпечатков подтверждено на CS1; независимость выдачи на CS3 |
 | **A05** | Открыто | CS3, CS6 (`skipSkillIds`, пауза, граница UTC) | Ожидает CS3 |
 | **A06** | Открыто | CS5, CS6 (защита от инъекций в заметках, Inbox, MCP, других методиках) | Ожидает CS5 |
 | **A07** | Открыто | CS2 (`test_context_skills_storage.py`, ручная подмена и diff) | Ожидает CS2 |
 | **A08** | Открыто | CS4, CS6 (`test_context_skills_web.py`, две вкладки, смена родителя) | Ожидает CS4 |
 | **A09** | Открыто | CS2, CS4, CS6 (падение транзакций, повтор по `requestId`, токены) | Ожидает CS2 |
 | **A10** | Открыто | CS2, CS6 (`fork` + `forget` + очистка `Versions/<id>/`) | Ожидает CS2 |
-| **A11** | Открыто | CS1, CS2, CS3 (изоляция `People/`, `Owner.md`, поиска, каталога, MCP) | Ожидает CS1–CS2 |
+| **A11** | Частично (CS1) | CS1 ([tests/test_context_skills_targets.py](../tests/test_context_skills_targets.py): барьер `People/` и `Owner.md`), CS2, CS3 | На CS1 подтверждён барьер приватности при разрешении целей; изоляция поиска/экспорта/MCP на CS2–CS3 |
 | **A12** | Открыто | CS5, CS6 (`report_issue`, `report_template`, `closed_plan`, `weekly_review`) | Ожидает CS5 |
 | **A13** | Открыто | CS3 (`4096`B/`32` кандидатов, `40960`B/`4` навыка, неверные голоса) | Ожидает CS3 |
 | **A14** | Открыто | CS4, CS6 (RU/EN Chromium, 360px, клавиатура, XSS) | Ожидает CS4 |

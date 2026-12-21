@@ -5,6 +5,7 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import uuid
 
 from ..core import brief, storage
+from ..core.types import Record
 from .report_defaults import BUILTIN_TEMPLATES, BUILTIN_TEMPLATES_EN
 
 Row = Mapping[str, Any]
@@ -443,3 +445,81 @@ def create_series(root: Path | str, *, title: str, template_id: str, cadence: st
                   "template_id": template_id, "cadence": cadence, "period_start": start, "creation_hash": key}
         storage.publish_record(root, fields, "# " + storage.markdown_label(title) + "\n", kinds={"report_series": SERIES})
         return get_series(root, identifier)
+
+
+def resolve_report_template_target(root: Path | str, template_id: str, version: int) -> dict[str, Any] | None:
+    """Resolve a file-backed or built-in v1 report template target under caller's lock."""
+    if type(version) is not int or version < 1:
+        raise ValueError("Номер версии шаблона должен быть положительным целым числом.")
+    checked_id(template_id)
+    vault_root = Path(root).resolve()
+    expected_path = template_path(vault_root, template_id, version)
+    pending = storage.previous_versions(vault_root)
+    matches: list[Record] = []
+    for path in storage.versioned_paths(vault_root, (TEMPLATES,), pending):
+        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
+            continue
+        data = storage.read_version(path, pending)
+        header = storage.read_header_from(BytesIO(data))
+        if path != expected_path and not storage.header_has(header, b"id:", template_id):
+            continue
+        try:
+            rec, _ = storage.parse_record(path, data, kinds=("report_template",), optional_scalars=TEMPLATE_FIELDS)
+        except storage.UnmanagedMarkdown:
+            if path == expected_path:
+                raise storage.ConflictError("invalid_scope")
+            continue
+        except ValueError as error:
+            if path == expected_path:
+                raise storage.ConflictError("invalid_scope") from error
+            continue
+        if path == expected_path:
+            try:
+                rec_ver = version_number(rec.get("version"))
+            except ValueError as error:
+                raise storage.ConflictError("invalid_scope") from error
+            if rec["id"] != template_id or rec_ver != version:
+                raise storage.ConflictError("invalid_scope")
+            matches.append(rec)
+            continue
+        if rec["id"] == template_id:
+            try:
+                rec_ver = version_number(rec.get("version"))
+            except ValueError:
+                continue
+            if rec_ver == version:
+                raise storage.ConflictError("invalid_scope")
+    if len(matches) > 1:
+        raise storage.ConflictError("invalid_scope")
+    if matches:
+        return {"id": template_id, "version": version, "revision": matches[0]["revision"], "builtin": False}
+    if version == 1 and template_id in BUILTIN_TEMPLATES:
+        revision = content_hash({"kind": "report_template", "id": template_id, "version": 1, "builtin": True})
+        return {"id": template_id, "version": 1, "revision": revision, "builtin": True}
+    return None
+
+
+def resolve_report_series_target(root: Path | str, series_id: str) -> dict[str, Any] | None:
+    """Resolve a report series target under caller's lock."""
+    checked_id(series_id)
+    vault_root = Path(root).resolve()
+    pending = storage.previous_versions(vault_root)
+    matches: list[Record] = []
+    for path in storage.versioned_paths(vault_root, (SERIES,), pending):
+        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
+            continue
+        data = storage.read_version(path, pending)
+        header = storage.read_header_from(BytesIO(data))
+        if not storage.header_has(header, b"id:", series_id):
+            continue
+        try:
+            rec, _ = storage.parse_record(path, data, kinds=("report_series",), optional_scalars=SERIES_FIELDS)
+        except storage.UnmanagedMarkdown:
+            continue
+        if rec["id"] == series_id:
+            matches.append(rec)
+    if len(matches) > 1:
+        raise storage.ConflictError("invalid_scope")
+    if not matches:
+        return None
+    return {"id": series_id, "revision": matches[0]["revision"]}

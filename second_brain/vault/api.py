@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .context_targets import ContextScopeError as ContextScopeError
+from .context_targets import context_target_chain as context_target_chain
 from .history_recovery import history_operation as history_operation
 from .attention import overview_attention as overview_attention
 from .draft_tx import apply_inbox_draft_chunk as apply_inbox_draft_chunk
@@ -52,6 +54,7 @@ from .vault_check import check_vault as check_vault
 from .workspace import Workspace as Workspace
 
 __all__ = [
+    "ContextScopeError",
     "OpLogOutcomeUnknownError",
     "OpLogStorageUnavailableError",
     "OpLogVisibilityError",
@@ -64,6 +67,7 @@ __all__ = [
     "check_vault",
     "close_with_cascade",
     "commit_draft",
+    "context_target_chain",
     "correct_promotion_author",
     "create_draft",
     "delete_record",

@@ -23,6 +23,9 @@ from .reports import list_issues as list_issues
 from .reports import list_series as list_series
 from .reports import list_templates as list_templates
 from .reports import read_issue_source as read_issue_source
+from .reports import resolve_report_issue_target as resolve_report_issue_target
+from .reports import resolve_report_series_target as resolve_report_series_target
+from .reports import resolve_report_template_target as resolve_report_template_target
 from .reports import save_issue as save_issue
 from .reports import save_template as save_template
 from .reports import template_path as template_path
@@ -60,6 +63,9 @@ __all__ = [
     "prepare_weekly_review_plan",
     "published_issues",
     "read_issue_source",
+    "resolve_report_issue_target",
+    "resolve_report_series_target",
+    "resolve_report_template_target",
     "run_weekly",
     "save_issue",
     "save_template",

@@ -45,6 +45,12 @@ _SOURCE = re.compile(
 )
 
 
+def validate_source_key(key: object) -> str:
+    if not isinstance(key, str) or not (1 <= len(key) <= 64) or re.fullmatch(SOURCE_KEY_PATTERN, key) is None:
+        raise ValueError("Проверьте ключ источника MCP.")
+    return key
+
+
 def note_role(record: Mapping[str, Any]) -> str | None:
     if record.get("type") != "note":
         return None
@@ -122,12 +128,13 @@ class NoteDetails:
     sources: NoteSources
 
 
-def parse_note(kind: str, body: str, *, body_start: int = 1) -> NoteDetails:
-    """Only direct, visible rows of the designated section declare relationships."""
+def _scan_note_body(
+    kind: str, body: str, *, body_start: int = 1,
+) -> tuple[dict[str, str], dict[str, int], list[str], list[tuple[int, str]], bool]:
     titles = _TITLES[kind]
     keys = {title.casefold(): key for key, names in titles.items() for title in names}
     sections = dict.fromkeys(titles, "")
-    warnings = []
+    warnings: list[str] = []
     links = "verification" if kind == "environment" else "links"
     target = "project" if kind == "environment" else "environment"
     lines = body.splitlines(keepends=True)
@@ -159,7 +166,7 @@ def parse_note(kind: str, body: str, *, body_start: int = 1) -> NoteDetails:
             direct[key] = range(start, next((i for i in outline if i >= start), end))
 
     references: dict[str, int] = {}
-    source_rows = []
+    source_rows: list[tuple[int, str]] = []
     invalid = False
     for i, text in prose_lines([line.rstrip("\r\n") for line in lines]):
         if i in direct["sources"]:
@@ -175,6 +182,29 @@ def parse_note(kind: str, body: str, *, body_start: int = 1) -> NoteDetails:
             invalid = True
         elif kind == "environment" and (old := _SHOP_LINK.fullmatch(text)):
             references.setdefault(old[1], offsets[i])
+    return sections, references, warnings, source_rows, invalid
+
+
+def declared_source_lines(body: str, *, body_start: int = 1) -> dict[str, tuple[str, ...]]:
+    """Return exact `- mcp: <key> ...` declaration lines from the single Sources section."""
+    _, _, _, source_rows, _ = _scan_note_body("environment", body, body_start=body_start)
+    declared: dict[str, list[str]] = {}
+    for _, text in source_rows:
+        if _SOFT_BREAK.search(text):
+            continue
+        match = _SOURCE.match(text)
+        if match is None or match[1] is None:
+            continue
+        key = match[1]
+        if not (1 <= len(key) <= 64):
+            continue
+        declared.setdefault(key, []).append(text.strip())
+    return {key: tuple(rows) for key, rows in declared.items()}
+
+
+def parse_note(kind: str, body: str, *, body_start: int = 1) -> NoteDetails:
+    """Only direct, visible rows of the designated section declare relationships."""
+    sections, references, warnings, source_rows, invalid = _scan_note_body(kind, body, body_start=body_start)
     if kind == "analysis" and (invalid or len(references) != 1):
         warnings.append("Для связи разбора укажите ровно одну строку «- environment: ID» в разделе связей.")
         references.clear()

@@ -10,6 +10,7 @@ import unicodedata
 from urllib.parse import quote
 
 from ..core import state_store, storage
+from ..core.types import Record
 from . import report_sources
 from .report_formats import (ISSUE_FIELDS, Row, Result, Sources, catalog_records, checked_id, checked_text,
                              content_hash, page_of, require_fields, template_path, version_number)
@@ -198,3 +199,42 @@ def issue_path(root: Path, id: str) -> Path:
         locations = ", ".join(sorted(path.relative_to(root).as_posix() for path in matches))
         raise storage.ConflictError(f"Один ID найден в нескольких файлах отчётов: {locations}.")
     return matches[0]
+
+
+def resolve_report_issue_target(root: Path | str, kind: str, identifier: str) -> dict[str, Any] | None:
+    """Resolve a report_issue or weekly_review target under caller's lock."""
+    if kind not in ("report_issue", "weekly_review"):
+        raise ValueError("Проверьте тип выпуска.")
+    checked_id(identifier)
+    vault_root = Path(root).resolve()
+    pending = storage.previous_versions(vault_root)
+    matches: list[Record] = []
+    optional = tuple(dict.fromkeys((*ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
+    for path in storage.versioned_paths(vault_root, ("Reports",), pending):
+        if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
+            continue
+        data = storage.read_version(path, pending)
+        header = storage.read_header_from(BytesIO(data))
+        if not storage.header_has(header, b"id:", identifier):
+            continue
+        try:
+            rec, _ = storage.parse_record(
+                path, data, kinds=("report_issue", "weekly_review"), optional_scalars=optional,
+            )
+        except storage.UnmanagedMarkdown:
+            continue
+        if rec["id"] == identifier:
+            matches.append(rec)
+    if len(matches) > 1:
+        raise storage.ConflictError("invalid_scope")
+    if not matches or matches[0]["type"] != kind:
+        return None
+    rec = matches[0]
+    state_store.apply_revision(vault_root, rec)
+    return {
+        "kind": kind,
+        "id": identifier,
+        "revision": rec["revision"],
+        "series_id": rec.get("series_id"),
+        "plan_id": rec.get("plan_id"),
+    }

@@ -50,6 +50,7 @@ from .gantt_group_cards import GROUP_FIELDS as GROUP_FIELDS
 from .gantt_group_cards import GROUP_FOLDER as GROUP_FOLDER
 from .gantt_group_cards import board_tasks as board_tasks
 from .gantt_group_cards import group_card_id as group_card_id
+from .gantt_group_cards import read_saved_gantt_group as read_saved_gantt_group
 from .gantt_group_cards import row_tasks as row_tasks
 from .gantt_group_cards import work_events as work_events
 from .gantt_groups import GanttGroups as GanttGroups
@@ -138,6 +139,7 @@ __all__ = [
     "predecessor_section",
     "project_predecessors",
     "read_gantt_entries",
+    "read_saved_gantt_group",
     "redact_task",
     "read_history",
     "read_schedule_entries",
