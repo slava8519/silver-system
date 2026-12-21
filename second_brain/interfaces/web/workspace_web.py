@@ -234,11 +234,12 @@ def post_workspace_route(
     data: Mapping[str, Any],
     *,
     language: str,
+    session_scope: str = "",
 ) -> tuple[int, dict[str, Any]] | None:
     team = teams_web.team_request(vault.root, path, data, post=True)
     if team is not None:
         return team
-    ops_res = ops_web.ops_post(vault.root, path, data)
+    ops_res = ops_web.ops_post(vault.root, path, data, session_scope=session_scope)
     if ops_res is not None:
         return ops_res
     if path == "/api/gateway":
@@ -287,12 +288,13 @@ def get_workspace_route(
     params: Mapping[str, str],
     *,
     language: str,
+    session_scope: str = "",
 ) -> tuple[int, dict[str, Any]] | None:
     root = vault.root
     team = teams_web.team_request(vault.root, path, params, post=False)
     if team is not None:
         return team
-    ops_res = ops_web.ops_get(root, path, params)
+    ops_res = ops_web.ops_get(root, path, params, session_scope=session_scope)
     if ops_res is not None:
         return ops_res
     if path == "/api/gateway":

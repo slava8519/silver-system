@@ -7,10 +7,12 @@ from typing import Any
 
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 from ...core import api as brief
 from ...reports import api as reports
+from ...vault import api as vault
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -20,6 +22,9 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         return parser
 
     reports.add_weekly_command(commands)
+    weekly = commands.choices["weekly-review"]
+    weekly.add_argument("--draft-id", metavar="ID", help="подготовить поколение черновика вместо записи на диск")
+    weekly.add_argument("--generation", type=int, metavar="N", help="ожидаемое поколение черновика при --draft-id")
     issues = command("report-list", "показать выпуски отчётов")
     templates = command("report-template-list", "показать доступные шаблоны отчётов")
     schedules = command("report-series-list", "показать серии и очередные периоды")
@@ -93,8 +98,35 @@ def issue_receipt(result: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def _stage_weekly_draft(root: Path, args: Namespace) -> dict[str, Any]:
+    if not args.save:
+        raise ValueError("Для подготовки черновика с --draft-id укажите --save.")
+    if args.generation is None:
+        raise ValueError("Для --draft-id укажите ожидаемое поколение --generation N.")
+    try:
+        return vault.stage_weekly_review_draft(
+            root,
+            args.plan_id,
+            draft_id=args.draft_id,
+            generation=args.generation,
+            start=args.start,
+            end=args.end,
+            timezone_name=args.timezone,
+            gantt_url=args.gantt_url,
+            previous=args.previous,
+        )
+    except (OSError, ValueError, sqlite3.Error):
+        raise
+    except Exception as exc:
+        raise OSError(str(exc)) from exc
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "weekly-review":
+        if getattr(args, "draft_id", None) is not None:
+            return _stage_weekly_draft(root, args)
+        if getattr(args, "generation", None) is not None:
+            raise ValueError("Параметр --generation используется только вместе с --draft-id.")
         return reports.run_weekly(root, args)
 
     if args.command == "report-list":

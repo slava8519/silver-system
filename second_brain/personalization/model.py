@@ -5,11 +5,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
-from typing import Any
+from typing import Any, Mapping
 import unicodedata
 import uuid
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..core import storage
 
@@ -31,6 +32,17 @@ OPTIONAL = {"scope_id", "valid_until"}
 CONTRACT = 1
 TOOLS = {"scope": "record_get", "arrivals": "vault_overview", "search": "vault_search", "sources": "read_lines"}
 DIRECTORY = {"glossary": "Glossary", "workflow": "Workflows"}
+SCHEDULE_POLICY_PATH = "Settings/Schedule.md"
+SCHEDULE_POLICY_TYPE = "schedule_policy"
+SCHEDULE_SCHEMA_VERSION = 1
+EGRESS_MODES = ("local_only", "opt_in")
+SCHEDULE_JOBS = ("health-check", "weekly-review", "nightly-inbox")
+_SCHEDULE_TOP_KEYS = frozenset({
+    "schema_version", "type", "policy_version", "egress_mode", "timezone",
+    "jobs", "allow_general_inbox", "tagged_sources", "opt_in_recipients",
+})
+_JOB_ALLOWED_KEYS = frozenset({"enabled", "plan_id", "period", "allow_external", "recipient", "include_links"})
+_JOB_PERIODS = frozenset({"day", "week"})
 
 
 def now_utc() -> str:
@@ -177,3 +189,136 @@ def catalogue(root: Path, versions: storage.PreviousVersions) -> Catalogue:
                                                aliases=[normalized(x) for x in [record["title"], *record["aliases"]]])
         seen.add(identifier)
     return result
+
+
+def default_schedule_policy() -> Row:
+    return {
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "type": SCHEDULE_POLICY_TYPE,
+        "policy_version": 1,
+        "egress_mode": "local_only",
+        "timezone": "UTC",
+        "allow_general_inbox": False,
+        "tagged_sources": [],
+        "opt_in_recipients": [],
+        "jobs": {
+            "health-check": {"enabled": True, "include_links": False, "period": "day", "allow_external": False},
+            "weekly-review": {"enabled": True, "period": "week", "allow_external": False},
+            "nightly-inbox": {"enabled": True, "period": "day", "allow_external": False},
+        },
+    }
+
+
+def _validate_zone(tz_name: Any) -> str:
+    if not isinstance(tz_name, str) or not tz_name.strip() or len(tz_name) > 100 or "\0" in tz_name:
+        raise ValueError("invalid_timezone")
+    clean = tz_name.strip()
+    if clean != "UTC":
+        try:
+            ZoneInfo(clean)
+        except (ValueError, KeyError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("invalid_timezone") from exc
+    return clean
+
+
+def _validate_tagged_sources(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        raise ValueError("invalid_tagged_sources")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or len(item) > 240 or "\0" in item or item.splitlines() != [item]:
+            raise ValueError("invalid_tagged_sources")
+        clean = item.strip().replace("\\", "/").lstrip("./")
+        rel = PurePosixPath(clean)
+        if not clean or rel.is_absolute() or ".." in rel.parts or any(p.startswith(".") for p in rel.parts):
+            raise ValueError("invalid_tagged_sources")
+        if clean not in seen:
+            out.append(clean)
+            seen.add(clean)
+    return out
+
+
+def _validate_recipients(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        raise ValueError("invalid_recipients")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str) or not item.strip() or len(item) > 120 or "\0" in item or item.splitlines() != [item]:
+            raise ValueError("invalid_recipients")
+        clean = item.strip()
+        if clean not in seen:
+            out.append(clean)
+            seen.add(clean)
+    return out
+
+
+def _validate_schedule_jobs(raw: Any) -> dict[str, Row]:
+    if not isinstance(raw, Mapping):
+        raise ValueError("invalid_jobs")
+    base = default_schedule_policy()["jobs"]
+    out: dict[str, Row] = {k: dict(v) for k, v in base.items()}
+    for job_name, cfg in raw.items():
+        if job_name not in SCHEDULE_JOBS or not isinstance(cfg, Mapping):
+            raise ValueError("invalid_jobs")
+        if set(cfg.keys()) - _JOB_ALLOWED_KEYS:
+            raise ValueError("invalid_jobs")
+        merged = dict(out[job_name])
+        for bk in ("enabled", "allow_external", "include_links"):
+            if bk in cfg:
+                if type(cfg[bk]) is not bool:
+                    raise ValueError("invalid_jobs")
+                merged[bk] = cfg[bk]
+        if "period" in cfg:
+            if not isinstance(cfg["period"], str) or cfg["period"] not in _JOB_PERIODS:
+                raise ValueError("invalid_jobs")
+            merged["period"] = cfg["period"]
+        for sk in ("plan_id", "recipient"):
+            if sk in cfg:
+                val = cfg[sk]
+                if val is not None and (not isinstance(val, str) or not val.strip() or len(val) > 160 or val.splitlines() != [val]):
+                    raise ValueError("invalid_jobs")
+                merged[sk] = val.strip() if isinstance(val, str) else None
+        out[job_name] = merged
+    return out
+
+
+def validate_schedule_policy(data: Mapping[str, Any], *, strict_egress: bool = True) -> Row:
+    """Validate and normalize Settings/Schedule.md policy data (fail-closed)."""
+    if not isinstance(data, Mapping):
+        raise ValueError("invalid_fields")
+    if set(data.keys()) - _SCHEDULE_TOP_KEYS:
+        raise ValueError("invalid_fields")
+    schema_ver = data.get("schema_version", SCHEDULE_SCHEMA_VERSION)
+    if type(schema_ver) is not int or schema_ver != SCHEDULE_SCHEMA_VERSION:
+        raise ValueError("invalid_schema_version")
+    pol_type = data.get("type", SCHEDULE_POLICY_TYPE)
+    if pol_type != SCHEDULE_POLICY_TYPE:
+        raise ValueError("invalid_type")
+    pol_ver = data.get("policy_version", 1)
+    if type(pol_ver) is not int or pol_ver < 1:
+        raise ValueError("invalid_policy_version")
+    egress_mode = data.get("egress_mode", "local_only")
+    if egress_mode is None or egress_mode == "":
+        egress_mode = "local_only"
+    if not isinstance(egress_mode, str) or (strict_egress and egress_mode not in EGRESS_MODES):
+        raise ValueError("invalid_egress_mode")
+    allow_general = data.get("allow_general_inbox", False)
+    if type(allow_general) is not bool:
+        raise ValueError("invalid_allow_general_inbox")
+    tz_name = _validate_zone(data.get("timezone", "UTC"))
+    tagged = _validate_tagged_sources(data.get("tagged_sources", []))
+    recipients = _validate_recipients(data.get("opt_in_recipients", []))
+    jobs = _validate_schedule_jobs(data.get("jobs", {}))
+    return {
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "type": SCHEDULE_POLICY_TYPE,
+        "policy_version": pol_ver,
+        "egress_mode": egress_mode,
+        "timezone": tz_name,
+        "allow_general_inbox": allow_general,
+        "tagged_sources": tagged,
+        "opt_in_recipients": recipients,
+        "jobs": jobs,
+    }

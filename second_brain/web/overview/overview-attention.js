@@ -146,6 +146,28 @@ function buildOpsModel(data) {
   };
 }
 
+function buildDraftsModel(data, incomplete) {
+  const raw = data.pendingDrafts && typeof data.pendingDrafts === "object" ? data.pendingDrafts : null;
+  const hasError = Boolean(raw?.draftReadError) || (incomplete.has("pendingDrafts") && !(raw?.count > 0));
+  if (!raw && !hasError) return null;
+  const items = Array.isArray(raw?.items) ? raw.items.slice(0, 5) : [];
+  if (hasError) {
+    return {
+      state: "read_error", tone: "warn", href: "#drafts", items,
+      title: uiText("Черновики на проверке недоступны"),
+      summary: raw?.draftReadError || uiText("Не удалось прочитать ожидающие черновики."),
+      count: raw?.count ?? null, conflicts: raw?.conflicts ?? null
+    };
+  }
+  const count = Number(raw.count || 0);
+  const conflicts = Number(raw.conflicts || 0);
+  return {
+    state: conflicts > 0 ? "conflicts" : count > 0 ? "pending" : "empty",
+    tone: conflicts > 0 ? "warn" : count > 0 ? "info" : "ok",
+    count, conflicts, items, href: "#drafts"
+  };
+}
+
 export function buildAttentionModel(data) {
   /** @type {Array<{kind: string, tone: string, count: number, label: string, href: string, valueText?: string}>} */
   const signals = [];
@@ -197,6 +219,17 @@ export function buildAttentionModel(data) {
       href: "#ops"
     });
   }
+  const incomplete = new Set(data.incompleteFields || []);
+  const draftsStatus = buildDraftsModel(data, incomplete);
+  if (draftsStatus && (draftsStatus.count > 0 || draftsStatus.conflicts > 0)) {
+    signals.push({
+      kind: "drafts",
+      tone: draftsStatus.conflicts > 0 ? "warn" : "info",
+      count: draftsStatus.count || draftsStatus.conflicts,
+      label: uiText("Черновики на проверке"),
+      href: "#drafts"
+    });
+  }
   const today = todayLocalIso();
   const upcoming = (data.upcoming || []).map(item => ({
     ...item,
@@ -213,9 +246,8 @@ export function buildAttentionModel(data) {
       ? dateText(item.due) + " → " + dateText(item.forecast)
       : item.due ? dateText(item.due) : ""
   }));
-  const incomplete = new Set(data.incompleteFields || []);
   const partial = data.complete === false || incomplete.size > 0;
-  const fields = {inbox: "inboxNew", questions: "inboxQuestions", feedback: "ganttFeedback", direction_archive: "directionsNeedArchive"};
+  const fields = {inbox: "inboxNew", questions: "inboxQuestions", feedback: "ganttFeedback", direction_archive: "directionsNeedArchive", drafts: "pendingDrafts"};
   for (const signal of signals) {
     if (incomplete.has(fields[signal.kind])) signal.valueText = "≥ " + signal.count;
   }
@@ -237,12 +269,15 @@ export function buildAttentionModel(data) {
     && upcoming.length === 0
     && checkVerifiedCalm
     && !opsStatus?.needsRecovery
-    && opsStatus?.state !== "read_error";
+    && opsStatus?.state !== "read_error"
+    && !draftsStatus?.count
+    && !draftsStatus?.conflicts
+    && draftsStatus?.state !== "read_error";
   const linkedCheck = buildLinkedCheckModel(data);
-  return {signals, upcoming, calm, partial, linkedCheck, opsStatus};
+  return {signals, upcoming, calm, partial, linkedCheck, opsStatus, draftsStatus};
 }
 
-const signalIcons = {inbox: "inbox", questions: "message-circle", feedback: "chart", direction_archive: "folder", check: "check", ops_recovery: "history"};
+const signalIcons = {inbox: "inbox", questions: "message-circle", feedback: "chart", direction_archive: "folder", check: "check", ops_recovery: "history", drafts: "file-text"};
 
 function renderLinkedCheck({node, link, icon}, linked) {
   const toneClass = linked.tone === "warn" ? "is-warn" : linked.tone === "ok" ? "is-ok" : "is-info";
@@ -286,23 +321,25 @@ function renderLinkedCheck({node, link, icon}, linked) {
   return box;
 }
 
+function renderAlertBox({node, link, icon}, iconName, titleText, summaryText, href, linkLabel) {
+  const box = node("div", "attention-ops-alert is-warn");
+  const head = node("div", "attention-linked-head");
+  const title = node("strong", "attention-linked-title", titleText);
+  if (icon) title.prepend(icon(iconName, 15));
+  head.append(title);
+  box.append(head, node("p", "attention-linked-summary", summaryText), link(linkLabel, href, "text-link"));
+  return box;
+}
+
 function renderOpsStatus({node, link, icon}, opsStatus) {
   if (!opsStatus) return null;
   if (opsStatus.state === "read_error") {
-    const box = node("div", "attention-ops-alert is-warn");
-    const head = node("div", "attention-linked-head");
-    const title = node("strong", "attention-linked-title", opsStatus.title);
-    if (icon) title.prepend(icon("history", 15));
-    head.append(title);
-    box.append(head, node("p", "attention-linked-summary", opsStatus.summary),
-      link(uiText("Открыть журнал операций"), opsStatus.href, "text-link"));
-    return box;
+    return renderAlertBox({node, link, icon}, "history", opsStatus.title, opsStatus.summary, opsStatus.href, uiText("Открыть журнал операций"));
   }
   if (!opsStatus.items?.length && !opsStatus.needsRecovery) return null;
   const box = node("div", "attention-ops");
   const head = node("div", "attention-linked-head");
-  head.append(node("h3", "attention-subhead", uiText("Последние операции")),
-    link(uiText("Журнал операций"), opsStatus.href, "text-link"));
+  head.append(node("h3", "attention-subhead", uiText("Последние операции")), link(uiText("Журнал операций"), opsStatus.href, "text-link"));
   box.append(head);
   if (opsStatus.items?.length) {
     const list = node("ul", "attention-ops-list");
@@ -310,10 +347,35 @@ function renderOpsStatus({node, link, icon}, opsStatus) {
       const li = node("li", "attention-ops-row");
       const label = op.command === "close_with_cascade" ? uiText("Каскадное закрытие")
         : op.command === "ops.undo" ? uiText("Отмена операции") : (op.command || "");
-      li.append(
-        link("#" + op.seq + " · " + label, "#ops?opId=" + encodeURIComponent(op.opId), "text-link"),
-        node("span", "muted", op.status || "")
-      );
+      li.append(link("#" + op.seq + " · " + label, "#ops?opId=" + encodeURIComponent(op.opId), "text-link"), node("span", "muted", op.status || ""));
+      list.append(li);
+    }
+    box.append(list);
+  }
+  return box;
+}
+
+function renderDraftsStatus({node, link, icon}, draftsStatus) {
+  if (!draftsStatus) return null;
+  if (draftsStatus.state === "read_error") {
+    return renderAlertBox({node, link, icon}, "file-text", draftsStatus.title, draftsStatus.summary, draftsStatus.href, uiText("Открыть черновики"));
+  }
+  if (!draftsStatus.count && !draftsStatus.conflicts && !draftsStatus.items?.length) return null;
+  const box = node("div", "attention-ops");
+  const head = node("div", "attention-linked-head");
+  const badges = node("span", "attention-linked-badges");
+  badges.append(link(counted(draftsStatus.count, [uiText("черновик"), uiText("черновика"), uiText("черновиков")]), draftsStatus.href, "attention-linked-badge is-info"));
+  if (draftsStatus.conflicts > 0) {
+    badges.append(link(uiText("Конфликты: ") + draftsStatus.conflicts, draftsStatus.href, "attention-linked-badge is-warn"));
+  }
+  head.append(node("h3", "attention-subhead", uiText("Черновики на проверке")), badges, link(uiText("Открыть черновики"), draftsStatus.href, "text-link"));
+  box.append(head);
+  if (draftsStatus.items?.length) {
+    const list = node("ul", "attention-ops-list");
+    for (const draft of draftsStatus.items.slice(0, 5)) {
+      const li = node("li", "attention-ops-row");
+      const label = draft.summary || draft.intent || (draft.kind === "weekly_review" ? uiText("Недельный обзор") : draft.kind || draft.draftId);
+      li.append(link(label, "#drafts?draftId=" + encodeURIComponent(draft.draftId), "text-link"), node("span", "muted", draft.status || ""));
       list.append(li);
     }
     box.append(list);
@@ -381,6 +443,8 @@ export function renderOverviewAttention({node, link, icon}, api) {
       body.append(renderLinkedCheck({node, link, icon}, model.linkedCheck));
       const opsBlock = renderOpsStatus({node, link, icon}, model.opsStatus);
       if (opsBlock) body.append(opsBlock);
+      const draftsBlock = renderDraftsStatus({node, link, icon}, model.draftsStatus);
+      if (draftsBlock) body.append(draftsBlock);
       if (model.upcoming.length) {
         const sub = node("div", "attention-upcoming");
         sub.append(node("h3", "attention-subhead", uiText("Ближайшие сроки и сдвиги")));
@@ -418,6 +482,7 @@ export function renderOverviewAttention({node, link, icon}, api) {
       if (!model.partial) {
         actions.append(link(data?.lastCheck ? uiText("Проверить хранилище") : uiText("Запустить проверку"), "#check", "text-link"));
       }
+      actions.append(link(uiText("Черновики на проверке"), "#drafts", "text-link"));
       actions.append(link(uiText("Журнал операций"), "#ops", "text-link"));
       if (actions.childElementCount) body.append(actions);
     })

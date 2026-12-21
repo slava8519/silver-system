@@ -13,6 +13,8 @@ from .brief import owner_context as owner_context
 from .brief import page as page
 from .brief import record as record
 from .brief import result_limit as result_limit
+from .draft_store import APPROVAL_MODES as APPROVAL_MODES
+from .draft_store import DRAFT_STATUSES as DRAFT_STATUSES
 from .environment_notes import NOTE_MARKERS as NOTE_MARKERS
 from .environment_notes import SOURCE_KEY_PATTERN as SOURCE_KEY_PATTERN
 from .environment_notes import note_references as note_references
@@ -29,9 +31,22 @@ from .import_files import read_import_text as read_import_text, require_import_s
 from .markdown_sections import fenced_lines as fenced_lines
 from .markdown_sections import headings as headings
 from .markdown_sections import prose_lines as prose_lines
+from .op_log_db import OpLogBindingError as OpLogBindingError
+from .op_log_db import OpLogConflictError as OpLogConflictError
+from .op_log_db import OpLogCorruptError as OpLogCorruptError
+from .op_log_db import OpLogError as OpLogError
+from .op_log_db import OpLogIntegrityError as OpLogIntegrityError
+from .op_log_db import OpLogPathError as OpLogPathError
+from .op_log_db import compute_directory_binding as compute_directory_binding
+from .op_log_db import resolve_op_log_db_path as resolve_op_log_db_path
 from .plan_transaction import previous_versions as previous_versions
 from .plan_transaction import publish as publish
 from .plan_transaction import recover as recover
+from .schedule_store import HANDLED_RUN_STATUSES as HANDLED_RUN_STATUSES
+from .schedule_store import SCHEDULE_RUN_STATUSES as SCHEDULE_RUN_STATUSES
+from .schedule_store import get_schedule_run as get_schedule_run
+from .schedule_store import list_egress_audit as list_egress_audit
+from .schedule_store import list_schedule_runs as list_schedule_runs
 from .state_store import apply_revision as apply_revision
 from .state_store import effective_revision as effective_revision
 from .state_store import get_domain as get_domain
@@ -76,17 +91,26 @@ from .types import StateDocument as StateDocument
 from .types import TaskRecord as TaskRecord
 
 __all__ = [
+    "APPROVAL_MODES",
     "Citation",
     "ConflictError",
     "DEFAULT_LIMIT",
+    "DRAFT_STATUSES",
     "DirectionRecord",
     "EXCERPT_LENGTH",
     "EvidenceRef",
     "GROUP_KINDS",
+    "HANDLED_RUN_STATUSES",
     "HistoryMode",
     "KINDS",
     "MAX_LIMIT",
     "NOTE_MARKERS",
+    "OpLogBindingError",
+    "OpLogConflictError",
+    "OpLogCorruptError",
+    "OpLogError",
+    "OpLogIntegrityError",
+    "OpLogPathError",
     "SOURCE_KEY_PATTERN",
     "note_references",
     "note_role",
@@ -98,6 +122,7 @@ __all__ = [
     "ProjectRecord",
     "Record",
     "Resolution",
+    "SCHEDULE_RUN_STATUSES",
     "SearchHit",
     "SearchScope",
     "StateDocument",
@@ -107,6 +132,7 @@ __all__ = [
     "UnsupportedSchema",
     "apply_revision",
     "clip_fields",
+    "compute_directory_binding",
     "create",
     "direction_headers",
     "edit",
@@ -114,6 +140,7 @@ __all__ = [
     "fenced_lines",
     "find_record",
     "get_domain",
+    "get_schedule_run",
     "headings",
     "initialize",
     "inside_vault",
@@ -121,6 +148,8 @@ __all__ = [
     "is_personalization_path",
     "iter_markdown_paths",
     "iter_records",
+    "list_egress_audit",
+    "list_schedule_runs",
     "named_card",
     "normalize",
     "offset",
@@ -138,6 +167,7 @@ __all__ = [
     "record",
     "record_headers",
     "replace_bytes",
+    "resolve_op_log_db_path",
     "result_limit",
     "state_path",
     "update",

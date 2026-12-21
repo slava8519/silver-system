@@ -118,6 +118,71 @@ def _translate_ops_response(path: str, data: Mapping[str, Any], result: dict[str
                 ]
     if isinstance(data.get("conflicts"), list):
         result["conflicts"] = [_warning(c) for c in data["conflicts"]]
+    if path in ("/api/ops/schedule-runs", "/api/ops/egress-audit") and isinstance(data.get("items"), list):
+        translated_runs = []
+        for item in data["items"]:
+            if not isinstance(item, dict):
+                translated_runs.append(item)
+                continue
+            row = dict(item)
+            egress = row.get("egress")
+            if isinstance(egress, dict) and isinstance(egress.get("coverageWarning"), str):
+                row["egress"] = {**egress, "coverageWarning": english_message(egress["coverageWarning"])}
+            translated_runs.append(row)
+        result["items"] = translated_runs
+
+
+def _translate_draft_item(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+    out = dict(item)
+    if out.get("intent") == "[скрыто]":
+        out["intent"] = "[redacted]"
+    elif isinstance(out.get("intent"), str):
+        out["intent"] = english_message(out["intent"])
+    if out.get("targetKey") == "[скрыто]":
+        out["targetKey"] = "[redacted]"
+    return out
+
+
+def _translate_draft_response(data: Mapping[str, Any], result: dict[str, Any]) -> None:
+    if isinstance(data.get("items"), list):
+        result["items"] = [_translate_draft_item(item) for item in data["items"]]
+    if isinstance(data.get("entries"), list):
+        result["entries"] = [
+            {**entry, "relPath": "[redacted path]"}
+            if isinstance(entry, dict) and entry.get("relPath") == "[скрытый путь]" else entry
+            for entry in data["entries"]
+        ]
+    if isinstance(data.get("diff"), dict) and isinstance(data["diff"].get("reason"), str):
+        result["diff"] = {**data["diff"], "reason": english_message(data["diff"]["reason"])}
+    for key in ("conflicts", "externalConflicts", "errors"):
+        if isinstance(data.get(key), list):
+            result[key] = [_warning(c) for c in data[key]]
+    if isinstance(data.get("warnings"), list):
+        result["warnings"] = [
+            {**w, "title": english_message(w["title"])}
+            if isinstance(w, dict) and w.get("title") in (
+                "Источник требует сверки", "Предупреждение",
+                "Вопрос владельцу в разборе входящего", "Вопрос владельцу",
+            ) else w
+            for w in result["warnings"]
+        ]
+    if isinstance(data.get("reviewItems"), list):
+        result["reviewItems"] = [
+            {**r, "title": "[redacted]" if r.get("title") == "[скрыто]" else english_message(r["title"])}
+            if isinstance(r, dict) and r.get("title") in (
+                "[скрыто]", "Источник требует сверки", "Предупреждение",
+                "Вопрос владельцу в разборе входящего", "Вопрос владельцу",
+            ) else r
+            for r in data["reviewItems"]
+        ]
+    if data.get("intent") == "[скрыто]":
+        result["intent"] = "[redacted]"
+    elif isinstance(data.get("intent"), str):
+        result["intent"] = english_message(data["intent"])
+    if data.get("targetKey") == "[скрыто]":
+        result["targetKey"] = "[redacted]"
 
 
 def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -152,6 +217,21 @@ def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
         result["rows"] = [{**row, "reason": english_message(row["reason"])} for row in data["rows"]]
     if path == "/api/ops" or path.startswith("/api/ops/"):
         _translate_ops_response(path, data, result)
+    if path == "/api/drafts" or path.startswith("/api/drafts/"):
+        _translate_draft_response(data, result)
+    if path == "/api/overview/attention":
+        if isinstance(data.get("pendingDrafts"), dict):
+            pd = dict(data["pendingDrafts"])
+            if isinstance(pd.get("draftReadError"), str):
+                pd["draftReadError"] = english_message(pd["draftReadError"])
+            if isinstance(pd.get("items"), list):
+                pd["items"] = [_translate_draft_item(item) for item in pd["items"]]
+            result["pendingDrafts"] = pd
+        if isinstance(data.get("nightlyInbox"), dict):
+            ni = dict(data["nightlyInbox"])
+            if isinstance(ni.get("readError"), str):
+                ni["readError"] = english_message(ni["readError"])
+            result["nightlyInbox"] = ni
     return result
 
 

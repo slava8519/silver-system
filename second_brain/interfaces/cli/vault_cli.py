@@ -12,6 +12,7 @@ from typing import Any, Callable
 from ...core import api as core
 from ...search import api as search
 from ...vault import api as vault
+from . import draft_cli
 from ..record_access import full_record, verify_citations
 
 
@@ -102,6 +103,18 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     for name in ("summary", "status", "due", "project-start", "next-step"):
         promote.add_argument("--" + name)
     _add_ops_commands(command)
+    draft_cli.add_commands(command)
+    sched = command("schedule-run", "выполнить одно задание внешнего расписания")
+    sched.add_argument(
+        "--job", required=True, choices=("health-check", "weekly-review", "nightly-inbox"),
+        help="имя задания расписания",
+    )
+    sched.add_argument("--dry-run", action="store_true", help="проверить план запуска без записи и резервации")
+    sched.add_argument(
+        "--plan", "--plan-id", dest="plan_id", metavar="PLAN_ID", default=None,
+        help="идентификатор закрытого плана для weekly-review",
+    )
+    sched.add_argument("--links", action="store_true", help="проверить локальные ссылки в health-check")
 
 
 def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
@@ -194,6 +207,17 @@ def _run_ops(root: Path, args: Namespace) -> dict[str, Any]:
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "ops":
         return _run_ops(root, args)
+    if args.command == "draft":
+        return draft_cli.run(root, args)
+    if args.command == "schedule-run":
+        return _call_vault_ops(
+            vault.schedule_run,
+            root,
+            job=args.job,
+            plan_id=args.plan_id,
+            dry_run=args.dry_run,
+            include_links=args.links,
+        )
     if args.command == "show":
         if args.brief:
             return core.record(vault.Workspace(root).get_record(args.id, current=True))

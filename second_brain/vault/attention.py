@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import hashlib
+import os
 from pathlib import Path
+import sqlite3
 from typing import Any, cast
 
-from . import check_snapshots
-from ..core import storage
+from . import check_snapshots, draft_tx
+from ..core import op_log_db, schedule_store, storage
 from ..core.types import TaskRecord
 from ..projects import api as project_layout
 from ..okr import api as okr_api
@@ -244,6 +247,80 @@ def _directions_archive_attention(vault_root: Path, today: date, incomplete: set
     return directions_need_archive, archive_direction_id
 
 
+def _nightly_inbox_attention(vault_root: Path, incomplete: set[str]) -> dict[str, Any]:
+    """Read-only summary of unprocessed, arrival-registered, and duplicate nightly-inbox items."""
+    items: list[dict[str, Any]] = []
+    unprocessed_count = 0
+    duplicate_count = 0
+    inbox_dir = vault_root / "Inbox"
+    try:
+        storage.inside_vault(vault_root, "Inbox")
+        if inbox_dir.is_dir() and not inbox_dir.is_symlink():
+            for parent_name, dirs, files in os.walk(inbox_dir):
+                parent = Path(parent_name)
+                dirs[:] = sorted(
+                    d for d in dirs
+                    if not d.startswith(".") and not (parent / d).is_symlink()
+                    and (parent / d).relative_to(vault_root).as_posix() != "Inbox/Transcripts"
+                )
+                for fname in sorted(files):
+                    if fname.startswith("."):
+                        continue
+                    fpath = parent / fname
+                    rel = fpath.relative_to(vault_root).as_posix()
+                    if fpath.is_symlink() or not fpath.is_file():
+                        continue
+                    if fpath.suffix.lower() != ".md":
+                        unprocessed_count += 1
+                        items.append({"path": rel, "status": "unsupported_material", "hasArrival": False})
+                        continue
+                    raw = fpath.read_bytes()
+                    digest = hashlib.sha256(raw).hexdigest()
+                    has_arrival = (vault_root / "Sources" / "Arrivals" / f"{digest}.md").is_file()
+                    has_processed = (vault_root / "Sources" / "Processed" / f"{digest}.md").is_file()
+                    has_original = any(
+                        (vault_root / "Sources" / "Originals" / f"{digest}{ext}").is_file()
+                        for ext in (".md", ".txt")
+                    )
+                    if has_processed or has_original:
+                        duplicate_count += 1
+                        items.append({"path": rel, "sourceId": digest, "status": "duplicate_original", "hasArrival": has_arrival})
+                    else:
+                        unprocessed_count += 1
+                        items.append({
+                            "path": rel, "sourceId": digest,
+                            "status": "arrival_registered" if has_arrival else "unprocessed",
+                            "hasArrival": has_arrival,
+                        })
+    except (OSError, ValueError):
+        incomplete.add("nightlyInbox")
+
+    last_run_at: str | None = None
+    pending_draft_count = 0
+    read_error: str | None = None
+    try:
+        runs = schedule_store.list_schedule_runs(vault_root, job="nightly-inbox", limit=20)
+        run_items = runs.get("items") or []
+        if run_items:
+            last_run_at = str(run_items[0].get("startedAt") or "") or None
+            pending_draft_count = sum(
+                1 for r in run_items
+                if r.get("status") == "draft_created" and r.get("draftStatus") not in ("committed", "discarded")
+            )
+    except (op_log_db.OpLogError, sqlite3.Error, OSError, ValueError):
+        incomplete.add("nightlyInbox")
+        read_error = "Не удалось прочитать историю запусков nightly-inbox."
+
+    return {
+        "unprocessedCount": unprocessed_count,
+        "duplicateCount": duplicate_count,
+        "pendingDraftCount": pending_draft_count,
+        "items": items[:20],
+        "lastRunAt": last_run_at,
+        "readError": read_error,
+    }
+
+
 def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str, Any]:
     """Collect actionable Inbox, Gantt feedback, task deadline, and vault check counters."""
     vault_root = Path(root)
@@ -267,6 +344,10 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
         incomplete.add("ownerAnchor")
 
     last_check, snapshot_read_error = check_snapshots.latest_status(vault_root)
+    pending_drafts = draft_tx.pending_drafts_summary(vault_root)
+    if pending_drafts.get("draftReadError"):
+        incomplete.add("pendingDrafts")
+    nightly_inbox = _nightly_inbox_attention(vault_root, incomplete)
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
     result: dict[str, Any] = {
@@ -289,6 +370,8 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
         "ownerAnchor": owner_anchor,
         "lastCheck": last_check,
         "snapshotReadError": snapshot_read_error,
+        "pendingDrafts": pending_drafts,
+        "nightlyInbox": nightly_inbox,
     }
     # Positive counts in a partial section represent confirmed observations only.
     for field in incomplete:

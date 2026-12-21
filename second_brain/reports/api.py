@@ -28,6 +28,7 @@ from .reports import save_template as save_template
 from .reports import template_path as template_path
 from .weekly_evidence import build_weekly_evidence as build_weekly_evidence
 from .weekly_report import add_command as add_weekly_command
+from .weekly_report import prepare_weekly_review_plan as prepare_weekly_review_plan
 from .weekly_report import published_issues as published_issues
 from .weekly_report import run as run_weekly
 from .weekly_report import weekly_review as weekly_review
@@ -56,6 +57,7 @@ __all__ = [
     "list_issues",
     "list_series",
     "list_templates",
+    "prepare_weekly_review_plan",
     "published_issues",
     "read_issue_source",
     "run_weekly",

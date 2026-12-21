@@ -24,8 +24,12 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     prepare.add_argument("--include-catalog", choices=("auto", "full", "none"), default="auto")
     prepare.add_argument("--no-krs", action="store_true")
     prepare.add_argument("--max-chars", type=int, default=8800, help="бюджет UTF-8 в байтах")
+    prepare.add_argument("--draft-id", default=None, help="идентификатор черновика для изолированной подготовки")
+    prepare.add_argument("--generation", type=int, default=None, help="ожидаемое поколение черновика")
     prepare.set_defaults(intake=True)
     chunk = commands.add_parser("inbox-apply-chunk", help="применить разбор окна из JSON с chunk_id и actions на stdin")
+    chunk.add_argument("--draft-id", default=None, help="идентификатор черновика для изолированного применения")
+    chunk.add_argument("--generation", type=int, default=None, help="ожидаемое поколение черновика")
     chunk.set_defaults(intake=True)
     capture_text = commands.add_parser("inbox-text", help="сохранить текст из stdin во входящие")
     capture_text.add_argument("--title", help="название заметки")
@@ -142,8 +146,26 @@ def excerpt_page(
 
 def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
     from ...inbox.api import apply_chunk, prepare_chunk
+    from ...vault.api import apply_inbox_draft_chunk, prepare_inbox_draft_chunk
+
+    draft_id = getattr(args, "draft_id", None)
+    generation = getattr(args, "generation", None)
+    if (draft_id is None) != (generation is None):
+        raise ValueError("Для черновика необходимо передать одновременно --draft-id и --generation.")
 
     if args.command == "inbox-prepare-chunk":
+        if draft_id is not None and generation is not None:
+            try:
+                return prepare_inbox_draft_chunk(
+                    root, draft_id=draft_id, generation=int(generation), path=args.path,
+                    start_line=args.start_line, window_size=args.window_size, overlap=args.overlap,
+                    direction=args.direction, include_krs=not args.no_krs,
+                    include_catalog=args.include_catalog, max_chars=args.max_chars,
+                )
+            except (OSError, ValueError):
+                raise
+            except Exception as exc:
+                raise OSError(str(exc)) from exc
         return prepare_chunk(
             root, path=args.path, start_line=args.start_line, window_size=args.window_size,
             overlap=args.overlap, direction=args.direction, include_krs=not args.no_krs,
@@ -161,6 +183,16 @@ def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
         values = request.get(field)
         if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
             raise ValueError(f"{field} должен быть массивом объектов.")
+    if draft_id is not None and generation is not None:
+        try:
+            return apply_inbox_draft_chunk(
+                root, draft_id=draft_id, generation=int(generation), chunk_id=key, actions=request["actions"],
+                default_context=request.get("default_context", False), suggestions=request.get("suggestions"),
+            )
+        except (OSError, ValueError):
+            raise
+        except Exception as exc:
+            raise OSError(str(exc)) from exc
     return apply_chunk(root, chunk_id=key, actions=request["actions"],
                        default_context=request.get("default_context", False), suggestions=request.get("suggestions"))
 

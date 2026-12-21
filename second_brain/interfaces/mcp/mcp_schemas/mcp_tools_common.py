@@ -120,6 +120,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "report_manage": WRITE_ANNOTATIONS,
     "vault_check": WRITE_ANNOTATIONS,
     "ops_undo": WRITE_ANNOTATIONS,
+    "draft_manage": WRITE_ANNOTATIONS,
     "open_web": WRITE_ANNOTATIONS,
 }
 WEB_VIEWS = (

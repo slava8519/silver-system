@@ -1,6 +1,6 @@
 import {uiText} from "./i18n.js";
 
-/** @typedef {Error & {status?: number}} ApiError */
+/** @typedef {Error & {status?: number, payload?: any}} ApiError */
 
 /**
  * Call a backend `/api/...` endpoint with JSON or binary Blob payload.
@@ -39,6 +39,7 @@ export async function api(path, payload, vaultBinding, signal) {
     /** @type {ApiError} */
     const error = new Error(result?.error || uiText("Не удалось выполнить запрос."));
     error.status = response.status;
+    if (result && typeof result === "object") error.payload = result;
     throw error;
   }
   return result;
@@ -163,4 +164,87 @@ export function detachOps(payload = {}, send = api, vaultBinding = undefined, si
  */
 export function gcOps(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
   return send("ops/gc", payload, vaultBinding, signal);
+}
+
+/**
+ * Fetch transactional drafts list.
+ * @param {{limit?: number, offset?: number, status?: string, kind?: string}} [opts]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function fetchDrafts({limit = 20, offset = 0, status = "", kind = ""} = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset)
+  });
+  if (status) query.set("status", status);
+  if (kind) query.set("kind", kind);
+  return send("drafts?" + query, undefined, vaultBinding, signal);
+}
+
+/**
+ * Fetch draft detail, entries, conflicts, warnings, review items, and UTF-8 paged diff.
+ * @param {{draftId: string, generation?: number | null, limit?: number, offset?: number, diffLimit?: number, diffOffset?: number}} opts
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function fetchDraftDiff({draftId, generation = null, limit = 20, offset = 0, diffLimit = 16384, diffOffset = 0}, send = api, vaultBinding = undefined, signal = undefined) {
+  const query = new URLSearchParams({
+    draftId: String(draftId || ""),
+    limit: String(limit),
+    offset: String(offset),
+    diffLimit: String(diffLimit),
+    diffOffset: String(diffOffset)
+  });
+  if (generation !== undefined && generation !== null && String(generation) !== "") {
+    query.set("generation", String(generation));
+  }
+  return send("drafts/diff?" + query, undefined, vaultBinding, signal);
+}
+
+/**
+ * Validate a draft generation (and persist validation result by default).
+ * @param {{draftId: string, generation?: number | null, persist?: boolean}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function validateDraft(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("drafts/validate", {persist: true, ...payload}, vaultBinding, signal);
+}
+
+/**
+ * Approve and commit a validated draft using reviewRevision and an idempotency requestId.
+ * @param {{draftId: string, reviewRevision: string, requestId?: string}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function commitDraft(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  const requestId = payload?.requestId || randomRequestId("draft-commit");
+  return send("drafts/commit", {...payload, requestId}, vaultBinding, signal);
+}
+
+/**
+ * Reject and discard a draft using reviewRevision and optional reason.
+ * @param {{draftId: string, reviewRevision: string, reason?: string}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function discardDraft(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("drafts/discard", {reason: "", ...payload}, vaultBinding, signal);
+}
+
+/**
+ * Resolve or dismiss a draft review item.
+ * @param {{draftId: string, itemId: string, status?: string, resolution?: Record<string, any>}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function resolveDraftItem(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("drafts/resolve-item", {status: "resolved", resolution: {}, ...payload}, vaultBinding, signal);
 }

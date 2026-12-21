@@ -307,7 +307,8 @@ def tool_vault_inspect() -> dict[str, Any]:
         "description": (
             "Read-only vault diagnostics: integrity checks (action='check'), batch citation verification "
             "(action='verify_citations'), incoming links (action='find_references'), "
-            "or operation journal reads (action='ops_list' and action='ops_show', strictly personal=false, persist=false). "
+            "operation journal reads (action='ops_list' and action='ops_show', strictly personal=false, persist=false), "
+            "or draft inspection (action='draft_list', 'draft_diff', 'draft_validate', strictly personal=false, persist=false). "
             "For a read-only preview use rename_preview with id, current revision and new_title, "
             "or delete_preview with id and current revision. No other fields. These previews never apply "
             "or authorize a change. A rename result shows the projected revision."
@@ -325,11 +326,22 @@ def tool_vault_inspect() -> dict[str, Any]:
                         "delete_preview",
                         "ops_list",
                         "ops_show",
+                        "draft_list",
+                        "draft_diff",
+                        "draft_validate",
                     ],
                     "default": "check",
                 },
                 "id": {"type": "string"},
                 "op_id": {"type": "string", "description": "Operation ID for action='ops_show'."},
+                "draft_id": {"type": "string", "description": "Draft ID for action='draft_diff' or action='draft_validate'."},
+                "generation": {"type": "integer", "minimum": 0, "description": "Optional draft generation for draft_diff or draft_validate."},
+                "status": {
+                    "type": "string",
+                    "enum": ["open", "validated", "conflicted", "committing", "committed", "discarded"],
+                    "description": "Optional status filter for action='draft_list'.",
+                },
+                "kind": {"type": "string", "description": "Optional scenario kind filter for action='draft_list'."},
                 "diff": {
                     "type": "boolean",
                     "default": False,
@@ -350,10 +362,54 @@ def tool_vault_inspect() -> dict[str, Any]:
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65536,
-                    "description": "Page size (1..100 for check/ops_list; up to 65536 UTF-8 bytes for ops_show diff).",
+                    "description": "Page size (1..100 for check/ops_list/draft_list/draft_diff; up to 65536 UTF-8 bytes for ops_show diff).",
                 },
                 "offset": {"type": "integer", "minimum": 0},
+                "diff_limit": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "UTF-8 byte page size for action='draft_diff'."},
+                "diff_offset": {"type": "integer", "minimum": 0, "description": "UTF-8 byte offset for action='draft_diff'."},
             },
+        },
+    }
+
+
+def tool_draft_manage() -> dict[str, Any]:
+    return {
+        "name": "draft_manage",
+        "description": (
+            "Create, list, show, diff, validate, discard, prune, or resolve items on transactional drafts. "
+            "Creating from MCP forces owner_review; committing from MCP is refused with owner_review_required "
+            "(open the authorized web dashboard to review and commit)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["create", "list", "show", "diff", "validate", "commit", "discard", "prune", "resolve_item"],
+                },
+                "scenario": {"type": "string", "description": "Draft scenario for action='create' (e.g. 'weekly-review')."},
+                "intent": {"type": "string", "description": "Short safe intent description for action='create'."},
+                "approval_mode": {"type": "string", "enum": ["owner_review", "interactive"]},
+                "draft_id": {"type": "string", "description": "Draft ID."},
+                "id": {"type": "string", "description": "Alias for draft_id."},
+                "generation": {"type": "integer", "minimum": 0, "description": "Target draft generation."},
+                "status": {"type": "string", "description": "Status filter for list or item status ('resolved'|'dismissed') for resolve_item."},
+                "kind": {"type": "string", "description": "Scenario kind filter for action='list'."},
+                "persist": {"type": "boolean", "default": True, "description": "Persist validation status on action='validate'."},
+                "review_revision": {"type": "string", "description": "Reviewed reviewRevision for discard or commit."},
+                "request_id": {"type": "string", "description": "Idempotency key for commit."},
+                "confirm": {"type": "boolean", "default": False},
+                "reason": {"type": "string", "description": "Optional discard reason."},
+                "item_id": {"type": "string", "description": "Review item ID for action='resolve_item'."},
+                "resolution": {"type": "object", "description": "Optional resolution metadata for action='resolve_item'."},
+                "older_than_days": {"type": "integer", "minimum": 0, "description": "Age threshold in days for action='prune' (default 14)."},
+                "apply_revision": {"type": "string", "description": "previewRevision from prune preview to delete eligible drafts."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+                "diff_limit": {"type": "integer", "minimum": 1, "maximum": 65536},
+                "diff_offset": {"type": "integer", "minimum": 0},
+            },
+            "required": ["action"],
         },
     }
 

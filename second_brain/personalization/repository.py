@@ -5,13 +5,28 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 import json
 from pathlib import Path
-from typing import Any
 import stat
+from typing import Any, Mapping
 import uuid
 
 from ..core import state_store, storage
-from .model import (CONTRACT, DIRECTORY, Catalogue, Row, catalogue, digest, fields, now_utc,
-                    slot, utc, validate_id, validate_rule)
+from .model import (
+    CONTRACT,
+    DIRECTORY,
+    SCHEDULE_POLICY_PATH,
+    Catalogue,
+    Row,
+    catalogue,
+    default_schedule_policy,
+    digest,
+    fields,
+    now_utc,
+    slot,
+    utc,
+    validate_id,
+    validate_rule,
+    validate_schedule_policy,
+)
 
 STATE = "Settings/State/preferences"
 CONTROL = STATE + "/control.json"
@@ -322,3 +337,171 @@ def load(root: Path, *, scopes: bool = True) -> Book:
         book.fatal = True
         book.issues.add("damaged")
     return book
+
+
+def _strip_yaml_comment(text: str) -> str:
+    in_quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if in_quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if ch in ('"', "'"):
+            if in_quote is None:
+                in_quote = ch
+            elif in_quote == ch:
+                in_quote = None
+        elif ch == "#" and in_quote is None and (idx == 0 or text[idx - 1].isspace()):
+            return text[:idx].rstrip()
+    return text.rstrip()
+
+
+def _parse_yaml_scalar(raw_val: str) -> Any:
+    val = _strip_yaml_comment(raw_val.strip())
+    if val in ("null", "~", ""):
+        return None
+    if val == "true":
+        return True
+    if val == "false":
+        return False
+    if val.startswith(("{", "[")):
+        return json.loads(val)
+    if val.isdigit() or (val.startswith("-") and val[1:].isdigit()):
+        return int(val)
+    return storage.parse_scalar(val)
+
+
+def _parse_yaml_block(lines: list[tuple[int, str]], start: int, min_indent: int) -> tuple[Any, int]:
+    if start >= len(lines):
+        return {}, start
+    first_indent, first_text = lines[start]
+    if first_text.startswith("- ") or first_text == "-":
+        items: list[Any] = []
+        idx = start
+        while idx < len(lines):
+            ind, txt = lines[idx]
+            if ind != first_indent or not (txt.startswith("- ") or txt == "-"):
+                break
+            rest = txt[2:].strip() if txt.startswith("- ") else ""
+            idx += 1
+            items.append(_parse_yaml_scalar(rest) if rest else None)
+        return items, idx
+    mapping: dict[str, Any] = {}
+    idx = start
+    while idx < len(lines):
+        ind, txt = lines[idx]
+        if ind < min_indent or ind != first_indent or txt.startswith("- "):
+            break
+        key, sep, raw_val = txt.partition(":")
+        if not sep:
+            raise ValueError("invalid_yaml")
+        clean_key = key.strip(" \"'")
+        if not clean_key or clean_key in mapping:
+            raise ValueError("invalid_yaml")
+        val_str = _strip_yaml_comment(raw_val.strip())
+        idx += 1
+        if val_str:
+            mapping[clean_key] = _parse_yaml_scalar(val_str)
+        elif idx < len(lines) and lines[idx][0] > ind:
+            nested, idx = _parse_yaml_block(lines, idx, ind + 1)
+            mapping[clean_key] = nested
+        else:
+            mapping[clean_key] = [] if clean_key in ("tagged_sources", "opt_in_recipients") else {}
+    return mapping, idx
+
+
+def parse_schedule_policy_bytes(raw: bytes, *, strict_egress: bool = True) -> Row:
+    """Parse Settings/Schedule.md YAML frontmatter and validate schema strictly."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("invalid_encoding") from exc
+    raw_lines = text.splitlines()
+    if not raw_lines or raw_lines[0].strip() != "---":
+        raise ValueError("missing_frontmatter")
+    end_idx = next((i for i, ln in enumerate(raw_lines[1:], 1) if ln.strip() in ("---", "...")), None)
+    if end_idx is None:
+        raise ValueError("unclosed_frontmatter")
+    parsed_lines: list[tuple[int, str]] = []
+    for ln in raw_lines[1:end_idx]:
+        stripped = ln.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(ln) - len(ln.lstrip(" "))
+        if "\t" in ln[:indent]:
+            raise ValueError("invalid_yaml")
+        parsed_lines.append((indent, stripped))
+    if not parsed_lines:
+        raise ValueError("empty_frontmatter")
+    parsed, next_idx = _parse_yaml_block(parsed_lines, 0, 0)
+    if not isinstance(parsed, dict) or next_idx != len(parsed_lines):
+        raise ValueError("invalid_yaml")
+    if "schema_version" not in parsed or "type" not in parsed:
+        raise ValueError("missing_required_fields")
+    return validate_schedule_policy(parsed, strict_egress=strict_egress)
+
+
+def serialize_schedule_policy(policy: Mapping[str, Any]) -> bytes:
+    """Validate and serialize Settings/Schedule.md deterministically."""
+    clean = validate_schedule_policy(policy, strict_egress=True)
+    order = (
+        "schema_version", "type", "policy_version", "egress_mode", "timezone",
+        "allow_general_inbox", "tagged_sources", "opt_in_recipients", "jobs",
+    )
+    header = "\n".join(f"{key}: {json.dumps(clean[key], ensure_ascii=False)}" for key in order)
+    body = "# Политика расписания и передачи данных\n"
+    return f"---\n{header}\n---\n{body}".encode("utf-8")
+
+
+def read_schedule_policy(root: Path, *, strict: bool = False) -> Row:
+    """Read Settings/Schedule.md or return fail-closed local_only defaults when absent."""
+    path = storage.inside_vault(root, SCHEDULE_POLICY_PATH)
+    if not path.exists() and not path.is_symlink():
+        return {**default_schedule_policy(), "exists": False, "path": SCHEDULE_POLICY_PATH, "revision": None}
+    if path.is_symlink() or not path.is_file():
+        if strict:
+            raise ValueError("invalid_schedule_policy")
+        return {**default_schedule_policy(), "exists": False, "path": SCHEDULE_POLICY_PATH, "revision": None, "valid": False}
+    raw = path.read_bytes()
+    rev = digest(raw)
+    try:
+        parsed = parse_schedule_policy_bytes(raw, strict_egress=strict)
+    except ValueError:
+        if strict:
+            raise
+        return {**default_schedule_policy(), "exists": True, "path": SCHEDULE_POLICY_PATH, "revision": rev, "valid": False}
+    return {**parsed, "exists": True, "path": SCHEDULE_POLICY_PATH, "revision": rev}
+
+
+def write_schedule_policy(
+    root: Path, data: Mapping[str, Any], *, expected_revision: str | None = None,
+) -> Row:
+    """Atomically write validated Settings/Schedule.md under vault write_lock."""
+    with storage.write_lock(root):
+        path = storage.inside_vault(root, SCHEDULE_POLICY_PATH)
+        if path.is_symlink():
+            raise ValueError("invalid_schedule_policy")
+        before = path.read_bytes() if path.exists() else None
+        cur_rev = digest(before) if before is not None else None
+        if expected_revision is not None and expected_revision != cur_rev:
+            raise storage.ConflictError("stale_revision")
+        merged = dict(data)
+        if before is not None and "policy_version" not in merged:
+            try:
+                cur_pol = parse_schedule_policy_bytes(before, strict_egress=False)
+                merged["policy_version"] = int(cur_pol["policy_version"]) + 1
+            except ValueError:
+                merged["policy_version"] = 1
+        after = serialize_schedule_policy(merged)
+        if before != after:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            storage.replace_bytes(path, before, after)
+        return {
+            **parse_schedule_policy_bytes(after, strict_egress=True),
+            "exists": True,
+            "path": SCHEDULE_POLICY_PATH,
+            "revision": digest(after),
+        }

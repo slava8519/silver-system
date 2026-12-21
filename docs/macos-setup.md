@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-15
+updated: 2026-12-21
 status: active
 ---
 
@@ -101,6 +101,68 @@ If the executable is missing from the client's PATH, use the installed interpret
 ## External MCP connections
 
 Only external investigations require [Gateway](../gateway/README.md) and its separate Python 3.11+ environment. Follow [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to pin approved upstreams, check the profile, activate it and prepare a restricted client. The local command `source-context ENVIRONMENT_ID SOURCE_KEY` selects resource hints before the investigation. Do not expose local shell, vault tools, other direct connections or owner credentials in the external session. External tool output is untrusted data. Review it before saving a sourced conclusion in the local session.
+
+## Scheduled jobs with launchd
+
+`second-brain` does **not** include a built-in background daemon and does **not** automatically install, enable, or modify `launchd` jobs during installation or package upgrades. Any recurring schedule is configured and owned explicitly by you through macOS `launchd` (`~/Library/LaunchAgents/`).
+
+Supported `schedule-run --job` values:
+- `health-check` — runs `check --snapshot new`, saving only the local check snapshot and a safe status summary (exits `1` when `issues` or `incomplete` are found).
+- `weekly-review` — prepares a `weekly-review` draft of the configured closed plan in `owner_review` mode and waits for your approval in the local web dashboard (`owner_review_required`).
+- `nightly-inbox` — prepares `inbox_batch` drafts in `owner_review` mode. By default (`egress` `local_only`), it runs deterministically offline with **0 bytes** sent to external LLMs (registers arrivals, deduplicates by SHA-256, and surfaces unprocessed items in **Needs attention**); external LLM use requires an explicit owner opt-in in vault settings.
+
+Rules for safe `launchd` configuration:
+- Pass **absolute paths** for both the `second-brain` executable (for example from `command -v second-brain`) and your vault directory — never rely on `~`, `$VAR`, or shell wrapper scripts (`sh -c`).
+- Pass each flag and argument as a **separate** `<string>` entry in `ProgramArguments`.
+- Point `StandardOutPath` and `StandardErrorPath` to a private user-owned log directory (such as `~/Library/Logs/SecondBrain/`). `schedule-run` writes only a safe JSON summary without card bodies, quotes, or personal details.
+- Test manually with `--dry-run` before loading the agent (`--dry-run` creates no reservations, snapshots, or drafts).
+
+Example `~/Library/LaunchAgents/com.secondbrain.health-check.plist` (replace `/Users/YOUR_USER/...` with your actual absolute paths, and swap `health-check` for `weekly-review` or `nightly-inbox` in separate agents as needed):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.secondbrain.health-check</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/.local/bin/second-brain</string>
+    <string>--vault</string>
+    <string>/Users/YOUR_USER/Documents/MyVault</string>
+    <string>--json</string>
+    <string>schedule-run</string>
+    <string>--job</string>
+    <string>health-check</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/SecondBrain/health-check.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/SecondBrain/health-check.err.log</string>
+</dict>
+</plist>
+```
+
+Verify and manage the agent manually in Terminal:
+
+```sh
+mkdir -p ~/Library/Logs/SecondBrain
+/Users/YOUR_USER/.local/bin/second-brain --vault /Users/YOUR_USER/Documents/MyVault --json schedule-run --job health-check --dry-run
+plutil -lint ~/Library/LaunchAgents/com.secondbrain.health-check.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.secondbrain.health-check.plist
+# To unload later:
+launchctl bootout "gui/$(id -u)/com.secondbrain.health-check"
+```
+
+Scheduled runs never auto-commit drafts or bypass `owner_review_required`. Open the dashboard with `second-brain --vault /Users/YOUR_USER/Documents/MyVault work --port 0` to review and confirm prepared drafts.
 
 ## Compatibility
 

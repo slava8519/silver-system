@@ -593,5 +593,14 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.command == "schedule-run" and isinstance(result, Mapping):
+        if (
+            result.get("exitCode") == 1
+            or result.get("status") in ("refused_egress", "failed", "owner_review_required", "conflict")
+            or result.get("error") in ("owner_review_required", "conflict")
+            or (args.job == "health-check" and result.get("status") in ("issues", "incomplete"))
+        ):
+            return 1
+        return 0
     checking = args.command == "check" or (args.command == "personalization" and args.action == "check")
     return 1 if checking and result["status"] != "ok" else 0

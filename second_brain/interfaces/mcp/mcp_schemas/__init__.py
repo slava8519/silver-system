@@ -23,6 +23,7 @@ from .mcp_tools_common import (
 )
 from .mcp_tools_inbox import tool_inbox_manage, tool_inbox_read
 from .mcp_tools_overview import (
+    tool_draft_manage,
     tool_open_web,
     tool_read_lines,
     tool_vault_check,
@@ -87,6 +88,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         tool_report_read(),
         tool_vault_inspect(),
         tool_ops_undo(),
+        tool_draft_manage(),
         tool_personalization_read(),
         tool_personalization_manage(),
         tool_open_web(),

@@ -561,8 +561,15 @@ def publish_record(root: str | Path, fields: Mapping[str, Any], body: str, *, ki
     return path
 
 
-def publish_transaction(root: str | Path, changes: Sequence[tuple[Any, ...]], *, case_name: str | None = None) -> None:
-    fs_ops.publish_files(root, changes, replace_bytes, case_name=case_name)
+def publish_transaction(
+    root: str | Path, changes: Sequence[tuple[Any, ...]], *,
+    case_name: str | None = None, reason: str | None = None,
+    original_hash: str | None = None, reasons: Mapping[Path, str] | None = None,
+) -> None:
+    fs_ops.publish_files(
+        root, changes, replace_bytes, case_name=case_name,
+        reason=reason, original_hash=original_hash, reasons=reasons,
+    )
 
 
 def recover_transaction(root: str | Path) -> None:

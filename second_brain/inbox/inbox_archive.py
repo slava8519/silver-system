@@ -65,6 +65,11 @@ def completed_original(service: _Vault, digest: str, check: Mapping[str, Any] | 
     return inbox_core.original_path(root, digest)
 
 
+def archive_target(root: Path, incoming: Path, digest: str) -> Path:
+    """Resolve the destination path in Archive/Inbox/ without mutating the vault."""
+    return _target(root, incoming, digest)
+
+
 def _target(root: Path, incoming: Path, digest: str) -> Path:
     relative = incoming.relative_to(root / "Inbox")
     folder = Path("Archive/Inbox")
@@ -103,12 +108,15 @@ def _link_transcript(service: _Vault, incoming: Path, original: Path) -> None:
     storage.replace_bytes(receipt, previous, updated)
 
 
-def _move(service: _Vault, incoming: Path, digest: str, target: Path, original: Path) -> None:
+def _move(
+    service: _Vault, incoming: Path, digest: str, target: Path, original: Path,
+    *, live_incoming: Path | None = None,
+) -> None:
     root = _vault_root(service)
     # Refuse a changed input and never replace a same-named archived version.
     if inbox_core.file_digest(incoming)[0] != digest:
         raise storage.ConflictError("Входящий изменился перед переносом. Повторите просмотр.")
-    inbox_activity.remember_inbox_date(root, incoming, digest)
+    inbox_activity.remember_inbox_date(root, incoming, digest, live_incoming=live_incoming)
     if archive_copy_enabled(root):
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -125,7 +133,9 @@ def _move(service: _Vault, incoming: Path, digest: str, target: Path, original: 
     incoming.unlink()
 
 
-def finish_review(service: _Vault, path: str, digest: str) -> dict[str, Any]:
+def finish_review(
+    service: _Vault, path: str, digest: str, *, live_incoming: Path | None = None,
+) -> dict[str, Any]:
     root = _vault_root(service)
     with storage.write_lock(root):
         checked = check_sources.check_after_intake(root, digest)
@@ -136,7 +146,7 @@ def finish_review(service: _Vault, path: str, digest: str) -> dict[str, Any]:
             if original:
                 incoming = inbox_core.incoming_path(root, path, attachments=True, missing_ok=True)
                 if incoming.exists() and inbox_core.file_digest(incoming)[0] == digest:
-                    _move(root, incoming, digest, _target(root, incoming, digest), original)
+                    _move(root, incoming, digest, _target(root, incoming, digest), original, live_incoming=live_incoming)
         except (ValueError, OSError) as error:
             # The review is already committed. Keep its receipt available for a retry.
             return {"check": checked, "archiveIssue": {"path": path, "reason": str(error)}}

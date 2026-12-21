@@ -136,6 +136,18 @@
   margin: 8px 0; padding: 12px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--surface-code); font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap;
 }
+.draft-gantt-link {
+  margin: 10px 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+}
+.draft-warnings { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.draft-review-item {
+  padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-subtle);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+}
+.draft-review-actions, .draft-item-links { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.draft-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin-top: 12px; }
+.draft-discard-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
 
 /* A single illustration is clipped to the heading. The left edge dissolves into the page. */
 main:has(> .overview-intro) { padding-top: 24px; }

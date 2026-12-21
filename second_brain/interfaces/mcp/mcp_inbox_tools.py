@@ -24,7 +24,7 @@ from ...inbox.api import (
     is_extractable,
     prepare_chunk,
 )
-from ...vault.api import history_operation
+from ...vault.api import apply_inbox_draft_chunk, history_operation, prepare_inbox_draft_chunk
 from ..cli import intake_cli
 from . import mcp_plan_budgets
 from .mcp_arguments import int_arg
@@ -51,6 +51,12 @@ def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[s
 
 
 def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget: int) -> dict[str, Any]:
+    draft_id = optional_str(args, "draft_id")
+    generation = args.get("generation")
+    if (draft_id is None) != (generation is None):
+        raise ValueError("Parameters 'draft_id' and 'generation' must be provided together.")
+    if generation is not None and (type(generation) is not int or generation < 0):
+        raise ValueError("Parameter 'generation' must be a non-negative integer.")
     if action == "prepare_chunk":
         start_line = args.get("start_line")
         if start_line is not None and (type(start_line) is not int or start_line < 1):
@@ -58,6 +64,21 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget:
         window_size = int_arg(args, "window_size", DEFAULT_WINDOW_SIZE, minimum=1)
         overlap = int_arg(args, "overlap", 5, minimum=0, maximum=10)
         include_catalog = args.get("include_catalog", "auto")
+        if draft_id is not None:
+            assert generation is not None
+            return prepare_inbox_draft_chunk(
+                root,
+                draft_id=draft_id,
+                generation=generation,
+                path=optional_str(args, "path"),
+                start_line=start_line,
+                window_size=window_size,
+                overlap=overlap,
+                direction=optional_str(args, "direction"),
+                include_krs=optional_bool(args, "include_krs", True),
+                include_catalog=include_catalog,
+                max_chars=budget,
+            )
         return prepare_chunk(
             root,
             path=optional_str(args, "path"),
@@ -77,6 +98,17 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget:
         not isinstance(suggestions, list) or not all(isinstance(item, dict) for item in suggestions)
     ):
         raise ValueError("Parameter 'suggestions' must be an array of objects.")
+    if draft_id is not None:
+        assert generation is not None
+        return apply_inbox_draft_chunk(
+            root,
+            draft_id=draft_id,
+            generation=generation,
+            chunk_id=require_str(args, "chunk_id"),
+            actions=actions,
+            default_context=optional_bool(args, "default_context", False),
+            suggestions=suggestions,
+        )
     return apply_chunk(
         root,
         chunk_id=require_str(args, "chunk_id"),

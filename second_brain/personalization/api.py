@@ -3,13 +3,35 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 
 from ..core import storage
 from .model import KEYS as KEYS, VALUES as VALUES
-from .model import OPTIONAL, RULE, TOOLS, Row, context, digest, fields, validate_id, validate_rule
+from .model import (
+    EGRESS_MODES as EGRESS_MODES,
+    OPTIONAL,
+    RULE,
+    SCHEDULE_JOBS as SCHEDULE_JOBS,
+    SCHEDULE_POLICY_PATH as SCHEDULE_POLICY_PATH,
+    TOOLS,
+    Row,
+    context,
+    digest,
+    fields,
+    validate_id,
+    validate_rule,
+    validate_schedule_policy as _validate_schedule_policy,
+)
 from .owner import simulate, view
-from .repository import FOLDERS, Book, load, read_control
+from .repository import (
+    FOLDERS,
+    Book,
+    load,
+    parse_schedule_policy_bytes as _parse_schedule_policy_bytes,
+    read_control,
+    read_schedule_policy as _read_schedule_policy,
+    write_schedule_policy as _write_schedule_policy,
+)
 from .selection import empty, resolve, validate_query
 from .transitions import create, fresh, prune, reconcile, same_slot, valid
 
@@ -168,3 +190,31 @@ def propose(root: Path, payload: Row, channel: str = "mcp") -> Row:
                                                      fingerprint=fingerprint)
         book.publish()
         return _receipt(book, identifier)
+
+
+def validate_schedule_policy(data: Mapping[str, Any], *, strict_egress: bool = True) -> Row:
+    """Validate and normalize a schedule policy dictionary."""
+    return _validate_schedule_policy(data, strict_egress=strict_egress)
+
+
+def validate_schedule_policy_bytes(raw: bytes, *, strict_egress: bool = True) -> Row:
+    """Parse and validate raw Settings/Schedule.md bytes."""
+    return _parse_schedule_policy_bytes(raw, strict_egress=strict_egress)
+
+
+def read_schedule_policy(root: Path | str, *, strict: bool = False) -> Row:
+    """Read Settings/Schedule.md under read lock, defaulting to fail-closed local_only."""
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        return _read_schedule_policy(vault_root, strict=strict)
+
+
+def write_schedule_policy(
+    root: Path | str,
+    data: Mapping[str, Any],
+    *,
+    expected_revision: str | None = None,
+) -> Row:
+    """Validate and atomically write Settings/Schedule.md (owner-gated)."""
+    vault_root = Path(root).expanduser().resolve()
+    return _write_schedule_policy(vault_root, data, expected_revision=expected_revision)

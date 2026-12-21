@@ -354,10 +354,23 @@ def tool_vault_check(
 def _call_vault_read(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
     try:
         return fn(*f_args, **f_kwargs)
+    except vault_api.OpLogVisibilityError as exc:
+        raise ValueError(str(exc)) from exc
     except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError):
         raise
     except Exception as exc:
         raise OSError(str(exc)) from exc
+
+
+def _resolve_inspect_draft_id(args: dict[str, Any]) -> str:
+    draft_id = optional_str(args, "draft_id")
+    alt_id = optional_str(args, "id")
+    if draft_id is not None and alt_id is not None and draft_id != alt_id:
+        raise ValueError("Provide a single draft identifier via 'draft_id'.")
+    resolved = draft_id or alt_id
+    if not resolved or not resolved.strip():
+        raise ValueError("Missing or invalid string parameter 'draft_id'.")
+    return resolved
 
 
 def tool_vault_inspect(
@@ -415,6 +428,48 @@ def tool_vault_inspect(
         )
     if {"op_id", "diff"} & args.keys():
         raise ValueError("Parameters 'op_id' and 'diff' apply only to ops_show.")
+    if action == "draft_list":
+        allowed = {"action", "status", "kind", "limit", "offset", "persist"}
+        if args.keys() - allowed:
+            raise ValueError("Unexpected option for vault_inspect(action='draft_list').")
+        return _call_vault_read(
+            vault_api.list_drafts,
+            root,
+            status=optional_str(args, "status"),
+            kind=optional_str(args, "kind"),
+            limit=int_arg(args, "limit", 20, minimum=1, maximum=100),
+            offset=int_arg(args, "offset", 0, minimum=0),
+            personal=False,
+        )
+    if action == "draft_diff":
+        allowed = {"action", "draft_id", "id", "generation", "limit", "offset", "diff_limit", "diff_offset", "persist"}
+        if args.keys() - allowed:
+            raise ValueError("Unexpected option for vault_inspect(action='draft_diff').")
+        return _call_vault_read(
+            vault_api.diff_draft,
+            root,
+            _resolve_inspect_draft_id(args),
+            generation=int_param(args, "generation", None, minimum=0),
+            limit=int_arg(args, "limit", 20, minimum=1, maximum=100),
+            offset=int_arg(args, "offset", 0, minimum=0),
+            diff_limit=int_arg(args, "diff_limit", 16384, minimum=1, maximum=65536),
+            diff_offset=int_arg(args, "diff_offset", 0, minimum=0),
+            personal=False,
+        )
+    if action == "draft_validate":
+        allowed = {"action", "draft_id", "id", "generation", "persist"}
+        if args.keys() - allowed:
+            raise ValueError("Unexpected option for vault_inspect(action='draft_validate').")
+        return _call_vault_read(
+            vault_api.validate_draft,
+            root,
+            _resolve_inspect_draft_id(args),
+            int_param(args, "generation", None, minimum=0),
+            persist=False,
+            personal=False,
+        )
+    if {"draft_id", "generation", "diff_limit", "diff_offset", "status", "kind"} & args.keys():
+        raise ValueError("Draft inspection parameters apply only to draft_list, draft_diff, and draft_validate.")
     if action == "check":
         snapshot = optional_str(args, "snapshot")
         if snapshot == "new":

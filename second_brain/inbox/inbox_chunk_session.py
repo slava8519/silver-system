@@ -24,8 +24,8 @@ CHUNK_ID_RE = re.compile(r"^chk_[0-9a-f]{12}$")
 SESSION_TTL_SECONDS = 24 * 3600
 
 
-def sessions_dir(root: Path) -> Path:
-    folder = storage.inside_vault(root, ".second-brain/chunk_sessions")
+def sessions_dir(root: Path, *, sessions_root: Path | None = None) -> Path:
+    folder = sessions_root if sessions_root is not None else storage.inside_vault(root, ".second-brain/chunk_sessions")
     folder.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(folder, 0o700)
@@ -44,10 +44,10 @@ def prune_old_sessions(folder: Path) -> None:
             continue
 
 
-def save_session(root: Path, session: Mapping[str, Any]) -> Path:
-    folder = sessions_dir(root)
+def save_session(root: Path, session: Mapping[str, Any], *, sessions_root: Path | None = None) -> Path:
+    folder = sessions_dir(root, sessions_root=sessions_root)
     prune_old_sessions(folder)
-    path = storage.inside_vault(root, f".second-brain/chunk_sessions/{session['chunkId']}.json")
+    path = folder / f"{session['chunkId']}.json"
     raw = json.dumps(session, ensure_ascii=False, indent=2).encode("utf-8")
     with storage.staged_write(path, raw) as staged:
         try:
@@ -58,10 +58,17 @@ def save_session(root: Path, session: Mapping[str, Any]) -> Path:
     return path
 
 
-def load_session(root: Path, chunk_id: str) -> dict[str, Any]:
+def load_session(
+    root: Path,
+    chunk_id: str,
+    *,
+    sessions_root: Path | None = None,
+    expected_scope: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if not isinstance(chunk_id, str) or not CHUNK_ID_RE.fullmatch(chunk_id):
         raise ValueError("Укажите корректный chunk_id вида chk_XXXXXXXXXXXX из prepare_chunk.")
-    path = storage.inside_vault(root, f".second-brain/chunk_sessions/{chunk_id}.json")
+    folder = sessions_root if sessions_root is not None else storage.inside_vault(root, ".second-brain/chunk_sessions")
+    path = folder / f"{chunk_id}.json"
     if not path.is_file() or path.is_symlink() or path.stat().st_mtime < time.time() - SESSION_TTL_SECONDS:
         raise FileNotFoundError("Сессия разбора чанка не найдена или устарела. Вызовите prepare_chunk заново.")
     try:
@@ -70,6 +77,12 @@ def load_session(root: Path, chunk_id: str) -> dict[str, Any]:
         raise ValueError("Файл сессии чанка повреждён. Вызовите prepare_chunk заново.") from error
     if not isinstance(data, dict) or data.get("chunkId") != chunk_id:
         raise ValueError("Некорректные данные сессии чанка.")
+    if expected_scope is not None:
+        for key in ("vaultBinding", "draftId", "generation"):
+            if key in expected_scope and data.get(key) != expected_scope[key]:
+                raise storage.ConflictError("Сессия чанка не относится к этому черновику или поколению.")
+    elif "draftId" in data:
+        raise ValueError("Черновая сессия чанка не может использоваться вне черновика.")
     return {str(k): v for k, v in data.items()}
 
 
@@ -80,9 +93,11 @@ def find_reusable_session(
     *,
     direction: str | None,
     include_krs: bool,
+    sessions_root: Path | None = None,
+    expected_scope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Return the most recent non-expired chunk session for the same (path, revision, scope)."""
-    folder = storage.inside_vault(root, ".second-brain/chunk_sessions")
+    folder = sessions_root if sessions_root is not None else storage.inside_vault(root, ".second-brain/chunk_sessions")
     if not folder.is_dir():
         return None
     cutoff = time.time() - SESSION_TTL_SECONDS
@@ -101,6 +116,11 @@ def find_reusable_session(
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
+            continue
+        if expected_scope is not None:
+            if any(data.get(k) != v for k, v in expected_scope.items()):
+                continue
+        elif "draftId" in data:
             continue
         if (
             data.get("path") == rel_path
@@ -135,9 +155,9 @@ def read_verified_lines(
     return list(inbox_core.decode_lines(raw))
 
 
-def select_target(root: Path, path: str | None) -> dict[str, Any]:
+def select_target(root: Path, path: str | None, *, people_root: Path | None = None) -> dict[str, Any]:
     """Locate target text file and its current lines/digest/remaining lines."""
-    batch_svc = batch.Batch(root)
+    batch_svc = batch.Batch(root, people_root=people_root)
     inbox_svc = batch_svc.inbox
     pending = batch_svc.pending(include_cards=False)
 
@@ -195,7 +215,7 @@ def select_target(root: Path, path: str | None) -> dict[str, Any]:
     is_markdown = Path(rel_path).suffix.lower() == ".md"
     # Keep line coordinates intact without replaying personal selections in
     # contextBefore, in gaps of a manual queue or in the alias ranking.
-    protected = set(private_excerpts(previous, jobs)) | private_fact_lines(root, digest)
+    protected = set(private_excerpts(previous, jobs)) | private_fact_lines(people_root or root, digest)
     for number in protected:
         if 1 <= number <= len(lines):
             lines[number - 1] = ""

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Collection, Mapping, Sequence, TypedDict
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 
@@ -13,6 +14,7 @@ from .lifecycle.navigation import check_navigation
 from .check_records import check_records
 from ..inbox.receipts_api import Finding, QuoteRequest, SourceFindings, check_after_intake, check_quotes, check_sources
 from ..core import brief, storage
+from ..personalization import api as personalization_api
 from ..reports.api import report_coverage
 from ..inbox import api as inbox_core
 from ..inbox.api import Routing, parse_rule_parts
@@ -285,6 +287,7 @@ def _scan(root: Path, source_id: str | None) -> tuple[dict[str, object], list[Fi
                 checked["cards"] = check_records(root, report, coverage=checked)
                 checked["rules"] = report.check_rules()
                 report.check_evidence()
+                _check_schedule_policy(root, report)
                 ops_recovery.audit_ops_state(root, report)
     except (ValueError, OSError):
         report.emit(
@@ -300,6 +303,42 @@ def _scan(root: Path, source_id: str | None) -> tuple[dict[str, object], list[Fi
     if report.warnings:
         summary["warnings"] = report.warnings
     return summary, report.items
+
+
+def _check_schedule_policy(root: Path, report: Findings) -> None:
+    sched_rel = personalization_api.SCHEDULE_POLICY_PATH
+    sched_path = root / sched_rel
+    try:
+        storage.inside_vault(root, sched_rel)
+    except ValueError:
+        report.unreadable(
+            "schedule_policy.unreadable", sched_path, 1,
+            "Файл политики расписания недоступен по обычному пути хранилища.",
+        )
+        return
+    if os.path.islink(sched_path):
+        report.unreadable(
+            "schedule_policy.unreadable", sched_path, 1,
+            "Файл политики расписания является символической ссылкой.",
+        )
+        return
+    if not os.path.lexists(sched_path):
+        return
+    if not sched_path.is_file():
+        report.add("schedule_policy.invalid", sched_path, 1, "Ожидался обычный Markdown-файл Settings/Schedule.md.")
+        return
+    try:
+        raw = sched_path.read_bytes()
+    except OSError:
+        report.unreadable("schedule_policy.unreadable", sched_path, 1, "Не удалось прочитать Settings/Schedule.md.")
+        return
+    try:
+        personalization_api.validate_schedule_policy_bytes(raw, strict_egress=True)
+    except ValueError as err:
+        report.add(
+            "schedule_policy.invalid", sched_path, 1,
+            f"Проверьте формат и поля политики расписания в Settings/Schedule.md ({err}).",
+        )
 
 
 def check_vault(root: str | Path, *, limit: int = brief.DEFAULT_LIMIT, offset: int = 0,

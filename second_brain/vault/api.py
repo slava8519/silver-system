@@ -4,7 +4,23 @@ from __future__ import annotations
 
 from .history_recovery import history_operation as history_operation
 from .attention import overview_attention as overview_attention
+from .draft_tx import apply_inbox_draft_chunk as apply_inbox_draft_chunk
+from .draft_tx import create_draft as create_draft
+from .draft_tx import diff_draft as diff_draft
+from .draft_tx import discard_draft as discard_draft
+from .draft_tx import list_drafts as list_drafts
+from .draft_tx import pending_drafts_summary as pending_drafts_summary
+from .draft_tx import prepare_inbox_draft_chunk as prepare_inbox_draft_chunk
+from .draft_tx import prune_drafts as prune_drafts
+from .draft_tx import resolve_draft_item as resolve_draft_item
+from .draft_tx import show_draft as show_draft
+from .draft_tx import stage_weekly_review_draft as stage_weekly_review_draft
+from .draft_tx import validate_draft as validate_draft
+from .egress_policy import evaluate_egress as evaluate_egress
+from .egress_policy import reverify_egress_before_send as reverify_egress_before_send
 from ..inbox.receipts_api import check_after_intake as check_after_intake
+from ..personalization.api import read_schedule_policy as read_schedule_policy
+from ..personalization.api import write_schedule_policy as write_schedule_policy
 from .environments import source_contexts as source_contexts
 from .history_archive import rotate as rotate
 from .lifecycle import archive_record as archive_record
@@ -16,6 +32,7 @@ from .lifecycle import rename_record as rename_record
 from .lifecycle.attribution import correct_promotion_author as correct_promotion_author
 from .lifecycle.attribution import link_promotion_copy as link_promotion_copy
 from .ops_cascade import close_with_cascade as close_with_cascade
+from .ops_draft_commit import commit_draft as commit_draft
 from .ops_recovery import OpLogOutcomeUnknownError as OpLogOutcomeUnknownError
 from .ops_recovery import OpLogStorageUnavailableError as OpLogStorageUnavailableError
 from .ops_recovery import OpLogVisibilityError as OpLogVisibilityError
@@ -27,6 +44,9 @@ from .ops_undo import ops_show as ops_show
 from .ops_undo import ops_undo as ops_undo
 from .ops_visibility import VaultVisibilityPolicy as VaultVisibilityPolicy
 from .refresh import refresh_all as refresh_all
+from .scheduler import list_egress_audit as list_egress_audit
+from .scheduler import list_schedule_runs as list_schedule_runs
+from .scheduler import schedule_run as schedule_run
 from .skills_install import install_skills as install_skills
 from .vault_check import check_vault as check_vault
 from .workspace import Workspace as Workspace
@@ -38,15 +58,24 @@ __all__ = [
     "VaultVisibilityPolicy",
     "Workspace",
     "history_operation",
+    "apply_inbox_draft_chunk",
     "archive_record",
     "check_after_intake",
     "check_vault",
     "close_with_cascade",
+    "commit_draft",
     "correct_promotion_author",
+    "create_draft",
     "delete_record",
+    "diff_draft",
+    "discard_draft",
+    "evaluate_egress",
     "find_references",
     "install_skills",
     "link_promotion_copy",
+    "list_drafts",
+    "list_egress_audit",
+    "list_schedule_runs",
     "merge_people",
     "ops_detach",
     "ops_gc",
@@ -55,9 +84,20 @@ __all__ = [
     "ops_show",
     "ops_undo",
     "overview_attention",
+    "pending_drafts_summary",
+    "prepare_inbox_draft_chunk",
     "promote_to_project",
+    "prune_drafts",
+    "read_schedule_policy",
     "refresh_all",
     "rename_record",
+    "resolve_draft_item",
+    "reverify_egress_before_send",
     "rotate",
+    "schedule_run",
+    "show_draft",
     "source_contexts",
+    "stage_weekly_review_draft",
+    "validate_draft",
+    "write_schedule_policy",
 ]

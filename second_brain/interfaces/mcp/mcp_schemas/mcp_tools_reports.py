@@ -52,6 +52,8 @@ def tool_report_manage() -> dict[str, Any]:
                 "gantt_url": {"type": "string"},
                 "previous": {"type": "string"},
                 "save": {"type": "boolean", "default": False},
+                "draft_id": {"type": "string", "description": "Stage weekly_review into this draft instead of writing Reports/."},
+                "generation": {"type": "integer", "minimum": 0, "description": "Expected active draft generation when draft_id is provided."},
                 "warnings_only": {"type": "boolean", "default": False},
                 "compact": compact_option("omit duplicate items and raw source quotes in period_events."),
                 "include_quotes": {"type": "boolean", "description": "For period_events return full groups with sources, without duplicating items. Overrides compact."},

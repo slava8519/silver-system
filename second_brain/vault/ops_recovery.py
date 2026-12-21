@@ -557,7 +557,13 @@ def commit_journaled_tx(
     build_receipt: Callable[[str, int, bool], dict[str, Any]],
     pending_history_payload: Callable[[str, int], dict[str, Any]],
     undoes_op_id: str | None = None,
+    draft_id: str | None = None,
+    generation: int | None = None,
+    draft_commit: Mapping[str, Any] | None = None,
     private: bool = False,
+    tx_reason: str | None = None,
+    tx_original_hash: str | None = None,
+    tx_reasons: Mapping[Path, str] | None = None,
     state_home: Path | str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Execute Steps 4-7 of the receipt commit protocol under caller's write_lock."""
@@ -572,13 +578,21 @@ def commit_journaled_tx(
             vault_root, command=command, interface=interface, actor=actor,
             owner_confirmed=owner_confirmed, target_kind=target_kind, target_id=target_id,
             summary=summary, entries=entries, guards=guards, nonce=nonce,
-            undoes_op_id=undoes_op_id, private=private, visibility_policy=policy, state_home=state_home,
+            undoes_op_id=undoes_op_id, draft_id=draft_id, generation=generation,
+            draft_commit=draft_commit, private=private, visibility_policy=policy, state_home=state_home,
         )
     except (op_log.OpLogPathError, op_log.OpLogCorruptError, op_log.OpLogBindingError, sqlite3.Error, OSError) as error:
         raise OpLogStorageUnavailableError(f"Локальный журнал операций недоступен до изменения файлов: {error}") from error
     op_id, seq = prep["opId"], prep["seq"]
     try:
-        storage.publish_transaction(vault_root, [*tx_ops, (receipt_p, None, receipt_b)])
+        tx_kwargs: dict[str, Any] = {}
+        if tx_reason is not None:
+            tx_kwargs["reason"] = tx_reason
+        if tx_original_hash is not None:
+            tx_kwargs["original_hash"] = tx_original_hash
+        if tx_reasons is not None:
+            tx_kwargs["reasons"] = tx_reasons
+        storage.publish_transaction(vault_root, [*tx_ops, (receipt_p, None, receipt_b)], **tx_kwargs)
     except BaseException:
         if is_cleanly_aborted(vault_root, tx_ops, receipt_p):
             with suppress(Exception):

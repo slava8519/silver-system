@@ -221,8 +221,10 @@ class Handler(BaseHTTPRequestHandler):
             status = 202 if plan_res.get("appliedPendingHistory") or plan_res.get("status") == "applied_pending_history" else 200
             self._send(status, plan_res)
             return
+        session_scope = self.server.owner.cookie if self.server.owner.authorized(self.headers.get("Cookie", "")) else ""
         ws_res = workspace_web.post_workspace_route(
-            self.server.vault, self.server.reader, self.server.people, path, data, language=self.language
+            self.server.vault, self.server.reader, self.server.people, path, data,
+            language=self.language, session_scope=session_scope,
         )
         if ws_res is not None:
             self._send(*ws_res)
@@ -263,7 +265,10 @@ class Handler(BaseHTTPRequestHandler):
             status = 202 if plan_res.get("appliedPendingHistory") or plan_res.get("status") == "applied_pending_history" else 200
             self._send(status, plan_res)
             return
-        ws_res = workspace_web.get_workspace_route(self.server.vault, path, params, language=self.language)
+        session_scope = self.server.owner.cookie if self.server.owner.authorized(self.headers.get("Cookie", "")) else ""
+        ws_res = workspace_web.get_workspace_route(
+            self.server.vault, path, params, language=self.language, session_scope=session_scope,
+        )
         if ws_res is not None:
             self._send(*ws_res)
             return
@@ -338,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         restricted = self.server.gateway is not None and self.server.gateway.restricted
         settings = path.startswith("/api/personalization/")
         is_ops = path == "/api/ops" or path.startswith("/api/ops/")
-        private = is_ops or params.get("personal") == "1" or (post and (
+        is_drafts = path == "/api/drafts" or path.startswith("/api/drafts/")
+        private = is_ops or is_drafts or params.get("personal") == "1" or (post and (
             settings
             or self.server.gateway is not None
             or (self.server.dashboard is not None and path != "/api/work/stop")

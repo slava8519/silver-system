@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any, Mapping, Sequence
 import unicodedata
 
-from ..core import evidence, op_log, receipts, storage
+from ..core import draft_store, evidence, op_log, receipts, storage
 from ..inbox import api as inbox_api
 from ..people import api as people_api
 
 
 SAFE_SUMMARY_VOCABULARY: dict[str, str] = {
     "close_with_cascade": "Каскадное закрытие объектов плана",
+    "draft.commit": "Применение подтверждённого черновика",
     "ops.undo": "Отмена завершённой операции журнала",
 }
 
@@ -94,6 +97,49 @@ def is_source_private(
     except (OSError, ValueError, storage.ConflictError):
         return True
     return False
+
+
+def is_original_source_private(
+    root: Path,
+    source_id: str,
+    *,
+    cache: dict[Path, Any] | None = None,
+) -> bool:
+    """Check whether a whole original (by 64-hex SHA) has any private fact or receipt line (fail-closed on corrupt state)."""
+    if not isinstance(source_id, str) or not re.fullmatch(r"[0-9a-f]{64}", source_id):
+        return True
+    try:
+        if people_api.private_fact_lines(root, source_id, cache=cache):
+            return True
+    except (OSError, ValueError, storage.ConflictError):
+        return True
+    try:
+        if inbox_api.private_source_lines(root, source_id, cache=cache):
+            return True
+    except FileNotFoundError:
+        processed_p = root / "Sources" / "Processed" / f"{source_id}.md"
+        receipt_p = root / "Settings" / "State" / "receipts" / f"{source_id}.json"
+        if os.path.lexists(processed_p) or os.path.lexists(receipt_p):
+            return True
+    except (OSError, ValueError, storage.ConflictError):
+        return True
+    return False
+
+
+def _whole_file_original_guard_private(
+    root: Path,
+    path_str: str,
+    *,
+    cache: dict[Path, Any] | None = None,
+) -> bool:
+    if is_private_path(path_str):
+        return True
+    if not evidence.is_original_path(path_str):
+        return False
+    match = _ORIGINAL_HEX_RE.fullmatch(_norm_rel(path_str))
+    if not match:
+        return True
+    return is_original_source_private(root, match.group(1), cache=cache)
 
 
 def _extract_sources_from_obj(obj: Any, out: list[Mapping[str, Any]]) -> None:
@@ -205,6 +251,126 @@ def redact_error(message: str, *, private: bool, include_personal: bool) -> str:
     return "Операция относится к личной области. Подробности доступны только в авторизованной панели владельца."
 
 
+def redact_review_items(items: Sequence[Mapping[str, Any]], *, private: bool, personal: bool) -> list[dict[str, Any]]:
+    """Redact review items when draft is private and personal mode is disabled."""
+    if not private or personal:
+        return [dict(r) for r in items]
+    return [{
+        "itemId": r.get("itemId"), "draftId": r.get("draftId"), "generation": r.get("generation"),
+        "itemKind": r.get("itemKind"), "status": r.get("status"), "title": "[скрыто]",
+        "details": {"redacted": True},
+        "resolution": {"redacted": True} if r.get("resolution") is not None else None,
+        "updatedAt": r.get("updatedAt"), "redacted": True,
+    } for r in items]
+
+
+def redact_validation(val: Mapping[str, Any] | None, *, private: bool, personal: bool) -> dict[str, Any] | None:
+    """Redact validation conflicts and warnings when draft is private and personal mode is disabled."""
+    if val is None or not private or personal:
+        return dict(val) if val is not None else None
+    return {
+        **val,
+        "conflicts": redact_conflicts(val.get("conflicts") or (), private=True, include_personal=False),
+        "warnings": [{**dict(w), "title": "[скрыто]", "redacted": True} for w in (val.get("warnings") or ())],
+        "redacted": True,
+    }
+
+
+def redact_decisions(decisions: Sequence[Mapping[str, Any]], *, private: bool, personal: bool) -> list[dict[str, Any]]:
+    """Redact decision reasons when draft is private and personal mode is disabled."""
+    if not private or personal:
+        return [dict(d) for d in decisions]
+    return [{**dict(d), "reason": "[скрыто]" if d.get("reason") else d.get("reason"), "redacted": True} for d in decisions]
+
+
+def redact_draft_summary(draft: Mapping[str, Any], *, personal: bool, live_private: bool | None = None) -> dict[str, Any]:
+    """Redact top-level draft summary fields when private and personal mode is disabled."""
+    copy = dict(draft)
+    eff_private = bool(copy.get("private")) if live_private is None else bool(live_private)
+    copy["private"] = eff_private
+    if eff_private and not personal:
+        copy.update({"intent": "[скрыто]", "targetKey": "[скрыто]", "scope": {}, "redacted": True})
+    else:
+        copy["redacted"] = False
+    copy["ownerReviewRequired"] = copy.get("approvalMode") == "owner_review" or (eff_private and not personal)
+    return copy
+
+
+def read_draft_blob_safe(
+    root: Path, draft: Mapping[str, Any], rel: str, sha: str | None, state_home: Path | str | None,
+) -> bytes | None:
+    """Read a draft blob by SHA, falling back to Sources/Originals for purged inbox_batch originals."""
+    if not sha:
+        return None
+    try:
+        return draft_store.read_blob(root, sha, state_home=state_home, allow_binding_mismatch=bool(draft.get("bindingMismatch")))
+    except op_log.OpLogIntegrityError:
+        if draft.get("kind") == "inbox_batch" and rel.startswith(("Sources/Originals/", "Inbox/", "Archive/Inbox/")):
+            for ext in (".md", ".txt"):
+                cand = root / "Sources" / "Originals" / f"{sha}{ext}"
+                if cand.is_file() and not cand.is_symlink() and hashlib.sha256(raw := cand.read_bytes()).hexdigest() == sha:
+                    return raw
+            if draft.get("status") == "committed":
+                return None
+        raise
+
+
+def evaluate_draft_live_private(
+    root: Path, draft: Mapping[str, Any], *, gen_data: Mapping[str, Any] | None = None,
+    policy_entries: Sequence[Mapping[str, Any]] | None = None, state_home: Path | str | None = None,
+    cache: dict[Path, Any] | None = None,
+) -> bool:
+    """Combine historical draft privacy with live vault visibility (People/, receipts, staged entries/guards)."""
+    if draft.get("private"):
+        return True
+    vis_cache = cache if cache is not None else {}
+    target_key = draft.get("targetKey")
+    if isinstance(target_key, str) and re.fullmatch(r"[0-9a-f]{64}", target_key):
+        if is_original_source_private(root, target_key, cache=vis_cache):
+            return True
+    scope = draft.get("scope")
+    if isinstance(scope, Mapping):
+        for path_key in ("relPath", "path"):
+            if is_private_path(scope.get(path_key)):
+                return True
+        for id_key in ("revision", "sourceId"):
+            val = scope.get(id_key)
+            if isinstance(val, str) and re.fullmatch(r"[0-9a-f]{64}", val):
+                if is_original_source_private(root, val, cache=vis_cache):
+                    return True
+    active_gen = gen_data
+    if active_gen is None and int(draft.get("generation") or 0) > 0:
+        loaded = draft_store.get_draft(
+            root, str(draft["draftId"]), generation=int(draft["generation"]),
+            state_home=state_home, allow_binding_mismatch=bool(draft.get("bindingMismatch")),
+        )
+        active_gen = loaded.get("generationData") if loaded else None
+    if active_gen is not None:
+        if policy_entries is None:
+            entries_to_check: list[dict[str, Any]] = []
+            for item in active_gen.get("manifest") or ():
+                rel = str(item["rel_path"])
+                a_bytes = None
+                if item.get("after_sha"):
+                    try:
+                        a_bytes = read_draft_blob_safe(root, draft, rel, str(item["after_sha"]), state_home)
+                    except op_log.OpLogError:
+                        return True
+                entries_to_check.append({
+                    "rel_path": rel, "record_kind": item.get("record_kind"), "record_id": item.get("record_id"),
+                    "action": item.get("action"), "after_bytes": a_bytes, "paired_path": item.get("paired_path"),
+                    "private": bool(item.get("private")),
+                })
+        else:
+            entries_to_check = [dict(e) for e in policy_entries]
+        if VaultVisibilityPolicy(root).is_operation_private({
+            "private": False, "targetKind": draft.get("kind"),
+            "entries": entries_to_check, "guards": active_gen.get("guards") or (),
+        }):
+            return True
+    return False
+
+
 class VaultVisibilityPolicy(op_log.VisibilityPolicy):
     """Domain visibility policy combining people, owner profile, and inbox receipt visibility."""
 
@@ -246,9 +412,14 @@ class VaultVisibilityPolicy(op_log.VisibilityPolicy):
             return True
         expected = guard.get("expected")
         if isinstance(expected, Mapping):
+            gtype = guard.get("guardType") or guard.get("guard_type")
             refs: list[Mapping[str, Any]] = []
-            if (guard.get("guardType") or guard.get("guard_type")) == "source_revision" and "path" in expected:
-                refs.append(expected)
+            if gtype in ("source_revision", "original_verified") and "path" in expected:
+                if "line" not in expected and "sha256" in expected and evidence.is_original_path(str(expected["path"])):
+                    if _whole_file_original_guard_private(self.root, str(expected["path"]), cache=cache):
+                        return True
+                else:
+                    refs.append(expected)
             _extract_sources_from_obj(expected, refs)
             for ref in refs:
                 if is_source_private(self.root, ref, cache=cache):

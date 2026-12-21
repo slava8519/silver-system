@@ -13,7 +13,7 @@ import {systemPage} from "./system-pages.js";
 
 function workspaceSection(page, id, isPlan) {
   if (isPlan) return "activity";
-  if (page === "check" || page === "ops") return "overview";
+  if (page === "check" || page === "ops" || page === "drafts") return "overview";
   if (page === "person") return "people";
   if (page === "gateway" || (page === "new" && ["environment", "analysis"].includes(id))) return "environments";
   return ["new", "edit", "record"].includes(page) ? "records" : page;
@@ -42,7 +42,7 @@ async function renderRoute(ctx) {
   main.setAttribute("aria-busy", "true");
   const pageCtx = {api, go, render, refreshAfterEdit, getPageVersion, syncNav: chrome.syncNav, refreshAreas: chrome.refreshAreas};
   try {
-    if (["check", "ops", "gateway", "personalization"].includes(page)) {
+    if (["check", "ops", "drafts", "gateway", "personalization"].includes(page)) {
       const view = node("div");
       main.replaceChildren(view);
       await systemPage(view, page, params, {api, go,

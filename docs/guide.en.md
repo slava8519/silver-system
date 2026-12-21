@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-18
+updated: 2026-12-21
 status: active
 ---
 
@@ -485,7 +485,36 @@ python3 -m second_brain --vault local/InboxPractice check --snapshot new --limit
 
 For the next page, substitute the returned ID in `check --snapshot ID --limit 5 --offset 5`. For a one-time check of the current files, run `check`.
 
-After each saved Inbox review, the system checks the processing record and archived original, including an attachment. After processing a non-empty queue, Codex also runs a full vault check. It looks for duplicate IDs, broken record links, invalid area rules, changed quotations and altered originals. The check reads vault data. It reports its scope and issue count separately from write receipts and owner questions. [Interpret the result](../.agents/skills/brain-vault/SKILL.md#проверить-хранилище) · [Check options and scope](vault-check.en.md)
+After each saved Inbox review, the system checks the processing record and archived original, including an attachment. After processing a non-empty queue, Codex also runs a full vault check. It looks for duplicate IDs, broken record links, invalid area rules, changed quotations, altered originals, and mismatches or sync-conflict copies in `Settings/State/` and `Archive/State/` (the `sync` summary: `conflicts`, `damaged`, `orphans`, `drift`, `uncertain` warnings, and `complete` coverage). In **Needs attention**, the “Everything looks calm” state is shown only when a complete snapshot with zero issues exists (`lastCheck.sync.complete`). The check reads vault data. It reports its scope and issue count separately from write receipts and owner questions. [Interpret the result](../.agents/skills/brain-vault/SKILL.md#проверить-хранилище) · [Check options and scope](vault-check.en.md)
+
+## Operation log, drafts and external scheduling
+
+### Local operation log and undo
+
+Supported multi-file changes — cascade closure (`close-cascade`) and committed draft batches — store an operation receipt (`op_id`) and pre-change bytes in a private local database `operations.sqlite3` outside the vault and cloud-sync folders (with owner-only permissions). A temporary one-time receipt marker `Settings/State/op_receipts/<nonce>.json` links the vault publish transaction to the log and stays excluded from search and card counts.
+
+- **Inspection:** `ops list` and `ops show <op_id> [--diff]` show operation history and paged diffs strictly in `personal=false` mode. Private `People/` and `Settings/Owner.md` details are hidden and accessible only to the owner in the authorized dashboard (`#ops`).
+- **Undo and redo (`ops undo`):** preview first with `ops undo <op_id>` (`canUndo`, `previewRevision`, `conflicts`, `originalPreserved`), then apply with `ops undo <op_id> --apply <previewRevision> --request-id <ID>`. There is no `--force` flag — conflicts (external edits, new incoming links, new open subtasks, KR measurements, or a closed plan) block undo without partial writes. To reapply an undone change, run `ops undo` on the confirmed undo operation ID (`ops.undo`).
+- **Preserved originals:** undoing an Inbox batch leaves `Sources/Originals/<sha>` intact (`originalPreserved=true`) while rolling back `Sources/Processed/`, `Sources/Arrivals/`, `Settings/State/receipts/`, and `Settings/State/history_links/` alongside restoring the file in `Inbox/` so `check` reports zero `state.orphan` issues.
+- **Recovery and maintenance:** `ops recover [--apply]` finishes proven transitions after an interruption, while `INCOMPLETE` incidents require explicit owner resolution (`--resolution keep_current --incident-id <ID> --apply <previewRevision>` or in the dashboard). `ops detach [--apply]` archives an old local history database after restoring a vault backup into the same folder; `ops gc [--apply <previewRevision>]` safely prunes old full versions outside the protected window and active undo chains. [Vault skill details](../.agents/skills/brain-vault/SKILL.md#локальный-журнал-операций-и-восстановление) · [Cascade closure and undo](../.agents/skills/brain-plan/references/cycles.md#приёмка-отмена-и-каскадное-закрытие)
+
+### Transactional drafts
+
+Multi-step preparation of weekly reviews and Inbox batches can be staged in an isolated transactional draft (`open` → `validated` / `conflicted` → `committing` → `committed` or `discarded`) without modifying cards, `Reports/`, live chunk sessions, or the search index until the owner confirms:
+
+1. **Create:** `draft create --scenario weekly-review` (closed-plan weekly review) or `draft create --scenario inbox-batch` (windowed processing of a single text `Inbox/*.md`) creates a draft at `generation=0` with default `approvalMode=owner_review`.
+2. **Stage generations:** use `weekly-review <plan_id> --save --draft-id ID --generation N` for weekly reviews, or sequential `inbox-prepare-chunk --draft-id ID --generation N` and `inbox-apply-chunk --draft-id ID --generation N` windows for Inbox (later windows see earlier staged edits while live files and sessions stay untouched).
+3. **Inspect and validate:** `draft list`, `draft show <id>`, `draft diff <id>`, and `draft validate <id> [--read-only]` verify schema, links, evidence lines, and base revisions. Discard unwanted drafts with `draft discard <id> --review-revision REV` or clean up old finished drafts with `draft prune`.
+4. **Owner confirmation (`owner_review_required`):** in default `owner_review` mode, CLI and MCP `draft commit` calls are refused with `owner_review_required` even with `--confirm`. The owner reviews the diff, warnings, and sources in the authorized local dashboard (`#drafts`) and commits using the session-bound `reviewRevision`. (CLI `draft commit` is permitted only for drafts created interactively with `--approval-mode interactive` when `Settings/Drafts.md` explicitly sets `allow_interactive: true`.) [Weekly review drafts](../.agents/skills/brain-weekly-review/SKILL.md#изолированный-черновик-и-подтверждение-владельца) · [Inbox draft batches](../.agents/skills/brain-intake/references/queue.md#изолированный-пакет-inbox-и-ночное-расписание)
+
+### External scheduling and local_only policy
+
+`second-brain` has no built-in background daemon and never installs schedules automatically on upgrade. Automated preparation is triggered only by an external scheduler configured by the owner (such as `launchd` on macOS, see [macOS setup](macos-setup.md#scheduled-jobs-with-launchd)) calling `schedule-run --job <job> [--dry-run]`:
+
+- `health-check` — runs `check --snapshot new`, writes only the local snapshot and a safe status summary (exits 1 on `issues` or `incomplete`).
+- `weekly-review` — prepares a weekly review draft for the configured closed plan in `owner_review` mode with deduplication via `job_key` and waits for owner approval in the dashboard (never closes active plans automatically).
+- `nightly-inbox` — stages per-source `inbox_batch` drafts in `owner_review` mode (returns `no_work` when the queue is empty).
+- **`egress` `local_only` fail-closed default:** by default (`local_only`, without explicit owner egress permission), `nightly-inbox` runs deterministically offline — it registers arrivals, deduplicates by SHA-256, and surfaces unprocessed files in **Needs attention** with **0 bytes** sent to any external LLM. Sending to an external LLM requires an explicit owner opt-in in settings and always enforces `personal=false` with local privacy filtering before building external context.
 
 ## Try the command line
 

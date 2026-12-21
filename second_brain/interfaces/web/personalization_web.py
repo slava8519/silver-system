@@ -46,13 +46,43 @@ class OwnerPanel:
                 "invalid_fields", "invalid_scope", "invalid_value", "invalid_date", "invalid_transition",
                 "stale_revision", "conflict", "damaged", "disabled", "duplicate", "queue_full",
                 "invalid_steps", "alias_exists", "missing", "review_required",
+                "invalid_schema_version", "invalid_type", "invalid_policy_version", "invalid_egress_mode",
+                "invalid_allow_general_inbox", "invalid_timezone", "invalid_tagged_sources",
+                "invalid_recipients", "invalid_jobs", "invalid_schedule_policy",
             }:
                 code = "invalid_fields"
             return (409 if code in {"stale_revision", "review_required", "conflict"} else 400), {"error": code}
 
+    def _schedule_endpoint(self, root: Path, data: dict[str, Any]) -> dict[str, Any]:
+        from ...personalization import api
+
+        if not data or data == {"action": "read"}:
+            return api.read_schedule_policy(root, strict=False)
+        payload = dict(data)
+        action = payload.pop("action", None)
+        if action not in (None, "write"):
+            raise ValueError("invalid_fields")
+        expected_rev = payload.pop("expectedRevision", None) if "expectedRevision" in payload else None
+        if expected_rev is not None and not isinstance(expected_rev, str):
+            raise ValueError("invalid_fields")
+        if "policy" in payload:
+            if set(payload) != {"policy"} or not isinstance(payload["policy"], dict):
+                raise ValueError("invalid_fields")
+            policy_data = payload["policy"]
+        else:
+            policy_data = payload
+        if not policy_data:
+            raise ValueError("invalid_fields")
+        current = api.read_schedule_policy(root, strict=False)
+        if current.get("exists") and expected_rev is None:
+            raise ValueError("stale_revision")
+        return api.write_schedule_policy(root, policy_data, expected_revision=expected_rev)
+
     def _dispatch(self, root: Path, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
         from ...personalization import api
 
+        if endpoint == "schedule":
+            return self._schedule_endpoint(root, data)
         if endpoint in {"view", "proposals"} and not data:
             view = api.owner_view(root)
             if endpoint == "proposals":

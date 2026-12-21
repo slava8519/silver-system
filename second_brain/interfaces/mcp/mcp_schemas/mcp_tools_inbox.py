@@ -35,6 +35,15 @@ def _window_fields() -> dict[str, Any]:
             "description": "Lines for read/original (follow nextStart and per-line nextColumn). "
                            "At most 100 items for other actions.",
         },
+        "draft_id": {
+            "type": "string",
+            "description": "Optional transactional draft ID for isolated prepare_chunk/apply_chunk staging.",
+        },
+        "generation": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Expected draft generation when staging with draft_id.",
+        },
     }
 
 

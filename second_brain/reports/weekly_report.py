@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 import argparse
-from typing import Mapping, cast
+from collections import defaultdict
 from datetime import date, datetime, timezone
+import hashlib
+import ipaddress
+import json
 from pathlib import Path
 import posixpath
 import re
+from typing import Any, Mapping, cast
 from urllib.parse import quote, unquote, urlencode, urlsplit
 import uuid
 from zoneinfo import ZoneInfo
 
 from ..core import brief, storage
-from ..planning.api import Planning
+from ..planning.api import CYCLE_SEAL, Planning, closed_metadata, frozen_rows
 from .report_formats import WEEKLY_COLLECTION
 from .weekly_evidence import (
-    Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, review_period, build_weekly_evidence,
+    Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, build_weekly_evidence, review_period,
 )
 
 Issue = dict[str, str]
@@ -40,6 +43,22 @@ _DATE_LABELS = {
 }
 _MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
            "июля", "августа", "сентября", "октября", "ноября", "декабря")
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_loopback_host(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    host = hostname.strip("[]").lower()
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def issue_catalog(root: str | Path, plan_id: str | None = None) -> tuple[list[Issue], dict[str, set[str]]]:
@@ -91,8 +110,6 @@ _LEGACY_ROW_LINK = re.compile(r" · строка ([1-9][0-9]*)\]\(([^()\s]+)#" +
 
 def legacy_snapshot_links(root: Path, issue: Issue, body: str) -> SnapshotLinks:
     """Locate earlier reports' heading links by the finding's task in the sealed snapshot."""
-    from ..planning.api import CYCLE_SEAL, closed_metadata, frozen_rows
-
     plans: SnapshotLinks = {}
     links: SnapshotLinks = {}
     for line in body.splitlines():
@@ -149,15 +166,16 @@ def _format(root: Path) -> dict[str, str]:
     return result
 
 
-def _origin(value: str | None) -> str | None:
+def _origin(value: str | None, *, reject_loopback: bool = False) -> str | None:
     if value is None:
         return None
     uri = urlsplit(value)
     if (uri.scheme not in ("http", "https") or not uri.hostname or uri.path not in ("", "/")
             or uri.query or uri.fragment or not re.fullmatch(r"[\w.\-:\[\]]+", uri.netloc)):
         raise ValueError("Для --gantt-url укажите адрес рабочей оболочки, например http://127.0.0.1:8766/.")
-    # Accessing port validates an optional numeric port and its range.
     _ = uri.port
+    if reject_loopback and _is_loopback_host(uri.hostname):
+        raise ValueError("ephemeral_gantt_url_forbidden: локальный --gantt-url нельзя сохранять в черновике выпуска.")
     return f"{uri.scheme}://{uri.netloc}"
 
 
@@ -213,7 +231,7 @@ def _changes(old: Snapshot, facts: list[WeeklyFact]) -> list[WeeklyFact]:
         if changed:
             href = "/#plan/" + quote(old["id"], safe="") + "?task=" + quote(row["id"], safe="")
             evidence: WeeklySource = {"kind": "snapshot", "path": old["path"], "line": row["snapshotLine"], "href": href,
-                        "planId": old["id"], "taskId": row["id"]}
+                                      "planId": old["id"], "taskId": row["id"]}
             changes.append({**fact, "kind": "change",
                             "text": fact["title"] + " — " + ", ".join(changed) + ".",
                             "sources": [evidence, fact["sources"][0]]})
@@ -318,6 +336,177 @@ def _preview_item(item: WeeklyWarning, origin: str | None) -> dict[str, object]:
         for source in sources:
             source["href"] = origin + source["href"]
     return view
+
+
+def _collect_draft_guards(
+    root: Path,
+    *,
+    plan_id: str,
+    data: WeeklyEvidence,
+    previous_issue: Issue | None,
+    old_snapshot: Snapshot | None,
+    rel_path: str,
+    issue_id: str,
+    title: str,
+    group_by: str,
+    previous_arg: str | None,
+    origin: str | None,
+) -> tuple[list[dict[str, Any]], dict[str, str | None], list[dict[str, Any]]]:
+    base_versions: dict[str, str | None] = {rel_path: None}
+    guards: list[dict[str, Any]] = []
+
+    plan_path = storage.inside_vault(root, data["planPath"])
+    plan_bytes = plan_path.read_bytes()
+    plan_sha = _sha256_bytes(plan_bytes)
+    plan_rec, _ = storage.parse_record(plan_path, plan_bytes, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+    base_versions[data["planPath"]] = plan_sha
+    guards.append({
+        "guard_type": "plan_closed",
+        "target_kind": "plan",
+        "target_id": plan_id,
+        "rel_path": data["planPath"],
+        "expected": {
+            "id": plan_id, "path": data["planPath"], "sha256": plan_sha,
+            "closedAt": data["closedAt"], "revision": plan_rec["revision"],
+        },
+    })
+
+    fmt_path = storage.inside_vault(root, _FORMAT_PATH)
+    fmt_sha = _sha256_bytes(fmt_path.read_bytes()) if fmt_path.is_file() else None
+    base_versions[_FORMAT_PATH] = fmt_sha
+    guards.append({
+        "guard_type": "template_format",
+        "target_kind": "format",
+        "target_id": None,
+        "rel_path": _FORMAT_PATH,
+        "expected": {"path": _FORMAT_PATH, "sha256": fmt_sha},
+    })
+
+    if previous_issue is not None:
+        prev_rel = previous_issue["path"]
+        prev_sha = _sha256_bytes(storage.inside_vault(root, prev_rel).read_bytes())
+        base_versions[prev_rel] = prev_sha
+        old_rel = old_snapshot["path"] if old_snapshot else None
+        old_sha = _sha256_bytes(storage.inside_vault(root, old_rel).read_bytes()) if old_rel else None
+        if old_rel is not None:
+            base_versions[old_rel] = old_sha
+        guards.append({
+            "guard_type": "previous_issue",
+            "target_kind": "weekly_review",
+            "target_id": previous_issue["id"],
+            "rel_path": prev_rel,
+            "expected": {
+                "id": previous_issue["id"], "path": prev_rel, "sha256": prev_sha,
+                "planId": previous_issue["planId"], "planPath": old_rel, "planSha256": old_sha,
+            },
+        })
+
+    source_refs: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for item in [*data["facts"], *data["warnings"]]:
+        for src in item.get("sources") or ():
+            src_rel = src.get("path")
+            if not isinstance(src_rel, str) or not src_rel:
+                continue
+            source_refs.append(dict(src))
+            if src_rel in seen_paths or src_rel == data["planPath"]:
+                continue
+            seen_paths.add(src_rel)
+            src_path = storage.inside_vault(root, src_rel)
+            if src_path.is_file() and not src_path.is_symlink():
+                src_sha = _sha256_bytes(src_path.read_bytes())
+                base_versions[src_rel] = src_sha
+                guards.append({
+                    "guard_type": "source_revision",
+                    "target_kind": "source",
+                    "target_id": None,
+                    "rel_path": src_rel,
+                    "expected": {"path": src_rel, "sha256": src_sha},
+                })
+
+    guards.append({
+        "guard_type": "selection_params",
+        "target_kind": "plan",
+        "target_id": plan_id,
+        "rel_path": None,
+        "expected": {
+            "planId": plan_id, "start": data["start"], "end": data["end"],
+            "timezone": data["timezone"], "previous": previous_arg,
+            "ganttUrl": origin, "groupBy": group_by,
+            "title": title, "issueId": issue_id, "relPath": rel_path,
+        },
+    })
+    return guards, base_versions, source_refs
+
+
+def prepare_weekly_review_plan(
+    root: Path | str,
+    plan_id: str,
+    *,
+    start: str | None = None,
+    end: str | None = None,
+    timezone_name: str = "UTC",
+    gantt_url: str | None = None,
+    previous: str | None = None,
+    for_draft: bool = True,
+) -> dict[str, Any]:
+    """Pure read-only weekly review calculation returning deterministic bytes, guards, or replay match."""
+    vault_root = Path(root).resolve()
+    origin = _origin(gantt_url, reject_loopback=for_draft)
+    with storage.vault_lock(vault_root, write=False):
+        issues, claimed = issue_catalog(vault_root)
+        data = build_weekly_evidence(vault_root, plan_id, start=start, end=end, timezone_name=timezone_name)
+        key = "/".join([plan_id, data["start"], data["end"], data["timezone"]])
+        issue_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "second-brain/weekly-review/" + key))
+        existing = [issue for issue in issues if issue["id"] == issue_id]
+        if len(existing) > 1 or len(claimed.get(issue_id, ())) > 1:
+            raise storage.ConflictError("Один ID недельного обзора найден в нескольких файлах.")
+        if len(existing) == 1 and claimed.get(issue_id) == {existing[0]["path"]}:
+            return {
+                "replayed": True, "saved": True, "staged": False,
+                "issueId": issue_id, "issue": existing[0],
+            }
+        if claimed.get(issue_id):
+            names = ", ".join(sorted(claimed[issue_id]))
+            raise storage.ConflictError(f"ID этого выпуска уже записан. Проверьте свойства обзора в {names}.")
+        format_ = _format(vault_root)
+        title = f"{format_['title']} · {data['start']} — {data['end']}"
+        previous_issue, old_snapshot = _prior_issue(vault_root, issues, data, previous)
+        if previous_issue and old_snapshot:
+            data["facts"] += _changes(old_snapshot, data["facts"])
+        if not storage.inside_vault(vault_root, "Reports").is_dir():
+            raise ValueError("Для обзора нужна папка Reports в выбранном хранилище.")
+        folder = storage.inside_vault(vault_root, Path("Reports/Collections") / WEEKLY_COLLECTION)
+        rel_path = (Path("Reports/Collections") / WEEKLY_COLLECTION / (storage.safe_filename(title) + ".md")).as_posix()
+        fields = {
+            "type": _REPORT_TYPE, "schema_version": 1, "id": issue_id, "title": title,
+            "plan_id": plan_id, "period_start": data["start"], "period_end": data["end"],
+            "timezone": data["timezone"], "closed_at": data["closedAt"],
+        }
+        body = _render(vault_root, folder, title, data, format_, previous_issue, origin)
+        header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
+        content_bytes = ("---\n" + header + "---\n" + body).encode("utf-8")
+        guards, base_versions, source_refs = _collect_draft_guards(
+            vault_root, plan_id=plan_id, data=data, previous_issue=previous_issue,
+            old_snapshot=old_snapshot, rel_path=rel_path, issue_id=issue_id,
+            title=title, group_by=format_["group_by"], previous_arg=previous, origin=origin,
+        )
+        warnings = [_preview_item(item, origin) for item in data["warnings"]]
+        detail = {
+            "id": issue_id, "planId": plan_id, "title": title,
+            "start": data["start"], "end": data["end"], "timezone": data["timezone"],
+            "closedAt": data["closedAt"], "eventCount": data["eventCount"],
+            "distinctFactCount": data["distinctFactCount"], "previous": previous_issue,
+            "warningTotal": len(data["warnings"]), "groupBy": format_["group_by"],
+        }
+        return {
+            "replayed": False, "saved": False, "staged": False,
+            "issueId": issue_id, "relPath": rel_path, "claimedIds": [issue_id, rel_path],
+            "contentBytes": content_bytes, "detail": detail,
+            "guards": guards, "baseVersions": base_versions,
+            "warnings": warnings, "sourceRefs": source_refs,
+            "factCount": len(data["facts"]),
+        }
 
 
 def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, end: str | None = None,

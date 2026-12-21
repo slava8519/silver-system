@@ -26,6 +26,7 @@ EXPECTED_TOOLS = [
     "report_read",
     "vault_inspect",
     "ops_undo",
+    "draft_manage",
     "personalization_read",
     "personalization_manage",
     "open_web",

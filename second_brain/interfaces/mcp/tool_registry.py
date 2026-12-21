@@ -156,6 +156,7 @@ def build_tool_handlers(
         "personalization_read": lambda args: personalization.read(root, args, available_tools=available_tools),
         "personalization_manage": lambda args: personalization.propose(root, args, channel="mcp"),
         "ops_undo": lambda args: mcp_ops_tools.tool_ops_undo(root, args),
+        "draft_manage": lambda args: mcp_ops_tools.tool_draft_manage(root, args),
     }
     available_tools = frozenset(handlers)
     return handlers

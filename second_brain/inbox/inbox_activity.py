@@ -112,11 +112,14 @@ def prepare_arrival(
     return record, None, body.encode()
 
 
-def remember_inbox_date(root: Path, incoming: Path, digest: str) -> None:
+def remember_inbox_date(
+    root: Path, incoming: Path, digest: str, *, live_incoming: Path | None = None,
+) -> None:
     """Preserve a known folder-arrival date before the queue copy is moved."""
     if storage.inside_vault(root, f"Sources/Arrivals/{digest}.md").exists():
         return
-    stamp = _folder_dates([incoming]).get(incoming)
+    probe = live_incoming if live_incoming is not None else incoming
+    stamp = _folder_dates([probe]).get(probe)
     receipt = storage.inside_vault(root, f"Sources/Processed/{digest}.md")
     if stamp and _same_arrival(receipt, incoming.relative_to(root), stamp):
         record_arrival(root, incoming.relative_to(root).as_posix(), digest, received_at=stamp, basis="folder")

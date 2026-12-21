@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 from typing import Any
 
 from . import mcp_compact
@@ -12,7 +13,7 @@ from .mcp_arguments import int_arg, required_int_arg
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...projects import api as projects_api
 from ...reports import api as reports
-from ...vault.api import rotate
+from ...vault import api as vault_api
 
 
 def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: bool = False) -> dict[str, Any]:
@@ -61,7 +62,7 @@ def tool_project_updates(root: Path, args: dict[str, Any], *, default_compact: b
             record_event=optional_bool(args, "record_event", True),
         )
     elif action == "archive_history":
-        archived: dict[str, Any] = rotate(
+        archived: dict[str, Any] = vault_api.rotate(
             root,
             project_id,
             as_of=optional_str(args, "as_of"),
@@ -219,6 +220,33 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
             offset=offset,
         )
     if action == "weekly_review":
+        draft_id = optional_str(args, "draft_id")
+        generation = int_param(args, "generation", None, minimum=0)
+        if generation is not None and draft_id is None:
+            raise ValueError("Parameter 'generation' requires 'draft_id'.")
+        if draft_id is not None:
+            if generation is None:
+                raise ValueError("Missing required integer parameter 'generation' when 'draft_id' is provided.")
+            if optional_bool(args, "warnings_only", False):
+                raise ValueError("Parameter 'warnings_only' is not supported when staging a weekly review draft.")
+            try:
+                return vault_api.stage_weekly_review_draft(
+                    root,
+                    pick_id(args, "plan_id", "id"),
+                    draft_id=draft_id,
+                    generation=generation,
+                    start=optional_str(args, "start"),
+                    end=optional_str(args, "end"),
+                    timezone_name=optional_str(args, "timezone") or "UTC",
+                    gantt_url=optional_str(args, "gantt_url"),
+                    previous=optional_str(args, "previous"),
+                )
+            except vault_api.OpLogVisibilityError as exc:
+                raise ValueError(str(exc)) from exc
+            except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError):
+                raise
+            except Exception as exc:
+                raise OSError(str(exc)) from exc
         limit_wr = int_arg(args, "limit", brief.DEFAULT_LIMIT, minimum=1, maximum=100)
         review_out: dict[str, Any] = reports.weekly_review(
             root,
@@ -267,6 +295,8 @@ def tool_report_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Saving a report template is not allowed in report_read; use report_manage.")
     if action == "series" and args.get("title") is not None:
         raise ValueError("Creating a report series is not allowed in report_read; use report_manage.")
+    if action == "weekly_review" and ("draft_id" in args or "generation" in args):
+        raise ValueError("Staging a weekly review draft is not allowed in report_read; use report_manage.")
     if action == "weekly_review" and optional_bool(args, "save", False):
         raise ValueError("Saving a weekly review is not allowed in report_read; use report_manage.")
     clean = {**args, "save": False} if action == "weekly_review" else args

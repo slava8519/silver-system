@@ -1,20 +1,23 @@
-"""Read, diff, safe undo, detach, and GC services for the operation journal (Stage 1A.2)."""
+"""Read, diff, safe undo, detach, and GC services for the operation journal (Stage 1A.2/1A.3)."""
 
 from __future__ import annotations
 
+from contextlib import suppress
 import difflib
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, Mapping, Sequence
 
-from ..core import op_log, state_store, storage
-from ..okr import api as okr_api
-from ..planning import api as planning
-from . import ops_recovery, ops_visibility
+from ..core import op_log, storage
+from . import ops_recovery, ops_undo_drafts, ops_visibility
 from .lifecycle import references as lifecycle_refs
+
+SUPPORTED_UNDO_COMMANDS = frozenset({"close_with_cascade", "draft.commit", "ops.undo"})
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _sha256(data: bytes) -> str:
@@ -82,213 +85,65 @@ def _verify_exact_case(root: Path, rel_path: str) -> bool:
     return True
 
 
-def _build_diff_bytes(conn: sqlite3.Connection, entries: Sequence[Mapping[str, Any]]) -> bytes:
+def _is_original_entry(entry: Mapping[str, Any]) -> bool:
+    rel = str(entry.get("relPath") or entry.get("rel_path") or "")
+    return rel.startswith("Sources/Originals/") or entry.get("recordKind") == "inbox_original"
+
+
+def _read_op_blob(
+    conn: sqlite3.Connection, root: Path, target_kind: str, target_id: str,
+    rel: str, sha: str, preserved_originals: Sequence[str],
+) -> bytes:
+    if target_kind == "inbox_batch" and rel.startswith(("Sources/Originals/", "Inbox/", "Archive/Inbox/")) and sha == target_id:
+        return ops_undo_drafts.resolve_original_bytes(root, sha, preserved_originals)
+    return op_log.read_blob_verified(conn, sha)
+
+
+def _inbox_undo_tx_args(
+    vault_root: Path, raw_op: Mapping[str, Any], inverse_plan: Sequence[Mapping[str, Any]], preserved_originals: Sequence[str],
+) -> tuple[dict[Path, str] | None, str | None]:
+    if raw_op.get("targetKind") != "inbox_batch":
+        return None, None
+    has_archive_create = any(it["relPath"].startswith("Archive/Inbox/") and it["action"] == "create" for it in inverse_plan)
+    tx_reasons: dict[Path, str] = {}
+    for it in inverse_plan:
+        rel, act = str(it["relPath"]), str(it["action"])
+        p = storage.inside_vault(vault_root, rel)
+        if rel.startswith("Inbox/"):
+            tx_reasons[p] = "undo_inbox_consume" if act == "create" else ("inbox_archive_move" if has_archive_create else "inbox_consume_original_verified")
+        elif rel.startswith("Archive/Inbox/"):
+            tx_reasons[p] = "undo_inbox_consume" if act == "delete" else "inbox_archive_move"
+        elif rel.startswith("Sources/Arrivals/"):
+            tx_reasons[p] = "undo_inbox_consume" if act == "delete" else "inbox_arrival"
+        elif act == "delete" and rel.startswith(("Sources/Processed/", "Settings/State/receipts/", "Settings/State/history_links/")):
+            tx_reasons[p] = "undo_inbox_consume"
+    tid = str(raw_op.get("targetId") or "")
+    orig_hash = Path(preserved_originals[0]).stem if preserved_originals else (tid if _HEX64_RE.fullmatch(tid) else None)
+    return (tx_reasons or None), orig_hash
+
+
+def _build_diff_bytes(
+    conn: sqlite3.Connection, entries: Sequence[Mapping[str, Any]],
+    *, root: Path | None = None, target_kind: str = "", target_id: str = "",
+) -> bytes:
     chunks: list[str] = []
     for entry in entries:
+        if _is_original_entry(entry):
+            continue
         rel = str(entry["relPath"])
-        b_raw = op_log.read_blob_verified(conn, entry["beforeSha"]) if entry.get("beforeSha") else None
-        a_raw = op_log.read_blob_verified(conn, entry["afterSha"]) if entry.get("afterSha") else None
+        b_raw: bytes | None = None
+        a_raw: bytes | None = None
+        with suppress(op_log.OpLogError, storage.ConflictError, OSError):
+            if entry.get("beforeSha"):
+                b_raw = _read_op_blob(conn, root or Path("."), target_kind, target_id, rel, str(entry["beforeSha"]), ()) if root else op_log.read_blob_verified(conn, entry["beforeSha"])
+            if entry.get("afterSha"):
+                a_raw = _read_op_blob(conn, root or Path("."), target_kind, target_id, rel, str(entry["afterSha"]), ()) if root else op_log.read_blob_verified(conn, entry["afterSha"])
         b_lines = b_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if b_raw is not None else []
         a_lines = a_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if a_raw is not None else []
         diff_lines = list(difflib.unified_diff(b_lines, a_lines, fromfile=f"a/{rel}", tofile=f"b/{rel}"))
         if diff_lines:
             chunks.append("".join(diff_lines))
     return ("\n".join(chunks)).encode("utf-8")
-
-
-def _check_plan_guard(
-    root: Path,
-    plan_svc: planning.Planning,
-    expected: Mapping[str, Any],
-    affected_task_ids: set[str],
-    conflicts: list[dict[str, Any]],
-) -> None:
-    plan_id = str(expected["id"])
-    try:
-        p_path, _, p_rec, _ = plan_svc.find("plan", plan_id)
-    except (FileNotFoundError, ValueError, storage.ConflictError):
-        conflicts.append({"code": "plan_missing", "relPath": expected.get("path"), "message": f"План «{plan_id}» не найден или повреждён."})
-        return
-    if planning.closed_metadata(p_rec) is not None:
-        conflicts.append({"code": "plan_closed", "relPath": p_path.relative_to(root).as_posix(), "message": f"План «{p_rec['title']}» уже закрыт."})
-        return
-    parents = planning.parent_links(p_rec["body"], root=root, plan_id=plan_id)
-    exp_links = expected.get("parentLinks") or {}
-    cur_links = {str(k): str(v) for k, v in parents.items() if str(k) in affected_task_ids or str(v) in affected_task_ids}
-    if cur_links != exp_links:
-        conflicts.append({"code": "plan_hierarchy_changed", "relPath": p_path.relative_to(root).as_posix(), "message": "Иерархия задач в плане изменилась."})
-
-
-def _check_parent_guard(
-    root: Path,
-    plan_svc: planning.Planning,
-    expected: Mapping[str, Any],
-    affected_task_ids: set[str],
-    affected_project_ids: set[str],
-    conflicts: list[dict[str, Any]],
-) -> None:
-    for pt in expected.get("parentTasks") or ():
-        if str(pt["id"]) in affected_task_ids:
-            continue
-        try:
-            _, _, rec, _ = plan_svc.find("task", str(pt["id"]))
-        except (FileNotFoundError, ValueError, storage.ConflictError):
-            conflicts.append({"code": "parent_missing", "relPath": pt.get("path"), "message": "Родительская задача не найдена."})
-            continue
-        if rec["revision"] != pt.get("revision"):
-            conflicts.append({"code": "parent_state_changed", "relPath": pt.get("path"), "message": "Родительская задача изменилась после операции."})
-    pp = expected.get("parentProject")
-    if isinstance(pp, Mapping) and str(pp["id"]) not in affected_project_ids:
-        try:
-            p_path = storage.find_record(root, str(pp["id"]))
-            p_rec = storage.read_record(p_path)
-            state_store.apply_revision(root, p_rec)
-            if p_rec.get("status") != pp.get("status"):
-                conflicts.append({"code": "parent_project_changed", "relPath": pp.get("path"), "message": "Статус родительского проекта изменился."})
-        except (FileNotFoundError, ValueError, storage.ConflictError):
-            conflicts.append({"code": "parent_project_missing", "relPath": pp.get("path"), "message": "Родительский проект не найден."})
-
-
-def _check_kr_guard(
-    root: Path,
-    kr_svc: okr_api.KeyResults,
-    expected: Mapping[str, Any],
-    affected_kr_ids: set[str],
-    op_command: str,
-    conflicts: list[dict[str, Any]],
-) -> None:
-    kr_id = str(expected["id"])
-    try:
-        _, _, kr_rec, _ = kr_svc.find(kr_id)
-    except (FileNotFoundError, ValueError, storage.ConflictError):
-        conflicts.append({"code": "kr_missing", "relPath": expected.get("path"), "message": "Ключевой результат не найден."})
-        return
-    if kr_rec.get("md_revision", kr_rec["revision"]) != expected.get("mdRevision"):
-        conflicts.append({"code": "kr_markdown_changed", "relPath": expected.get("path"), "message": "Карточка или критерии КР изменились."})
-    ledger_rows, _ = okr_api.read_ledger(kr_rec, root=root)
-    if len(ledger_rows) != expected.get("measurementCount"):
-        conflicts.append({"code": "kr_measurements_changed", "relPath": expected.get("path"), "message": "Появились новые измерения ключевого результата."})
-    _, crit_events = okr_api.read_events(kr_rec, root=root)
-    expected_crit = int(expected.get("criteriaEventCount", 0))
-    if kr_id in affected_kr_ids and op_command == "close_with_cascade":
-        expected_crit += len(expected.get("openCriteria") or ())
-    if len(crit_events) != expected_crit:
-        conflicts.append({"code": "kr_criteria_events_changed", "relPath": expected.get("path"), "message": "Критерии ключевого результата изменились после операции."})
-    if kr_id not in affected_kr_ids and expected.get("revision") and kr_rec["revision"] != expected.get("revision"):
-        conflicts.append({"code": "kr_state_changed", "relPath": expected.get("path"), "message": "Связанный ключевой результат изменился после операции."})
-
-
-def _collect_plan_descendants(root: Path, plan_svc: planning.Planning, seed_ids: Sequence[str]) -> set[str]:
-    children_by_parent: dict[str, list[str]] = {}
-    for _, _, p_rec, _ in plan_svc.entries("plan"):
-        if planning.closed_metadata(p_rec) is not None:
-            continue
-        for child_id, parent_id in planning.parent_links(p_rec["body"], root=root, plan_id=p_rec["id"]).items():
-            children_by_parent.setdefault(str(parent_id), []).append(str(child_id))
-    seen = set(seed_ids)
-    stack = list(seed_ids)
-    while stack:
-        cur = stack.pop()
-        for child_id in children_by_parent.get(cur, ()):
-            if child_id not in seen:
-                seen.add(child_id)
-                stack.append(child_id)
-    return seen
-
-
-def _check_cascade_scope_guard(
-    root: Path,
-    plan_svc: planning.Planning,
-    expected: Mapping[str, Any],
-    affected_task_ids: set[str],
-    remaining_task_ids: set[str],
-    conflicts: list[dict[str, Any]],
-) -> None:
-    target_kind = expected.get("targetKind")
-    target_id = str(expected.get("targetId", ""))
-    if not expected.get("includeTasks", True):
-        return
-    all_tasks = {str(t_rec["id"]): t_rec for _, _, t_rec, _ in plan_svc.read_entries("task")}
-    if target_kind == "task":
-        seeds = [target_id] if target_id else sorted(affected_task_ids)
-        for tid in _collect_plan_descendants(root, plan_svc, seeds) - affected_task_ids:
-            t_rec = all_tasks.get(tid)
-            if t_rec and not t_rec.get("completed") and t_rec.get("resolution") != "cancelled":
-                conflicts.append({"code": "cascade_scope_changed", "relPath": None, "message": "У задачи появились новые открытые подзадачи."})
-                break
-    elif target_kind == "project":
-        for tid, t_rec in all_tasks.items():
-            if t_rec.get("project") == target_id and tid not in affected_task_ids and tid not in remaining_task_ids:
-                if not t_rec.get("completed") and t_rec.get("resolution") != "cancelled":
-                    conflicts.append({"code": "cascade_scope_changed", "relPath": None, "message": "В проекте появились новые открытые задачи."})
-                    break
-    elif target_kind == "key_result":
-        try:
-            kr_path, _, kr_rec, _ = okr_api.KeyResults(root).find(target_id)
-        except (FileNotFoundError, ValueError, storage.ConflictError):
-            return
-        linked_ids, _ = planning.membership(kr_rec["body"], root=root, record=kr_rec, card_path=kr_path)
-        for tid in _collect_plan_descendants(root, plan_svc, list(linked_ids)) - affected_task_ids:
-            t_rec = all_tasks.get(tid)
-            if t_rec and not t_rec.get("completed") and t_rec.get("resolution") != "cancelled":
-                conflicts.append({"code": "cascade_scope_changed", "relPath": None, "message": "У ключевого результата появились новые открытые задачи."})
-                break
-
-
-def _verify_domain_guards(root: Path, op: Mapping[str, Any], conflicts: list[dict[str, Any]]) -> None:
-    guards = op.get("guards") or ()
-    plan_svc = planning.Planning(root)
-    kr_svc = okr_api.KeyResults(root)
-    entries = op.get("entries") or ()
-    affected_task_ids = {str(e["recordId"]) for e in entries if e.get("recordKind") == "task" and e.get("recordId")}
-    affected_project_ids = {str(e["recordId"]) for e in entries if e.get("recordKind") == "project" and e.get("recordId")}
-    affected_kr_ids = {str(e["recordId"]) for e in entries if e.get("recordKind") == "key_result" and e.get("recordId")}
-    op_command = str(op.get("command", ""))
-    remaining_task_ids: set[str] = set()
-    for g in guards:
-        if g.get("guardType") == "remaining_open_tasks":
-            for item in g.get("expected") or ():
-                if item.get("taskId"):
-                    remaining_task_ids.add(str(item["taskId"]))
-
-    for g in guards:
-        gtype = g.get("guardType")
-        exp = g.get("expected")
-        if gtype == "plan_state" and isinstance(exp, Mapping):
-            _check_plan_guard(root, plan_svc, exp, affected_task_ids, conflicts)
-        elif gtype == "parent_state" and isinstance(exp, Mapping):
-            _check_parent_guard(root, plan_svc, exp, affected_task_ids, affected_project_ids, conflicts)
-        elif gtype == "objective_state" and isinstance(exp, Mapping):
-            try:
-                obj = kr_svc.objective(str(exp["id"]))
-                if obj["revision"] != exp.get("revision"):
-                    conflicts.append({"code": "objective_changed", "relPath": exp.get("path"), "message": "Связанная цель изменилась после операции."})
-            except (FileNotFoundError, ValueError, storage.ConflictError):
-                conflicts.append({"code": "objective_missing", "relPath": exp.get("path"), "message": "Связанная цель не найдена."})
-        elif gtype == "kr_metrics" and isinstance(exp, Mapping):
-            _check_kr_guard(root, kr_svc, exp, affected_kr_ids, op_command, conflicts)
-        elif gtype == "remaining_open_tasks" and isinstance(exp, list):
-            for item in exp:
-                tid = item.get("taskId")
-                if not tid:
-                    continue
-                try:
-                    _, _, t_rec, _ = plan_svc.find("task", str(tid))
-                    if item.get("revision") and t_rec["revision"] != item["revision"]:
-                        conflicts.append({"code": "remaining_task_changed", "relPath": item.get("path"), "message": "Связанная открытая задача изменилась."})
-                except (FileNotFoundError, ValueError, storage.ConflictError):
-                    conflicts.append({"code": "remaining_task_missing", "relPath": item.get("path"), "message": "Связанная открытая задача не найдена."})
-        elif gtype == "source_revision" and isinstance(exp, Mapping):
-            src_rel = exp.get("path")
-            if isinstance(src_rel, str):
-                try:
-                    src_path = storage.inside_vault(root, src_rel)
-                    if src_path.is_symlink() or not src_path.is_file() or (exp.get("sha256") and _sha256(src_path.read_bytes()) != exp["sha256"]):
-                        conflicts.append({"code": "source_changed", "relPath": src_rel, "message": "Файл-основание изменился или удалён."})
-                except (ValueError, OSError):
-                    conflicts.append({"code": "source_changed", "relPath": src_rel, "message": "Не удалось проверить файл-основание."})
-        elif gtype == "cascade_inputs" and isinstance(exp, Mapping):
-            _check_cascade_scope_guard(root, plan_svc, exp, affected_task_ids, remaining_task_ids, conflicts)
 
 
 def _evaluate_undo(
@@ -311,8 +166,12 @@ def _evaluate_undo(
 
         effective_private = policy.is_operation_private(raw_op)
         owner_review_required = effective_private and not personal
+        is_inbox_batch = raw_op.get("targetKind") == "inbox_batch"
+        target_id = str(raw_op.get("targetId") or "")
         conflicts: list[dict[str, Any]] = []
         inverse_plan: list[dict[str, Any]] = []
+        preserved_originals: list[str] = []
+        original_preserved = False
 
         if storage.tx_journal(root).exists() or storage.tx_journal(root).is_symlink():
             conflicts.append({"code": "pending_journal", "message": "Есть незавершённая файловая транзакция (PENDING_JOURNAL)."})
@@ -323,27 +182,33 @@ def _evaluate_undo(
             conflicts.append({"code": "recovery_required", "message": "Сначала выполните восстановление незавершённых операций (ops recover)."})
         if raw_op["status"] != "COMMITTED":
             conflicts.append({"code": "invalid_status", "message": f"Отменить можно только подтверждённую операцию COMMITTED (сейчас: {raw_op['status']})."})
-        if raw_op["command"] not in ("close_with_cascade", "ops.undo"):
+        if raw_op["command"] not in SUPPORTED_UNDO_COMMANDS:
             conflicts.append({"code": "unsupported_command", "message": f"Отмена не поддерживается для команды {raw_op['command']}."})
         child_undo = _find_child_undo(conn, op_id)
         if child_undo is not None:
             conflicts.append({"code": "already_undone", "message": f"Операция уже отменена ({child_undo}). Для возврата отмените {child_undo}."})
         if owner_review_required:
             conflicts.append({"code": "owner_review_required", "message": "Операция относится к личной области. Просмотр и отмена доступны только в веб-панели владельца."})
+        elif is_inbox_batch and raw_op["status"] == "COMMITTED":
+            inbox_meta = ops_undo_drafts.verify_inbox_batch_undo_guards(root, raw_op, conflicts)
+            preserved_originals = list(inbox_meta["preservedOriginals"])
+            original_preserved = bool(inbox_meta["originalPreserved"])
 
         entries = raw_op.get("entries") or ()
         all_entry_paths = {str(e["relPath"]) for e in entries}
         for entry in entries:
+            if _is_original_entry(entry):
+                continue
             rel = str(entry["relPath"])
             b_sha, a_sha = entry.get("beforeSha"), entry.get("afterSha")
             try:
                 _check_no_vault_symlink(root, rel)
                 if entry.get("pairedPath"):
                     _check_no_vault_symlink(root, str(entry["pairedPath"]))
-                b_bytes = op_log.read_blob_verified(conn, b_sha) if b_sha is not None else None
+                b_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(b_sha), preserved_originals) if b_sha is not None else None
                 if a_sha is not None:
-                    op_log.read_blob_verified(conn, a_sha)
-            except (op_log.OpLogError, OSError) as error:
+                    _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(a_sha), preserved_originals)
+            except (op_log.OpLogError, storage.ConflictError, OSError) as error:
                 conflicts.append({"code": "integrity_error", "relPath": rel, "message": str(error)})
                 continue
 
@@ -366,7 +231,7 @@ def _evaluate_undo(
                     conflicts.append({"code": "file_modified", "relPath": rel, "message": f"Файл {rel} был изменён после операции."})
                     continue
 
-            if b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
+            if not is_inbox_batch and b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
                 refs = [r for r in lifecycle_refs.find_references(root, str(entry["recordId"])) if r["path"] not in all_entry_paths]
                 if refs:
                     conflicts.append({"code": "incoming_links_exist", "relPath": rel, "message": f"На {rel} появились новые входящие ссылки ({len(refs)})."})
@@ -383,7 +248,7 @@ def _evaluate_undo(
             })
 
         if not owner_review_required and raw_op["status"] == "COMMITTED":
-            _verify_domain_guards(root, raw_op, conflicts)
+            ops_undo_drafts.verify_domain_guards(root, raw_op, conflicts)
 
         can_undo = len(conflicts) == 0 and len(inverse_plan) > 0
         rev_src = [
@@ -401,7 +266,8 @@ def _evaluate_undo(
             "previewRevision": preview_rev,
             "conflicts": ops_visibility.redact_conflicts(conflicts, private=effective_private, include_personal=personal),
             "entryCount": len(entries),
-            "preservedOriginals": [],
+            "preservedOriginals": preserved_originals,
+            "originalPreserved": original_preserved,
             "ownerReviewRequired": owner_review_required,
             "private": effective_private,
             "redacted": effective_private and not personal,
@@ -511,7 +377,10 @@ def ops_show(
                 if conn is None:
                     raise FileNotFoundError(f"Операция не найдена: {op_id}")
                 try:
-                    raw_diff = _build_diff_bytes(conn, op.get("entries") or ())
+                    raw_diff = _build_diff_bytes(
+                        conn, op.get("entries") or (), root=vault_root,
+                        target_kind=str(op.get("targetKind") or ""), target_id=str(op.get("targetId") or ""),
+                    )
                 finally:
                     conn.close()
             result["diff"] = {"suppressed": False, **_utf8_chunk(raw_diff, offset=offset, limit=limit)}
@@ -573,9 +442,20 @@ def ops_undo(
             raise op_log.OpLogConflictError("Состояние изменилось после предпросмотра отмены. Повторите предпросмотр.")
 
         raw_op, inverse_plan = preview["_rawOp"], preview["_inversePlan"]
+        preserved_originals = list(preview.get("preservedOriginals") or ())
+        original_preserved = bool(preview.get("originalPreserved"))
+        is_inbox_batch = raw_op.get("targetKind") == "inbox_batch"
+        target_id = str(raw_op.get("targetId") or "")
         entries = [
-            {"rel_path": it["relPath"], "record_kind": it["recordKind"], "record_id": it["recordId"],
-             "action": it["action"], "before_bytes": it["beforeBytes"], "after_bytes": it["afterBytes"], "paired_path": it["pairedPath"]}
+            {
+                "rel_path": it["relPath"], "record_kind": it["recordKind"], "record_id": it["recordId"],
+                "action": it["action"], "before_bytes": it["beforeBytes"], "after_bytes": it["afterBytes"],
+                "paired_path": it["pairedPath"],
+                **({"skip_blob": True} if (is_inbox_batch and it["relPath"].startswith(("Inbox/", "Archive/Inbox/")) and (
+                    (it["beforeBytes"] is not None and _sha256(it["beforeBytes"]) == target_id)
+                    or (it["afterBytes"] is not None and _sha256(it["afterBytes"]) == target_id)
+                )) else {}),
+            }
             for it in inverse_plan
         ]
         guards = _inverse_guards(raw_op, inverse_plan)
@@ -586,12 +466,22 @@ def ops_undo(
             (storage.inside_vault(vault_root, it["relPath"]), it["beforeBytes"], it["afterBytes"])
             for it in inverse_plan
         ]
+        tx_reasons, tx_original_hash = _inbox_undo_tx_args(vault_root, raw_op, inverse_plan, preserved_originals)
 
         def _compact(oid: str, seq: int, _priv: bool) -> dict[str, Any]:
-            return {"undone": True, "opId": oid, "seq": seq, "undoesOpId": op_id, "status": "COMMITTED", "requestId": request_id, "replayed": False, "entryCount": len(entries), "preservedOriginals": []}
+            return {
+                "undone": True, "opId": oid, "seq": seq, "undoesOpId": op_id, "status": "COMMITTED",
+                "requestId": request_id, "replayed": False, "entryCount": len(entries),
+                "preservedOriginals": preserved_originals, "originalPreserved": original_preserved,
+            }
 
         def _pending(oid: str, seq: int) -> dict[str, Any]:
-            return {"undone": True, "status": "applied_pending_history", "appliedPendingHistory": True, "opId": oid, "seq": seq, "undoesOpId": op_id, "requestId": request_id, "replayed": False, "entryCount": len(entries), "preservedOriginals": [], "warning": "Отмена применена в хранилище, но журнал операций не подтвердил запись. Выполните ops recover --apply."}
+            return {
+                "undone": True, "status": "applied_pending_history", "appliedPendingHistory": True,
+                "opId": oid, "seq": seq, "undoesOpId": op_id, "requestId": request_id, "replayed": False,
+                "entryCount": len(entries), "preservedOriginals": preserved_originals, "originalPreserved": original_preserved,
+                "warning": "Отмена применена в хранилище, но журнал операций не подтвердил запись. Выполните ops recover --apply.",
+            }
 
         outcome, pending_history = ops_recovery.commit_journaled_tx(
             vault_root, command="ops.undo", interface=interface, actor=actor,
@@ -599,11 +489,17 @@ def ops_undo(
             summary=summary, entries=entries, guards=guards, tx_ops=tx_ops,
             request_id=request_id, request_fingerprint=fp,
             build_receipt=_compact, pending_history_payload=_pending,
-            undoes_op_id=op_id, private=bool(raw_op.get("private")), state_home=state_home,
+            undoes_op_id=op_id, private=bool(raw_op.get("private")),
+            tx_original_hash=tx_original_hash, tx_reasons=tx_reasons, state_home=state_home,
         )
         if pending_history:
             return outcome
-        return {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
+        res = {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
+        if raw_op["targetKind"] in ("weekly_review", "inbox_batch"):
+            search_warn = ops_undo_drafts.refresh_search_after_undo(vault_root)
+            if search_warn:
+                res["searchWarning"] = search_warn
+        return res
 
 
 def ops_detach(root: Path | str, *, apply: bool = False, state_home: Path | str | None = None) -> dict[str, Any]:
