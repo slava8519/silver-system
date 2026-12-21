@@ -7,6 +7,8 @@ from typing import Any
 
 from ...core import state_store, storage
 from ...core.types import Record
+from ...personalization import api as personalization_api
+from ..context_targets import resolve_target_chain
 from .navigation import preview_links
 from .common import (
     archive_target,
@@ -98,6 +100,13 @@ def archive_record(
         changes, archived_state = prepare_removal(
             root, old_path, old_bytes, record, destination=(target_path, updated_bytes),
         )
+        changes.extend(
+            personalization_api.prepare_scope_break_changes(
+                root,
+                {record_id},
+                scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
+            ),
+        )
         storage.publish_transaction(root, changes)
         if archived_state is not None:
             result["archivedState"] = archived_state.relative_to(root).as_posix()
@@ -142,5 +151,12 @@ def delete_record(
             result["blocked"] = bool(references and not force)
             return result
         changes, _ = prepare_removal(root, old_path, old_bytes, record)
+        changes.extend(
+            personalization_api.prepare_scope_break_changes(
+                root,
+                {record_id},
+                scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
+            ),
+        )
         storage.publish_transaction(root, changes)
         return result

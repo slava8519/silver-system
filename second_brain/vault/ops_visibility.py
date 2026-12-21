@@ -21,7 +21,10 @@ SAFE_SUMMARY_VOCABULARY: dict[str, str] = {
     "ops.undo": "Отмена завершённой операции журнала",
 }
 
-_PRIVATE_RECORD_KINDS = frozenset({"person", "owner", "preference"})
+_PRIVATE_RECORD_KINDS = frozenset({
+    "person", "owner", "preference",
+    "context_skill", "context_binding", "context_proposal",
+})
 _PRIVATE_LINK_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/(?:preferences|glossary|workflows)/|settings/state/(?:people|owner|preferences)/"
 )

@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
 from ...people import api as people
+from ...personalization import api as personalization_api
 from .archive_delete import prepare_removal
 from .common import (
     archive_target,
@@ -266,6 +267,7 @@ def merge_people(
             *owner_updates,
             *receipt_updates,
             *removals,
+            *personalization_api.prepare_scope_break_changes(root, {merge_id}),
         ]
         plan_transaction.publish(root, tx_ops)
         return result

@@ -12,6 +12,7 @@ import stat
 from typing import Any, Collection, Mapping, Sequence
 import unicodedata
 
+from . import context_state_sync
 from ..core import archive_reader, linked_facts, project_layout, state_store, storage
 from ..inbox import api as inbox_api
 from ..okr import api as okr_api
@@ -521,7 +522,7 @@ def _check_live_state_tree(
     cards_global_incomplete = "cards" in unreadable_kinds
     for bucket, ep in _iter_state_subdirs(root, state_store.STATE_DIR, report, area="settingsState"):
         if bucket == "preferences":
-            _check_raw_readability(root, ep, report, area="preferences", redact_path=root / "Settings", group="personalization:unreadable")
+            context_state_sync.check_preferences_bucket(root, ep, report, raw_checker=_check_raw_readability)
         elif bucket == state_store.OP_RECEIPTS_SUBDIR:
             _check_raw_readability(root, ep, report, area="op_receipts")
         elif bucket == "history_corrections":
@@ -617,7 +618,9 @@ def scan_state_sync(
 ) -> dict[str, Any]:
     """Perform full read-only state & archive synchronization checks across Settings/State and Archive/State."""
     for code in sorted(set(personalization.check(root))):
-        _err(report, f"personalization.{code}", root / "Settings", "Проверьте настройки в разделе «Персонализация».", f"personalization:{code}")
+        if not code.startswith("context."):
+            _err(report, f"personalization.{code}", root / "Settings", "Проверьте настройки в разделе «Персонализация».", f"personalization:{code}")
+    context_state_sync.check_context_sync(root, report)
     live_map = dict(live_records or {})
     archived_ids, archived_records, archive_cards_complete = _scan_archive_cards(root, report)
     for base_rel in ("Archive/ProjectHistory", "Archive/DirectionHistory"):

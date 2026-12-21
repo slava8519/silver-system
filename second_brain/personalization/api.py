@@ -3,9 +3,80 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import stat
 from typing import Any, Iterable, Mapping
 
 from ..core import storage
+from .context_cards import (
+    inspect_context_card as inspect_context_card,
+    parse_context_card as parse_context_card,
+    serialize_context_card as serialize_context_card,
+)
+from .context_model import (
+    CONTEXT_ISSUE_CODES as CONTEXT_ISSUE_CODES,
+    CONTEXT_OPERATIONS as CONTEXT_OPERATIONS,
+    COVERAGE_VALUES as COVERAGE_VALUES,
+    LIFECYCLE_STATUSES as LIFECYCLE_STATUSES,
+    MATCH_VALUES as MATCH_VALUES,
+    MAX_BODY_BYTES as MAX_BODY_BYTES,
+    MAX_CANDIDATES as MAX_CANDIDATES,
+    MAX_CONDITION_LEN as MAX_CONDITION_LEN,
+    MAX_GROUP_LEN as MAX_GROUP_LEN,
+    MAX_OPEN_PROPOSALS as MAX_OPEN_PROPOSALS,
+    MAX_ORDER as MAX_ORDER,
+    MAX_RECEIPTS as MAX_RECEIPTS,
+    MAX_TITLE_LEN as MAX_TITLE_LEN,
+    PAGE_MAX_BYTES as PAGE_MAX_BYTES,
+    PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
+    PROPOSAL_ACTIONS as PROPOSAL_ACTIONS,
+    PROPOSAL_STATUSES as PROPOSAL_STATUSES,
+    PURPOSE_VALUES as PURPOSE_VALUES,
+    RESOLVE_MAX_BYTES as RESOLVE_MAX_BYTES,
+    RESOLVE_MAX_SKILLS as RESOLVE_MAX_SKILLS,
+    RETENTION_DAYS as RETENTION_DAYS,
+    TARGET_KINDS as TARGET_KINDS,
+    context_digest as context_digest,
+    normalize_group_key as normalize_group_key,
+    proposal_evidence_fingerprint as proposal_evidence_fingerprint,
+    proposal_preview_revision as proposal_preview_revision,
+    record_revision as record_revision,
+    registry_revision as registry_revision,
+    selection_query_revision as selection_query_revision,
+    validate_binding_fields as validate_binding_fields,
+    validate_body as validate_body,
+    validate_condition as validate_condition,
+    validate_group as validate_group,
+    validate_operations as validate_operations,
+    validate_order as validate_order,
+    validate_proposal_change as validate_proposal_change,
+    validate_skill_fields as validate_skill_fields,
+    validate_target_shape as validate_target_shape,
+    validate_title as validate_title,
+    validate_uuidv4 as validate_uuidv4,
+    validate_valid_until as validate_valid_until,
+)
+from .context_proposals import (
+    ScopeResolver as ScopeResolver,
+    compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
+    lookup_reference as context_lookup_reference,
+    preview_proposal as context_preview_proposal,
+    propose_change as context_propose_change,
+    read_receipt as context_read_receipt,
+)
+from .context_repo import (
+    ContextBook as ContextBook,
+    check_context_issues as check_context_issues,
+    is_context_rel_path,
+    load_context as load_context_book,
+)
+from .context_transitions import (
+    apply_owner_action as context_apply_owner_action,
+    configure as context_configure,
+    context_owner_detail_data as context_owner_detail_data,
+    context_owner_proposals_data as context_owner_proposals_data,
+    context_owner_view_data as context_owner_view_data,
+    prepare_scope_break_changes as prepare_scope_break_changes,
+)
 from .model import KEYS as KEYS, VALUES as VALUES
 from .model import (
     EGRESS_MODES as EGRESS_MODES,
@@ -38,9 +109,14 @@ from .transitions import create, fresh, prune, reconcile, same_slot, valid
 
 def check(root: Path) -> list[str]:
     with storage.vault_lock(root, write=False):
-        if not any((root / p).exists() or (root / p).is_symlink() for p in FOLDERS):
-            return []
-        return sorted(load(root).issues)
+        p5_issues: set[str] = set()
+        if any((root / p).exists() or (root / p).is_symlink() for p in FOLDERS):
+            p5_issues = set(load(root).issues)
+        ctx_report = check_context_issues(root, use_lock=False)
+        ctx_codes = {str(item["code"]) for item in ctx_report["issues"]}
+        if not ctx_report["complete"]:
+            ctx_codes.add("context.damaged")
+        return sorted(p5_issues | ctx_codes)
 
 
 def owner_view(root: Path) -> Row:
@@ -106,8 +182,16 @@ def _disabled(root: Path, action: str) -> bool:
     if not ctrl["generation"]:
         for folder in FOLDERS:
             base = storage.inside_vault(root, folder)
-            if base.exists() and any(not p.name.startswith(".") for p in base.iterdir()):
-                raise ValueError("damaged")
+            if base.exists():
+                for p in base.iterdir():
+                    if p.name.startswith("."):
+                        continue
+                    if is_context_rel_path(p.relative_to(root)):
+                        info = p.lstat()
+                        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                            raise ValueError("damaged")
+                        continue
+                    raise ValueError("damaged")
     return not ctrl["enabled"] or action != "resolve" and not ctrl["proposals"]
 
 
@@ -218,3 +302,81 @@ def write_schedule_policy(
     """Validate and atomically write Settings/Schedule.md (owner-gated)."""
     vault_root = Path(root).expanduser().resolve()
     return _write_schedule_policy(vault_root, data, expected_revision=expected_revision)
+
+
+__all__ = [
+    "CONTEXT_ISSUE_CODES",
+    "CONTEXT_OPERATIONS",
+    "COVERAGE_VALUES",
+    "ContextBook",
+    "EGRESS_MODES",
+    "KEYS",
+    "LIFECYCLE_STATUSES",
+    "MATCH_VALUES",
+    "MAX_BODY_BYTES",
+    "MAX_CANDIDATES",
+    "MAX_CONDITION_LEN",
+    "MAX_GROUP_LEN",
+    "MAX_OPEN_PROPOSALS",
+    "MAX_ORDER",
+    "MAX_RECEIPTS",
+    "MAX_TITLE_LEN",
+    "PAGE_MAX_BYTES",
+    "PAGE_MAX_ITEMS",
+    "PROPOSAL_ACTIONS",
+    "PROPOSAL_STATUSES",
+    "PURPOSE_VALUES",
+    "RESOLVE_MAX_BYTES",
+    "RESOLVE_MAX_SKILLS",
+    "RETENTION_DAYS",
+    "SCHEDULE_JOBS",
+    "SCHEDULE_POLICY_PATH",
+    "ScopeResolver",
+    "TARGET_KINDS",
+    "VALUES",
+    "check",
+    "check_context_issues",
+    "compute_proposal_evidence_fingerprint",
+    "context_apply_owner_action",
+    "context_configure",
+    "context_digest",
+    "context_lookup_reference",
+    "context_owner_detail_data",
+    "context_owner_proposals_data",
+    "context_owner_view_data",
+    "context_preview_proposal",
+    "context_propose_change",
+    "context_read_receipt",
+    "inspect_context_card",
+    "load_context_book",
+    "normalize_group_key",
+    "owner_apply",
+    "owner_preview",
+    "owner_view",
+    "parse_context_card",
+    "prepare_scope_break_changes",
+    "proposal_evidence_fingerprint",
+    "proposal_preview_revision",
+    "propose",
+    "read",
+    "read_schedule_policy",
+    "record_revision",
+    "registry_revision",
+    "selection_query_revision",
+    "serialize_context_card",
+    "validate_binding_fields",
+    "validate_body",
+    "validate_condition",
+    "validate_group",
+    "validate_operations",
+    "validate_order",
+    "validate_proposal_change",
+    "validate_schedule_policy",
+    "validate_schedule_policy_bytes",
+    "validate_skill_fields",
+    "validate_target_shape",
+    "validate_title",
+    "validate_uuidv4",
+    "validate_valid_until",
+    "write_schedule_policy",
+]

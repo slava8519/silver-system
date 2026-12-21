@@ -24,18 +24,20 @@ SYNC_VERSION = 1
 SYNC_PRECEDENCE = ("conflicts", "damaged", "orphans", "drift")
 CONFLICT_CODES = frozenset({
     "state.sync_conflict", "record.duplicate_id", "record.duplicate_external_id",
-    "personalization.conflict", "personalization.duplicate",
+    "personalization.conflict", "personalization.duplicate", "context.conflict",
 })
 ORPHAN_CODES = frozenset({
     "state.orphan", "record.reference", "record.template_version", "receipt_target_missing",
     "receipt_missing", "source_missing", "fact_source_missing", "personalization.missing_card",
     "personalization.missing_state", "personalization.missing_control", "personalization.unpaired",
+    "context.missing_pair", "context.unpaired",
 })
 DRIFT_CODES = frozenset({
     "state.pair_drift", "report.evidence", "report.source_unavailable", "project.archive",
     "gantt.snapshot", "intake_rule_direction", "fact_quote_mismatch", "fact_source_path",
     "receipt_source_path", "org.parent_cycle", "okr.source_unavailable", "gantt.source_unavailable",
     "completion.source_unavailable", "readiness.source_unavailable", "resolution.source_unavailable",
+    "context.invalid_scope",
 })
 
 
@@ -148,7 +150,11 @@ class Findings(SourceFindings):
     ) -> None:
         rel = self._rel_path(path)
         finding: Finding = {"code": code, "path": rel, "line": line, "message": message}
-        group_key = group or (f"personalization:{code}" if code.startswith("personalization.") else f"{code}:{rel}:{line}")
+        group_key = group or (
+            f"personalization:{code}" if code.startswith("personalization.")
+            else f"context:{code}" if code.startswith("context.")
+            else f"{code}:{rel}:{line}"
+        )
         if severity == "warn":
             self.warnings.append(finding)
             self._warning_entries.append((finding, group_key))
@@ -163,7 +169,7 @@ class Findings(SourceFindings):
         deduped_items: list[tuple[Finding, str]] = []
         seen_state_items: set[tuple[str, str, str]] = set()
         for finding, group_key in self._item_entries:
-            if finding["code"].startswith(("state.", "personalization.")):
+            if finding["code"].startswith(("state.", "personalization.", "context.")):
                 key = (finding["code"], finding["path"], group_key)
                 if key in seen_state_items:
                     continue

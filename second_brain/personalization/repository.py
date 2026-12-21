@@ -4,12 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import stat
 from typing import Any, Mapping
 import uuid
 
 from ..core import state_store, storage
+from .context_repo import CONTEXT_STATE_DIR, CONTEXT_WORKFLOW_DIR, is_context_rel_path
 from .model import (
     CONTRACT,
     DIRECTORY,
@@ -274,18 +276,44 @@ def _validate_links(book: Book) -> None:
                 book.review.update(i["id"] for i in group)
 
 
+def _is_context_subtree(root: Path, path: Path) -> bool:
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    return is_context_rel_path(rel)
+
+
 def _collect(book: Book, versions: storage.PreviousVersions) -> None:
+    for ctx_rel in (CONTEXT_WORKFLOW_DIR, CONTEXT_STATE_DIR):
+        ctx_path = storage.inside_vault(book.root, ctx_rel)
+        if os.path.lexists(ctx_path):
+            ctx_info = ctx_path.lstat()
+            if stat.S_ISLNK(ctx_info.st_mode) or not stat.S_ISDIR(ctx_info.st_mode):
+                raise ValueError("unexpected_file")
+    filtered_versions = {p: v for p, v in versions.items() if not _is_context_subtree(book.root, p)}
     for folder in FOLDERS:
         base = storage.inside_vault(book.root, folder)
-        paths = base.iterdir() if base.exists() else iter(())
-        for path in storage.visible_paths(paths, versions, (base,)):
+        non_context: list[Path] = []
+        if os.path.lexists(base):
+            base_info = base.lstat()
+            if stat.S_ISLNK(base_info.st_mode) or not stat.S_ISDIR(base_info.st_mode):
+                raise ValueError("unexpected_file")
+            for p in base.iterdir():
+                if _is_context_subtree(book.root, p):
+                    p_info = p.lstat()
+                    if stat.S_ISLNK(p_info.st_mode) or not stat.S_ISDIR(p_info.st_mode):
+                        raise ValueError("unexpected_file")
+                else:
+                    non_context.append(p)
+        for path in storage.visible_paths(non_context, filtered_versions, (base,)):
             if path.name.startswith("."):
                 continue
-            info = None if path in versions else path.lstat()
+            info = None if path in filtered_versions else path.lstat()
             if (path.parent != base or path.suffix != (".json" if folder == STATE else ".md")
                     or info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1) or not info and path.is_symlink()):
                 raise ValueError("unexpected_file")
-            book.raw[path] = storage.read_version(path, versions)
+            book.raw[path] = storage.read_version(path, filtered_versions)
     if book.raw and book.root / CONTROL not in book.raw:
         book.issues.add("missing_control")
         book.fatal = True
