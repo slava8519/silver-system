@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "targets": {
+    "V": ["V"],
+    "IT": ["IT", "V"],
+    "P": ["P", "IT", "V"],
+    "Q": ["Q", "IT", "V"],
+    "T": ["T", "P", "IT", "V"],
+    "Blue": ["Blue", "IT", "V"],
+    "Green": ["Green", "IT", "V"],
+    "Blue:metrics": ["Blue:metrics", "Blue", "IT", "V"],
+    "Green:metrics": ["Green:metrics", "Green", "IT", "V"],
+    "Home": ["Home", "V"],
+    "Trip": ["Trip", "Home", "V"],
+    "Perf": ["Perf", "V"],
+    "Sample": ["Sample", "Perf", "V"]
+  },
+  "bindings": {
+    "b01": {
+      "scope": "IT", "skill": "dependencies", "operations": ["analyze"], "match": "when",
+      "condition": "Когда оцениваем риск задержки работы или выпуска.",
+      "coverage": "subtree", "purpose": "owner", "group": "dependencies", "order": 20
+    },
+    "b02": {
+      "scope": "IT", "skill": "risk", "operations": ["analyze"], "match": "when",
+      "condition": "Когда оцениваем риски для проекта.",
+      "coverage": "subtree", "purpose": "owner", "group": "risk", "order": 10
+    },
+    "b03": {
+      "scope": "P", "skill": "release", "operations": ["analyze"], "match": "when",
+      "condition": "Когда решаем, можно ли выпускать приложение или успеваем ли к релизу.",
+      "coverage": "subtree", "purpose": "owner", "group": "risk", "order": 100
+    },
+    "b04": {
+      "scope": "Q", "skill": "release", "operations": ["analyze"], "match": "when",
+      "condition": "Когда проверяем готовность витрины к публичному запуску.",
+      "coverage": "subtree", "purpose": "owner", "group": "risk", "order": 100
+    },
+    "b05": {
+      "scope": "T", "skill": "dependencies", "operations": ["analyze"], "match": "always",
+      "coverage": "self", "purpose": "owner", "group": "blockers", "order": 999
+    },
+    "b06": {
+      "scope": "P", "skill": "internal", "operations": ["prepare", "report"], "match": "always",
+      "coverage": "self", "purpose": "owner", "group": "internal", "order": 100
+    },
+    "b07": {
+      "scope": "P", "skill": "customer", "operations": ["prepare", "report"], "match": "when",
+      "condition": "При подготовке материала для заказчика.",
+      "coverage": "self", "purpose": "deliverable", "group": "customer", "order": 100
+    },
+    "b08": {
+      "scope": "Trip", "skill": "route", "operations": ["prepare"], "match": "when",
+      "condition": "Когда предлагаешь маршрут на выходные.",
+      "coverage": "self", "purpose": "owner", "group": "route", "order": 100
+    },
+    "b09": {
+      "scope": "Perf", "skill": "longevity", "operations": ["analyze"], "match": "when",
+      "condition": "При сравнении стойкости ароматов.",
+      "coverage": "subtree", "purpose": "owner", "group": "longevity", "order": 100
+    },
+    "b10": {
+      "scope": "Blue:metrics", "skill": "latency", "operations": ["analyze"], "match": "when",
+      "condition": "При расследовании роста задержек.",
+      "coverage": "self", "purpose": "owner", "group": "latency", "order": 0
+    },
+    "b11": {
+      "scope": "Home", "skill": "priorities", "operations": ["*"], "match": "always",
+      "coverage": "self", "purpose": "owner", "group": "priorities", "order": 100
+    },
+    "b12": {
+      "scope": "V", "skill": "attribution", "operations": ["create", "change", "intake"], "match": "always",
+      "coverage": "subtree", "purpose": "owner", "group": "attribution", "order": 0
+    },
+    "b13": {
+      "scope": "IT", "skill": "worklog", "operations": ["change", "intake"], "match": "always",
+      "coverage": "subtree", "purpose": "owner", "group": "worklog", "order": 50
+    },
+    "b14": {
+      "scope": "Q", "skill": "launch", "operations": ["change"], "match": "when",
+      "condition": "При изменении согласованной даты запуска.",
+      "coverage": "self", "purpose": "owner", "group": "dates", "order": 40
+    },
+    "b15": {
+      "scope": "Q", "skill": "delay", "operations": ["change"], "match": "when",
+      "condition": "При переносе запуска на более позднюю дату.",
+      "coverage": "self", "purpose": "owner", "group": "dates", "order": 80
+    },
+    "b16": {
+      "scope": "IT", "skill": "sync", "operations": ["change"], "match": "always",
+      "coverage": "subtree", "purpose": "owner", "group": "sync", "order": 50
+    }
+  },
+  "cases": [
+    {
+      "id": "C01", "target": "P", "operation": "analyze", "purpose": "owner",
+      "question": "Ну что, к релизу успеваем?", "votes": {"b03": "yes", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b03", "b02", "b01"], "selected": ["release", "dependencies"], "status": "ok"}
+    },
+    {
+      "id": "C02", "target": "P", "operation": "analyze", "purpose": "owner",
+      "question": "Получится выложить приложение в магазин к обещанному дню?", "votes": {"b03": "yes", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b03", "b02", "b01"], "selected": ["release", "dependencies"], "status": "ok"}
+    },
+    {
+      "id": "C03", "target": "P", "operation": "answer", "purpose": "owner",
+      "question": "Какой согласованный срок релиза?", "votes": {},
+      "expect": {"candidates": [], "selected": [], "status": "none"}
+    },
+    {
+      "id": "C04", "target": "P", "operation": "analyze", "purpose": "owner",
+      "question": "Каков риск задержки внутреннего этапа проектирования?", "votes": {"b03": "no", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b03", "b02", "b01"], "selected": ["risk", "dependencies"], "status": "ok"}
+    },
+    {
+      "id": "C05", "target": "P", "operation": "analyze", "purpose": "owner",
+      "question": "Сравни формулировки «К релизу успеваем?» и «Когда выпуск?» по тону.", "votes": {"b03": "no", "b02": "no", "b01": "no"},
+      "expect": {"candidates": ["b03", "b02", "b01"], "selected": [], "status": "none"}
+    },
+    {
+      "id": "C06", "target": "P", "operation": "analyze", "purpose": "owner",
+      "question": "Оцени риски задержки ближайшей поставки. Пока неизвестно, внутренняя она или публичная.", "votes": {"b03": "unclear", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b03", "b02", "b01"], "selected": [], "status": "uncertain"}
+    },
+    {
+      "id": "C07", "target": "Q", "operation": "analyze", "purpose": "owner",
+      "question": "Успеем открыть витрину для всех покупателей в срок?", "votes": {"b04": "yes", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b04", "b02", "b01"], "selected": ["release", "dependencies"], "status": "ok"}
+    },
+    {
+      "id": "C08", "target": "T", "operation": "analyze", "purpose": "owner",
+      "question": "Может ли эта задача сорвать срок выпуска приложения?", "votes": {"b03": "yes", "b02": "yes", "b01": "yes"},
+      "expect": {"candidates": ["b05", "b03", "b02", "b01"], "selected": ["dependencies", "release"], "status": "ok"}
+    },
+    {
+      "id": "C09", "target": "P", "operation": "prepare", "purpose": "owner",
+      "question": "Подготовь мне тезисы к разговору с заказчиком.", "votes": {},
+      "expect": {"candidates": ["b06"], "selected": ["internal"], "status": "ok"}
+    },
+    {
+      "id": "C10", "target": "P", "operation": "prepare", "purpose": "deliverable",
+      "question": "Составь письмо заказчику о ходе проекта.", "votes": {"b07": "yes"},
+      "expect": {"candidates": ["b07"], "selected": ["customer"], "status": "ok"}
+    },
+    {
+      "id": "C11", "target": "T", "operation": "prepare", "purpose": "owner",
+      "question": "Подготовь мне тезисы к обсуждению этой задачи.", "votes": {},
+      "expect": {"candidates": [], "selected": [], "status": "none"}
+    },
+    {
+      "id": "C12", "target": "P", "operation": "report", "purpose": "deliverable",
+      "question": "Составь отчёт для заказчика по согласованному шаблону.", "votes": {"b07": "yes"},
+      "expect": {"candidates": ["b07"], "selected": ["customer"], "status": "ok"}
+    },
+    {
+      "id": "C13", "target": "Trip", "operation": "prepare", "purpose": "owner",
+      "question": "Как мне добраться до озера в субботу и вернуться в воскресенье?", "votes": {"b08": "yes"},
+      "expect": {"candidates": ["b08"], "selected": ["route"], "status": "ok"}
+    },
+    {
+      "id": "C14", "target": "Trip", "operation": "prepare", "purpose": "owner",
+      "question": "Составь для меня список вещей на выходные.", "votes": {"b08": "no"},
+      "expect": {"candidates": ["b08"], "selected": [], "status": "none"}
+    },
+    {
+      "id": "C15", "target": "Home", "operation": "answer", "purpose": "owner",
+      "question": "Какие домашние дела сейчас в приоритете?", "votes": {},
+      "expect": {"candidates": ["b11"], "selected": ["priorities"], "status": "ok"}
+    },
+    {
+      "id": "C16", "target": "Sample", "operation": "analyze", "purpose": "owner",
+      "question": "Как долго эта проба держится на коже в сравнении с предыдущей?", "votes": {"b09": "yes"},
+      "expect": {"candidates": ["b09"], "selected": ["longevity"], "status": "ok"}
+    },
+    {
+      "id": "C17", "target": "Blue:metrics", "operation": "analyze", "purpose": "owner",
+      "question": "Почему выросло время ответа сервиса?", "votes": {"b10": "yes", "b02": "no", "b01": "no"},
+      "expect": {"candidates": ["b10", "b02", "b01"], "selected": ["latency"], "status": "ok"}
+    },
+    {
+      "id": "C18", "target": "Green:metrics", "operation": "analyze", "purpose": "owner",
+      "question": "Почему выросло время ответа сервиса?", "votes": {"b02": "no", "b01": "no"},
+      "expect": {"candidates": ["b02", "b01"], "selected": [], "status": "none"}
+    },
+    {
+      "id": "C19", "target": "Q", "operation": "change", "purpose": "owner",
+      "question": "Перенеси согласованную дату запуска на неделю позже.", "votes": {"b14": "yes", "b15": "yes"},
+      "expect": {"candidates": ["b14", "b15", "b13", "b16", "b12"], "selected": [], "status": "conflict"}
+    },
+    {
+      "id": "C20", "target": "Q", "operation": "change", "purpose": "owner",
+      "question": "Перенеси согласованную дату запуска на неделю раньше.", "votes": {"b14": "yes", "b15": "no"},
+      "expect": {"candidates": ["b14", "b15", "b13", "b16", "b12"], "selected": ["launch", "worklog", "sync", "attribution"], "status": "ok"}
+    },
+    {
+      "id": "C21", "target": "IT", "operation": "create", "purpose": "owner",
+      "question": "Создай в направлении ИТ проект внедрения каталога.", "votes": {},
+      "expect": {"candidates": ["b12"], "selected": ["attribution"], "status": "ok"}
+    },
+    {
+      "id": "C22", "target": "T", "operation": "intake", "purpose": "owner",
+      "question": "Разбери решения из встречи по этой задаче.", "votes": {},
+      "expect": {"candidates": ["b13", "b12"], "selected": ["worklog", "attribution"], "status": "ok"}
+    }
+  ]
+}
