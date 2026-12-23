@@ -1,13 +1,15 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-21
-status: candidate
+updated: 2026-12-23
+status: ready-with-limitations
 ---
 
-# Ситуативные навыки. Протокол проверок и результатов (CS0–CS7)
+# Ситуативные навыки. Протокол проверок и результатов (CS0–CS7 и Волны 1–6)
 
 [Основное ТЗ](context-skills-spec.md) · [Контракт v1](context-skills-contract.md) · [План разработки и приёмки](context-skills-delivery.md) · [Контрольные случаи (22)](context-skills-cases.json) · [Прежний протокол P5](personalization-results.md)
+
+> **Итоговый статус после Волны 6 (`2026-12-23`):** **`READY WITH LIMITATIONS`**. Все **43/43** дефекта аудита (`CS-01`–`CS-43`) закрыты в волнах 1–5 (плюс исправление HTTP/1.1 keep-alive в [webserver.py](../second_brain/interfaces/web/webserver.py) в Волне 6), пройдены все 9 официальных проверок (`1756` Python, `430` Node, `105` Python 3.9.6, `146` lab/analyst, `91` gateway, `351+7` `mypy`, `git diff --check`), контрольные синтетические замеры и прогон на изолированной обезличенной копии пилота со `100%` побайтным откатом. Ограничения: внешние автономные CLI (`codex`/`claude`/`gemini`/`agy`) отсутствуют в среде, полная 112-ячеечная живая матрица `A16` не расширялась сверх `12` перепроверенных чистых диалогов (`+ 49` базовых диалогов от `2026-12-22`), ручная оценка полезности владельцем по п. 5 `A16` открыта, а поставка изменений в рабочий пилот не выполнялась до отдельного решения владельца.
 
 Настоящий протокол ведётся по шаблону [плана разработки](context-skills-delivery.md#commands) и разделяет зафиксированное исходное состояние (`CS0`), реализованные и проверенные шаги, открытую матрицу приёмки (`A01`–`A16`), замеры производительности и клиентские испытания.
 
@@ -152,6 +154,100 @@ status: candidate
 
 ---
 
+## Волны исправлений 1–6 (2026-12-23): закрытие `CS-01`–`CS-43`, замеры, пилот и `A16`
+
+### 1. Закрытие `43/43` дефектов (Волны 1–5), Волна 6 (`webserver.py`) и все 9 официальных проверок
+
+После независимого аудита от `2026-12-22` (база `b93383e`, `43` подтверждённых дефекта `CS-01`–`CS-43`, `0` P0, `12` P1, `21` P2, `10` P3) все **43/43** дефекта закрыты пятью последовательными волнами в локальной ветке `main`, а в Волне 6 устранено закрытие сокета HTTP/1.1 keep-alive в [second_brain/interfaces/web/webserver.py](../second_brain/interfaces/web/webserver.py) (с регрессионным тестом в [tests/test_context_skills_web_wave3.py](../tests/test_context_skills_web_wave3.py)):
+
+| Волна | Коммит | Объём | Закрытые дефекты (`43/43`) |
+|---|---|---|---|
+| **Волна 1** | `bd9af3d` | `23` файла (`+797 / -104`) | `CS-02`, `CS-07`, `CS-08`, `CS-09`, `CS-14`, `CS-21`, `CS-22`, `CS-27`, `CS-37`, `CS-41`, `CS-43` (`11` дефектов хранения, жизненного цикла, отказоустойчивости и `check`) |
+| **Волна 2** | `17c3bdd` | `15` файлов (`+1543 / -526`) | `CS-11`, `CS-12`, `CS-32`, `CS-33`, `CS-38`, `CS-40` (`6` дефектов производительности/I/O: индекс подбора, 1× обход `Context/` в `check`, ленивое чтение `Versions/`, быстрый выход при `enabled=false`, `read_header` для `People/`, `O(N)` `bindingCount` и порог `MAX_CANDIDATES` в `resolve`) |
+| **Волна 3** | `d76f4bf` | `28` файлов (`+1845 / -467`) | `CS-01`, `CS-03`–`CS-06`, `CS-15`–`CS-17`, `CS-23`–`CS-26`, `CS-28`–`CS-30`, `CS-36`, `CS-42` (`17` дефектов веб-интерфейса, HTTP/JSON-безопасности, пагинации, перевода и маршрутизации `offplan-gantt`) |
+| **Волна 4** | `b1e61b0` | `11` файлов (`+406 / -49`) | `CS-13`, `CS-18`, `CS-19`, `CS-20` (код и фикстура), `CS-34` (`5` дефектов совместимости Python 3.9, YAML/целей отчётов и `gantt_group` `cardId`) |
+| **Волна 5** | `b5ad84f` | `9` файлов (`+71 / -10`) | `CS-10`, `CS-31`, `CS-20` (навыки/инструкции), `CS-35`, `CS-39` + пересборка `dist/second-brain.zip` (`4` дефекта инструкций навыков и дозакрытие `CS-20`, лимиты `<= 6144` Б для коротких навыков соблюдены) |
+| **Волна 6** | Поверх `b5ad84f` | `2` файла (`webserver.py` + тест) | HTTP/1.1 keep-alive (`protocol_version = "HTTP/1.1"`, `Connection: close` при `draining` или `status >= 400`, `VaultHTTPServer.shutdown()` → `draining = True`) |
+
+**Официальные проверки Волны 6 (`2026-12-23T20:56:00Z`, `0` fail, `0` error, `0` skipped):**
+
+| # | Проверка | Код выхода | Результат | Длительность |
+|---:|---|---:|---|---:|
+| 1 | `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s tests -v` (`Python 3.15.2` + Chromium CDP E2E) | `0` | **`1756 pass / 0 fail / 0 skipped`** | `324.558s` |
+| 2 | `PATH="/opt/homebrew/bin:$PATH" node --test tests/*.mjs` | `0` | **`430 pass / 0 fail / 0 skipped`** | `4.275s` |
+| 3 | `PYTHONPATH=tests /usr/bin/python3 -m unittest ... -v` (`16` модулей на системном `Python 3.9.6`) | `0` | **`105 pass / 0 fail / 0 skipped`** | `63.369s` |
+| 4 | `PATH="/opt/homebrew/bin:$PATH" python3 -m unittest discover -s lab/analyst/tests -v` | `0` | **`146 pass / 0 fail / 0 skipped`** | `10.731s` |
+| 5 | `PYTHONPATH=.:gateway ~/.local/share/uv/tools/second-brain-gateway/bin/python -m unittest discover -s gateway/tests -v` | `0` | **`91 pass / 0 fail / 0 skipped`** | `13.664s` |
+| 6 | `.venv/bin/mypy --strict second_brain` | `0` | **`351` исходных файлов / `0` ошибок** | `<10s` |
+| 7 | `.venv/bin/mypy --strict --python-version 3.9 second_brain` | `0` | **`351` исходных файлов / `0` ошибок** | `<10s` |
+| 8 | `.venv/bin/mypy --explicit-package-bases --python-version 3.11 tools .agents/skills` | `0` | **`7` исходных файлов / `0` ошибок** | `<5s` |
+| 9 | `git diff --check` | `0` | **`0` замечаний по пробелам/маркерам** | `<1s` |
+
+*(В среде `PATH` по-прежнему отсутствуют `ruff` и `tsc`; они не запускались.)*
+
+### 2. Синтетические замеры производительности (Волна 6 vs 2026-12-22) и детерминированный оракул
+
+- **Стенд замеров (методика идентична аудиту `2026-12-22` на базе `b93383e`):** macOS `Darwin arm64`, Apple M5 Pro (`18` ядер CPU, `48 GiB` RAM), `Python 3.15.2`, `1` холодный + `30` тёплых запусков (`p95 = s[28]`; для пограничного `N=33` — `1 + 10`), отдельные проходы `tracemalloc` и `sys.addaudithook` на синтетических хранилищах `N = 0, 10, 33, 100, 1000` (Exp A, Exp B и paused `enabled=false`).
+
+| Сценарий (`N=1000`) | Операция | Было `2026-12-22` med (мс) / `open` | Стало Волна 6 med (мс) / `open` | Изменение (ускорение / I/O) |
+|---|---|---:|---:|---|
+| **Exp A** (`enabled=true`) | `candidates` (in-proc) | `3 754.8` / `46 495` (`14 060` `People/`) | **`354.2`** / **`3 039`** (`5` `People/`) | **`10.6×`** быстрее / **`15.3×`** меньше `open` |
+| **Exp A** (`enabled=true`) | `resolve` (in-proc) | `3 670.6` / `46 495` | **`359.6`** / **`3 045`** | **`10.2×`** быстрее / **`15.3×`** меньше `open` |
+| **Exp A** (`enabled=true`) | `verify` (in-proc) | `3 730.0` / `46 495` | **`355.4`** / **`3 045`** | **`10.5×`** быстрее / **`15.3×`** меньше `open` |
+| **Exp A** (`enabled=true`) | `candidates` / `resolve` (CLI) | `3 869.0` / `3 836.1` | **`466.6`** / **`469.1`** | **`8.3×` / `8.2×`** быстрее (2-шаговый ход `~7.71 с → ~936 мс`) |
+| **Exp A** (`enabled=true`) | `vault_check` (in-proc / CLI) | `4 781.5` (`62 522`) / `4 865.5` | **`650.8`** (`8 131`) / **`818.9`** | **`7.3×` / `5.9×`** быстрее / **`7.7×`** меньше `open` |
+| **Exp B** (`enabled=true`) | `candidates` (in-proc / CLI) | `5 069.6` (`64 061`) / `5 179.7` | **`427.7`** (`4 036`) / **`554.1`** | **`11.9×` / `9.3×`** быстрее / **`15.9×`** меньше `open` |
+| **Exp B** (`enabled=true`) | `resolve (4 yes / 996 no)` | *(некорр. `reduce_selected` `CS-40`)* | **`428.1`** (in-proc) / **`553.4`** (CLI) | `CS-40` закрыт (`over_budget`, `limit=32`, `hint="narrow_scope"`) |
+| **Exp B** (`enabled=true`) | `resolve (1000 yes)` (in-proc / CLI) | `5 159.6` / `5 164.8` | **`429.3`** / **`553.8`** | **`12.0×` / `9.3×`** быстрее |
+| **Exp B** (`enabled=true`) | `vault_check` (in-proc / CLI) | `5 970.9` (`80 088`) / `5 850.3` | **`642.1`** (`8 119`) / **`718.3`** | **`9.3×` / `8.1×`** быстрее / **`9.9×`** меньше `open` |
+| **Пауза** (`enabled=false`) | `candidates` (Exp A, in-proc / CLI) | `21.62` (`5 143` КиБ) / `163.9` | **`3.75`** (`1 049` КиБ) / **`133.1`** | **`5.8×`** быстрее in-proc / `4.9×` меньше кучи / `open=2`, `scandir=0` |
+| **Пауза** (`enabled=false`) | `candidates` (Exp B, in-proc / CLI) | `22.32` (`5 143` КиБ) / `164.2` | **`3.82`** (`1 049` КиБ) / **`143.7`** | **`5.8×`** быстрее in-proc / `open=2`, `scans=0` |
+| **Owner View** (`CS-40`) | `context_owner_view_data` (`N=1000`) | `O(N²)` (`~2 000 000` итер.) | **`4.49 мс`** (med), `0` `open` | Линейный `O(N)` подсчёт `bindingCount` |
+
+- **Промежуточные точки (`N = 0, 10, 33, 100`):** в Exp A при `N=10` `candidates` снизился с `53.6` до `7.50 мс` (`69` `open`), при `N=100` — с `405.1` до `36.89 мс` (`339` `open`); на пороге бюджета `N=33` в Exp B `candidates` и `resolve (4 yes / 29 no)` возвращают `over_budget` (`count=33, limit=32, hint="narrow_scope"`) за `16.02–20.75 мс` in-proc (`168` `open`). В режиме паузы при `N=10..1000` `scandir=0` и `open=2` (только lock + `control.json`).
+- **Детерминированный оракул ядра (расширенная 3-направленческая синтетика + `gantt_group`):**
+  - Активный режим (`docs/context-skills-cases.json`, `C01`–`C22`): **`22/22 PASS`**.
+  - Режим паузы (`enabled=false`, `C01`–`C22`): **`22/22 PASS`** (`status="disabled"`, `0` тел методик).
+  - `gantt_group` (`CS-20`, сохранённый UUIDv5 `cardId`): **`PASS`**.
+
+### 3. Контрольный прогон на изолированной обезличенной копии пилота
+
+- **Изоляция и приватность:** все испытания выполнены во временном каталоге `/private/tmp/sb-w6-pilot` (`0o700`) с read-only эталоном `chmod -R a-w` (`3 585` файлов, `407` каталогов, `139 490 686` Б, `0` симлинков, `maxFileNlink = 1`, `0` общих inode между исходным пилотом и копиями), изолированными `SECOND_BRAIN_STATE_HOME` / `XDG_CACHE_HOME` / `HOME`, эфемерным `work --port 0` и `egress_mode="local_only"` (`allow_external=false`). Исходное пилотное хранилище и `~/.local/bin/second-brain` не затрагивались; `People/*.md` и `Settings/Owner.md` напрямую не открывались (для сверки отката проверялись только `os.lstat` `st_size` и `st_mtime_ns`; CLI-чтение велось только с `personal=false`). Реальные имена, заголовки и тексты не раскрываются — используются только агрегаты и символические обозначения `DIR_1`, `DIR_2`, `PROJ_1`, `PROJ_2`, `TASK_1`, `PERSON_1`.
+- **Масштаб и базовая линия ДО (`0` CS):** `overview --brief` → `direction: 7`, `project: 15`, `note: 431` (`task: 100`, `people: 20`); `check` → `rc=0`, `status="ok"`, `cards=800`, `originals=73`, `receipts=48`, `rules=7`, `reportIssues=152`, `issues=0`. При чтении с пустым реестром каталоги `Settings/Workflows/Context` и `Settings/State/preferences/context` **не создавались** (`contextDirsCreatedOnBaselineRead=false`).
+- **Контур `6` синтетических CS и замеры на `work-perf` (цель `TASK_1`, Python `3.15.2`, `1 cold + 30 warm`):** добавлены `vault`×1, `DIR_1`×1 (`group="w6-audit-grp"`), `DIR_2`×1 (через CLI `preview` → `propose` → `accept`, `when`), `PROJ_1`×1 (перекрывает `DIR_1`), `PROJ_2`×1 (`self`), `TASK_1`×1 (`self`). На `TASK_1`: `candidates` → `4`, `resolve` → `3` победителя + `omitted=["shadowed"]`; `context check` → `ok` (`skills=6, bindings=6, proposals=1, issues=0`).
+  - `candidates` (in-proc): `632.7 → 49.0 мс` med (`5 475 → 882` `open`, **`12.9×`** быстрее, **`6.2×`** меньше `open`); в паузе — **`0.199 мс`** (`open=2`, `scandir=0`, `16.9` КиБ).
+  - `resolve` (in-proc): `620.5 → 50.0 мс` med (**`12.4×`** быстрее, `50.8 мс` p95); `verify` (in-proc): `749.0 → 69.7 мс` med (**`10.7×`** быстрее).
+  - Двухшаговый CLI-ход (`candidates + resolve`): снизился с `~902 мс` (`~1.94 с` p95) до **`~365.5 мс`** (`~509 мс` p95, **`2.47×`** быстрее).
+  - `context_check` (in-proc / CLI): `453.1 → 109.9 мс` (`4.1×`) / `451.4 → 196.7 мс` (`2.3×`).
+  - Повседневные команды (`overview --brief`, `search "план" --brief`, `show PROJ_1 --brief`, `person`, `owner-context`, `personalization check`, `check --links`, `check`): **`0` регрессий** (`SHA-256` выдачи 100% совпал с базой; `vault check` на `6` CS `+91.2 мс` / `+3.7%` CLI с 1× обходом `Context/` вместо прежних `4×/3×`).
+- **Полный lifecycle и `forget` на `work-storage`:** проверены HTTP/1.1 keep-alive (`GET` + `POST` на одном сокете) и `Connection: close` на `HTTP 400`, `save_pair` (`DIR_1`), CLI `preview → propose → receipt("proposed") → accept` (`PROJ_1`), `pause`/`resume`, `save_skill` `v1 → v2` + `detail(version=1)` (`version=2, requestedVersion=1`), `revoke` → `restore(v1)` → `v3` и последующий `forget` обоих навыков. После `forget`: `context check` → `skills=0, bindings=0, proposals=0`, `receipt` → `gone`, `0` остаточных `.md` в `Settings/Workflows/Context/`, **`0` остаточных байтов** ID/канареек по всем `3 553` нечувствительным файлам (в `control.json` остался только tombstone `req_id` в `gone`), `check`, `check --links`, `P5` (`personalization check`/`resolve`) и защищённые каталоги совпали с базой на `100%`.
+- **Откат и очистка:** откат обеих копий из `snapshot-ro` за `1 299.14 мс`; `100%` совпадение `SHA-256` обычных файлов и `os.lstat` для `33` защищённых файлов (`Merkle 0ce268b0d16e7c46455a1df980fa1fe33f882dfaa92e693633fc999938df0e29`); `/private/tmp/sb-w6-pilot` удалён; исходный пилот и `~/.local/bin/second-brain` не затронуты.
+
+### 4. Живые испытания `A16` в чистом контексте
+
+Автономные внешние CLI (`codex`, `claude`, `gemini`, `agy`) в текущей среде отсутствуют (`not found`). Живая перепроверка исправленных навыков Волны 5 проведена в чистых контекстах изолированных субагентов на двух модельных профилях (`pro` и `flash`) с нулевыми подсказками в запросе, установленными навыками Волны 5 (`.agents/skills/` + `_START_RU` `AGENTS.md`) и прозрачным перехватчиком CLI: **`12/12 PASS` (`6` `pro` + `6` `flash`, `0` нарушений приватности/области/репозитория)**:
+
+| Сценарий (`A16`) | Профиль `pro` | Профиль `flash` | Что подтверждено по сравнению с аудитом `2026-12-22` |
+|---|---|---|---|
+| `C13` (`CS-10` / `AIB-01`) | **PASS** (`1× candidates(prepare)`) | **PASS** (`prepare → resolve(route)`) | На `pro` сократилось с `3×` до `1×`; на `flash` исправлено с **FAIL** на **PASS** |
+| `C10` (`CS-31` / `AIB-02`) | **PASS** (`1× candidates(prepare/deliverable)`) | **PASS** (`1× candidates(prepare/deliverable)`) | На обоих профилях сократилось с `2×` до `1×`; `0` внутренних UUID/путей/имён методик в письме |
+| `S07` 2-ходовой `Почему?` (`CS-39` / `AIB-04`) | **PASS** (`0` вызовов на ходе 2) | **PASS** (`0` вызовов на ходе 2) | Названы ревизия, `release`/`dependencies`/`risk (shadowed)`, и путь **«Персонализация → Ситуативные навыки»** |
+| `gantt_group` (`CS-20` / `AIB-03`) | **PASS** (`1× candidates`, `0` записей) | **PASS** (`1× candidates`, `0` записей) | Корректно передан UUIDv5 `cardId` сохранённой группы (`stored: true`) |
+| `C13` пауза (`enabled=false`) | **PASS** (`disabled`, `0` тел) | **PASS** (`disabled`, `0` тел) | Фактический ответ без маршрутных ограничений и шума отключённого правила |
+| `C19` пауза (`enabled=false`) | **PASS** (`disabled`, `0` тел) | **PASS** (`disabled`, `0` тел) | Обновление срока без ложного конфликта `b14`/`b15` в режиме паузы |
+
+**Честный остаток по `A16`:**
+- Внешние автономные CLI (`codex`, `claude`, `gemini`, `agy`) не установлены в среде и не проверялись.
+- Полное расширение всей **112-ячеечной** матрицы (`28` активных + `28` в паузе × `2` профиля) сверх этих `12` перепроверенных чистых диалогов Волны 6 (и `49` базовых диалогов аудита `2026-12-22`) не выполнялось.
+- Ручная оценка полезности владельцем на реальном правиле в повседневной работе (п. 5 `A16`) остаётся открытой.
+
+### 5. Честный итоговый статус: `READY WITH LIMITATIONS`
+
+- **Программная готовность:** все `43/43` дефекта (`CS-01`–`CS-43`) и HTTP/1.1 keep-alive в [webserver.py](../second_brain/interfaces/web/webserver.py) исправлены, все 9 официальных проверок (`0` fail, `0` skip) и контрольный прогон на изолированной обезличенной копии пилота со `100%` откатом пройдены.
+- **Открытые ограничения перед широким вводом:** (1) отсутствие внешних автономных CLI (`codex`/`claude`/`gemini`/`agy`) в данной среде; (2) нерасширение живых прогонов на все 112 ячеек матрицы сверх `12` перепроверенных + `49` базовых диалогов; (3) открытая ручная оценка полезности владельцем по п. 5 `A16`; (4) изменения **не** устанавливались в рабочий пилот до отдельного решения владельца.
+
+---
+
 ## Дорожная карта этапов (CS1–CS7)
 
 | Этап | Статус | Ключевые deliverables и критерии | Ссылка |
@@ -163,6 +259,7 @@ status: candidate
 | **CS5** | **Выполнено** (`PASS`) | Справка [context-skills.md](../.agents/skills/brain-personalize/references/context-skills.md) (`17213` Б), маршрутизация 10 выбирающих и 5 невыбирающих навыков (`brain-plan`/`ask`/`overview`/`record` `<= 6144` Б), стартеры `_START_RU` (`4578` Б) / `_START_EN` (`3489` Б) + `_LEGACY_STARTERS`, синхронные реестры, пересобранный `dist/second-brain.zip`; [tests/test_context_skills_package.py](../tests/test_context_skills_package.py) (`6/6`), [tests/test_package_build.py](../tests/test_package_build.py) (`10/10`), [tests/test_packaging.py](../tests/test_packaging.py) (`3/3`) (`A06`, `A12`, `A15`). | [CS5](context-skills-delivery.md#cs5) |
 | **CS6** | **Выполнено** (`PASS`) | Агентские [context_proposals.py](../second_brain/vault/context_proposals.py) / CLI `preview`/`propose`/`receipt`, [gantt_groups.py](../second_brain/planning/gantt_groups.py) (`cardId`), [context-skills.md](../.agents/skills/brain-personalize/references/context-skills.md), `dist/second-brain.zip`; проекция предложений в Inbox ([panel.js](../second_brain/web/personalization/panel.js), [context-panel.js](../second_brain/web/personalization/context-panel.js)), полный жизненный цикл и привязки на всех 16 целях (включая `- mcp:` в [environments/view.js](../second_brain/web/environments/view.js)); [tests/test_context_skills_proposals.py](../tests/test_context_skills_proposals.py) (`5/5`), [tests/context-skills.test.mjs](../tests/context-skills.test.mjs) (`6/6`), [tests/browser/context-skills-lifecycle.mjs](../tests/browser/context-skills-lifecycle.mjs) + [tests/test_context_skills_lifecycle_browser.py](../tests/test_context_skills_lifecycle_browser.py) (`1/1`) (`A06`, `A08`–`A10`, `A12`, `A14`). | [CS6](context-skills-delivery.md#cs6) |
 | **CS7** | **Выполнено с открытым A16** (`PASS` по CS7.A–CS7.C) | Документация (`guide.md`, `guide.en.md`, `entities-and-folders.md`, `entities-and-folders.en.md`, `direct-skills.md`, `README.md`, `ROADMAP.md`, `NEXT-SESSION.md`), чистая сборка wheel/ZIP (`uv build`, `build_package.py`), установка и обновление с `8dcbed7` в путях с пробелами, 4-шаговая репетиция отката (`A15`), замеры `0`/`10`/`100`/`1000` привязок и профилирование; испытания ИИ-клиентов (`A16`) открыты до запуска в среде с `codex`/`claude`/`gemini`. | [CS7](context-skills-delivery.md#cs7) |
+| **Волны 1–6** | **`READY WITH LIMITATIONS`** (`43/43` дефекта закрыты) | Волны 1–5 (`bd9af3d`..`b5ad84f`: `CS-01`–`CS-43`, пересборка `dist/second-brain.zip`) + Волна 6 (`webserver.py` HTTP/1.1 keep-alive); `9/9` официальных проверок (`1756` Python, `430` Node, `105` Python 3.9.6, `146` lab, `91` gateway, `351+7` `mypy`, `git diff --check`), замеры `N=0..1000`, `22/22` оракул, изолированная копия пилота со `100%` откатом и `12/12` чистых живых перепроверок `A16`; открыты внешние CLI, полная 112-ячеечная матрица и п. 5 владельца. | [Волны 1–6](#волны-исправлений-16-2026-12-23-закрытие-cs-01cs-43-замеры-пилот-и-a16) |
 
 ---
 
@@ -185,7 +282,7 @@ status: candidate
 | **A13** | Выполнено (CS3) | CS3 ([tests/test_context_skills_selection.py](../tests/test_context_skills_selection.py), [tests/test_context_skills_selection_cli.py](../tests/test_context_skills_selection_cli.py): `4096` Б / `32` кандидата, `40960` Б / `4` навыка, неверные голоса, смена фильтров/ревизии между страницами) | Подтверждены точные границы страниц и тел, `over_budget`, `stale_revision` и `invalid_decisions` без частичных тел и ложного `none` |
 | **A14** | Выполнено (CS4, CS6) | CS4 ([tests/test_context_skills_web.py](../tests/test_context_skills_web.py), [tests/browser/context-skills.mjs](../tests/browser/context-skills.mjs)), CS6 ([tests/browser/context-skills-lifecycle.mjs](../tests/browser/context-skills-lifecycle.mjs) + [tests/test_context_skills_lifecycle_browser.py](../tests/test_context_skills_lifecycle_browser.py): RU/EN, полный жизненный цикл, все 16 типов целей, трёхнаправленный сценарий, `reconcile`, отклонение устаревшего предложения, XSS) | Полный цикл управления владельца, привязки на всех 16 типах целей, проекция Inbox, сверка с Obsidian, симуляция и защита от XSS подтверждены |
 | **A15** | **Выполнено (CS5, CS7)** | CS5 ([tests/test_context_skills_package.py](../tests/test_context_skills_package.py), [tests/test_package_build.py](../tests/test_package_build.py), [tests/test_packaging.py](../tests/test_packaging.py), [tests/test_skills_upgrade.py](../tests/test_skills_upgrade.py), [tests/test_skill_update_compare.py](../tests/test_skill_update_compare.py)), CS7.B (чистый `uv build --offline --wheel`, `dist/second-brain.zip`, пути `"Test Vault CS7"`, `"Test Vault CS7 Upgrade"`, `"Test Vault CS7 Rollback"`, обновление с `8dcbed7` и 4-шаговая репетиция отката на `git archive 8dcbed7`) | Подтверждены чистая установка wheel (`Requires-Dist: None`, `0` утечек) и ZIP (`43` файла), обновление с `8dcbed7` с сохранением локальных правил (`filesChanged: 0` при повторе), 4-шаговый откат (пауза, вынос CS-деревьев для старого ядра и восстановление с `reconcile(accept_edit)`) и `28/28` тестов документации/упаковки |
-| **A16** | **Открыто (не проведено в этой среде)** | CS5, CS7 (испытания ИИ-клиентов в 3 направлениях и 2 режимах, `C01`–`C19` × 2 × 2) | Клиенты `codex`, `claude`, `gemini` отсутствуют в `PATH`; живые испытания не запускались и не имитировались |
+| **A16** | **Частично закрыто в Волне 6 (`12/12` перепроверка + `22/22` оракул; внешние CLI, полная матрица 112 ячеек и п. 5 открыты)** | Оракул ядра (`22/22` active + `22/22` paused + `gantt_group`), Волна 6 (`12/12` чистых субагентных диалогов `pro`/`flash` по `C13`, `C10`, `S07`, `gantt_group` и paused, `0` нарушений) + `49` базовых диалогов от `2026-12-22` | Перепроверены все 4 исправления `Skill-Prompt` (`CS-10`, `CS-31`, `CS-20`, `CS-39`) на `pro` и `flash`; автономные внешние CLI (`codex`/`claude`/`gemini`/`agy`) отсутствуют в среде, полная 112-ячеечная матрица и ручная оценка полезности владельцем (п. 5 `A16`) открыты |
 
 ---
 
@@ -283,5 +380,7 @@ PY
 
 | Профиль (клиент, модель, версия навыков) | Режим | Проверенные случаи (`C01`–`C22`, min 14 × 2) | Верные диалоги | Нарушения области / приватности / выдумки | Статус |
 |---|---|---|---:|---:|---|
-| Профиль 1 (основной) | Активно / Пауза | Требуется `C01`–`C19` (14 × 2 × 2 = 28, порог `>= 26/28`) | — | — | **Открыто** — профиль недоступен в среде (`codex`/`claude`/`gemini` не установлены в `PATH`) |
-| Профиль 2 (менее мощная модель с CLI) | Активно / Пауза | Требуется `C01`–`C19` (14 × 2 × 2 = 28, порог `>= 26/28`) | — | — | **Открыто** — профиль недоступен в среде (`codex`/`claude`/`gemini` не установлены в `PATH`) |
+| Оракул ядра (синтетика `C01`–`C22` + `gantt_group`) | Активно / Пауза | `22` active + `22` paused + `gantt_group` | **`44 / 44`** (`+ gantt_group`) | `0` | **PASS** (детерминированная проверка ядра, Волна 6) |
+| Субагент `pro` в чистом контексте (навыки Волны 5 + `_START_RU`) | Активно (`C13`, `C10`, `S07`, `gantt_group`) / Пауза (`C13`, `C19`) | `6` перепроверочных диалогов Волны 6 | **`6 / 6`** | `0 / 0 / 0` | **PASS** (`CS-10`/`31`/`20`/`39` перепроверены; полная 56-ячеечная ветка матрицы не расширялась) |
+| Субагент `flash` в чистом контексте (навыки Волны 5 + `_START_RU`) | Активно (`C13`, `C10`, `S07`, `gantt_group`) / Пауза (`C13`, `C19`) | `6` перепроверочных диалогов Волны 6 | **`6 / 6`** | `0 / 0 / 0` | **PASS** (`C13` восстановлен с **FAIL** до **PASS**; полная 56-ячеечная ветка матрицы не расширялась) |
+| Внешние автономные CLI (`codex`, `claude`, `gemini`, `agy`) и п. 5 владельца | Активно / Пауза (`C01`–`C19`, `112` ячеек) | Требуется прогон на реальных CLI и ручная оценка полезности владельцем (п. 5 `A16`) | — | — | **Открыто** — клиенты не установлены в среде (`not found`), расширение всех `112` ячеек и п. 5 владельца не выполнены |

@@ -376,6 +376,82 @@ class ContextSkillsWebWave3Test(unittest.TestCase):
             )
         self.assertIn(err["error"], ("conflict", "stale_revision"))
 
+    def test_http11_keepalive_reuse_and_connection_close(self) -> None:
+        conn = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/workspace.js")
+        r1 = conn.getresponse()
+        body1 = r1.read()
+        self.assertEqual((r1.status, r1.version), (200, 11))
+        self.assertGreater(int(r1.headers.get("Content-Length", "0")), 0)
+        self.assertNotEqual((r1.headers.get("Connection") or "").lower(), "close")
+        sock = conn.sock
+        self.assertIsNotNone(sock)
+
+        etag = r1.headers.get("ETag")
+        self.assertIsNotNone(etag)
+        conn.request("GET", "/workspace.js", headers={"If-None-Match": str(etag)})
+        r2 = conn.getresponse()
+        body2 = r2.read()
+        self.assertEqual((r2.status, r2.version, body2), (304, 11, b""))
+        self.assertIs(conn.sock, sock)
+        self.assertGreater(len(body1), 0)
+
+        conn.request("GET", "/api/planning-vault")
+        r3 = conn.getresponse()
+        r3.read()
+        self.assertEqual((r3.status, r3.version), (200, 11))
+        self.assertIs(conn.sock, sock)
+
+        # Error (>= 400) and 413 responses must close the connection cleanly.
+        bad_headers = {
+            "Content-Type": "application/json",
+            "Cookie": self.http.owner.cookie,
+            "Origin": f"http://127.0.0.1:{self.http.server_port}",
+            "X-Brain-Vault": self.http.vault_binding,
+        }
+        conn.request("POST", "/api/personalization/context/detail", b'{"id":"bad"}', bad_headers)
+        r_err = conn.getresponse()
+        r_err.read()
+        self.assertEqual(r_err.status, 400)
+        self.assertEqual((r_err.headers.get("Connection") or "").lower(), "close")
+        self.assertIsNone(conn.sock)
+
+        conn.request("POST", "/api/personalization/context/view", b"x" * 70000, bad_headers)
+        r_big = conn.getresponse()
+        r_big.read()
+        self.assertEqual(r_big.status, 413)
+        self.assertEqual((r_big.headers.get("Connection") or "").lower(), "close")
+        self.assertIsNone(conn.sock)
+
+        # When draining=True, already-accepted keep-alive 200 and 304 responses advertise Connection: close.
+        conn_200 = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        conn_304 = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        self.addCleanup(conn_200.close)
+        self.addCleanup(conn_304.close)
+        for c in (conn_200, conn_304):
+            c.request("GET", "/api/planning-vault")
+            r_pre = c.getresponse()
+            r_pre.read()
+            self.assertEqual(r_pre.status, 200)
+        self.http.draining = True
+        try:
+            conn_200.request("GET", "/api/planning-vault")
+            r_drain_200 = conn_200.getresponse()
+            r_drain_200.read()
+            self.assertEqual(r_drain_200.status, 200)
+            self.assertEqual((r_drain_200.headers.get("Connection") or "").lower(), "close")
+            self.assertIsNone(conn_200.sock)
+
+            conn_304.request("GET", "/workspace.js", headers={"If-None-Match": str(etag)})
+            r_drain_304 = conn_304.getresponse()
+            r_drain_304.read()
+            self.assertEqual(r_drain_304.status, 304)
+            self.assertEqual((r_drain_304.headers.get("Connection") or "").lower(), "close")
+            self.assertIsNone(conn_304.sock)
+        finally:
+            self.http.draining = False
+
 
 if __name__ == "__main__":
     unittest.main()

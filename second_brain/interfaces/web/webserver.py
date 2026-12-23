@@ -92,6 +92,10 @@ class VaultHTTPServer(ThreadingHTTPServer):
                 self.connections.discard(request)
         super().close_request(request)
 
+    def shutdown(self) -> None:
+        self.draining = True
+        super().shutdown()
+
     def release_readers(self) -> None:
         """Stop waiting for speculative browser connections when the MCP owner exits."""
         self.draining = True
@@ -105,6 +109,7 @@ class VaultHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     server: VaultHTTPServer
     api_path: str = ""
     language: str = "ru"
@@ -118,6 +123,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Language", self.language)
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache_control)
+        if self.server.draining:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
@@ -158,6 +166,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache_control)
         if etag is not None:
             self.send_header("ETag", etag)
+        if self.server.draining or status >= 400:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
@@ -246,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 self._send(403, {"error": "Не удалось подтвердить остановку этой рабочей оболочки."})
                 return
+            self.server.draining = True
             self._send(200, {"stopping": True})
             self.server.shutdown()
             return
@@ -405,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/?lang=" + self.language if params.get("lang") else "/")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", "0")
+            if self.server.draining:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             self.end_headers()
             return
         if private and not self.server.owner.authorized(self.headers.get("Cookie", "")):
