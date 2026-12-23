@@ -558,6 +558,58 @@ class ContextSkillsPackageTests(unittest.TestCase):
             self.assertIsNone(t_ready["readiness"])
             self.assertEqual(t_ready["items"], [])
 
+    def test_wave5_skill_routing_disambiguation_and_why(self) -> None:
+        skills_dir = ROOT / ".agents/skills"
+        for short_name in ("brain-ask", "brain-overview"):
+            path = skills_dir / short_name / "SKILL.md"
+            raw = path.read_bytes()
+            self.assertLessEqual(len(raw), 6144, (short_name, len(raw)))
+            routing = [ln for ln in raw.decode("utf-8").splitlines() if "context-skills.md" in ln]
+            self.assertTrue(routing, short_name)
+            self.assertIn("prepare", routing[0], short_name)
+            self.assertIn("маршрута", routing[0], short_name)
+
+        report_head = "\n".join((skills_dir / "brain-report/SKILL.md").read_text(encoding="utf-8").splitlines()[:12])
+        self.assertIn("prepare", report_head)
+        self.assertIn("deliverable", report_head)
+        self.assertIn("report_template", report_head)
+        self.assertIn("report", report_head)
+
+        ref_text = (ROOT / CONTEXT_REF_REL).read_text(encoding="utf-8")
+        prep_line = next((ln for ln in ref_text.splitlines() if "`prepare`" in ln and "`report`" in ln), "")
+        self.assertTrue(prep_line, "Missing CS-31 operation disambiguation line in context-skills.md")
+        self.assertIn("deliverable", prep_line)
+        self.assertIn("без шаблона", prep_line)
+
+        plan_md = (skills_dir / "brain-plan/SKILL.md").read_text(encoding="utf-8")
+        gantt_md = (skills_dir / "brain-plan/references/gantt.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(plan_md.encode("utf-8")), 6144)
+        for label, doc_text in (("context-skills.md", ref_text), ("brain-plan/SKILL.md", plan_md), ("gantt.md", gantt_md)):
+            self.assertIn("gantt_group", doc_text, label)
+            self.assertIn("cardId", doc_text, label)
+            self.assertIn("stored: true", doc_text, label)
+        for forbidden_explain in (ref_text, gantt_md):
+            self.assertIn("project/", forbidden_explain)
+            self.assertIn("outside", forbidden_explain)
+
+        json_blocks = [json.loads(m.group(1)) for m in re.finditer(r"<<'JSON'\s*(\{.*?\})\s*JSON", ref_text, re.DOTALL)]
+        resolve_ex = next(b for b in json_blocks if "votes" in b and b.get("operation"))
+        verify_ex = next(b for b in reversed(json_blocks) if "votes" in b and b is not resolve_ex)
+        self.assertEqual(resolve_ex["operation"], "analyze")
+        self.assertEqual(verify_ex["operation"], "analyze")
+        self.assertEqual(resolve_ex["revision"], verify_ex["revision"])
+
+        why_heading = "## Объяснение выбора («Почему?»)"
+        self.assertIn(why_heading, ref_text)
+        why_section = ref_text.split(why_heading, 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Персонализация → Ситуативные навыки", why_section)
+        self.assertIn("новом диалоге", why_section.lower())
+        self.assertRegex(why_section.lower(), r"не\s+(?:повторяй|вызывай|запускай).*(?:candidates|resolve)")
+
+        pers_md = (skills_dir / "brain-personalize/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Персонализация → Ситуативные навыки", pers_md)
+        self.assertIn("references/context-skills.md#объяснение-выбора-почему", pers_md)
+
 
 if __name__ == "__main__":
     unittest.main()
