@@ -24,21 +24,21 @@ def _vault_root(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
 
 
-def _resolve_target(root: Path, target: object) -> dict[str, Any]:
+def _resolve_target(session: context_targets.TargetResolverSession, target: object) -> dict[str, Any]:
     try:
-        return context_targets.resolve_target_chain(root, target, use_lock=False)
+        return session.resolve(target)
     except context_targets.ContextScopeError as exc:
         raise context_targets.ContextScopeError(exc.code, code=exc.code) from exc
 
 
-def _make_scope_checker(root: Path) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
+def _make_scope_checker(session: context_targets.TargetResolverSession) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
     def _check(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
         target = (
             target_or_binding["target"]
             if "target" in target_or_binding and "kind" not in target_or_binding
             else target_or_binding
         )
-        return _resolve_target(root, target)
+        return _resolve_target(session, target)
 
     return _check
 
@@ -70,14 +70,20 @@ def _snapshot_card(
     return dict(insp["fields"]) if version is None and insp and isinstance(insp.get("fields"), dict) else None
 
 
-def _target_fp_from_binding(root: Path, book: personalization_api.ContextBook, rec_id: object, *, allow_broken: bool = False) -> str | None:
+def _target_fp_from_binding(
+    session: context_targets.TargetResolverSession,
+    book: personalization_api.ContextBook,
+    rec_id: object,
+    *,
+    allow_broken: bool = False,
+) -> str | None:
     if not isinstance(rec_id, str):
         return None
     card = _snapshot_card(book, rec_id)
     if card is None or "target" not in card:
         return None
     try:
-        return str(_resolve_target(root, card["target"])["scopeFingerprint"])
+        return str(_resolve_target(session, card["target"])["scopeFingerprint"])
     except context_targets.ContextScopeError:
         if allow_broken:
             return "broken"
@@ -85,7 +91,7 @@ def _target_fp_from_binding(root: Path, book: personalization_api.ContextBook, r
 
 
 def _resolve_action_scopes(
-    root: Path,
+    session: context_targets.TargetResolverSession,
     book: personalization_api.ContextBook,
     payload: Mapping[str, Any],
     *,
@@ -100,7 +106,7 @@ def _resolve_action_scopes(
         bd: Mapping[str, Any] = raw_binding if isinstance(raw_binding, Mapping) else (change if action == "save_binding" else {})
         if "target" not in bd:
             raise ValueError("invalid_fields")
-        fp = str(_resolve_target(root, bd["target"])["scopeFingerprint"])
+        fp = str(_resolve_target(session, bd["target"])["scopeFingerprint"])
         return fp, fp
     if action == "restore":
         if need_target_fp:
@@ -109,17 +115,17 @@ def _resolve_action_scopes(
                 card = _snapshot_card(book, rec_id, version=ver)
                 if card is not None and "target" in card:
                     try:
-                        return None, str(_resolve_target(root, card["target"])["scopeFingerprint"])
+                        return None, str(_resolve_target(session, card["target"])["scopeFingerprint"])
                     except context_targets.ContextScopeError:
                         return None, "broken"
         return None, None
     if action == "reconcile":
         mode, rec_id = payload.get("mode"), payload.get("id")
         if mode == "confirm_scope":
-            rec_fp = _target_fp_from_binding(root, book, rec_id)
+            rec_fp = _target_fp_from_binding(session, book, rec_id)
             return rec_fp, rec_fp
         if need_target_fp and mode in ("accept_edit", "return_approved"):
-            return None, _target_fp_from_binding(root, book, rec_id, allow_broken=True)
+            return None, _target_fp_from_binding(session, book, rec_id, allow_broken=True)
         return None, None
     if action == "accept":
         pid, edited = payload.get("id"), payload.get("change")
@@ -132,11 +138,11 @@ def _resolve_action_scopes(
                     bd_raw = raw_change.get("binding")
                     if not isinstance(bd_raw, Mapping) or "target" not in bd_raw:
                         raise ValueError("invalid_fields")
-                    fp = str(_resolve_target(root, bd_raw["target"])["scopeFingerprint"])
+                    fp = str(_resolve_target(session, bd_raw["target"])["scopeFingerprint"])
                     return fp, fp
         return None, None
     if need_target_fp and action in ("fork", "pause", "resume", "revoke"):
-        return None, _target_fp_from_binding(root, book, payload.get("id"), allow_broken=(action == "revoke"))
+        return None, _target_fp_from_binding(session, book, payload.get("id"), allow_broken=(action == "revoke"))
     return None, None
 
 
@@ -172,9 +178,11 @@ def _empty_selection_result(action: str, status: str) -> dict[str, Any]:
     return {"status": status, "selected": [], "omitted": []}
 
 
-def _load_book(vault_root: Path, now: str | None) -> personalization_api.ContextBook:
+def _load_book(
+    vault_root: Path, now: str | None, *, session: context_targets.TargetResolverSession,
+) -> personalization_api.ContextBook:
     return personalization_api.load_context_book(
-        vault_root, now=now, scope_checker=_make_scope_checker(vault_root), require_scopes=True, use_lock=False,
+        vault_root, now=now, scope_checker=_make_scope_checker(session), require_scopes=True, use_lock=False,
     )
 
 
@@ -192,11 +200,14 @@ def _run_context_selection(
             return _empty_selection_result(action, str(status))
         if not ctrl_status.get("enabled", False):
             return _empty_selection_result(action, "disabled")
+        session = context_targets.TargetResolverSession(vault_root)
         try:
-            target_resolution = _resolve_target(vault_root, norm["target"])
+            target_resolution = _resolve_target(session, norm["target"])
         except context_targets.ContextScopeError:
             return _empty_selection_result(action, "invalid_scope")
-        book = _load_book(vault_root, now)
+        book = personalization_api.load_context_book(
+            vault_root, now=now, scope_checker=session.scope_checker(), require_scopes=False, use_lock=False, fast=True,
+        )
         if action == "candidates":
             return personalization_api.context_candidates(book, norm, target_resolution)
         if action == "resolve":
@@ -223,7 +234,8 @@ def context_check(root: str | Path) -> dict[str, Any]:
     """Run full situational context integrity diagnostics under a shared vault read lock."""
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        return personalization_api.check_context_issues(vault_root, scope_checker=_make_scope_checker(vault_root), use_lock=False)
+        session = context_targets.TargetResolverSession(vault_root)
+        return personalization_api.check_context_issues(vault_root, scope_checker=_make_scope_checker(session), use_lock=False)
 
 
 def context_apply_owner_action(
@@ -235,17 +247,18 @@ def context_apply_owner_action(
         raise ValueError("invalid_fields")
     vault_root = _vault_root(root)
     with storage.write_lock(vault_root):
-        book = _load_book(vault_root, now)
+        session = context_targets.TargetResolverSession(vault_root)
+        book = _load_book(vault_root, now, session=session)
         if book.fatal:
             raise ValueError("damaged")
         if expected_revision is not None and expected_revision != book.revision():
             raise ValueError("stale_revision")
-        scope_fp, verified_target_fp = _resolve_action_scopes(vault_root, book, payload, need_target_fp=expected_target_fp is not None)
+        scope_fp, verified_target_fp = _resolve_action_scopes(session, book, payload, need_target_fp=expected_target_fp is not None)
         if expected_target_fp is not None and verified_target_fp != expected_target_fp:
             raise ValueError("stale_revision")
         result = personalization_api.context_apply_owner_action(
             book, payload, scope_fingerprint=scope_fp, reserved_ids=reserved_ids,
-            scope_resolver=_make_scope_checker(vault_root), channel="owner_web",
+            scope_resolver=_make_scope_checker(session), channel="owner_web",
         )
         book.publish()
         return {**result, "revision": book.revision()}
@@ -309,11 +322,11 @@ def _binding_group_key(bd: Mapping[str, Any], *, skill_id: str | None = None) ->
 
 
 def _broader_rules_for_binding(
-    root: Path, book: personalization_api.ContextBook, *, target: Mapping[str, Any],
+    session: context_targets.TargetResolverSession, book: personalization_api.ContextBook, *, target: Mapping[str, Any],
     purpose: str, operations: Sequence[str], group_key: tuple[str, str], exclude_id: str | None = None,
 ) -> list[dict[str, Any]]:
     try:
-        chain = _resolve_target(root, target)["chain"]
+        chain = _resolve_target(session, target)["chain"]
     except context_targets.ContextScopeError:
         return []
     ancestor_depths = {_target_step_key(step): idx for idx, step in enumerate(chain) if idx > 0}
@@ -380,7 +393,9 @@ def _preview_reserved_ids(
     return {}
 
 
-def _collect_preview_before(root: Path, book: personalization_api.ContextBook, payload: Mapping[str, Any]) -> dict[str, Any]:
+def _collect_preview_before(
+    session: context_targets.TargetResolverSession, book: personalization_api.ContextBook, payload: Mapping[str, Any],
+) -> dict[str, Any]:
     action = str(payload["action"])
     before: dict[str, Any] = {"enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
                               "record": None, "bindings": [], "broaderRules": []}
@@ -408,7 +423,7 @@ def _collect_preview_before(root: Path, book: personalization_api.ContextBook, p
                     ("skill", "") if action == "fork" else _binding_group_key(card)
                 )
                 before["broaderRules"] = _broader_rules_for_binding(
-                    root, book, target=card["target"], purpose=str(card.get("purpose", "owner")),
+                    session, book, target=card["target"], purpose=str(card.get("purpose", "owner")),
                     operations=card["operations"], group_key=g_key, exclude_id=rec_id,
                 )
 
@@ -420,7 +435,7 @@ def _collect_preview_before(root: Path, book: personalization_api.ContextBook, p
     bd_src = change_obj.get("binding") if isinstance(change_obj, Mapping) and isinstance(change_obj.get("binding"), Mapping) else None
     if bd_src is not None and isinstance(bd_src.get("target"), Mapping) and isinstance(bd_src.get("operations"), list):
         before["broaderRules"] = _broader_rules_for_binding(
-            root, book, target=bd_src["target"], purpose=str(bd_src.get("purpose", "owner")),
+            session, book, target=bd_src["target"], purpose=str(bd_src.get("purpose", "owner")),
             operations=bd_src["operations"], group_key=_binding_group_key(bd_src),
             exclude_id=bd_src.get("id") if isinstance(bd_src.get("id"), str) else None,
         )
@@ -513,22 +528,23 @@ def context_owner_preview(
         raise ValueError("stale_revision")
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        book = _load_book(vault_root, now)
+        session = context_targets.TargetResolverSession(vault_root)
+        book = _load_book(vault_root, now, session=session)
         if book.fatal:
             raise ValueError("damaged")
         if revision != book.revision():
             raise ValueError("stale_revision")
-        scope_fp, verified_target_fp = _resolve_action_scopes(vault_root, book, payload, need_target_fp=True)
+        scope_fp, verified_target_fp = _resolve_action_scopes(session, book, payload, need_target_fp=True)
         res_ids = _preview_reserved_ids(book, payload, reserved_ids)
         action = str(payload["action"])
         first_approval = (
             not any(item["kind"] in ("context_skill", "context_binding") for item in book.items.values())
             and action in ("save_skill", "save_binding", "save_pair", "accept", "fork", "restore")
         )
-        before = _collect_preview_before(vault_root, book, payload)
+        before = _collect_preview_before(session, book, payload)
         sim_result = personalization_api.context_apply_owner_action(
             book, payload, scope_fingerprint=scope_fp, reserved_ids=res_ids,
-            scope_resolver=_make_scope_checker(vault_root), channel="owner_web",
+            scope_resolver=_make_scope_checker(session), channel="owner_web",
         )
         affected: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
@@ -581,8 +597,9 @@ def context_owner_view(
     flt = _validate_view_filters(filters)
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        chain = _resolve_target(vault_root, flt["target"])["chain"] if flt["target"] is not None else None
-        book = _load_book(vault_root, now)
+        session = context_targets.TargetResolverSession(vault_root)
+        chain = _resolve_target(session, flt["target"])["chain"] if flt["target"] is not None else None
+        book = _load_book(vault_root, now, session=session)
         return personalization_api.context_owner_view_data(
             book, chain=chain, skill_id=flt["skill_id"], status=flt["status"],
             query=flt["query"], offset=flt["offset"], limit=flt["limit"],
@@ -595,7 +612,8 @@ def context_owner_detail(
     """Return full owner detail view for a context record under a shared vault read lock."""
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        return personalization_api.context_owner_detail_data(_load_book(vault_root, now), identifier, version=version)
+        session = context_targets.TargetResolverSession(vault_root)
+        return personalization_api.context_owner_detail_data(_load_book(vault_root, now, session=session), identifier, version=version)
 
 
 def context_owner_proposals(
@@ -610,4 +628,5 @@ def context_owner_proposals(
         offset, limit = filters.get("offset", 0), filters.get("limit", 20)
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        return personalization_api.context_owner_proposals_data(_load_book(vault_root, now), offset=offset, limit=limit)
+        session = context_targets.TargetResolverSession(vault_root)
+        return personalization_api.context_owner_proposals_data(_load_book(vault_root, now, session=session), offset=offset, limit=limit)

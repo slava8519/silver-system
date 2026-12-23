@@ -27,7 +27,10 @@ from .people_facts import parse_facts as parse_facts
 from .people_facts import parse_markup as parse_markup
 from .people_facts import selected_id as selected_id
 from .refresh_people import refresh_people as refresh_people
+from .target_lookup import PeopleTargetIndex as PeopleTargetIndex
+from .target_lookup import index_people_targets as index_people_targets
 from .target_lookup import resolve_context_target as resolve_context_target
+from .target_lookup import resolve_indexed_context_target as resolve_indexed_context_target
 from .teams import CONTEXT_MARKERS as CONTEXT_MARKERS
 from .teams import LEADS_HEADING as LEADS_HEADING
 from .teams import OWNER_PROFILE_PATH as OWNER_PROFILE_PATH
@@ -66,6 +69,7 @@ __all__ = [
     "PARENT_HEADING",
     "PLACEMENTS",
     "People",
+    "PeopleTargetIndex",
     "ROSTER_MARKERS",
     "TEAM_KINDS",
     "Teams",
@@ -78,6 +82,7 @@ __all__ = [
     "format_clean_fact_block",
     "format_marker",
     "identity_link",
+    "index_people_targets",
     "indexed_private_refs",
     "insert_fact_into_section",
     "is_single_line",
@@ -107,6 +112,7 @@ __all__ = [
     "require_shared_sources",
     "resolve_context_target",
     "resolve_event_source",
+    "resolve_indexed_context_target",
     "selected_id",
     "strip_legacy_owner_markers",
     "strip_legacy_team_markers",

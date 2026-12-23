@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Mapping, Sequence
 
 from .context_cards import parse_context_card
@@ -27,17 +28,6 @@ def _card_or_snapshot(book: ContextBook, item: Mapping[str, Any]) -> dict[str, A
             except ValueError:
                 pass
     return None
-
-
-def _binding_count_for_skill(book: ContextBook, skill_id: str) -> int:
-    count = 0
-    for item in book.items.values():
-        if item["kind"] != "context_binding":
-            continue
-        card = _card_or_snapshot(book, item)
-        if card and card.get("skillId") == skill_id:
-            count += 1
-    return count
 
 
 def _snippet(text: str | None) -> str:
@@ -66,6 +56,14 @@ def context_owner_view_data(
         validate_uuidv4(skill_id)
     chain_targets = {(step.get("kind"), step.get("id"), step.get("version"), step.get("sourceKey")) for step in (chain or ())}
     q_norm = query.strip().casefold() if isinstance(query, str) and query.strip() else ""
+
+    binding_counts: Counter[str] = Counter()
+    for b_item in book.items.values():
+        if b_item["kind"] == "context_binding":
+            b_card = _card_or_snapshot(book, b_item)
+            sid = b_card.get("skillId") if b_card else None
+            if isinstance(sid, str):
+                binding_counts[sid] += 1
 
     rows: list[dict[str, Any]] = []
     for rec_id, item in book.items.items():
@@ -107,7 +105,7 @@ def context_owner_view_data(
         }
         if item["kind"] == "context_skill":
             row["title"] = title
-            row["bindingCount"] = _binding_count_for_skill(book, rec_id)
+            row["bindingCount"] = binding_counts.get(rec_id, 0)
         else:
             skill_item = book.items.get(str(card.get("skillId", ""))) if card else None
             skill_card = _card_or_snapshot(book, skill_item) if skill_item else None
@@ -217,7 +215,13 @@ def context_owner_detail_data(
         detail["approvedAt"] = item["approvedAt"]
         detail["versions"] = list(item["versions"])
         if kind == "context_skill":
-            detail["bindingCount"] = _binding_count_for_skill(book, record_id)
+            count = 0
+            for b_item in book.items.values():
+                if b_item["kind"] == "context_binding":
+                    b_card = _card_or_snapshot(book, b_item)
+                    if b_card and b_card.get("skillId") == record_id:
+                        count += 1
+            detail["bindingCount"] = count
         else:
             detail["brokenScope"] = bool(item.get("brokenScope", False))
             detail["scopeFingerprint"] = item["scopeFingerprint"]
@@ -237,6 +241,14 @@ def context_owner_proposals_data(
     """Build Inbox proposals projection for context skills (separated from P5)."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= 50):
         raise ValueError("invalid_fields")
+    binding_counts: Counter[str] = Counter()
+    for b_item in book.items.values():
+        if b_item["kind"] == "context_binding":
+            b_card = _card_or_snapshot(book, b_item)
+            sid = b_card.get("skillId") if b_card else None
+            if isinstance(sid, str):
+                binding_counts[sid] += 1
+
     rows: list[dict[str, Any]] = []
     for rec_id, item in book.items.items():
         if item["kind"] != "context_proposal":

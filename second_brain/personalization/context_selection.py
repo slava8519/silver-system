@@ -5,15 +5,17 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 import json
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..core import storage
 from .context_cards import parse_context_card
 from .context_model import (
     CONTEXT_OPERATIONS, MAX_CANDIDATES, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, PURPOSE_VALUES,
     RESOLVE_MAX_BYTES, RESOLVE_MAX_SKILLS, context_digest, normalize_group_key,
     parse_strict_utc, selection_query_revision, validate_hex64, validate_target_shape, validate_uuidv4,
 )
-from .context_repo import ContextBook, card_path_for, version_path
+from .context_repo import ContextBook, card_path_for, mark_load_error, read_bytes_fast, verify_card_bytes, version_path
 
 _OPERATION_SET: frozenset[str] = frozenset(CONTEXT_OPERATIONS)
 _AUDIENCE_SET: frozenset[str] = frozenset(("owner", "third_party", "unknown"))
@@ -104,6 +106,56 @@ def _fatal_status(book: ContextBook) -> str:
     if "context.incompatible" in book.issues and not (book.issues & {"context.damaged", "context.missing_pair", "context.unpaired"}):
         return "incompatible"
     return "damaged"
+
+
+def _read_lazy_bytes(book: ContextBook, path: Path) -> tuple[bytes | None, bool]:
+    if path in book.changes:
+        return book.changes[path], False
+    if path in book.raw:
+        return book.raw[path], False
+    if not book.lazy_selection:
+        return None, False
+    versions: storage.PreviousVersions = book.pending_versions or {}
+    try:
+        raw = read_bytes_fast(path, versions)
+    except FileNotFoundError:
+        return None, False
+    except OSError as exc:
+        mark_load_error(book, exc)
+        return None, True
+    book.raw[path] = raw
+    return raw, False
+
+
+def _ensure_skill_for_selection(book: ContextBook, skill_id: str, s_item: Mapping[str, Any]) -> dict[str, Any] | None:
+    if not book.lazy_selection or skill_id in book.cards or skill_id in book.review:
+        return _approved_snapshot(book, skill_id, s_item)
+    cp = card_path_for(book.root, "context_skill", skill_id)
+    md_raw, io_err = _read_lazy_bytes(book, cp)
+    if io_err:
+        return None
+    if md_raw is None:
+        book.add_issue("context.missing_pair")
+        book.review.add(skill_id)
+        parsed: dict[str, Any] | None = None
+    else:
+        parsed = verify_card_bytes(book, skill_id, s_item, md_raw)
+    if parsed is not None:
+        return parsed
+    vp = version_path(book.root, skill_id, int(s_item["version"]))
+    _, snap_err = _read_lazy_bytes(book, vp)
+    if snap_err:
+        return None
+    return _approved_snapshot(book, skill_id, s_item)
+
+
+def _ensure_record_revision(book: ContextBook, rec_id: str, item: Mapping[str, Any]) -> str:
+    rev = book.revisions.get(rec_id)
+    if rev is not None:
+        return rev
+    rev = book.compute_record_revision(rec_id, item)
+    book.revisions[rec_id] = rev
+    return rev
 
 
 def _approved_snapshot(book: ContextBook, rec_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -246,9 +298,6 @@ def _evaluate_applicable(
             return {"status": "needs_review"}
         if s_item["status"] != "active":
             continue
-        s_card = _approved_snapshot(book, skill_id, s_item)
-        if s_card is None:
-            return {"status": "needs_review"}
 
         valid_until = b_card.get("validUntil")
         if isinstance(valid_until, str):
@@ -263,13 +312,26 @@ def _evaluate_applicable(
         if parse_strict_utc(s_approved_at) > now_dt:
             expiry_boundary.append(["approvedAt", skill_id, s_approved_at, False])
             continue
+        s_card = _ensure_skill_for_selection(book, skill_id, s_item)
+        if book.fatal:
+            return {"status": _fatal_status(book)}
+        if s_card is None:
+            return {"status": "needs_review"}
         if rec_id in book.review or skill_id in book.review or b_item.get("brokenScope"):
             return {"status": "needs_review"}
+        if book.lazy_selection and book.scope_checker is not None:
+            try:
+                res = book.scope_checker(b_card)
+                fp = res["scopeFingerprint"] if isinstance(res, Mapping) else str(res)
+                if fp != b_item.get("scopeFingerprint"):
+                    return {"status": "needs_review"}
+            except ValueError:
+                return {"status": "needs_review"}
         applicable.append((depth, int(b_card["order"]), rec_id, b_item, b_card, s_item, s_card))
 
     applicable.sort(key=lambda row: (row[0], row[1], row[2]))
     applicable_records = [
-        [r[3]["id"], book.revisions.get(r[3]["id"], ""), r[5]["id"], book.revisions.get(r[5]["id"], "")]
+        [r[3]["id"], _ensure_record_revision(book, r[3]["id"], r[3]), r[5]["id"], _ensure_record_revision(book, r[5]["id"], r[5])]
         for r in applicable
     ]
     expiry_boundary.sort()
@@ -301,6 +363,8 @@ def context_candidates(
     evaluated = _evaluate_applicable(book, norm_query, target_resolution)
     if evaluated["status"] != "ok":
         return {"status": evaluated["status"], "candidates": []}
+    if book.fatal:
+        return {"status": _fatal_status(book), "candidates": []}
 
     rev: str = evaluated["revision"]
     if norm_query["revision"] is not None and norm_query["revision"] != rev:
@@ -363,19 +427,23 @@ def _verify_record_pair_bytes(book: ContextBook, item: Mapping[str, Any], kind: 
     ):
         return "damaged"
     cp, vp = card_path_for(book.root, kind, rec_id), version_path(book.root, rec_id, ver)
-    card_raw, snap_raw = book.changes.get(cp, book.raw.get(cp)), book.changes.get(vp, book.raw.get(vp))
-    for raw_bytes, other_present in ((snap_raw, cp in book.raw or cp in book.changes), (card_raw, vp in book.raw or vp in book.changes)):
-        if isinstance(raw_bytes, bytes):
-            if context_digest(raw_bytes) != item["approvedDigest"]:
-                return "needs_review"
-            try:
-                parse_context_card(raw_bytes, expected_kind=kind, expected_id=rec_id, expected_version=ver)
-            except ValueError:
-                return "needs_review"
-        elif other_present:
-            return "needs_review"
-    if isinstance(card_raw, bytes) and (context_digest(card_raw) != item["digest"] or (isinstance(snap_raw, bytes) and card_raw != snap_raw)):
+    card_raw, card_err = _read_lazy_bytes(book, cp)
+    if card_err:
+        return "damaged"
+    snap_raw, snap_err = _read_lazy_bytes(book, vp)
+    if snap_err:
+        return "damaged"
+    if not isinstance(card_raw, bytes) or not isinstance(snap_raw, bytes):
         return "needs_review"
+    approved_digest = item["approvedDigest"]
+    if context_digest(snap_raw) != approved_digest or context_digest(card_raw) != item["digest"] or card_raw != snap_raw:
+        return "needs_review"
+    cached_card = book.cards.get(rec_id)
+    if not (isinstance(cached_card, Mapping) and cached_card.get("version") == ver and context_digest(card_raw) == approved_digest):
+        try:
+            parse_context_card(snap_raw, expected_kind=kind, expected_id=rec_id, expected_version=ver)
+        except ValueError:
+            return "needs_review"
     return None
 
 
@@ -448,12 +516,35 @@ def context_resolve(
     evaluated = _evaluate_applicable(book, norm_query, target_resolution)
     if evaluated["status"] != "ok":
         return {"status": evaluated["status"], "selected": [], "omitted": []}
+    if book.fatal:
+        return {"status": _fatal_status(book), "selected": [], "omitted": []}
 
     rev: str = evaluated["revision"]
     if norm_query["revision"] != rev:
         return {"status": "stale_revision", "revision": rev, "selected": [], "omitted": []}
 
     applicable: list[_CandidateRow] = evaluated["applicable"]
+    if len(applicable) > MAX_CANDIDATES:
+        full_bytes = _compact_json_bytes({
+            "status": "ok",
+            "revision": rev,
+            "chain": evaluated["chain"],
+            "total": len(applicable),
+            "offset": 0,
+            "nextOffset": None,
+            "candidates": [_candidate_entry(row) for row in applicable],
+        })
+        return {
+            "status": "over_budget",
+            "revision": rev,
+            "count": len(applicable),
+            "limit": MAX_CANDIDATES,
+            "bytes": full_bytes,
+            "byteLimit": PAGE_MAX_BYTES,
+            "hint": "narrow_scope",
+            "selected": [],
+            "omitted": [],
+        }
     raw_votes: Mapping[str, Any] = norm_query["votes"]
     required_when_ids = {row[2] for row in applicable if row[4]["match"] == "when"}
     if set(raw_votes.keys()) != required_when_ids or any(

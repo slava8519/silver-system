@@ -617,6 +617,32 @@ class StateSyncTests(unittest.TestCase):
                 self.assertEqual([w.result() for w in wfs], [6, 6])
                 self.assertEqual([r.result() for r in rfs], [15, 15, 15, 15])
 
+    def test_context_skills_single_pass_diagnostics_and_unreadable_parity_cs12(self) -> None:
+        from second_brain.vault import api as vault_api
+        storage.initialize(self.root)
+        rev = vault_api.context_owner_view(self.root)["revision"]
+        vault_api.context_apply_owner_action(self.root, {
+            "action": "save_pair", "skill": {"title": "Синхр", "body": "Текст."},
+            "binding": {"target": {"kind": "vault"}, "coverage": "subtree", "operations": ["analyze"], "match": "always"},
+        }, expected_revision=rev)
+        with patch.object(personalization, "check", wraps=personalization.check) as spy_p5, patch.object(
+            personalization, "check_context_issues", wraps=personalization.check_context_issues
+        ) as spy_ctx:
+            clean = check_vault(self.root)
+            self.assertEqual(clean["sync"], _CLEAN_SYNC)
+            self.assertEqual(spy_p5.call_args.kwargs.get("include_context"), False)
+            self.assertEqual(spy_ctx.call_count, 1)
+        ctx_dir = self.root / "Settings/Workflows/Context"
+        (ctx_dir / "Skills").mkdir(exist_ok=True)
+        for p in sorted(ctx_dir.rglob("*"), reverse=True):
+            p.unlink() if p.is_file() else p.rmdir()
+        ctx_dir.rmdir()
+        ctx_dir.write_text("not a dir", encoding="utf-8")
+        bad = check_vault(self.root)
+        self.assertEqual((bad["status"], bad["sync"]["complete"]), ("incomplete", False))
+        self.assertIn("preferences", bad["sync"]["incompleteFields"])
+        self.assertIn("state.unreadable", {i["code"] for i in bad["issues"]["items"]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 import unicodedata
 
 from ..personalization import api as personalization_api
@@ -59,66 +59,6 @@ def _read_regular_bytes(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _check_context_tree_readability(root: Path, folder: Path, report: Any) -> None:
-    stack: list[Path] = [folder]
-    while stack:
-        current = stack.pop()
-        if os.path.islink(current):
-            _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-            return
-        try:
-            with os.scandir(current) as stream:
-                entries = sorted(stream, key=lambda item: unicodedata.normalize("NFC", item.name))
-        except OSError:
-            _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Не удалось прочитать каталог ситуативных навыков.")
-            return
-        for entry in entries:
-            if entry.name == ".DS_Store" and not entry.is_symlink():
-                continue
-            ep = Path(entry.path)
-            if entry.is_symlink():
-                _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Обнаружена символическая ссылка в разделе ситуативных навыков.")
-                return
-            if entry.is_dir(follow_symlinks=False):
-                stack.append(ep)
-                continue
-            try:
-                if not entry.is_file(follow_symlinks=False):
-                    raise OSError("not file")
-                _read_regular_bytes(ep)
-            except OSError:
-                _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Не удалось прочитать файл ситуативных навыков.")
-                return
-
-
-def _check_workflows_context_if_present(root: Path, report: Any) -> None:
-    workflows = root / "Settings" / "Workflows"
-    try:
-        wf_info = os.lstat(workflows)
-    except FileNotFoundError:
-        return
-    except OSError:
-        _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-        return
-    if stat.S_ISLNK(wf_info.st_mode):
-        _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-        return
-    if not stat.S_ISDIR(wf_info.st_mode):
-        return
-    ctx_dir = workflows / "Context"
-    try:
-        ctx_info = os.lstat(ctx_dir)
-    except FileNotFoundError:
-        return
-    except OSError:
-        _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-        return
-    if stat.S_ISLNK(ctx_info.st_mode) or not stat.S_ISDIR(ctx_info.st_mode):
-        _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-        return
-    _check_context_tree_readability(root, ctx_dir, report)
-
-
 def check_preferences_bucket(
     root: Path,
     ep: Path,
@@ -126,7 +66,7 @@ def check_preferences_bucket(
     *,
     raw_checker: Callable[..., None],
 ) -> None:
-    """Check Settings/State/preferences/ while validating context/ and Settings/Workflows/Context/ recursively."""
+    """Check Settings/State/preferences/ without walking context/ or Settings/Workflows/Context/."""
     if os.path.islink(ep):
         _emit_unreadable(root, report, group=_UNREADABLE_GROUP_P5, message="Недоступный каталог состояния.")
         return
@@ -146,7 +86,6 @@ def check_preferences_bucket(
             redact_path=root / "Settings",
             group=_UNREADABLE_GROUP_P5,
         )
-        _check_workflows_context_if_present(root, report)
         return
 
     p5_unreadable = False
@@ -157,9 +96,6 @@ def check_preferences_bucket(
         if entry.name == "context":
             if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
                 _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
-            else:
-                _check_context_tree_readability(root, entry_path, report)
-                _check_workflows_context_if_present(root, report)
             continue
         if p5_unreadable:
             continue
@@ -173,19 +109,10 @@ def check_preferences_bucket(
 
 
 def check_context_sync(root: Path, report: Any) -> None:
-    """Run context-skills integrity diagnostics and emit findings without personalization. prefix."""
-    _check_workflows_context_if_present(root, report)
-
-    def _scope_checker(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
-        target = (
-            target_or_binding["target"]
-            if "target" in target_or_binding and "kind" not in target_or_binding
-            else target_or_binding
-        )
-        return context_targets.resolve_target_chain(root, target, use_lock=False)
-
-    result = personalization_api.check_context_issues(root, scope_checker=_scope_checker, use_lock=False)
-    if not result.get("complete", True):
+    """Run single-pass context-skills integrity diagnostics sharing one TargetResolverSession."""
+    session = context_targets.TargetResolverSession(root)
+    result = personalization_api.check_context_issues(root, scope_checker=session.scope_checker(), use_lock=False)
+    if not result.get("complete", True) or result.get("unreadable", False):
         _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message=_DEFAULT_CONTEXT_UNREADABLE_MSG)
     for issue in result.get("issues", ()):
         code = str(issue["code"])

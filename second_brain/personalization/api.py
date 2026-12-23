@@ -55,6 +55,7 @@ from .context_model import (
     validate_uuidv4 as validate_uuidv4,
     validate_valid_until as validate_valid_until,
 )
+from .context_fast_load import load_context_selection_book as load_context_selection_book
 from .context_proposals import (
     ScopeResolver as ScopeResolver,
     compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
@@ -65,9 +66,10 @@ from .context_proposals import (
 )
 from .context_repo import (
     ContextBook as ContextBook,
+    ScopeChecker as ScopeChecker,
     check_context_issues as check_context_issues,
     is_context_rel_path,
-    load_context as load_context_book,
+    load_context,
     read_context_control_status as read_context_control_status,
 )
 from .context_selection import (
@@ -113,6 +115,32 @@ from .repository import (
 )
 from .selection import empty, resolve, validate_query
 from .transitions import create, fresh, prune, reconcile, same_slot, valid
+
+
+def load_context_book(
+    root: Path,
+    *,
+    now: str | None = None,
+    scope_checker: ScopeChecker | None = None,
+    require_scopes: bool = True,
+    use_lock: bool = False,
+    fast: bool = False,
+) -> ContextBook:
+    """Load ContextBook cleanly without writing anything on empty/read-only vaults."""
+    if fast:
+        return load_context_selection_book(
+            root,
+            now=now,
+            scope_checker=scope_checker,
+            use_lock=use_lock,
+        )
+    return load_context(
+        root,
+        now=now,
+        scope_checker=scope_checker,
+        require_scopes=require_scopes,
+        use_lock=use_lock,
+    )
 
 
 def check(root: Path, *, include_context: bool = True) -> list[str]:
@@ -362,6 +390,7 @@ __all__ = [
     "context_verify",
     "inspect_context_card",
     "load_context_book",
+    "load_context_selection_book",
     "normalize_group_key",
     "owner_apply",
     "owner_preview",

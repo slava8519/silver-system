@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from second_brain.catalog import api as catalog
 from second_brain.core import evidence, fs_ops, link_sections, state_store, storage
+from second_brain.people import api as people_api
 from second_brain.reports import report_sources
 from second_brain.search import api as search
 from second_brain.vault import api as vault
@@ -194,3 +195,45 @@ class PersonalizationIsolationTests(unittest.TestCase):
         self.assertFalse(state.exists())
         self.assertFalse(storage.tx_journal(self.root).exists())
         self.assertEqual(control.read_bytes(), new)
+
+    def test_people_lookup_reads_headers_only_never_body_or_broken_card_cs38(self) -> None:
+        teams = people_api.Teams(self.root)
+        person = teams.create_person("Иван Петров", request_id="iso-p1")
+        team = teams.create("Команда Альфа", request_id="iso-t1")
+        proj_id = storage.read_record(storage.create(self.root, "project", "Проект Х"))["id"]
+        person_md = self.root / person["path"]
+        obs_marker = "OBS_SECRET_BODY_CS38_9941"
+        person_md.write_text(
+            person_md.read_text(encoding="utf-8") + f"\n## Личные наблюдения\n\n- 2026-05-01: {obs_marker}\n" + ("x" * 65536) + "\n",
+            encoding="utf-8",
+        )
+        (self.root / "People/Broken.md").write_text("---\ninvalid: [unclosed\n---\n", encoding="utf-8")
+
+        parsed_payloads: list[bytes] = []
+        real_parse = storage.parse_record
+        real_header = storage.read_header
+        header_calls = 0
+
+        def _spy_parse(path: Path, data: bytes, *args: object, **kwargs: object) -> object:
+            parsed_payloads.append(data)
+            self.assertNotIn(obs_marker.encode("utf-8"), data)
+            return real_parse(path, data, *args, **kwargs)  # type: ignore[arg-type]
+
+        def _spy_header(path: Path, *args: object, **kwargs: object) -> bytes:
+            nonlocal header_calls
+            header_calls += 1
+            return real_header(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        with (
+            patch.object(storage, "parse_record", side_effect=_spy_parse),
+            patch.object(storage, "read_header", side_effect=_spy_header),
+            patch.object(storage, "read_version", side_effect=AssertionError("read_version must not read non-pending People/*.md")),
+        ):
+            p_res = people_api.resolve_context_target(self.root, "person", person["id"])
+            t_res = people_api.resolve_context_target(self.root, "team", team["id"])
+            miss_res = people_api.resolve_context_target(self.root, "person", proj_id)
+            self.assertEqual((p_res["kind"], p_res["id"]), ("person", person["id"]))  # type: ignore[index]
+            self.assertEqual((t_res["kind"], t_res["id"]), ("team", team["id"]))  # type: ignore[index]
+            self.assertIsNone(miss_res)
+            self.assertGreaterEqual(header_calls, 3)
+            self.assertTrue(parsed_payloads)

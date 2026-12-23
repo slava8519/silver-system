@@ -572,6 +572,24 @@ class ContextSkillsSelectionTests(unittest.TestCase):
             self.assertEqual(cand_ok["status"], "ok")
             self.assertEqual([c["bindingId"] for c in cand_ok["candidates"]], [broad_bid])
 
+    def test_resolve_33_bindings_over_budget_narrow_scope_cs40(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            q_p = {"target": fx["targets"]["P"], "operation": "analyze", "audience": "owner", "purpose": "owner"}
+            for i in range(33):
+                sk = _seed_skill(root, title=f"Навык {i}", body=f"Тело {i}.")
+                _seed_binding(root, skill_id=sk, target=fx["targets"]["P"], coverage="self", match="when", condition=f"Когда {i}", order=i)
+            cand = _call_vault(vault_api.context_candidates, root, q_p, now=FIXED_NOW)
+            self.assertEqual((cand["status"], cand["count"], cand["limit"], cand["hint"]), ("over_budget", 33, 32, "narrow_scope"))
+            # Direct resolve/verify with 33 applicable bindings fails early with narrow_scope even without votes
+            res = _call_vault(vault_api.context_resolve, root, {**q_p, "revision": cand["revision"], "votes": {}}, now=FIXED_NOW)
+            self.assertEqual((res["status"], res["count"], res["limit"], res["byteLimit"], res["hint"]), ("over_budget", 33, 32, 4096, "narrow_scope"))
+            self.assertGreater(res["bytes"], 4096)
+            self.assertEqual((res["selected"], res["omitted"]), ([], []))
+            ver = _call_vault(vault_api.context_verify, root, {**q_p, "revision": cand["revision"], "votes": {}}, now=FIXED_NOW)
+            self.assertEqual((ver["status"], ver["count"], ver["limit"], ver["hint"]), ("over_budget", 33, 32, "narrow_scope"))
+
 
 if __name__ == "__main__":
     unittest.main()

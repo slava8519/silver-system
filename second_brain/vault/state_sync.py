@@ -617,9 +617,8 @@ def scan_state_sync(
     unreadable_kinds: Collection[str] = (), report_evidence_issues: Collection[str] = (), plan_seal_issues: Collection[str] = (),
 ) -> dict[str, Any]:
     """Perform full read-only state & archive synchronization checks across Settings/State and Archive/State."""
-    for code in sorted(set(personalization.check(root))):
-        if not code.startswith("context."):
-            _err(report, f"personalization.{code}", root / "Settings", "Проверьте настройки в разделе «Персонализация».", f"personalization:{code}")
+    for code in sorted(set(personalization.check(root, include_context=False))):
+        _err(report, f"personalization.{code}", root / "Settings", "Проверьте настройки в разделе «Персонализация».", f"personalization:{code}")
     context_state_sync.check_context_sync(root, report)
     live_map = dict(live_records or {})
     archived_ids, archived_records, archive_cards_complete = _scan_archive_cards(root, report)
