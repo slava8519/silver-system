@@ -49,12 +49,13 @@ def _display(fields: Mapping[str, Any], *, offset: int, limit: int, manual: bool
 
 def _metadata(
     root: Path, kind: str, identifier: str, plan_id: str | None, path: Path, record: Mapping[str, Any],
+    *, stored: bool = True,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": identifier, "kind": kind, "planId": plan_id, "title": record["title"],
         "path": path.relative_to(root).as_posix(), "revision": record["revision"],
     }
-    if kind == "group" and record.get("id"):
+    if kind == "group" and stored and record.get("id"):
         out["cardId"] = str(record["id"])
     return out
 
@@ -138,7 +139,8 @@ class GanttGroups:
         closed = closed_metadata(plan)
         if closed is None:
             target, data, record, _ = self._active_entry(plan_entry, kind, identifier)
-            return {**_metadata(self.root, kind, identifier, plan_id, target, record), "readOnly": False, "stored": data is not None}, _fields(record, root=self.root)
+            stored = data is not None
+            return {**_metadata(self.root, kind, identifier, plan_id, target, record, stored=stored), "readOnly": False, "stored": stored}, _fields(record, root=self.root)
         rows = frozen_rows(plan, closed)
         goals = (closed.get("okr") or {}).get("objectives", [])
         # Validate membership against the sealed plan even if the source card was renamed or removed.
@@ -229,8 +231,9 @@ class GanttGroups:
                 record = saved
             else:
                 values = _fields(record, root=self.root)
-            result = _metadata(self.root, kind, identifier, plan_id, path, record)
-            return {**result, "readOnly": False, "stored": before is not None or change is not None,
+            stored = before is not None or change is not None
+            result = _metadata(self.root, kind, identifier, plan_id, path, record, stored=stored)
+            return {**result, "readOnly": False, "stored": stored,
                     **visible_snapshot(self.root, _display(values, limit=5, offset=0))}
 
     def snapshot(self, plan_entry: CardEntry) -> dict[str, Any]:

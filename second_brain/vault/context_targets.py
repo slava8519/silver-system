@@ -40,6 +40,16 @@ _OPTIONAL_SCALARS: dict[str, tuple[str, ...]] = {
     "gantt_group": planning_api.GROUP_FIELDS, "weekly_review": (*storage.WEEKLY_REPORT_FIELDS, "closed_at"),
     "report_issue": reports_api.ISSUE_FIELDS, "report_series": reports_api.SERIES_FIELDS,
 }
+_PARENT_FIELDS_BY_KIND: dict[str, tuple[str, ...]] = {
+    "direction": (),
+    "project": ("direction",),
+    "note": ("direction",),
+    "task": ("project", "direction"),
+    "objective": ("direction", "plan_id"),
+    "key_result": ("direction", "objective_id"),
+    "weekly_review": ("plan_id",),
+    "plan": (),
+}
 _MANAGED_TYPES: frozenset[str] = frozenset(_SCOPES)
 
 
@@ -116,6 +126,11 @@ def _scope_fingerprint(entries: list[dict[str, Any]]) -> str:
 
 def _nonempty_str(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() and value.splitlines() == [value] else None
+
+
+def _parse_iso_dt(raw: str) -> datetime:
+    norm = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    return datetime.fromisoformat(norm)
 
 
 def _parse_template_version(raw: str) -> int | None:
@@ -219,7 +234,7 @@ def _read_managed_card(session: TargetResolverSession, expected_kind: str, ident
         raise ContextScopeError(f"Карточка {expected_kind} с ID {identifier} находится вне допустимого раздела.")
     try:
         data = storage.read_version(path, session.pending())
-        record, _ = (
+        record, header = (
             okr_api.parse_key_result(path, data)
             if expected_kind == "key_result"
             else storage.parse_record(path, data, kinds=(expected_kind,), optional_scalars=_OPTIONAL_SCALARS[expected_kind])
@@ -229,6 +244,14 @@ def _read_managed_card(session: TargetResolverSession, expected_kind: str, ident
         raise ContextScopeError(f"Не удалось прочитать карточку {expected_kind} с ID {identifier}.") from error
     if record["type"] != expected_kind or record["id"] != identifier:
         raise ContextScopeError(f"Карточка не соответствует ожидаемому типу {expected_kind}.")
+    field_lines = record.get("field_lines", {})
+    for key in _PARENT_FIELDS_BY_KIND.get(expected_kind, ()):
+        try:
+            storage.editable_scalar(record, header, key)
+        except ValueError as error:
+            raise ContextScopeError(f"Некорректное нескалярное поле {key} в карточке {expected_kind}.") from error
+        if key in field_lines and _nonempty_str(record.get(key)) is None:
+            raise ContextScopeError(f"Некорректное или пустое поле {key} в карточке {expected_kind}.")
     rec_map = cast("Mapping[str, Any]", record)
     session.put_managed(expected_kind, identifier, rec_map)
     return rec_map
@@ -312,8 +335,8 @@ def _verify_weekly_review_period(wr_rec: Mapping[str, Any], closed: Mapping[str,
         raise ContextScopeError("Период недельного обзора не согласуется с границами закрытого снимка.")
     try:
         zone = timezone.utc if tz_name == "UTC" else ZoneInfo(tz_name)
-        plan_closed = datetime.fromisoformat(str(closed["closedAt"]))
-        wr_closed = datetime.fromisoformat(str(wr_rec["closed_at"])) if wr_rec.get("closed_at") is not None else None
+        plan_closed = _parse_iso_dt(str(closed["closedAt"]))
+        wr_closed = _parse_iso_dt(str(wr_rec["closed_at"])) if wr_rec.get("closed_at") is not None else None
     except (ValueError, TypeError, KeyError, ZoneInfoNotFoundError) as error:
         raise ContextScopeError("Некорректный часовой пояс или дата закрытия снимка.") from error
     if plan_closed.tzinfo is None or end_date > plan_closed.astimezone(zone).date():

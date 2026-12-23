@@ -504,7 +504,7 @@ def resolve_report_series_target(root: Path | str, series_id: str) -> dict[str, 
     checked_id(series_id)
     vault_root = Path(root).resolve()
     pending = storage.previous_versions(vault_root)
-    matches: list[Record] = []
+    matches: list[tuple[Record, bytes]] = []
     for path in storage.versioned_paths(vault_root, (SERIES,), pending):
         if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
             continue
@@ -513,13 +513,35 @@ def resolve_report_series_target(root: Path | str, series_id: str) -> dict[str, 
         if not storage.header_has(header, b"id:", series_id):
             continue
         try:
-            rec, _ = storage.parse_record(path, data, kinds=("report_series",), optional_scalars=SERIES_FIELDS)
+            rec, rec_header = storage.parse_record(path, data, kinds=("report_series",), optional_scalars=SERIES_FIELDS)
         except storage.UnmanagedMarkdown:
             continue
         if rec["id"] == series_id:
-            matches.append(rec)
+            matches.append((rec, rec_header))
     if len(matches) > 1:
         raise storage.ConflictError("invalid_scope")
     if not matches:
         return None
-    return {"id": series_id, "revision": matches[0]["revision"]}
+    rec, rec_header = matches[0]
+    field_lines = rec.get("field_lines", {})
+    for key in _SCHEDULE_FIELDS:
+        if key in field_lines:
+            try:
+                storage.editable_scalar(rec, rec_header, key)
+            except ValueError as error:
+                raise storage.ConflictError("invalid_scope") from error
+    try:
+        tpl_id = checked_id(rec.get("template_id"))
+        cadence = rec.get("cadence")
+        if not isinstance(cadence, str) or cadence not in (*_CADENCE_DAYS, *_CADENCE_MONTHS):
+            raise ValueError("Проверьте периодичность серии.")
+        start = rec.get("period_start")
+        if not isinstance(start, str):
+            raise ValueError("Укажите дату начала периода серии.")
+        boundary(day(start), cadence, 1)
+        versions = _versions(vault_root, tpl_id)
+        if not versions or resolve_report_template_target(vault_root, tpl_id, versions[0]) is None:
+            raise storage.ConflictError("invalid_scope")
+    except (ValueError, FileNotFoundError) as error:
+        raise storage.ConflictError("invalid_scope") from error
+    return {"id": series_id, "revision": rec["revision"]}

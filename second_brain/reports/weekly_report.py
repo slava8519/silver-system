@@ -49,6 +49,12 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _parse_iso_dt(raw: str) -> datetime:
+    if not isinstance(raw, str):
+        raise TypeError("Expected ISO datetime string.")
+    return datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw)
+
+
 def _is_loopback_host(hostname: str | None) -> bool:
     if not hostname:
         return False
@@ -85,7 +91,7 @@ def issue_catalog(root: str | Path, plan_id: str | None = None) -> tuple[list[Is
             else:
                 # Earlier issues derive the cutoff from their already closed plan.
                 close_time = Planning(root).view(record["plan_id"])["closedAt"]
-            closed_at = datetime.fromisoformat(close_time)
+            closed_at = _parse_iso_dt(close_time)
             if not closed_at.tzinfo or end < start:
                 continue
         except (ValueError, TypeError, KeyError, FileNotFoundError):
@@ -186,9 +192,9 @@ def _plan_snapshot(root: Path, identifier: str) -> Snapshot:
 
 def _prior_issue(root: Path, issues: list[Issue], current: WeeklyEvidence,
                  selection: str | None) -> tuple[Issue | None, Snapshot | None]:
-    cutoff = datetime.fromisoformat(current["closedAt"])
+    cutoff = _parse_iso_dt(current["closedAt"])
     earlier = [issue for issue in issues if issue["end"] < current["start"] and issue["timezone"] == current["timezone"]
-               and datetime.fromisoformat(issue["closedAt"]) < cutoff]
+               and _parse_iso_dt(issue["closedAt"]) < cutoff]
     if selection:
         selected = [issue for issue in earlier if issue["id"] == selection]
         if len(selected) != 1:
@@ -285,7 +291,7 @@ def _sources(root: Path, folder: Path, sources: list[WeeklySource], origin: str 
 def _render(root: Path, folder: Path, title: str, data: WeeklyEvidence, format_: dict[str, str],
             previous: Issue | None, origin: str | None) -> str:
     zone = timezone.utc if data["timezone"] == "UTC" else ZoneInfo(data["timezone"])
-    local_time = datetime.fromisoformat(data["closedAt"]).astimezone(zone)
+    local_time = _parse_iso_dt(data["closedAt"]).astimezone(zone)
     lines = ["# " + storage.markdown_label(title), "",
              f"События с {_display_date(data['start'], local_time.year)} по {_display_date(data['end'])} ({data['timezone']}).",
              "План " + storage.markdown_link(data["planTitle"], root / data["planPath"], folder)
@@ -523,7 +529,7 @@ def weekly_review(root: Path | str, plan_id: str, *, start: str | None = None, e
             for issue in issues:
                 if issue["planId"] != plan_id or issue["timezone"] != timezone_name:
                     continue
-                period = review_period(datetime.fromisoformat(issue["closedAt"]), start, end, timezone_name)
+                period = review_period(_parse_iso_dt(issue["closedAt"]), start, end, timezone_name)
                 if period == (issue["start"], issue["end"]):
                     if len(claimed[issue["id"]]) > 1:
                         raise storage.ConflictError("Один ID недельного обзора найден в нескольких файлах.")

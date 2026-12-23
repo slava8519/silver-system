@@ -296,7 +296,10 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                 from ...planning.api import GanttGroups
                 saved = GanttGroups(root).edit(data.pop("planId", None), kind, data.get("id", ""),
                                                {**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
-            return {key: saved[key] for key in ("id", "path", "revision", "latestTotal")}
+            return {
+                **{key: saved[key] for key in ("id", "path", "revision", "latestTotal")},
+                **({"cardId": saved["cardId"]} if "cardId" in saved else {}),
+            }
         if args.kind != "task":
             from ...planning.api import GanttGroups
             if not args.plan and args.kind != "key_result":

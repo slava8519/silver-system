@@ -102,19 +102,16 @@ def context_preview(
                 audience=audience,
                 without_personalization=without_p,
             )
-        norm_change = personalization_api.validate_proposal_change(
-            payload["change"],
-            allow_existing_id=True,
-            require_record_revision=True,
-            now=book.now,
-            require_future=True,
-        )
-        if norm_change["action"] in ("save_binding", "save_pair"):
-            try:
-                _resolve_target(vault_root, norm_change["binding"]["target"])
-            except context_targets.ContextScopeError:
-                return {"status": "invalid_scope"}
         try:
+            norm_change = personalization_api.validate_proposal_change(
+                payload["change"],
+                allow_existing_id=True,
+                require_record_revision=True,
+                now=book.now,
+                require_future=True,
+            )
+            if norm_change["action"] in ("save_binding", "save_pair"):
+                _resolve_target(vault_root, norm_change["binding"]["target"])
             return personalization_api.context_preview_proposal(
                 book,
                 change=payload["change"],
@@ -122,8 +119,8 @@ def context_preview(
                 without_personalization=without_p,
                 scope_resolver=_make_scope_checker(vault_root),
             )
-        except ValueError as exc:
-            if str(exc) == "invalid_scope":
+        except (context_targets.ContextScopeError, ValueError) as exc:
+            if isinstance(exc, context_targets.ContextScopeError) or str(exc) == "invalid_scope":
                 return {"status": "invalid_scope"}
             raise
 
@@ -150,16 +147,21 @@ def context_propose(
         if not _check_control_enabled(vault_root):
             return {"status": "disabled"}
         book = _load_book(vault_root, now, require_scopes=True)
-        res = personalization_api.context_propose_change(
-            book,
-            change=payload["change"],
-            revision=payload["revision"],
-            request_id=payload["requestId"],
-            audience=audience,
-            without_personalization=without_p,
-            scope_resolver=_make_scope_checker(vault_root),
-            channel=channel,
-        )
+        try:
+            res = personalization_api.context_propose_change(
+                book,
+                change=payload["change"],
+                revision=payload["revision"],
+                request_id=payload["requestId"],
+                audience=audience,
+                without_personalization=without_p,
+                scope_resolver=_make_scope_checker(vault_root),
+                channel=channel,
+            )
+        except (context_targets.ContextScopeError, ValueError) as exc:
+            if isinstance(exc, context_targets.ContextScopeError) or str(exc) == "invalid_scope":
+                return {"status": "invalid_scope"}
+            raise
         if res.get("status") == "proposed":
             book.publish()
         return res

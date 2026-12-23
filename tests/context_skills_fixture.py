@@ -263,7 +263,7 @@ def build_context_skills_vault(root: Path, *, fixed_now: str = FIXED_NOW) -> dic
         "objective_a": str(objective_a["id"]),
         "kr_standalone": str(kr_standalone["id"]),
         "kr_linked": str(kr_linked["id"]),
-        "gantt_group_a": str(gantt_group_a["id"]),
+        "gantt_group_a": str(gantt_group_a["cardId"]),
         "gantt_group_a_key": group_key,
         "weekly_review_a": str(weekly_review_a["id"]),
         "report_series_a": str(series_a["id"]),

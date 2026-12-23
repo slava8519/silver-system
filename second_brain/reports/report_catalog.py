@@ -13,7 +13,8 @@ from ..core import state_store, storage
 from ..core.types import Record
 from . import report_sources
 from .report_formats import (ISSUE_FIELDS, Row, Result, Sources, catalog_records, checked_id, checked_text,
-                             content_hash, page_of, require_fields, template_path, version_number)
+                             content_hash, page_of, require_fields, resolve_report_template_target,
+                             template_path, version_number)
 from .report_content import approval_state, editorial_status, issue_content, review_evidence
 from .weekly_report import issue_catalog, legacy_snapshot_links
 
@@ -208,7 +209,7 @@ def resolve_report_issue_target(root: Path | str, kind: str, identifier: str) ->
     checked_id(identifier)
     vault_root = Path(root).resolve()
     pending = storage.previous_versions(vault_root)
-    matches: list[Record] = []
+    matches: list[tuple[Record, bytes]] = []
     optional = tuple(dict.fromkeys((*ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
     for path in storage.versioned_paths(vault_root, ("Reports",), pending):
         if any(part.startswith(".") for part in path.relative_to(vault_root).parts):
@@ -218,18 +219,43 @@ def resolve_report_issue_target(root: Path | str, kind: str, identifier: str) ->
         if not storage.header_has(header, b"id:", identifier):
             continue
         try:
-            rec, _ = storage.parse_record(
+            rec, rec_header = storage.parse_record(
                 path, data, kinds=("report_issue", "weekly_review"), optional_scalars=optional,
             )
         except storage.UnmanagedMarkdown:
             continue
         if rec["id"] == identifier:
-            matches.append(rec)
+            matches.append((rec, rec_header))
     if len(matches) > 1:
         raise storage.ConflictError("invalid_scope")
-    if not matches or matches[0]["type"] != kind:
+    if not matches or matches[0][0]["type"] != kind:
         return None
-    rec = matches[0]
+    rec, rec_header = matches[0]
+    field_lines = rec.get("field_lines", {})
+    parent_key = "series_id" if kind == "report_issue" else "plan_id"
+    if parent_key in field_lines:
+        try:
+            storage.editable_scalar(rec, rec_header, parent_key)
+        except ValueError as error:
+            raise storage.ConflictError("invalid_scope") from error
+        parent_val = rec.get(parent_key)
+        if not isinstance(parent_val, str) or not parent_val.strip() or parent_val.splitlines() != [parent_val]:
+            raise storage.ConflictError("invalid_scope")
+    if kind == "report_issue":
+        for key in ("template_id", "template_version"):
+            if key in field_lines:
+                try:
+                    storage.editable_scalar(rec, rec_header, key)
+                except ValueError as error:
+                    raise storage.ConflictError("invalid_scope") from error
+        try:
+            tpl_id = checked_id(rec.get("template_id"))
+            tpl_ver = version_number(rec.get("template_version"))
+            template = resolve_report_template_target(vault_root, tpl_id, tpl_ver)
+        except (ValueError, FileNotFoundError) as error:
+            raise storage.ConflictError("invalid_scope") from error
+        if template is None:
+            raise storage.ConflictError("invalid_scope")
     state_store.apply_revision(vault_root, rec)
     return {
         "kind": kind,

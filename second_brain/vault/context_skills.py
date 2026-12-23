@@ -91,7 +91,16 @@ def _run_context_selection(
 ) -> dict[str, Any]:
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
-        norm = personalization_api.validate_candidates_query(query) if action == "candidates" else personalization_api.validate_resolve_query(query)
+        try:
+            norm = (
+                personalization_api.validate_candidates_query(query)
+                if action == "candidates"
+                else personalization_api.validate_resolve_query(query)
+            )
+        except ValueError as exc:
+            if str(exc) == "invalid_scope":
+                return _empty_selection_result(action, "invalid_scope")
+            raise
         if norm["audience"] != "owner" or norm["withoutPersonalization"]:
             return _empty_selection_result(action, "disabled")
         ctrl_status = personalization_api.read_context_control_status(vault_root, use_lock=False)

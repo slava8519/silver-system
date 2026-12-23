@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, Mapping
 import unittest
 from unittest.mock import patch
+import uuid
 
 from second_brain.core import storage
 from second_brain.mcp_server import SecondBrainMCPServer
@@ -534,6 +535,38 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
             fixed_res = _subprocess_cli(root, "personalization", "check")
             self.assertEqual(fixed_res.returncode, 0, fixed_res.stderr)
             self.assertEqual(json.loads(fixed_res.stdout), {"status": "ok", "issues": []})
+
+    def test_cli_uniform_invalid_scope_across_shape_and_lookup_cs34(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            rev = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
+            bad_targets = (
+                ("bad_shape", {"kind": "source", "id": fx["ids"]["Blue"], "sourceKey": "bad key!"}),
+                ("bad_lookup", {"kind": "source", "id": fx["ids"]["Blue"], "sourceKey": "nonexistent_key"}),
+            )
+            for label, bad_target in bad_targets:
+                change = {
+                    "action": "save_pair",
+                    "skill": {"title": "Неверная цель", "body": "Текст."},
+                    "binding": {"target": bad_target, "coverage": "self", "operations": ["analyze"], "match": "always"},
+                }
+                commands = (
+                    ("candidates", {"target": bad_target, "operation": "analyze", "audience": "owner", "purpose": "owner"}),
+                    ("resolve", {"target": bad_target, "operation": "analyze", "audience": "owner", "purpose": "owner", "revision": rev, "votes": {}}),
+                    ("verify", {"target": bad_target, "operation": "analyze", "audience": "owner", "purpose": "owner", "revision": rev, "votes": {}}),
+                    ("preview", {"audience": "owner", "change": change}),
+                    ("propose", {"audience": "owner", "change": change, "revision": rev, "requestId": str(uuid.uuid4())}),
+                )
+                for action, payload in commands:
+                    with self.subTest(case=label, action=action):
+                        res = run_cli(
+                            root, "personalization", "context", action, "--stdin",
+                            stdin=json.dumps(payload, ensure_ascii=False), json_flag=True,
+                        )
+                        self.assertEqual(res.returncode, 0, (label, action, res.stderr, res.stdout))
+                        parsed = json.loads(res.stdout)
+                        self.assertEqual(parsed.get("status"), "invalid_scope", (label, action, parsed))
 
 
 if __name__ == "__main__":
