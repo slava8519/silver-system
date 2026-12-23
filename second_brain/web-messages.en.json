@@ -1291,5 +1291,11 @@
   "Направление ключевого результата не совпадает с направлением его цели.": "The key result direction does not match its objective direction.",
   "Каталог хранилища не найден.": "Vault directory was not found.",
   "Не удалось однозначно подтвердить {0} с ID {1}.": "Could not uniquely verify {0} with ID {1}.",
-  "Обнаружен цикл в цепочке принадлежности цели.": "Cycle detected in target ownership chain."
+  "Обнаружен цикл в цепочке принадлежности цели.": "Cycle detected in target ownership chain.",
+  "Проверьте настройки ситуативных навыков в разделе «Персонализация».": "Check context skill settings in Personalization.",
+  "Не удалось прочитать настройки ситуативных навыков в разделе «Персонализация».": "Could not read context skill settings in Personalization.",
+  "Недоступный каталог состояния.": "The state directory is unreadable.",
+  "Не удалось прочитать каталог структурированного состояния.": "Could not read the structured state directory.",
+  "Недоступный каталог ситуативных навыков.": "The context skills directory is unreadable.",
+  "Не удалось прочитать файл служебного состояния.": "Could not read the service state file."
 }

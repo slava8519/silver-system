@@ -233,7 +233,11 @@ export function openContextSimulation(ctx, target, initialOp = "analyze") {
       renderSimulationOutcome(outcomeBox, res, candMap, ctx.targetTitles);
     } catch (error) {
       if (!form.isConnected) return;
-      outcomeBox.replaceChildren(notice(describeContextError(error)));
+      if (error?.payload?.status) {
+        renderSimulationOutcome(outcomeBox, error.payload, candMap, ctx.targetTitles);
+      } else {
+        outcomeBox.replaceChildren(notice(describeContextError(error)));
+      }
     } finally {
       if (form.isConnected) runBtn.disabled = !activeRevision;
     }

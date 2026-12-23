@@ -306,7 +306,11 @@ class ContextSkillsWebTest(unittest.TestCase):
         d2 = self.request("detail", {"id": sid})
         self.assertEqual((d2["version"], d2["body"], d2["bindingCount"]), (2, "Обновлённое тело v2.", 2))
         d1 = self.request("detail", {"id": sid, "version": 1})
-        self.assertEqual((d1["version"], d1["body"]), (1, "Проверь блокеры и тестирование."))
+        self.assertEqual(
+            (d1["version"], d1["requestedVersion"], d1["body"]),
+            (2, 1, "Проверь блокеры и тестирование."),
+        )
+        self.assertIn("selectedText", d1)
 
         # Manual simulation via candidates & resolve matches CLI without writing files.
         cand_query = {"target": self.fx["targets"]["P"], "operation": "analyze", "audience": "owner", "purpose": "owner"}

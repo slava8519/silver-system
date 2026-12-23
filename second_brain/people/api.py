@@ -30,6 +30,7 @@ from .refresh_people import refresh_people as refresh_people
 from .target_lookup import PeopleTargetIndex as PeopleTargetIndex
 from .target_lookup import index_people_targets as index_people_targets
 from .target_lookup import resolve_context_target as resolve_context_target
+from .target_lookup import resolve_context_target_title as resolve_context_target_title
 from .target_lookup import resolve_indexed_context_target as resolve_indexed_context_target
 from .teams import CONTEXT_MARKERS as CONTEXT_MARKERS
 from .teams import LEADS_HEADING as LEADS_HEADING
@@ -111,6 +112,7 @@ __all__ = [
     "require_revision",
     "require_shared_sources",
     "resolve_context_target",
+    "resolve_context_target_title",
     "resolve_event_source",
     "resolve_indexed_context_target",
     "selected_id",

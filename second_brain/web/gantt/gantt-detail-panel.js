@@ -151,6 +151,8 @@ export function projectInspector(ui, {project, facts, root, deselect, afterSave,
       api: api || ui.api,
       target: {kind: project.type === "direction" ? "direction" : "project", id: project.id},
       targetTitle: project.title || project.id,
+      directionId: project.direction || "",
+      directionTitle: project.directionTitle || "",
       root: root || "",
       vaultName: vault || project.vaultName || "",
       compact: true,
@@ -164,7 +166,7 @@ export function projectInspector(ui, {project, facts, root, deselect, afterSave,
 }
 
 function appendInspectorContextSkills(ui, facts, settings, hasCard) {
-  const {task, group, root, mountContextSkills} = settings;
+  const {task, row, group, root, mountContextSkills} = settings;
   if (group?.kind === "group" && task.stored === false) {
     facts.append(ui.node("p", "ctx-virtual-hint",
       uiText("Связанные навыки: карточка группы создаётся при первом сохранении сводки, события или зависимости в плане.")));
@@ -184,6 +186,8 @@ function appendInspectorContextSkills(ui, facts, settings, hasCard) {
     api,
     target,
     targetTitle: task.title || group?.title || target.id,
+    directionId: row?.direction || task?.direction || group?.direction || "",
+    directionTitle: row?.directionTitle || task?.directionTitle || group?.directionTitle || "",
     root: root || "",
     vaultName: settings.vault || "",
     compact: true,

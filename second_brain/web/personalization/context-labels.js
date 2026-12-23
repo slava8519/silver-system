@@ -39,6 +39,8 @@ export const contextStatuses = {
   proposed: uiText("Ждёт решения"),
   accepted: uiText("Принято"),
   rejected: uiText("Отклонено"),
+  forgotten: uiText("Забыто"),
+  configured: uiText("Настроено"),
 };
 
 export const contextOperations = {
@@ -142,6 +144,30 @@ export function sameTarget(a, b) {
   return Boolean(a && b && targetKey(a) === targetKey(b));
 }
 
+export function bindingSkillStatusLabel(skillStatus) {
+  if (skillStatus === "paused") return uiText("На паузе (навык)");
+  if (skillStatus === "revoked") return uiText("Отозван навык");
+  if (skillStatus === "needs_review") return uiText("Требует сверки (навык)");
+  return uiText("Недоступен навык");
+}
+
+export function mergeTargetTitles(map, serverTitles) {
+  if (!serverTitles || typeof serverTitles !== "object") return map;
+  const entries = serverTitles instanceof Map ? serverTitles.entries() : Object.entries(serverTitles);
+  if (map instanceof Map) {
+    for (const [k, v] of entries) {
+      if (typeof v === "string" && v) map.set(k, v);
+    }
+    return map;
+  }
+  if (map && typeof map === "object") {
+    for (const [k, v] of entries) {
+      if (typeof v === "string" && v) map[k] = v;
+    }
+  }
+  return map;
+}
+
 export function buildTargetLabel(target, titleMap = null) {
   if (!target || typeof target !== "object") return "—";
   if (target.kind === "vault") return contextTargetKinds.vault;
@@ -187,6 +213,9 @@ export function fromLocalDateTimeInput(localValue) {
 }
 
 export function describeContextError(error) {
+  if (typeof error?.payload?.message === "string" && error.payload.message.trim()) {
+    return error.payload.message;
+  }
   const code = error?.payload?.code || error?.payload?.error || error?.message || "";
   const messages = {
     invalid_fields: uiText("Проверьте заполненные поля и ограничения длины."),
@@ -308,7 +337,8 @@ export function formatSnapshotSummary(snap, targetTitles) {
     parts.push(snap.records.map(r => formatSnapshotSummary(r, targetTitles)).join("; "));
   }
   if (snap.title) parts.push(snap.title);
-  if (snap.status) parts.push(contextStatuses[snap.status] || snap.status);
+  const recordsShareStatus = Array.isArray(snap.records) && snap.records.length > 0 && snap.records.every(r => r?.status === snap.status);
+  if (snap.status && !recordsShareStatus) parts.push(contextStatuses[snap.status] || snap.status);
   if (snap.version != null && !snap.record) parts.push(`v${snap.version}`);
   if (snap.target) parts.push(buildTargetLabel(snap.target, targetTitles));
   if (snap.match) parts.push(snap.match === "always" ? contextMatches.always : snap.condition || contextMatches.when);

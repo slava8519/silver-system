@@ -1,14 +1,15 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, labelled, link, node, notice, option} from "../shared/dom.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
-import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {
-  buildTargetLabel, contextActions, contextCoverages, contextMatches, contextOrigins, contextPurposes,
-  contextStatuses, contextTargetKinds, describeContextError, formatContextDateTime, formatOperationsLabel,
-  TARGET_KINDS, targetKey,
+  bindingSkillStatusLabel, buildTargetLabel, contextActions, contextCoverages, contextMatches, contextOrigins,
+  contextPurposes, contextStatuses, contextTargetKinds, describeContextError, formatContextDateTime,
+  formatOperationsLabel, mergeTargetTitles, TARGET_KINDS, targetKey,
 } from "./context-labels.js";
 import {openContextEditor} from "./context-editor.js";
 import {openContextSimulation} from "./context-simulate.js";
+import {openContextDetail} from "./context-detail.js";
+
+export {describeContextError, mergeTargetTitles, openContextDetail};
 
 export function buildTargetTitlesMap(directions = [], projects = []) {
   const map = new Map();
@@ -54,173 +55,6 @@ function buildModeSwitches(ctx, state) {
   return panel;
 }
 
-function appendDetailLifecycleActions(actions, ctx, detail, shownVer, requestedVersion, session) {
-  const isBinding = detail.kind === "context_binding";
-  if (detail.kind === "context_proposal") {
-    if (detail.status === "proposed") {
-      actions.append(
-        button(uiText("Принять"), "button button-primary", () => { session.close(); openContextEditor(ctx, "accept", {id: detail.id}); }),
-        button(uiText("Уточнить и принять"), "button button-secondary", () => { session.close(); openContextEditor(ctx, "accept_edit", {id: detail.id}); }),
-      );
-    }
-    if (detail.status === "proposed" || detail.status === "needs_review") {
-      actions.append(button(uiText("Отклонить"), "button button-secondary", () => { session.close(); openContextEditor(ctx, "reject", {id: detail.id}); }));
-    }
-    if (detail.status !== "proposed") {
-      actions.append(button(uiText("Забыть"), "pager-action pref-forget", () => { session.close(); openContextEditor(ctx, "forget", {id: detail.id, kind: detail.kind}); }));
-    }
-    return;
-  }
-  if (detail.status === "needs_review") {
-    for (const recMode of detail.brokenScope ? ["confirm_scope", "accept_edit", "return_approved"] : ["accept_edit", "return_approved"]) {
-      if (recMode === "confirm_scope" && !isBinding) continue;
-      actions.append(button(contextActions[recMode], "button button-secondary", () => {
-        session.close();
-        openContextEditor(ctx, "reconcile", {id: detail.id, kind: detail.kind, brokenScope: detail.brokenScope, reconcileMode: recMode});
-      }));
-    }
-  } else if (detail.status === "revoked" || detail.status === "expired" || (requestedVersion != null && requestedVersion !== detail.version)) {
-    actions.append(button(uiText("Восстановить эту версию"), "button button-primary", () => {
-      session.close();
-      openContextEditor(ctx, "restore", {id: detail.id, version: shownVer, kind: detail.kind, validUntil: detail.fields?.validUntil});
-    }));
-  }
-  if (detail.status === "active" || detail.status === "paused") {
-    if (isBinding) {
-      actions.append(
-        button(uiText("Изменить связь"), "button button-secondary", () => {
-          session.close();
-          openContextEditor(ctx, "save_binding", {binding: {id: detail.id, revision: detail.revision, ...detail.fields}});
-        }),
-        button(uiText("Создать копию для этой карточки"), "button button-secondary", () => {
-          session.close();
-          openContextEditor(ctx, "fork", {binding: {id: detail.id, ...detail.fields}});
-        }),
-      );
-    } else {
-      actions.append(button(uiText("Изменить"), "button button-secondary", () => {
-        session.close();
-        openContextEditor(ctx, "save_skill", {skill: {id: detail.id, revision: detail.revision, title: detail.fields?.title, body: detail.body}});
-      }));
-    }
-    const act = detail.status === "active" ? "pause" : "resume";
-    actions.append(button(contextActions[act], "button button-secondary", () => {
-      session.close();
-      openContextEditor(ctx, act, {id: detail.id, kind: detail.kind});
-    }));
-  }
-  if (detail.status !== "revoked") {
-    actions.append(button(uiText("Отозвать"), "pager-action", () => { session.close(); openContextEditor(ctx, "revoke", {id: detail.id, kind: detail.kind}); }));
-  }
-  actions.append(button(uiText("Забыть"), "pager-action pref-forget", () => { session.close(); openContextEditor(ctx, "forget", {id: detail.id, kind: detail.kind}); }));
-}
-
-function renderBindingFieldsBox(statusEl, f, targetTitles) {
-  const box = el("div", {className: "pref-example"},
-    node("p", "", `${uiText("Область")}: ${buildTargetLabel(f.target, targetTitles)}`),
-    node("p", "", `${uiText("Охват")}: ${contextCoverages[f.coverage] || f.coverage}`),
-    node("p", "", `${uiText("Действие")}: ${formatOperationsLabel(f.operations)}`),
-    node("p", "", `${uiText("Назначение результата")}: ${contextPurposes[f.purpose] || f.purpose || "owner"}`),
-    node("p", "", `${uiText("Когда")}: ${f.match === "always" ? contextMatches.always : (f.condition || "")}`));
-  if (f.group) box.append(node("p", "", `${uiText("Группа правил")}: ${f.group}`));
-  if (f.validUntil) box.append(node("p", "", `${uiText("До ")}${formatContextDateTime(f.validUntil)}`));
-  statusEl.append(box);
-}
-
-export function openContextDetail(ctx, item) {
-  if (editorDialogOpen()) return null;
-  const content = el("div", {className: "pref-grid ctx-detail"});
-  const statusEl = el("div", {className: "ctx-detail-body"}, node("p", "muted", uiText("Загружаем карточку…")));
-  content.append(statusEl);
-  const closeBtn = button(uiText("Закрыть"), "button button-secondary", () => session.requestClose());
-  const kindLabel = item.kind === "context_skill" ? uiText("Ситуативный навык")
-    : item.kind === "context_proposal" ? uiText("Предложение навыка") : uiText("Привязка навыка");
-  const session = openEditorDialog({
-    title: item.title || item.skillTitle || contextActions[item.action] || item.id,
-    context: kindLabel,
-    content,
-    size: "full",
-    trigger: ctx.trigger,
-  });
-
-  async function loadVersion(version = null) {
-    statusEl.replaceChildren(node("p", "muted", uiText("Загружаем карточку…")));
-    try {
-      const payload = version != null ? {id: item.id, version} : {id: item.id};
-      const detail = await ctx.request("detail", payload);
-      if (!content.isConnected) return;
-      renderDetailBody(detail, version);
-    } catch (error) {
-      if (content.isConnected) statusEl.replaceChildren(notice(describeContextError(error)));
-    }
-  }
-
-  function renderDetailBody(detail, requestedVersion) {
-    statusEl.replaceChildren();
-    const meta = el("div", {className: "ctx-badges"},
-      node("span", "ctx-badge", contextStatuses[detail.status] || detail.status),
-      detail.version != null ? node("span", "muted", `v${detail.version}`) : null,
-      node("span", "muted", contextOrigins[detail.origin] || detail.origin));
-    if (detail.cardPath && (ctx.root || ctx.vault)) {
-      const href = ctx.root ? obsidianOpenUrl({root: ctx.root, path: detail.cardPath}) : obsidianOpenUrl({vault: ctx.vault, file: detail.cardPath});
-      meta.append(link(uiText("Открыть в Obsidian ↗"), href, "text-link obsidian-open-link"));
-    }
-    statusEl.append(meta, node("code", "pref-version", `${detail.id} · ${detail.revision}`));
-
-    if (Array.isArray(detail.versions) && detail.versions.length > 0) {
-      const verSel = el("select", {name: "detailVersion"});
-      for (const v of [...detail.versions].sort((a, b) => b.version - a.version)) {
-        const suffix = v.unavailable ? ` (${uiText("недоступна")})` : v.version === detail.version ? ` (${uiText("текущая")})` : "";
-        const opt = option(String(v.version), `v${v.version}${suffix}`);
-        if (v.unavailable) opt.disabled = true;
-        verSel.append(opt);
-      }
-      verSel.value = String(requestedVersion ?? detail.version);
-      verSel.addEventListener("change", () => loadVersion(Number(verSel.value)));
-      statusEl.append(labelled(uiText("Версия снимка"), verSel));
-    }
-
-    const change = detail.fields?.change;
-    if (detail.kind === "context_proposal" && change) {
-      statusEl.append(node("p", "muted", `${uiText("Действие")}: ${contextActions[change.action] || change.action}`));
-      if (detail.baseRevision) statusEl.append(node("p", "muted", `${uiText("Базовая ревизия")}: ${detail.baseRevision.slice(0, 12)}…`));
-      if (change.binding?.target) renderBindingFieldsBox(statusEl, change.binding, ctx.targetTitles);
-    }
-    if (detail.body != null) {
-      statusEl.append(node("h3", "", uiText("Текст методики")), node("pre", "ctx-sim-body", detail.body));
-    } else if (detail.fields?.target) {
-      renderBindingFieldsBox(statusEl, detail.fields, ctx.targetTitles);
-    }
-    if (detail.kind === "context_proposal" && detail.status === "needs_review" && detail.currentText) {
-      statusEl.append(node("p", "pref-caution", uiText("Файл предложения изменился или повреждён. Простое принятие заблокировано.")),
-        node("pre", "ctx-sim-body", detail.currentText));
-    } else if (detail.approvedText && detail.currentText && detail.approvedText !== detail.currentText) {
-      statusEl.append(el("div", {className: "pref-pair ctx-diff"},
-        el("div", {}, node("span", "muted", uiText("Одобрено")), node("pre", "ctx-sim-body", detail.approvedText)),
-        el("div", {}, node("span", "muted", uiText("В файле")), node("pre", "ctx-sim-body", detail.currentText))));
-    }
-
-    const actions = el("div", {className: "work-tools"});
-    const shownVer = Number(requestedVersion ?? detail.version ?? 1);
-    appendDetailLifecycleActions(actions, ctx, detail, shownVer, requestedVersion, session);
-    actions.append(closeBtn);
-    statusEl.append(actions);
-
-    if (Array.isArray(detail.events) && detail.events.length) {
-      const evBox = el("details", {className: "pref-details"}, node("summary", "", uiText("История изменений · ") + detail.events.length));
-      for (const ev of [...detail.events].reverse()) {
-        const label = contextActions[ev.action] || ev.action;
-        const ver = ev.version ? ` · v${ev.version}` : "";
-        evBox.append(node("p", "muted", `${formatContextDateTime(ev.at)} · ${label}${ver}`));
-      }
-      statusEl.append(evBox);
-    }
-  }
-
-  loadVersion();
-  return session;
-}
-
 export function renderContextProposalCard(ctx, item) {
   const card = el("article", {className: "ctx-card", dataset: {status: item.status, kind: "context_proposal", id: item.id}});
   const statusLabel = contextStatuses[item.status] || item.status;
@@ -255,9 +89,12 @@ export function renderContextProposalCard(ctx, item) {
 function renderContextCard(ctx, state, item, onFilterSkill) {
   const isSkill = item.kind === "context_skill";
   const card = el("article", {className: "ctx-card", dataset: {status: item.status, kind: item.kind, id: item.id}});
-  const statusLabel = !state.enabled && item.status === "active"
+  let statusLabel = !state.enabled && item.status === "active"
     ? uiText("На паузе")
     : (contextStatuses[item.status] || item.status);
+  if (!isSkill && state.enabled && item.status === "active" && item.skillStatus != null && item.skillStatus !== "active") {
+    statusLabel = bindingSkillStatusLabel(item.skillStatus);
+  }
   const titleText = isSkill
     ? (item.title || item.id)
     : `${item.skillTitle || item.skillId || item.id}${item.skillVersion != null ? ` · v${item.skillVersion}` : ""}`;
@@ -297,10 +134,19 @@ function renderContextCard(ctx, state, item, onFilterSkill) {
     if (item.status === "active" && state.enabled) {
       tools.append(button(uiText("Почему так?"), "pager-action", () => openContextSimulation(ctx, item.target)));
     }
+    if (item.skillStatus != null && item.skillStatus !== "active" && item.skillId) {
+      tools.append(button(uiText("Открыть навык"), "button button-secondary", () =>
+        openContextDetail(ctx, {id: item.skillId, kind: "context_skill", title: item.skillTitle})));
+    }
   }
   if (item.status === "needs_review") {
+    const scopeProblem = Boolean(item.brokenScope || item.scopeMismatch);
     tools.append(button(uiText("Сверить"), "button button-secondary", () =>
-      openContextEditor(ctx, "reconcile", {id: item.id, kind: item.kind, brokenScope: item.brokenScope, reconcileMode: item.brokenScope ? "confirm_scope" : "accept_edit"})));
+      openContextEditor(ctx, "reconcile", {
+        id: item.id, kind: item.kind,
+        brokenScope: item.brokenScope, scopeMismatch: item.scopeMismatch,
+        reconcileMode: scopeProblem ? "confirm_scope" : "accept_edit",
+      })));
   } else if (item.status === "revoked" || item.status === "expired") {
     tools.append(button(uiText("Восстановить"), "button button-secondary", () =>
       openContextEditor(ctx, "restore", {id: item.id, version: item.version, kind: item.kind, validUntil: item.validUntil})));
@@ -381,6 +227,15 @@ function buildTargetFilterControls(filter, directions, projects, onApply) {
   });
   dirSel.addEventListener("change", () => { read(); onApply(); });
   projSel.addEventListener("change", () => { read(); onApply(); });
+  for (const input of [idInput, srcInput, verInput]) {
+    input.addEventListener("keydown", ev => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        read();
+        onApply();
+      }
+    });
+  }
   sync();
   return {
     row: el("div", {className: "ctx-target-filter"}, labelled(uiText("Область цели"), kindSel), dirWrap, projWrap, idWrap, srcWrap, verWrap),
@@ -388,13 +243,34 @@ function buildTargetFilterControls(filter, directions, projects, onApply) {
   };
 }
 
-export async function mountContextPanel(host, {
-  request, vault = "", root = "", directions = [], projects = [], onChanged = null,
-}) {
-  const filter = {
-    query: "", status: "", kind: "", skillId: "", skillTitle: "",
-    targetKind: "", targetId: "", sourceKey: "", templateVersion: 1, offset: 0, limit: 20,
+function initFilterFromParams(params) {
+  const get = k => (typeof params?.get === "function" ? params.get(k) : params?.[k]) || "";
+  const validStatuses = new Set(["active", "paused", "revoked", "expired", "needs_review"]);
+  const validKinds = new Set(["context_skill", "context_binding"]);
+  const status = get("status");
+  const kind = get("kind");
+  const targetKind = get("targetKind");
+  const tplVerRaw = Number(get("templateVersion"));
+  const offsetRaw = Number(get("offset"));
+  return {
+    query: get("query"),
+    status: validStatuses.has(status) ? status : "",
+    kind: validKinds.has(kind) ? kind : "",
+    skillId: get("skillId"),
+    skillTitle: get("skillTitle"),
+    targetKind: TARGET_KINDS.includes(targetKind) ? targetKind : "",
+    targetId: get("targetId"),
+    sourceKey: get("sourceKey"),
+    templateVersion: Number.isInteger(tplVerRaw) && tplVerRaw >= 1 ? tplVerRaw : 1,
+    offset: Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0,
+    limit: 20,
   };
+}
+
+export async function mountContextPanel(host, {
+  request, vault = "", root = "", directions = [], projects = [], params = null, onChanged = null,
+}) {
+  const filter = initFilterFromParams(params);
   const targetTitles = buildTargetTitlesMap(directions, projects);
   let seq = 0;
 
@@ -407,10 +283,13 @@ export async function mountContextPanel(host, {
       const payload = {offset: filter.offset, limit: filter.limit};
       if (filter.query.trim()) payload.query = filter.query.trim();
       if (filter.status) payload.status = filter.status;
+      if (filter.kind) payload.kind = filter.kind;
       if (filter.skillId) payload.skillId = filter.skillId;
       if (targetFilter) payload.target = targetFilter;
+      else if (filter.targetKind) payload.targetKind = filter.targetKind;
       const data = await request("view", payload);
       if (ticket !== seq || !host.isConnected) return;
+      if (data?.targetTitles) mergeTargetTitles(targetTitles, data.targetTitles);
       const ctx = {request, refresh, vault, root, directions, projects, targetTitles, revision: data.revision, items: data.items || [], skills: []};
       renderPanel(ctx, data, result, targetFilter);
       if (action && onChanged) onChanged(action, result);
@@ -446,8 +325,9 @@ export async function mountContextPanel(host, {
     const kindSel = el("select", {name: "ctxKind"});
     kindSel.append(option("", uiText("Навыки и привязки")), option("context_skill", uiText("Только навыки")), option("context_binding", uiText("Только привязки")));
     kindSel.value = filter.kind;
-    const targetCtl = buildTargetFilterControls(filter, directions, projects, () => { filter.offset = 0; refresh(); });
-    const applyFilter = () => {
+    let applyFilter = () => { filter.offset = 0; refresh(); };
+    const targetCtl = buildTargetFilterControls(filter, directions, projects, () => applyFilter());
+    applyFilter = () => {
       filter.query = searchInput.value;
       filter.status = statusSel.value;
       filter.kind = kindSel.value;
@@ -458,7 +338,7 @@ export async function mountContextPanel(host, {
     const searchBtn = button(uiText("Найти"), "button button-secondary", applyFilter);
     searchInput.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); applyFilter(); } });
     statusSel.addEventListener("change", applyFilter);
-    kindSel.addEventListener("change", () => { filter.kind = kindSel.value; renderPanel(ctx, data, null, targetFilter); });
+    kindSel.addEventListener("change", applyFilter);
 
     const filtersBar = el("div", {className: "ctx-filters"},
       labelled(uiText("Поиск"), searchInput), labelled(uiText("Статус"), statusSel),

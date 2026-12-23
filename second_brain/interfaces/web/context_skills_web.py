@@ -115,10 +115,7 @@ def _dispatch_context_route(
             raise ValueError("invalid_fields")
         if version is not None and (type(version) is not int or version < 1):
             raise ValueError("invalid_fields")
-        detail = vault_api.context_owner_detail(root, rec_id, version=version)
-        if version is not None:
-            detail = {**detail, "version": version}
-        return 200, detail
+        return 200, vault_api.context_owner_detail(root, rec_id, version=version)
     if route == "proposals":
         if set(data.keys()) - _PROPOSAL_KEYS:
             raise ValueError("invalid_fields")
@@ -195,6 +192,8 @@ def handle_context_request(
         raw_msg = str(exc)
         msg = raw_msg if _has_cyrillic(raw_msg) else _ERROR_MESSAGES[code]
         return _ERROR_STATUS[code], _error_payload(code, msg)
+    except vault_api.ConflictError:
+        return 409, _error_payload("conflict")
     except ValueError as exc:
         raw_code = str(exc)
         code = raw_code if raw_code in _ERROR_STATUS else "invalid_fields"

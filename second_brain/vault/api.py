@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.storage import ConflictError as ConflictError
 from .context_proposals import context_preview as context_preview
 from .context_proposals import context_propose as context_propose
 from .context_proposals import context_receipt as context_receipt
@@ -67,6 +68,7 @@ from .vault_check import check_vault as check_vault
 from .workspace import Workspace as Workspace
 
 __all__ = [
+    "ConflictError",
     "ContextScopeError",
     "OpLogOutcomeUnknownError",
     "OpLogStorageUnavailableError",

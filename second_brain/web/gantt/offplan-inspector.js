@@ -2,7 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {updateDocument} from "../shared/update-document.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {dateText, progressText, timelineDates, upcomingDeadline} from "./gantt-axis.js";
-import {journalFor, projectInspector, rowInspector} from "./gantt-detail.js";
+import {journalFor, mountTargetContextSkills, projectInspector, rowInspector} from "./gantt-detail.js";
 import {openIncludeProjectDialog, openLinkTaskDialog} from "./offplan-dialogs.js";
 
 export function findOffplanSelection(data, key) {
@@ -241,6 +241,7 @@ function renderOffplanProjectInspector(ctx, selection, pane) {
   };
   const panel = projectInspector(ui, {
     project, facts: identity, root: data.root, pane, deselect: () => onSelect(null),
+    mountContextSkills: mountTargetContextSkills, api: ui.api, vault: data.name,
     afterSave: detail?.projectUpdates ? () => onReload(false, uiText("Сводка проекта сохранена.")) : undefined,
   });
   panel.classList.add("offplan-project-inspector");
@@ -276,6 +277,7 @@ function renderOffplanDirectionInspector(ctx, selection, pane) {
   };
   detailPlace.replaceChildren(projectInspector(ui, {
     project, facts: panel, root: data.root, pane, deselect: () => onSelect(null),
+    mountContextSkills: mountTargetContextSkills, api: ui.api, vault: data.name,
     afterSave: detail?.projectUpdates ? () => onReload(false, uiText("Сводка сохранена.")) : undefined,
   }));
 }
@@ -291,6 +293,9 @@ function renderOffplanResultInspector(ctx, selection, pane) {
     plan: {scope: "offplan", id: null, items: rows},
     group: {kind, id, title: result.title, label: uiText("КР"), progress: result.progress, rows},
     journal: journalFor(ui.api, null, selection),
+    mountContextSkills: mountTargetContextSkills,
+    planApi: ui.api,
+    vault: data.name,
     refresh: message => onReload(false, message),
     deselect: () => onSelect(null),
     selectMember: taskId => {
@@ -318,6 +323,9 @@ function renderOffplanTaskInspector(ctx, selection, pane) {
     plan: virtualPlan,
     root: data.root,
     pane,
+    mountContextSkills: mountTargetContextSkills,
+    planApi: ui.api,
+    vault: data.name,
     urlFor: (pid, tid) => "#plan/" + encodeURIComponent(pid) + (tid ? "?task=" + encodeURIComponent(tid) : ""),
     refresh: message => onReload(false, message),
     deselect: () => onSelect(null),

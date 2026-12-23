@@ -292,7 +292,9 @@ try {
   await goHash("#personalization?section=context");
   await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="needs_review"]`)}`);
   await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Сверить");
-  await until(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"] option[value="accept_edit"]')}`);
+  await until(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"] option[value="confirm_scope"]')}`);
+  await setField("reconcileMode", "confirm_scope");
+  await until(`${sel('[data-context-apply="reconcile"]:not([disabled])')}`);
   await confirmDialog("reconcile");
   await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="active"]`)}`);
 
@@ -301,15 +303,82 @@ try {
   await until(`${sel("dialog.editor-dialog[open] .pref-preview .pref-example")}`);
   const forgetSummary = await evaluate(`${sel("dialog.editor-dialog[open] .pref-preview .pref-example")}.textContent`);
   assert.match(forgetSummary, /Будет удалено безвозвратно/);
-  assert.match(forgetSummary, /Записей: 3/);
+  assert.match(forgetSummary, /Записей: 4/);
   assert.match(forgetSummary, /Снимков версий: 3/);
   assert.match(forgetSummary, /Привязок: 1/);
-  assert.match(forgetSummary, /Предложений: 1/);
+  assert.match(forgetSummary, /Предложений: 2/);
   await confirmDialog("forget");
   await until(`!${sel(`.ctx-card[data-id="${perfSkillId}"]`)}`);
   assert.equal(cli(["personalization", "context", "receipt", "--stdin"], {
     audience: "owner", requestId: perfFollowUp.requestId,
   }).status, "gone");
+
+  // 7b. CS-04 historical detail v1 on v2 skill (v2 current + diff + restore -> v3) & CS-05 two-tab stale_revision recovery
+  await clickByText(`.ctx-card[data-id="${itSkillId}"]`, "Изменить");
+  await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
+  await setField("body", "Обновлённая версия IT навыка v2.");
+  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await confirmDialog("save_skill");
+  await until(`${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v2")`);
+
+  await clickByText(`.ctx-card[data-id="${itSkillId}"]`, "Подробнее");
+  await until(`${sel('dialog.editor-dialog[open] select[name="detailVersion"]')}`);
+  assert.match(await evaluate(`${sel('dialog.editor-dialog[open] select[name="detailVersion"]')}.textContent`), /v2 \(текущая\)/);
+  await setField("detailVersion", "1");
+  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
+  await clickByText("dialog.editor-dialog[open]", "Восстановить эту версию");
+  await until(`${sel('[data-context-preview="restore"]')}`);
+  await evaluate(`${sel('[data-context-preview="restore"]')}.click()`);
+  await confirmDialog("restore");
+  await until(`${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v3")`);
+
+  // CS-05: two-tab stale_revision during save_skill -> Обновить ревизию -> diff + draft preserved -> apply succeeds
+  const draftBody = "Черновик тела после конфликта CS-05.";
+  await clickByText(`.ctx-card[data-id="${itSkillId}"]`, "Изменить");
+  await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
+  await setField("body", draftBody);
+  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await until(`${sel('[data-context-apply="save_skill"]:not([disabled])')}`);
+  execFileSync(python, [
+    "-c",
+    [
+      "import sys; from second_brain.vault import api as v",
+      "r, sid = sys.argv[1], sys.argv[2]",
+      "rev = v.context_owner_view(r)['revision']",
+      "p = {'action': 'save_skill', 'skill': {'id': sid, 'title': 'Готовность релиза', 'body': 'Внешняя правка CS-05.'}}",
+      "pr = v.context_owner_preview(r, p, rev)",
+      "v.context_apply_owner_action(r, p, expected_revision=pr['revision'], reserved_ids=pr.get('reservedIds'), expected_target_fp=pr.get('expectedTargetFingerprint'))",
+    ].join("; "),
+    vaultRoot,
+    itSkillId,
+  ], {encoding: "utf8"});
+  await clickTrusted('[data-context-apply="save_skill"]');
+  await until(`${sel("dialog.editor-dialog[open] .pref-preview .field-error")}`);
+  await clickByText("dialog.editor-dialog[open] .pref-preview", "Обновить ревизию");
+  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
+  assert.equal(await evaluate(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}.value`), draftBody);
+  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await until(`${sel('[data-context-apply="save_skill"]:not([disabled])')}`);
+  await clickTrusted('[data-context-apply="save_skill"]');
+  await until(`!${sel("dialog.editor-dialog[open]")} && ${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v5")`);
+
+  // CS-25: human titles (not raw UUIDs) in .ctx-affected after preview
+  await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Изменить связь");
+  await until(`${sel('dialog.editor-dialog[open] [data-context-preview="save_binding"]')}`);
+  await evaluate(`${sel('dialog.editor-dialog[open] [data-context-preview="save_binding"]')}.click()`);
+  await until(`${sel("dialog.editor-dialog[open] .ctx-affected")}`);
+  const affectedTxt = await evaluate(`${sel("dialog.editor-dialog[open] .ctx-affected")}.textContent`);
+  assert.ok(!affectedTxt.includes(ids.Home) && !affectedTxt.includes(ids.P), `Raw UUID in .ctx-affected: ${affectedTxt}`);
+  await clickByText("dialog.editor-dialog[open]", "Отменить");
+  await until(`!${sel("dialog.editor-dialog[open]")}`);
+
+  // CS-23: #personalization URL params initialize filters
+  await goHash(`#personalization?section=context&status=paused&targetKind=project&targetId=${encodeURIComponent(ids.Q)}`);
+  await until(`${sel('.ctx-panel select[name="ctxStatus"]')}?.value === "paused"`);
+  assert.equal(await evaluate(`${sel('.ctx-panel select[name="ctxTargetKind"]')}.value`), "project");
+  assert.equal(await evaluate(`${sel('.ctx-panel select[name="ctxTargetProj"]')}.value`), ids.Q);
+  await goHash("#personalization?section=context");
+  await until(`${sel('.ctx-panel select[name="ctxStatus"]')}?.value === ""`);
 
   // 8. Target-type selector in #personalization?section=context
   await setField("ctxTargetKind", "source", ".ctx-panel");
@@ -335,6 +404,10 @@ try {
   await goHash(`#plan/${ids.plan_a}`);
   await until(`${mountedOk(".gantt-plan-skills")}`);
   await goHash(`#plan/${ids.plan_a}?task=${ids.T}`);
+  await until(`${mountedOk(".gantt-inspector")}`);
+  const inheritedTxt = await evaluate(`${sel(".gantt-inspector .ctx-card-section")}.textContent`);
+  assert.ok(!inheritedTxt.includes(ids.Home) && !inheritedTxt.includes(ids.P), `Raw UUID in Откуда: ${inheritedTxt}`);
+  await goHash(`#offplan-gantt?standalone=1&selected=${encodeURIComponent("task/" + ids.T_direct)}`);
   await until(`${mountedOk(".gantt-inspector")}`);
   await goHash(`#plan/${ids.plan_a}?row=${encodeURIComponent("objective/" + ids.objective_a)}`);
   await until(`${mountedOk(".gantt-inspector")}`);
@@ -364,7 +437,9 @@ try {
   await goHash(`#people?team=${ids.team_a}`);
   await until(`${mountedOk()}`);
 
-  assert.deepEqual(diagnostics, []);
+  const unexpected = diagnostics.filter(d => !d.includes("/api/personalization/context/apply") || !d.includes("409"));
+  assert.deepEqual(unexpected, [], diagnostics);
+  assert.equal(diagnostics.length, 1, diagnostics);
 } finally {
   await close();
 }

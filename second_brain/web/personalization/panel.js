@@ -5,7 +5,7 @@ import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {actions, aspects, dateTime, describeError, operations, origins, scopeLabel, states, valueLabel} from "./labels.js";
 import {scopeCode, scopeFields, scopePicker, selectField} from "./controls.js";
 import {previewExample, review} from "./review.js";
-import {buildTargetTitlesMap, mountContextPanel, renderContextProposalCard} from "./context-panel.js";
+import {buildTargetTitlesMap, describeContextError, mergeTargetTitles, mountContextPanel, renderContextProposalCard} from "./context-panel.js";
 
 const primary = "button button-primary";
 const secondary = "button button-secondary";
@@ -261,12 +261,14 @@ export async function personalizationPage(view, params, api) {
   const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
   const filter = {scope:"", operation:"", tab:Object.hasOwn(tabTitles, params.get("view")) ? params.get("view") : "active"};
   let activeSection = params.get("section") === "context" || params.get("view") === "context" ? "context" : "preferences";
+  let currentParams = params;
   let cachedAreas = null;
   let revision = 0;
 
   function switchSection(next) {
     if (activeSection === next) return;
     activeSection = next;
+    currentParams = new URLSearchParams();
     if (typeof globalThis.location === "object" && globalThis.location.hash?.startsWith("#personalization")) {
       globalThis.history?.replaceState?.(globalThis.history.state, "", next === "context" ? "#personalization?section=context" : "#personalization");
     }
@@ -288,6 +290,7 @@ export async function personalizationPage(view, params, api) {
         await mountContextPanel(ctxHost, {
           request: ctxRequest, vault: name, root,
           directions: cachedAreas.directions, projects: cachedAreas.projects,
+          params: currentParams,
         });
         return;
       }
@@ -379,11 +382,14 @@ export async function proposalInbox(view, api, binding) {
         revision: ctxData?.revision || "",
         directions: data?.directions || [],
         projects: data?.projects || [],
-        targetTitles: buildTargetTitlesMap(data?.directions || [], data?.projects || []),
+        targetTitles: mergeTargetTitles(buildTargetTitlesMap(data?.directions || [], data?.projects || []), ctxData?.targetTitles),
         items: ctxItems,
         vault: data?.vault || "",
       };
-      const ctxErr = ctxData?._err && (ctxData._err.payload?.code || ctxData._err.status !== 404) ? ctxData._err : null;
+      const ctxErr = ctxData?._err && (
+        ctxData._err.payload?.code || ctxData._err.payload?.error
+        || (ctxData._err.status !== 403 && ctxData._err.status !== 404)
+      ) ? ctxData._err : null;
       panel.hidden = !p5Items.length && !ctxItems.length && !result && !ctxErr;
       panel.replaceChildren(el("div", {className:"pref-bar"}, node("h2", "work-heading", uiText("Предложения по персонализации")),
         el("div", {className:"work-tools"},
@@ -393,7 +399,7 @@ export async function proposalInbox(view, api, binding) {
       if (ctxData && !ctxData._err && !ctxData.enabled && ctxItems.length) {
         panel.append(node("p", "pref-caution", uiText("Ситуативные навыки на паузе. После принятия они не применятся, пока режим не включён.")));
       }
-      if (ctxErr) panel.append(notice(describeError(ctxErr)));
+      if (ctxErr) panel.append(notice(describeContextError(ctxErr)));
       if (result) panel.append(el("p", {role:"status", className:"pref-saved"}, savedMessage(result)));
       for (const item of p5Items) panel.append(ruleCard(ctx, item));
       for (const item of ctxItems) panel.append(renderContextProposalCard(ctxCtx, item));

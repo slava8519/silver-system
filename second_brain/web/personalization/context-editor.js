@@ -5,10 +5,11 @@ import {
   buildForkPayload, buildSaveBindingPayload, buildSavePairPayload, buildSaveSkillPayload, buildTargetLabel,
   collectExistingGroups, consequenceText, CONTEXT_OPERATIONS, contextActions, contextCoverages, contextMatches,
   contextOperations, contextPurposes, contextTargetKinds, describeContextError, formatContextDateTime,
-  formatSnapshotSummary, fromLocalDateTimeInput, TARGET_KINDS, toLocalDateTimeInput,
+  formatSnapshotSummary, fromLocalDateTimeInput, mergeTargetTitles, TARGET_KINDS, toLocalDateTimeInput,
 } from "./context-labels.js";
+import {renderContextDiff, renderContextPreview} from "./context-preview.js";
 
-export {buildForkPayload, buildSaveBindingPayload, buildSavePairPayload, buildSaveSkillPayload, collectExistingGroups};
+export {buildForkPayload, buildSaveBindingPayload, buildSavePairPayload, buildSaveSkillPayload, collectExistingGroups, renderContextPreview};
 
 function buildSkillFieldsSection(form, initial = {}) {
   const titleInput = el("input", {name: "title", required: true, maxLength: 96, value: initial.title || ""});
@@ -200,67 +201,6 @@ function buildBindingFieldsSection(form, ctx, initial = {}, {needSkillPicker = f
   });
 }
 
-function renderFirstApprovalExample(wrap, ex, targetTitles) {
-  if (!ex || typeof ex !== "object") return;
-  const box = el("div", {className: "pref-example"});
-  box.append(node("strong", "", uiText("Пример передачи клиенту")));
-  const head = [ex.title, ex.version ? `v${ex.version}` : "", ex.skillId].filter(Boolean).join(" · ");
-  if (head) box.append(node("p", "", head));
-  const meta = [ex.scope ? buildTargetLabel(ex.scope, targetTitles) : "",
-    ex.match === "always" ? contextMatches.always : (ex.condition || "")].filter(Boolean).join(" · ");
-  if (meta) box.append(node("p", "muted", meta));
-  if (ex.body) box.append(node("pre", "ctx-sim-body", ex.body.length > 280 ? ex.body.slice(0, 279) + "…" : ex.body));
-  wrap.append(box);
-}
-
-function renderForgetPlan(wrap, fp, opts) {
-  if (!fp || typeof fp !== "object") return;
-  const summary = el("div", {className: "pref-example"});
-  summary.append(node("strong", "", uiText("Будет удалено безвозвратно")),
-    node("p", "", [`${uiText("Записей")}: ${(fp.ids || []).length}`, `${uiText("Снимков версий")}: ${fp.versionsCount ?? 0}`,
-      `${uiText("Привязок")}: ${fp.bindingsCount ?? 0}`, `${uiText("Предложений")}: ${fp.proposalsCount ?? 0}`].join(" · ")));
-  if (opts?.kind === "context_binding") summary.append(node("p", "muted", uiText("Связанный ситуативный навык останется в библиотеке.")));
-  wrap.append(summary);
-}
-
-export function renderContextPreview(box, mode, previewRes, targetTitles = null, opts = {}) {
-  box.replaceChildren();
-  const wrap = el("div", {className: "pref-grid"});
-  if (previewRes.firstApproval) {
-    wrap.append(el("p", {className: "pref-caution"},
-      uiText("Первое одобрение: ИИ-клиент получит текст навыка, область, ID и версию при подходящем запросе. Эти данные могут остаться в истории чата.")));
-    renderFirstApprovalExample(wrap, previewRes.firstApprovalExample, targetTitles);
-  }
-  for (const w of previewRes.warnings || []) wrap.append(node("p", "pref-caution", w));
-  if (previewRes.before?.diff?.approvedText != null || previewRes.before?.diff?.currentText != null) {
-    wrap.append(el("div", {className: "pref-pair ctx-diff"},
-      el("div", {}, node("span", "muted", uiText("Одобрено")), node("pre", "ctx-sim-body", previewRes.before.diff.approvedText || "—")),
-      el("div", {}, node("span", "muted", uiText("В файле")), node("pre", "ctx-sim-body", previewRes.before.diff.currentText || "—"))));
-  }
-  if (previewRes.before?.forgetPlan) renderForgetPlan(wrap, previewRes.before.forgetPlan, opts);
-  if (previewRes.before || previewRes.after) {
-    const pair = el("div", {className: "pref-pair"},
-      el("div", {}, node("span", "muted", uiText("Сейчас")), node("p", "", formatSnapshotSummary(previewRes.before, targetTitles))),
-      el("div", {}, node("span", "muted", uiText("После")), node("p", "", formatSnapshotSummary(previewRes.after, targetTitles))));
-    wrap.append(pair);
-  }
-  const affected = Array.isArray(previewRes.affected) ? previewRes.affected : [];
-  const count = previewRes.affectedCount ?? affected.length;
-  if (count > 0) {
-    const open = ["save_skill", "forget", "reconcile", "pause", "revoke"].includes(mode);
-    const details = el("details", {className: "ctx-affected", open},
-      node("summary", "", uiText("Затронутые привязки и записи · ") + count));
-    for (const entry of affected) {
-      const label = typeof entry === "string"
-        ? entry
-        : [entry.title || entry.id, entry.target ? buildTargetLabel(entry.target, targetTitles) : "", entry.version ? `v${entry.version}` : ""].filter(Boolean).join(" · ");
-      details.append(node("p", "muted", label));
-    }
-    wrap.append(details);
-  }
-  box.append(wrap);
-}
-
 const EDITOR_TITLES = {
   save_pair: () => uiText("Создать навык для карточки"),
   save_skill: opts => opts.skill ? uiText("Изменить навык во всех местах") : uiText("Новый ситуативный навык"),
@@ -287,7 +227,11 @@ function setupRestoreField(form, opts) {
   const clearBox = el("input", {type: "checkbox", name: "clearValidUntil", checked: expired});
   const input = el("input", {name: "validUntil", type: "datetime-local", step: 1, value: expired ? "" : toLocalDateTimeInput(opts.validUntil)});
   const wrap = labelled(uiText("Новый срок действия · необязательно"), input);
-  const sync = () => { input.disabled = clearBox.checked; wrap.hidden = clearBox.checked; };
+  const sync = () => {
+    input.disabled = clearBox.checked;
+    input.required = !clearBox.checked && expired;
+    wrap.hidden = clearBox.checked;
+  };
   clearBox.addEventListener("change", sync);
   sync();
   form.append(el("label", {className: "pref-steps"}, clearBox, uiText("Восстановить без срока действия")), wrap);
@@ -295,13 +239,14 @@ function setupRestoreField(form, opts) {
     read: () => {
       if (clearBox.checked) return {clear: true};
       const vu = fromLocalDateTimeInput(input.value);
-      return vu ? {validUntil: vu} : (opts.validUntil ? {clear: true} : {});
+      return vu ? {validUntil: vu} : {};
     },
   };
 }
 
 function setupReconcileField(form, opts) {
-  const modes = opts.kind === "context_binding" && opts.brokenScope
+  const scopeProblem = Boolean(opts.brokenScope || opts.scopeMismatch);
+  const modes = opts.kind === "context_binding" && scopeProblem
     ? ["confirm_scope", "accept_edit", "return_approved"]
     : ["accept_edit", "return_approved"];
   const sel = el("select", {name: "reconcileMode"});
@@ -311,10 +256,10 @@ function setupReconcileField(form, opts) {
   return () => sel.value;
 }
 
-function buildEditorPayload(mode, opts, {skillSection, readBinding, restoreState, readReconcileMode, acceptMeta}) {
+function buildEditorPayload(mode, opts, {skillSection, readBinding, restoreState, readReconcileMode, acceptMeta, recordRevision}) {
   if (mode === "save_pair") return buildSavePairPayload({skill: skillSection.read(), binding: readBinding()});
-  if (mode === "save_skill") return buildSaveSkillPayload({id: opts.skill?.id, revision: opts.skill?.revision, ...skillSection.read()});
-  if (mode === "save_binding") return buildSaveBindingPayload({id: opts.binding?.id, revision: opts.binding?.revision, ...readBinding()});
+  if (mode === "save_skill") return buildSaveSkillPayload({id: opts.skill?.id, revision: recordRevision || opts.skill?.revision, ...skillSection.read()});
+  if (mode === "save_binding") return buildSaveBindingPayload({id: opts.binding?.id, revision: recordRevision || opts.binding?.revision, ...readBinding()});
   if (mode === "fork") return buildForkPayload({bindingId: opts.binding.id, ...skillSection.read()});
   if (mode === "configure") return {action: "configure", enabled: Boolean(opts.enabled), proposals: Boolean(opts.proposals)};
   if (mode === "restore") {
@@ -336,6 +281,60 @@ function buildEditorPayload(mode, opts, {skillSection, readBinding, restoreState
     return {action: "accept", id: opts.id, change};
   }
   return {action: mode, id: opts.id};
+}
+
+async function refreshConflictRevision({ctx, mode, opts, skillSection, readBinding, previewBox, onRevisions}) {
+  const fresh = await ctx.request("view", {limit: 1});
+  if (fresh?.targetTitles) mergeTargetTitles(ctx.targetTitles, fresh.targetTitles);
+  let nextRecordRev = null;
+  let diffEl = null;
+  const recId = mode === "save_skill" ? opts.skill?.id : mode === "save_binding" ? opts.binding?.id : null;
+  if (recId) {
+    const detail = await ctx.request("detail", {id: recId});
+    if (detail?.targetTitles) mergeTargetTitles(ctx.targetTitles, detail.targetTitles);
+    if (detail?.revision) nextRecordRev = detail.revision;
+    if (mode === "save_skill" && skillSection) {
+      const draft = skillSection.read();
+      const currentText = [detail?.fields?.title || "", detail?.body ?? ""].filter(Boolean).join("\n\n");
+      const draftText = [draft.title, draft.body].filter(Boolean).join("\n\n");
+      diffEl = renderContextDiff(uiText("В хранилище сейчас"), currentText, uiText("Ваш черновик"), draftText);
+    } else if (mode === "save_binding" && readBinding) {
+      const currentText = formatSnapshotSummary(detail?.fields || detail, ctx.targetTitles);
+      const draftText = formatSnapshotSummary(readBinding(), ctx.targetTitles);
+      diffEl = renderContextDiff(uiText("В хранилище сейчас"), currentText, uiText("Ваш черновик"), draftText);
+    }
+  }
+  onRevisions({activeRevision: fresh?.revision || null, recordRevision: nextRecordRev});
+  if (!previewBox.isConnected) return;
+  previewBox.replaceChildren(node("p", "muted", uiText("Ревизия обновлена. Нажмите «Проверить изменения».")));
+  if (diffEl) previewBox.append(diffEl);
+}
+
+function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, onSkillRev, onAcceptLoaded}) {
+  if (skillSection && ((mode === "save_skill" && opts.skill?.id && opts.skill.body == null) || (mode === "fork" && opts.binding?.skillId))) {
+    const sid = mode === "save_skill" ? opts.skill.id : opts.binding.skillId;
+    ctx.request("detail", {id: sid}).then(detail => {
+      if (!form.isConnected) return;
+      if (detail?.targetTitles) mergeTargetTitles(ctx.targetTitles, detail.targetTitles);
+      if (mode === "save_skill" && detail.revision) onSkillRev(detail.revision);
+      skillSection.setValues({title: detail.fields?.title, body: detail.body});
+    }).catch(() => {});
+  }
+  if (mode !== "accept_edit") return;
+  ctx.request("detail", {id: opts.id}).then(detail => {
+    if (!form.isConnected) return;
+    if (detail?.targetTitles) mergeTargetTitles(ctx.targetTitles, detail.targetTitles);
+    fieldsBox.replaceChildren();
+    const ch = detail.fields?.change || {};
+    const acceptMeta = {subAction: ch.action || "save_pair", skillId: ch.skill?.id, skillRev: ch.skill?.revision, bindingId: ch.binding?.id, bindingRev: ch.binding?.revision};
+    const nextSkill = ch.action === "save_pair" || ch.action === "save_skill"
+      ? buildSkillFieldsSection(fieldsBox, {title: ch.skill?.title || "", body: detail.body || ch.skill?.body || ""}) : null;
+    const nextBinding = ch.action === "save_pair" || ch.action === "save_binding"
+      ? buildBindingFieldsSection(fieldsBox, ctx, ch.binding || {}, {needSkillPicker: false, lockTarget: false}) : null;
+    onAcceptLoaded({acceptMeta, skillSection: nextSkill, readBinding: nextBinding});
+  }).catch(err => {
+    if (form.isConnected) fieldsBox.replaceChildren(notice(describeContextError(err)));
+  });
 }
 
 export function openContextEditor(ctx, mode, opts = {}) {
@@ -378,6 +377,7 @@ export function openContextEditor(ctx, mode, opts = {}) {
   form.addEventListener("submit", event => event.preventDefault());
 
   let dirty = false, busy = false, reviewed = null, activeRevision = ctx.revision || "";
+  let recordRevision = mode === "save_skill" ? (opts.skill?.revision || "") : mode === "save_binding" ? (opts.binding?.revision || "") : "";
   const session = openEditorDialog({
     title: EDITOR_TITLES[mode]?.(opts) || uiText("Редактирование"),
     context: opts.target ? buildTargetLabel(opts.target, ctx.targetTitles) : (ctx.vault || ""),
@@ -388,28 +388,15 @@ export function openContextEditor(ctx, mode, opts = {}) {
     isBusy: () => busy,
   });
 
-  if (skillSection && ((mode === "save_skill" && opts.skill?.id && opts.skill.body == null) || (mode === "fork" && opts.binding?.skillId))) {
-    const sid = mode === "save_skill" ? opts.skill.id : opts.binding.skillId;
-    ctx.request("detail", {id: sid}).then(detail => {
-      if (form.isConnected) skillSection.setValues({title: detail.fields?.title, body: detail.body});
-    }).catch(() => {});
-  }
-  if (mode === "accept_edit") {
-    ctx.request("detail", {id: opts.id}).then(detail => {
-      if (!form.isConnected) return;
-      fieldsBox.replaceChildren();
-      const ch = detail.fields?.change || {};
-      acceptMeta = {subAction: ch.action || "save_pair", skillId: ch.skill?.id, skillRev: ch.skill?.revision, bindingId: ch.binding?.id, bindingRev: ch.binding?.revision};
-      if (ch.action === "save_pair" || ch.action === "save_skill") {
-        skillSection = buildSkillFieldsSection(fieldsBox, {title: ch.skill?.title || "", body: detail.body || ch.skill?.body || ""});
-      }
-      if (ch.action === "save_pair" || ch.action === "save_binding") {
-        readBinding = buildBindingFieldsSection(fieldsBox, ctx, ch.binding || {}, {needSkillPicker: false, lockTarget: false});
-      }
-    }).catch(err => {
-      if (form.isConnected) fieldsBox.replaceChildren(notice(describeContextError(err)));
-    });
-  }
+  hydrateEditorFields({
+    ctx, mode, opts, form, fieldsBox, skillSection,
+    onSkillRev: rev => { if (!recordRevision) recordRevision = rev; },
+    onAcceptLoaded: next => {
+      acceptMeta = next.acceptMeta;
+      if (next.skillSection) skillSection = next.skillSection;
+      if (next.readBinding) readBinding = next.readBinding;
+    },
+  });
 
   const invalidate = () => { reviewed = null; applyBtn.disabled = true; };
   function showError(error) {
@@ -418,9 +405,13 @@ export function openContextEditor(ctx, mode, opts = {}) {
     const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
       refreshBtn.disabled = true;
       try {
-        const fresh = await ctx.request("view", {limit: 1});
-        if (fresh?.revision) activeRevision = fresh.revision;
-        if (previewBox.isConnected) previewBox.replaceChildren(node("p", "muted", uiText("Ревизия обновлена. Нажмите «Проверить изменения».")));
+        await refreshConflictRevision({
+          ctx, mode, opts, skillSection, readBinding, previewBox,
+          onRevisions: ({activeRevision: nextActive, recordRevision: nextRec}) => {
+            if (nextActive) activeRevision = nextActive;
+            if (nextRec) recordRevision = nextRec;
+          },
+        });
       } catch (e) {
         if (previewBox.isConnected) previewBox.replaceChildren(notice(describeContextError(e)));
       }
@@ -435,9 +426,10 @@ export function openContextEditor(ctx, mode, opts = {}) {
     previewBtn.disabled = true;
     previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
     try {
-      const payload = buildEditorPayload(mode, opts, {skillSection, readBinding, restoreState, readReconcileMode, acceptMeta});
+      const payload = buildEditorPayload(mode, opts, {skillSection, readBinding, restoreState, readReconcileMode, acceptMeta, recordRevision});
       const res = await ctx.request("preview", {payload, revision: activeRevision});
       if (!form.isConnected) return;
+      if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
       activeRevision = res.revision || activeRevision;
       reviewed = {payload, revision: activeRevision, token: res.token};
       renderContextPreview(previewBox, mode, res, ctx.targetTitles, opts);
@@ -456,9 +448,10 @@ export function openContextEditor(ctx, mode, opts = {}) {
     previewBtn.disabled = applyBtn.disabled = cancelBtn.disabled = true;
     try {
       const result = await ctx.request("apply", reviewed);
+      if (result?.revision) ctx.revision = result.revision;
       dirty = false;
-      session.close();
       await ctx.refresh?.(mode, result);
+      session.close();
     } catch (error) {
       if (form.isConnected) showError(error);
     } finally {

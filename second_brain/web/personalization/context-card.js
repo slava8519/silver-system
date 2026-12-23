@@ -1,6 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, link, node, notice} from "../shared/dom.js";
 import {
+  bindingSkillStatusLabel,
   buildTargetLabel,
   contextActions,
   contextMatches,
@@ -8,6 +9,7 @@ import {
   describeContextError,
   formatContextDateTime,
   formatOperationsLabel,
+  mergeTargetTitles,
   sameTarget,
   targetKey,
 } from "./context-labels.js";
@@ -45,9 +47,35 @@ export function whenSummary(item) {
 
 export function activeFlagLabel(item, globalEnabled) {
   if (!globalEnabled && item.status === "active") return uiText("На паузе");
+  if (item.status === "active" && item.skillStatus != null && item.skillStatus !== "active") {
+    return bindingSkillStatusLabel(item.skillStatus);
+  }
   if (item.status === "active") return uiText("Да");
   if (item.status === "needs_review") return uiText("Требует сверки");
   return contextStatuses[item.status] || item.status;
+}
+
+function buildTargetFilterUrl(target) {
+  const p = new URLSearchParams({section: "context"});
+  if (target?.kind) p.set("targetKind", target.kind);
+  if (target?.id) p.set("targetId", target.id);
+  if (target?.sourceKey) p.set("sourceKey", target.sourceKey);
+  if (target?.version != null) p.set("templateVersion", String(target.version));
+  return "#personalization?" + p.toString();
+}
+
+function buildInheritedSourceHref(item) {
+  const t = item?.target;
+  if (t?.id && ["direction", "project", "note"].includes(t.kind)) {
+    return "#record/" + encodeURIComponent(t.id);
+  }
+  const p = new URLSearchParams({section: "context"});
+  if (item?.skillId) p.set("skillId", item.skillId);
+  if (t?.kind) p.set("targetKind", t.kind);
+  if (t?.id) p.set("targetId", t.id);
+  if (t?.sourceKey) p.set("sourceKey", t.sourceKey);
+  if (t?.version != null) p.set("templateVersion", String(t.version));
+  return "#personalization?" + p.toString();
 }
 
 function buildBindingRow(ctx, item, target, globalEnabled) {
@@ -64,9 +92,14 @@ function buildBindingRow(ctx, item, target, globalEnabled) {
   const tools = el("div", {className: "work-tools"});
   if (isDirect) {
     if (item.status === "needs_review") {
-      const recMode = item.brokenScope ? "confirm_scope" : "accept_edit";
+      const scopeProblem = Boolean(item.brokenScope || item.scopeMismatch);
+      const recMode = scopeProblem ? "confirm_scope" : "accept_edit";
       tools.append(button(uiText("Сверить"), "button button-secondary", () =>
-        openContextEditor(ctx, "reconcile", {id: item.id, kind: "context_binding", brokenScope: item.brokenScope, reconcileMode: recMode, target})));
+        openContextEditor(ctx, "reconcile", {
+          id: item.id, kind: "context_binding",
+          brokenScope: item.brokenScope, scopeMismatch: item.scopeMismatch,
+          reconcileMode: recMode, target,
+        })));
     } else if (item.status === "revoked" || item.status === "expired") {
       tools.append(button(uiText("Восстановить"), "text-link", () =>
         openContextEditor(ctx, "restore", {id: item.id, version: item.version, kind: "context_binding", validUntil: item.validUntil, target})));
@@ -86,8 +119,12 @@ function buildBindingRow(ctx, item, target, globalEnabled) {
   } else {
     tools.append(
       button(uiText("Почему так?"), "text-link", () => openContextSimulation(ctx, target)),
-      link(uiText("Открыть источник"), "#personalization?section=context", "text-link"),
+      link(uiText("Открыть источник"), buildInheritedSourceHref(item), "text-link"),
     );
+  }
+  if (item.skillStatus != null && item.skillStatus !== "active" && item.skillId) {
+    tools.append(button(uiText("Открыть навык"), "text-link", () =>
+      openContextDetail(ctx, {id: item.skillId, kind: "context_skill", title: item.skillTitle})));
   }
   actionsCell.append(tools);
   row.append(actionsCell);
@@ -100,6 +137,11 @@ function buildSectionBody(ctx, data, target, rows) {
     nodes.push(el("p", {className: "pref-caution"},
       uiText("Ситуативные навыки на паузе и не участвуют в ответах. "),
       link(uiText("Перейти к настройке режима"), "#personalization?section=context", "text-link")));
+  }
+  if (data.truncated) {
+    nodes.push(el("p", {className: "pref-caution"},
+      `${uiText("Показана часть правил. Всего в списке: ")}${data.totalCount ?? rows.length}. `,
+      link(uiText("Открыть весь список"), buildTargetFilterUrl(target), "text-link")));
   }
   if (!rows.length) {
     nodes.push(node("p", "empty-state",
@@ -152,17 +194,31 @@ export async function mountTargetContextSkills(host, {
     if (!section.isConnected) await Promise.resolve();
     if (!stillActive()) return;
     try {
-      const data = await request("view", {target, limit: 50});
-      if (!stillActive()) return;
-      if (!data || !Array.isArray(data.items)) {
-        section.remove();
-        return;
+      const MAX_PAGES = 20;
+      const allItems = [];
+      let offset = 0;
+      let last = null;
+      let truncated = false;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const data = await request("view", {target, offset, limit: 50});
+        if (!stillActive()) return;
+        if (!data || !Array.isArray(data.items)) {
+          section.remove();
+          return;
+        }
+        last = data;
+        if (data.targetTitles) mergeTargetTitles(targetTitles, data.targetTitles);
+        for (const row of data.items) allItems.push(row);
+        if (data.nextOffset == null || data.nextOffset <= offset) break;
+        offset = data.nextOffset;
+        if (page === MAX_PAGES - 1) truncated = true;
       }
+      const merged = {...last, items: allItems, truncated, totalCount: last?.total ?? allItems.length};
       const ctx = {
         request, refresh, vault: vaultName, root, targetTitles,
-        revision: data.revision, items: data.items, skills: [],
+        revision: merged.revision, items: merged.items, skills: [],
       };
-      renderSection(ctx, data);
+      renderSection(ctx, merged);
     } catch (error) {
       if (!stillActive()) return;
       if ((error?.status === 403 || error?.status === 404) && !error?.payload?.code) {
@@ -192,7 +248,7 @@ export async function mountTargetContextSkills(host, {
         node("strong", "", uiText("Связанные навыки")),
         node("span", "ctx-badge", countsLabel),
         !data.enabled ? node("span", "ctx-badge", uiText("На паузе")) : null,
-        rows.some(r => r.status === "needs_review") ? node("span", "ctx-badge", uiText("Нужна сверка")) : null);
+        rows.some(r => r.status === "needs_review" || r.skillStatus === "needs_review") ? node("span", "ctx-badge", uiText("Нужна сверка")) : null);
       const fold = el("details", {className: "ctx-compact-fold", open: compactOpen},
         summary, el("div", {className: "ctx-compact-body"}, tools, ...bodyNodes));
       fold.addEventListener("toggle", () => { compactOpen = fold.open; });

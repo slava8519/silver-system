@@ -71,7 +71,7 @@ class ContextSkillsLifecycleBrowserTest(unittest.TestCase):
             "ids": {
                 k: fx["ids"][k]
                 for k in (
-                    "P", "Q", "Home", "Blue", "T", "plan_a", "objective_a", "kr_linked",
+                    "P", "Q", "Home", "Blue", "T", "T_direct", "plan_a", "objective_a", "kr_linked",
                     "report_issue_a", "weekly_review_a", "report_series_a", "report_template_custom",
                     "person_a", "team_a",
                 )

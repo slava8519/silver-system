@@ -15,7 +15,7 @@ const L = lang === "en" ? {
   pauseBtn: "Pause",
   firstApprovalRe: /First approval/,
   simulateBtn: "Simulate selection",
-  staleMsgRe: /State changed/,
+  staleMsgRe: /state has changed/i,
   refreshRevBtn: "Refresh revision",
 } : {
   emptyText: "Связанных навыков пока нет.",
@@ -27,7 +27,7 @@ const L = lang === "en" ? {
   pauseBtn: "Приостановить",
   firstApprovalRe: /Первое одобрение/,
   simulateBtn: "Смоделировать выбор",
-  staleMsgRe: /Состояние изменилось/,
+  staleMsgRe: /Состояние.*изменилось/,
   refreshRevBtn: "Обновить ревизию",
 };
 

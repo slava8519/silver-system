@@ -37,7 +37,8 @@ _SCOPES: dict[str, tuple[str, ...]] = {
 _OPTIONAL_SCALARS: dict[str, tuple[str, ...]] = {
     "direction": (), "note": (), "project": (), "task": planning_api.TASK_SCALARS,
     "plan": (planning_api.CYCLE_SEAL,), "objective": ("plan_id",),
-    "weekly_review": (*storage.WEEKLY_REPORT_FIELDS, "closed_at"),
+    "gantt_group": planning_api.GROUP_FIELDS, "weekly_review": (*storage.WEEKLY_REPORT_FIELDS, "closed_at"),
+    "report_issue": reports_api.ISSUE_FIELDS, "report_series": reports_api.SERIES_FIELDS,
 }
 _MANAGED_TYPES: frozenset[str] = frozenset(_SCOPES)
 
@@ -513,6 +514,10 @@ class TargetResolverSession:
 
     def put_managed(self, expected_kind: str, identifier: str, record: Mapping[str, Any]) -> None:
         self._managed_cache[(expected_kind, identifier)] = record
+
+    def read_managed_card(self, expected_kind: str, identifier: str) -> Mapping[str, Any]:
+        """Resolve and cache a unique managed vault card for expected_kind and identifier."""
+        return _read_managed_card(self, expected_kind, identifier)
 
     def resolve(self, target: object) -> dict[str, Any]:
         """Validate target and resolve its unique chain, fingerprint, and revisions."""

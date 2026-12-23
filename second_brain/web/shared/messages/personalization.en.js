@@ -405,5 +405,18 @@ export const personalizationMessages = {
   "Ключ mcp": "MCP key",
   "Область цели": "Target scope",
   "предпочтение P5": "P5 preference",
-  "Ситуативные навыки на паузе. После принятия они не применятся, пока режим не включён.": "Context skills are paused. Accepted items will not apply until the mode is enabled."
+  "Ситуативные навыки на паузе. После принятия они не применятся, пока режим не включён.": "Context skills are paused. Accepted items will not apply until the mode is enabled.",
+  "Забыто": "Forgotten",
+  "Настроено": "Configured",
+  "На паузе (навык)": "Paused (skill)",
+  "Отозван навык": "Skill revoked",
+  "Требует сверки (навык)": "Needs review (skill)",
+  "Недоступен навык": "Skill unavailable",
+  "Открыть навык": "Open skill",
+  "Показана часть правил. Всего в списке: ": "Showing partial rules. Total in list: ",
+  "Открыть весь список": "Open full list",
+  "Выбранный снимок": "Selected snapshot",
+  "Текущая версия": "Current version",
+  "В хранилище сейчас": "In vault now",
+  "Ваш черновик": "Your draft"
 };

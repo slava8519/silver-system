@@ -25,6 +25,30 @@ from ...vault.api import OpLogStorageUnavailableError, OpLogVisibilityError, Wor
 WEB = Path(__file__).resolve().parents[2] / "web"
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("invalid_fields")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(_value: str) -> Any:
+    raise ValueError("invalid_fields")
+
+
+def _parse_strict_json(content: bytes) -> dict[str, Any]:
+    data = json.loads(
+        content.decode("utf-8"),
+        object_pairs_hook=_reject_duplicate_keys,
+        parse_constant=_reject_json_constant,
+    )
+    if not isinstance(data, dict):
+        raise ValueError("invalid_fields")
+    return data
+
+
 class VaultHTTPServer(ThreadingHTTPServer):
     # Older Python versions queue only five connections; parallel module imports
     # can then lose a socket before the browser finishes loading the workspace.
@@ -189,6 +213,24 @@ class Handler(BaseHTTPRequestHandler):
         content = self._body(json_limit)
         if content is None:
             return
+        if path.startswith("/api/personalization/"):
+            try:
+                data = _parse_strict_json(content)
+            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                if path.startswith("/api/personalization/context/"):
+                    self._send(
+                        400,
+                        {
+                            "error": "invalid_fields",
+                            "code": "invalid_fields",
+                            "message": "Проверьте поля запроса ситуативных навыков.",
+                        },
+                    )
+                    return
+                raise
+            endpoint = path.removeprefix("/api/personalization/")
+            self._send(*self.server.owner_panel.request(self.server.vault.root, endpoint, data))
+            return
         data = json.loads(content)
         if not isinstance(data, dict):
             raise ValueError("Ожидался объект JSON.")
@@ -206,10 +248,6 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, {"stopping": True})
             self.server.shutdown()
-            return
-        if path.startswith("/api/personalization/"):
-            endpoint = path.removeprefix("/api/personalization/")
-            self._send(*self.server.owner_panel.request(self.server.vault.root, endpoint, data))
             return
         plan_res = planning_web.planning_request(
             self.server.vault.root,

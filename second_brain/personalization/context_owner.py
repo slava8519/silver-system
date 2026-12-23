@@ -6,10 +6,14 @@ from collections import Counter
 from typing import Any, Mapping, Sequence
 
 from .context_cards import parse_context_card
-from .context_model import validate_uuidv4
+from .context_model import TARGET_KINDS, validate_uuidv4
 from .context_repo import ContextBook, card_path_for, version_path
 
 _SNIPPET_LIMIT = 200
+
+
+def _step_key(step: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (step.get("kind"), step.get("id"), step.get("version"), step.get("sourceKey"))
 
 
 def _card_or_snapshot(book: ContextBook, item: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -45,6 +49,8 @@ def context_owner_view_data(
     chain: Sequence[Mapping[str, Any]] | None = None,
     skill_id: str | None = None,
     status: str | None = None,
+    kind: str | None = None,
+    target_kind: str | None = None,
     query: str | None = None,
     offset: int = 0,
     limit: int = 20,
@@ -52,9 +58,14 @@ def context_owner_view_data(
     """Build lightweight paginated library view for the owner web panel (no full bodies)."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= 50):
         raise ValueError("invalid_fields")
+    if kind is not None and kind not in ("context_skill", "context_binding"):
+        raise ValueError("invalid_fields")
+    if target_kind is not None and target_kind not in TARGET_KINDS:
+        raise ValueError("invalid_fields")
     if skill_id is not None:
         validate_uuidv4(skill_id)
-    chain_targets = {(step.get("kind"), step.get("id"), step.get("version"), step.get("sourceKey")) for step in (chain or ())}
+    chain_targets = {_step_key(step) for step in (chain or ())}
+    self_key = _step_key(chain[0]) if chain else None
     q_norm = query.strip().casefold() if isinstance(query, str) and query.strip() else ""
 
     binding_counts: Counter[str] = Counter()
@@ -69,10 +80,18 @@ def context_owner_view_data(
     for rec_id, item in book.items.items():
         if item["kind"] == "context_proposal":
             continue
+        if kind is not None and item["kind"] != kind:
+            continue
         eff_status = book.status(item)
         if status is not None and eff_status != status:
             continue
         card = _card_or_snapshot(book, item)
+        if target_kind is not None:
+            if item["kind"] != "context_binding" or not card:
+                continue
+            t_obj = card.get("target")
+            if not isinstance(t_obj, Mapping) or t_obj.get("kind") != target_kind:
+                continue
         if skill_id is not None:
             if item["kind"] != "context_binding" or not card or card.get("skillId") != skill_id:
                 continue
@@ -82,13 +101,25 @@ def context_owner_view_data(
             target = card.get("target")
             if not isinstance(target, Mapping):
                 continue
-            t_key = (target.get("kind"), target.get("id"), target.get("version"), target.get("sourceKey"))
+            t_key = _step_key(target)
             if t_key not in chain_targets:
                 continue
+            if t_key != self_key and card.get("coverage") != "subtree":
+                continue
+        skill_item = book.items.get(str(card.get("skillId", ""))) if item["kind"] == "context_binding" and card else None
+        skill_card = _card_or_snapshot(book, skill_item) if skill_item else None
+        skill_title = str(skill_card.get("title", "")) if skill_card and isinstance(skill_card.get("title"), str) else ""
         title = str(card.get("title", "")) if card and item["kind"] == "context_skill" else ""
         condition = str(card.get("condition", "")) if card and item["kind"] == "context_binding" else ""
         group = str(card.get("group", "")) if card and item["kind"] == "context_binding" else ""
-        if q_norm and q_norm not in title.casefold() and q_norm not in condition.casefold() and q_norm not in group.casefold() and q_norm not in rec_id:
+        if (
+            q_norm
+            and q_norm not in title.casefold()
+            and q_norm not in skill_title.casefold()
+            and q_norm not in condition.casefold()
+            and q_norm not in group.casefold()
+            and q_norm not in rec_id
+        ):
             continue
 
         row: dict[str, Any] = {
@@ -107,11 +138,11 @@ def context_owner_view_data(
             row["title"] = title
             row["bindingCount"] = binding_counts.get(rec_id, 0)
         else:
-            skill_item = book.items.get(str(card.get("skillId", ""))) if card else None
-            skill_card = _card_or_snapshot(book, skill_item) if skill_item else None
             row["skillId"] = card.get("skillId") if card else None
             row["skillTitle"] = skill_card.get("title") if skill_card else None
             row["skillVersion"] = skill_item["version"] if skill_item else None
+            row["skillStatus"] = book.status(skill_item) if skill_item else "missing"
+            row["scopeMismatch"] = rec_id in book.scope_mismatches
             row["target"] = card.get("target") if card else None
             row["coverage"] = card.get("coverage") if card else None
             row["operations"] = card.get("operations") if card else None
@@ -158,6 +189,7 @@ def context_owner_detail_data(
     kind = item["kind"]
     card = _card_or_snapshot(book, item)
     selected_card = card
+    selected_raw: bytes | None = None
     body: str | None = None
 
     if version is not None:
@@ -172,6 +204,7 @@ def context_owner_detail_data(
         snap_raw = book.changes.get(vp, book.raw.get(vp))
         if not isinstance(snap_raw, bytes):
             raise ValueError("damaged")
+        selected_raw = snap_raw
         selected_card = parse_context_card(snap_raw, expected_kind=kind, expected_id=record_id, expected_version=version)
         body = selected_card.get("body")
     elif kind == "context_skill":
@@ -212,6 +245,9 @@ def context_owner_detail_data(
     }
     if kind in ("context_skill", "context_binding"):
         detail["version"] = item["version"]
+        if version is not None:
+            detail["requestedVersion"] = version
+            detail["selectedText"] = selected_raw.decode("utf-8", errors="replace") if isinstance(selected_raw, bytes) else None
         detail["approvedAt"] = item["approvedAt"]
         detail["versions"] = list(item["versions"])
         if kind == "context_skill":
@@ -224,7 +260,12 @@ def context_owner_detail_data(
             detail["bindingCount"] = count
         else:
             detail["brokenScope"] = bool(item.get("brokenScope", False))
+            detail["scopeMismatch"] = record_id in book.scope_mismatches
             detail["scopeFingerprint"] = item["scopeFingerprint"]
+            src_card = card if isinstance(card, Mapping) else selected_card
+            skill_ref = src_card.get("skillId") if isinstance(src_card, Mapping) else None
+            skill_item = book.items.get(str(skill_ref)) if isinstance(skill_ref, str) else None
+            detail["skillStatus"] = book.status(skill_item) if skill_item else "missing"
     else:
         detail["requestId"] = item.get("requestId")
         detail["baseRevision"] = item.get("baseRevision")

@@ -14,13 +14,8 @@ import uuid
 
 from ..core import storage
 from .context_cards import inspect_context_card, parse_context_card
-from .context_model import (
-    RECORD_KINDS, UUIDV4_LOWER_RE, context_digest, context_now_utc, parse_strict_utc, record_revision, registry_revision,
-)
-from .context_schemas import (
-    default_context_control as default_context_control, parse_json_bytes, serialize_context_json as serialize_context_json,
-    validate_control_dict, validate_state_item,
-)
+from .context_model import RECORD_KINDS, UUIDV4_LOWER_RE, context_digest, context_now_utc, parse_strict_utc, record_revision, registry_revision
+from .context_schemas import default_context_control as default_context_control, parse_json_bytes, serialize_context_json as serialize_context_json, validate_control_dict, validate_state_item
 
 CONTEXT_WORKFLOW_DIR = "Settings/Workflows/Context"
 SKILLS_DIR = "Settings/Workflows/Context/Skills"
@@ -73,6 +68,7 @@ class ContextBook:
     raw: dict[Path, bytes] = field(default_factory=dict)
     revisions: dict[str, str] = field(default_factory=dict)
     review: set[str] = field(default_factory=set)
+    scope_mismatches: set[str] = field(default_factory=set)
     issue_counts: Counter[str] = field(default_factory=Counter)
     issues: set[str] = field(default_factory=set)
     changes: dict[Path, bytes | None] = field(default_factory=dict)
@@ -481,6 +477,7 @@ def _verify_loaded_members(
             except ValueError:
                 book.add_issue("context.invalid_scope")
                 book.review.add(rec_id)
+                book.scope_mismatches.add(rec_id)
 
 
 def has_context_presence(root: Path, versions: storage.PreviousVersions) -> bool:
@@ -617,10 +614,8 @@ def read_context_control_status(root: Path, *, use_lock: bool = False) -> dict[s
     return _read_context_control_status_unlocked(vault_root)
 
 
-def load_context(
-    root: Path, *, now: str | None = None, scope_checker: ScopeChecker | None = None,
-    require_scopes: bool = True, use_lock: bool = False,
-) -> ContextBook:
+def load_context(root: Path, *, now: str | None = None, scope_checker: ScopeChecker | None = None,
+                 require_scopes: bool = True, use_lock: bool = False) -> ContextBook:
     """Load ContextBook cleanly without writing anything on empty/read-only vaults."""
     vault_root = Path(root).resolve()
     if use_lock:
@@ -629,9 +624,7 @@ def load_context(
     return _load_context_unlocked(vault_root, now=now, scope_checker=scope_checker, require_scopes=require_scopes)
 
 
-def check_context_issues(
-    root: Path, *, scope_checker: ScopeChecker | None = None, use_lock: bool = True,
-) -> dict[str, Any]:
+def check_context_issues(root: Path, *, scope_checker: ScopeChecker | None = None, use_lock: bool = True) -> dict[str, Any]:
     """Return safe, PII/path-free integrity diagnostics for situational context skills."""
     book = load_context(root, scope_checker=scope_checker, require_scopes=(scope_checker is not None), use_lock=use_lock)
     by_code = dict(sorted(book.issue_counts.items()))
@@ -640,9 +633,7 @@ def check_context_issues(
     status = "incomplete" if not book.complete else ("issues" if issues else "ok")
     return {
         "status": status, "complete": book.complete, "unreadable": bool(book.unreadable),
-        "counts": {
-            "total": sum(by_code.values()), "skills": kind_counts["context_skill"],
-            "bindings": kind_counts["context_binding"], "proposals": kind_counts["context_proposal"], "byCode": by_code,
-        },
+        "counts": {"total": sum(by_code.values()), "skills": kind_counts["context_skill"],
+                   "bindings": kind_counts["context_binding"], "proposals": kind_counts["context_proposal"], "byCode": by_code},
         "issues": issues,
     }

@@ -136,6 +136,31 @@ def resolve_indexed_context_target(
     return _finalize_target(index.vault_root, kind, identifier, matches)
 
 
+def resolve_context_target_title(
+    index: PeopleTargetIndex,
+    kind: str,
+    identifier: str,
+) -> str | None:
+    """Resolve a person or team title from a prebuilt PeopleTargetIndex header-only."""
+    if kind not in ("person", "team") or not is_single_line(identifier):
+        return None
+    candidates = index.by_id.get(identifier, ())
+    if not candidates:
+        return None
+    matches: list[Record] = []
+    for path, header, _ in candidates:
+        try:
+            record, _ = storage.parse_record(path, header, kinds=("person", "team"))
+        except (storage.UnmanagedMarkdown, storage.UnsupportedSchema, ValueError):
+            continue
+        if record["id"] == identifier:
+            matches.append(record)
+    if len(matches) != 1 or matches[0]["type"] != kind:
+        return None
+    title = matches[0].get("title")
+    return str(title) if isinstance(title, str) and title.strip() else None
+
+
 def resolve_context_target(root: Path | str, kind: str, identifier: str) -> dict[str, str] | None:
     """Resolve a person or team target under caller's lock, returning only (kind, id, revision)."""
     if kind not in ("person", "team"):
