@@ -103,20 +103,23 @@ def _resolve_action_scopes(
         fp = str(_resolve_target(root, bd["target"])["scopeFingerprint"])
         return fp, fp
     if action == "restore":
-        rec_id, ver = payload.get("id"), payload.get("version")
-        if isinstance(rec_id, str) and type(ver) is int and ver >= 1:
-            card = _snapshot_card(book, rec_id, version=ver)
-            if card is not None and "target" in card:
-                fp = str(_resolve_target(root, card["target"])["scopeFingerprint"])
-                return fp, fp
+        if need_target_fp:
+            rec_id, ver = payload.get("id"), payload.get("version")
+            if isinstance(rec_id, str) and type(ver) is int and ver >= 1:
+                card = _snapshot_card(book, rec_id, version=ver)
+                if card is not None and "target" in card:
+                    try:
+                        return None, str(_resolve_target(root, card["target"])["scopeFingerprint"])
+                    except context_targets.ContextScopeError:
+                        return None, "broken"
         return None, None
     if action == "reconcile":
         mode, rec_id = payload.get("mode"), payload.get("id")
-        if mode in ("accept_edit", "confirm_scope"):
+        if mode == "confirm_scope":
             rec_fp = _target_fp_from_binding(root, book, rec_id)
             return rec_fp, rec_fp
-        if need_target_fp:
-            return None, _target_fp_from_binding(root, book, rec_id, allow_broken=(mode == "return_approved"))
+        if need_target_fp and mode in ("accept_edit", "return_approved"):
+            return None, _target_fp_from_binding(root, book, rec_id, allow_broken=True)
         return None, None
     if action == "accept":
         pid, edited = payload.get("id"), payload.get("change")
@@ -338,6 +341,9 @@ def _broader_rules_for_binding(
 
 
 def _proposal_refs_any(book: personalization_api.ContextBook, pid: str, target_ids: set[str]) -> bool:
+    p_item = book.items.get(pid)
+    if p_item is not None and any(aid in target_ids for aid in (p_item.get("affectedIds") or ())):
+        return True
     card = _snapshot_card(book, pid, kind="context_proposal")
     change = card.get("change") if isinstance(card, Mapping) else None
     if not isinstance(change, Mapping):
@@ -448,7 +454,7 @@ def _collect_preview_before(root: Path, book: personalization_api.ContextBook, p
 
 def _build_preview_warnings(
     action: str, book: personalization_api.ContextBook, before: Mapping[str, Any],
-    sim_result: Mapping[str, Any], *, first_approval: bool,
+    sim_result: Mapping[str, Any], *, first_approval: bool, payload: Mapping[str, Any] | None = None,
 ) -> list[str]:
     warnings: list[str] = []
     if first_approval:
@@ -481,6 +487,14 @@ def _build_preview_warnings(
         anon = sim_result.get("anonymizedBindings") or []
         if anon:
             warnings.append(f"В истории переключённых привязок ({len(anon)}) будут обезличены ссылки на удаляемый навык.")
+    mode = payload.get("mode") if isinstance(payload, Mapping) else None
+    if (
+        action in ("restore", "reconcile")
+        and mode != "confirm_scope"
+        and sim_result.get("status") == "needs_review"
+        and rec_kind == "context_binding"
+    ):
+        warnings.append("Цепочка цели изменилась или разорвана; после этого действия связь останется на сверке до отдельного подтверждения области.")
     return warnings
 
 
@@ -542,7 +556,7 @@ def context_owner_preview(
         out: dict[str, Any] = {
             "status": "preview", "action": action, "revision": revision, "before": before, "after": after,
             "affected": affected, "affectedCount": len(affected),
-            "warnings": _build_preview_warnings(action, book, before, sim_result, first_approval=first_approval),
+            "warnings": _build_preview_warnings(action, book, before, sim_result, first_approval=first_approval, payload=payload),
             "firstApproval": first_approval, "reservedIds": res_ids, "targetFingerprint": verified_target_fp, "result": sim_result,
         }
         if first_approval:

@@ -17,7 +17,7 @@ from second_brain.personalization import api as p_api
 from second_brain.personalization import repository as p_repo
 from second_brain.search import api as search
 from second_brain.vault import api as vault_api
-from second_brain.vault import egress_policy, ops_visibility
+from second_brain.vault import egress_policy, ops_visibility, vault_check
 
 if __package__:
     from .context_skills_fixture import FIXED_NOW, build_context_skills_vault
@@ -308,7 +308,11 @@ class ContextSkillsStorageTests(unittest.TestCase):
                         self.assertIn(expected_code, v_codes)
                         self.assertFalse(any(c.startswith("personalization.context.") for c in v_codes))
                         self.assertNotIn("state.unreadable", v_codes)
-                        self.assertGreaterEqual(v_chk["sync"]["damaged"], 1)
+                        if expected_code in ("context.changed_card", "context.invalid_version"):
+                            self.assertGreaterEqual(v_chk["sync"]["drift"], 1)
+                            self.assertEqual(v_chk["sync"]["damaged"], 0)
+                        else:
+                            self.assertGreaterEqual(v_chk["sync"]["damaged"], 1)
                     finally:
                         orig = {skill_md: orig_skill, bind_md: orig_bind, ver_md: orig_ver, ctrl_json: orig_ctrl}[path]
                         path.write_bytes(orig)
@@ -319,6 +323,42 @@ class ContextSkillsStorageTests(unittest.TestCase):
             self.assertIn("context.missing_pair", {r["code"] for r in v_missing["issues"]["items"]})
             self.assertGreaterEqual(v_missing["sync"]["orphans"], 1)
             skill_md.write_bytes(orig_skill)
+
+            # Remaining CONTEXT_ISSUE_CODES: unpaired (orphans), invalid_scope (drift), incompatible (damaged)
+            orphan_md = root / f"Settings/Workflows/Context/Skills/{UUID_C}.md"
+            orphan_md.write_bytes(orig_skill.replace(sid.encode(), UUID_C.encode()))
+            v_unpaired = vault_api.check_vault(root)
+            self.assertIn("context.unpaired", {r["code"] for r in v_unpaired["issues"]["items"]})
+            self.assertGreaterEqual(v_unpaired["sync"]["orphans"], 1)
+            self.assertEqual(v_unpaired["sync"]["damaged"], 0)
+            orphan_md.unlink()
+
+            skill_md.write_bytes(orig_skill.replace(b"schema_version: 1", b"schema_version: 2"))
+            v_incompat = vault_api.check_vault(root)
+            self.assertIn("context.incompatible", {r["code"] for r in v_incompat["issues"]["items"]})
+            self.assertGreaterEqual(v_incompat["sync"]["damaged"], 1)
+            skill_md.write_bytes(orig_skill)
+
+            p_rec = storage.read_record(storage.find_record(root, fx["ids"]["P"]))
+            storage.edit(root, fx["ids"]["P"], p_rec["revision"], {"direction": fx["ids"]["Home"]})
+            v_scope = vault_api.check_vault(root)
+            self.assertIn("context.invalid_scope", {r["code"] for r in v_scope["issues"]["items"]})
+            self.assertGreaterEqual(v_scope["sync"]["drift"], 1)
+            self.assertEqual(v_scope["sync"]["damaged"], 0)
+
+            # CS-14: no dead context.conflict; all 7 CONTEXT_ISSUE_CODES map cleanly without extra context.* codes
+            self.assertNotIn("context.conflict", vault_check.CONFLICT_CODES)
+            all_mapped = vault_check.CONFLICT_CODES | vault_check.ORPHAN_CODES | vault_check.DRIFT_CODES
+            self.assertTrue({c for c in all_mapped if c.startswith("context.")} <= set(p_api.CONTEXT_ISSUE_CODES))
+            self.assertEqual(
+                {c: ("orphans" if c in vault_check.ORPHAN_CODES else "drift" if c in vault_check.DRIFT_CODES else "damaged")
+                 for c in p_api.CONTEXT_ISSUE_CODES},
+                {
+                    "context.missing_pair": "orphans", "context.unpaired": "orphans",
+                    "context.changed_card": "drift", "context.invalid_scope": "drift", "context.invalid_version": "drift",
+                    "context.damaged": "damaged", "context.incompatible": "damaged",
+                },
+            )
 
             # Unexpected file -> context.damaged
             extra = root / "Settings/Workflows/Context/Skills/unexpected.md"

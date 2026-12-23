@@ -403,22 +403,33 @@ def _verify_loaded_members(
             expected_md = item.get("reviewedDigest", item["digest"]) if item["status"] in ("accepted", "rejected") else item["digest"]
         else:
             expected_md = item.get("reviewedDigest", item["digest"]) if item["status"] == "revoked" else item["approvedDigest"]
+        closed_reviewed = (
+            item["status"] in ("rejected", "revoked")
+            and "reviewedDigest" in item
+            and md_digest == item["reviewedDigest"]
+        )
 
         try:
             parsed = parse_context_card(md_raw, expected_kind=kind, expected_id=rec_id)
         except ValueError as exc:
-            book.add_issue("context.incompatible" if str(exc) == "incompatible" else "context.changed_card")
-            book.review.add(rec_id)
-            book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
+            insp = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
+            book.inspected[rec_id] = insp
+            if str(exc) == "incompatible" or "incompatible" in insp["errors"]:
+                book.add_issue("context.incompatible")
+                book.review.add(rec_id)
+            elif not closed_reviewed:
+                book.add_issue("context.changed_card")
+                book.review.add(rec_id)
         else:
             if md_digest != expected_md:
                 book.add_issue("context.changed_card")
                 book.review.add(rec_id)
                 book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
             elif kind in ("context_skill", "context_binding") and parsed["version"] != item["version"]:
-                book.add_issue("context.invalid_version")
-                book.review.add(rec_id)
                 book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
+                if not closed_reviewed:
+                    book.add_issue("context.invalid_version")
+                    book.review.add(rec_id)
             else:
                 book.cards[rec_id] = parsed
         book.revisions[rec_id] = book.compute_record_revision(rec_id, item, md_bytes=md_raw, state_bytes=raw_state)
@@ -540,7 +551,15 @@ def _read_context_control_status_unlocked(vault_root: Path) -> dict[str, Any]:
         visible_st = _walk_flat_dir(st_dir, versions, expected_suffix=".json", require_uuid_stem=True, allow_control=True)
         ctrl_path = storage.inside_vault(vault_root, CONTEXT_CONTROL_PATH)
         if ctrl_path not in visible_st:
-            return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+            if visible_st:
+                return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+            for folder_rel in _CARD_FOLDERS.values():
+                folder = storage.inside_vault(vault_root, folder_rel)
+                if _walk_flat_dir(folder, versions, expected_suffix=".md", require_uuid_stem=True):
+                    return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+            if _walk_versions_dir(storage.inside_vault(vault_root, VERSIONS_DIR), versions):
+                return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+            return {"initialized": False, "enabled": True, "proposals": True, "status": "ok"}
         ctrl_raw = storage.read_version(ctrl_path, versions)
         ctrl = parse_json_bytes(ctrl_raw)
         validate_control_dict(ctrl)

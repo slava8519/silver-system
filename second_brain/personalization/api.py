@@ -115,11 +115,13 @@ from .selection import empty, resolve, validate_query
 from .transitions import create, fresh, prune, reconcile, same_slot, valid
 
 
-def check(root: Path) -> list[str]:
+def check(root: Path, *, include_context: bool = True) -> list[str]:
     with storage.vault_lock(root, write=False):
         p5_issues: set[str] = set()
         if any((root / p).exists() or (root / p).is_symlink() for p in FOLDERS):
             p5_issues = set(load(root).issues)
+        if not include_context:
+            return sorted(p5_issues)
         ctx_report = check_context_issues(root, use_lock=False)
         ctx_codes = {str(item["code"]) for item in ctx_report["issues"]}
         if not ctx_report["complete"]:

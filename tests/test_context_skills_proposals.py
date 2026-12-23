@@ -478,15 +478,17 @@ class ContextSkillsProposalsTests(unittest.TestCase):
             # 3. Forget original skill -> exact consequence list in preview; bid_q & pid deleted, forked bid_p preserved, receipt gone
             rev_f = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
             f_prev = vault_api.context_owner_preview(root, {"action": "forget", "id": sid}, rev_f, now=FIXED_NOW)
-            self.assertEqual(set(f_prev["before"]["forgetPlan"]["ids"]), {sid, bid_q})
+            self.assertEqual(set(f_prev["before"]["forgetPlan"]["ids"]), {sid, bid_q, pid})
             self.assertEqual(f_prev["before"]["forgetPlan"]["bindingsCount"], 1)
+            self.assertEqual(f_prev["before"]["forgetPlan"]["proposalsCount"], 1)
             self.assertEqual(f_prev["before"]["forgetPlan"]["versionsCount"], 3)
             self.assertTrue(any("обезличены" in w for w in f_prev["warnings"]), f_prev["warnings"])
             _owner_apply(root, {"action": "forget", "id": sid})
             self.assertEqual(vault_api.context_owner_detail(root, bid_p, now=FIXED_NOW)["status"], "active")
             with self.assertRaisesRegex(ValueError, "missing"):
                 vault_api.context_owner_detail(root, bid_q, now=FIXED_NOW)
-            _owner_apply(root, {"action": "forget", "id": pid})
+            self.assertFalse((root / f"Settings/Workflows/Context/Proposals/{pid}.md").exists())
+            self.assertFalse((root / f"Settings/State/preferences/context/{pid}.json").exists())
             self.assertEqual(vault_api.context_receipt(root, {"audience": "owner", "requestId": req_id}), {"status": "gone"})
 
 

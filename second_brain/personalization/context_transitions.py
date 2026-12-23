@@ -47,8 +47,39 @@ from .context_stage import (
 _UNSET = object()
 _DISALLOWED_RECONCILE_ERRORS = frozenset({
     "bom", "nul_byte", "crlf", "invalid_encoding", "invalid_frontmatter",
-    "incompatible", "kind_mismatch", "id_mismatch",
+    "incompatible", "kind_mismatch", "id_mismatch", "h1_mismatch", "link_mismatch",
 })
+
+
+def _binding_needs_scope_review(
+    book: ContextBook,
+    item: Mapping[str, Any],
+    card: Mapping[str, Any],
+    *,
+    scope_resolver: ScopeResolver | None = None,
+) -> bool:
+    if item.get("brokenScope"):
+        return True
+    skill_item = book.items.get(str(card.get("skillId", "")))
+    if skill_item is None or skill_item["kind"] != "context_skill":
+        return True
+    if item["status"] in ("active", "paused"):
+        if scope_resolver is not None:
+            try:
+                resolved = scope_resolver(card["target"])
+            except ValueError:
+                return True
+            if not isinstance(resolved, Mapping) or resolved.get("scopeFingerprint") != item.get("scopeFingerprint"):
+                return True
+        elif book.scope_checker is not None:
+            try:
+                res = book.scope_checker(card)
+                fp = res["scopeFingerprint"] if isinstance(res, Mapping) else str(res)
+                if fp != item.get("scopeFingerprint"):
+                    return True
+            except ValueError:
+                return True
+    return False
 
 
 def fork_binding(
@@ -77,6 +108,8 @@ def fork_binding(
     if b_card is None:
         raise ValueError("damaged")
     norm_skill = validate_skill_fields(skill_data, allow_id=False, allow_revision=False)
+    if "validUntil" in b_card:
+        validate_valid_until(b_card["validUntil"], now=book.now, require_future=True)
     sid = reserve_new_id(book, "context_skill", new_skill_id)
     if sid == bid:
         raise ValueError("conflict")
@@ -176,6 +209,7 @@ def restore_record(
     valid_until: Any = _UNSET,
     scope_fingerprint: str | None = None,
     expected_revision: str | None = None,
+    scope_resolver: ScopeResolver | None = None,
     channel: str = "owner_web",
 ) -> dict[str, Any]:
     """Restore an existing version snapshot as a new v+1 (revoked -> active; paused -> paused)."""
@@ -211,12 +245,7 @@ def restore_record(
             raise ValueError("missing")
         if book.status(skill_item) in ("revoked", "needs_review"):
             raise ValueError("invalid_transition")
-        if item.get("brokenScope") and scope_fingerprint is None:
-            raise ValueError("invalid_scope")
-        if scope_fingerprint is not None:
-            validate_hex64(scope_fingerprint, error_code="invalid_scope")
-            item["scopeFingerprint"] = scope_fingerprint
-            item["brokenScope"] = False
+        _ = scope_fingerprint
         if valid_until is _UNSET:
             if "validUntil" in restored_card:
                 validate_valid_until(restored_card["validUntil"], now=book.now, require_future=True)
@@ -230,6 +259,10 @@ def restore_record(
     item["version"] = new_ver
     append_event(item, "restore", book.now, channel, version=new_ver)
     stage_approved(book, item, restored_card)
+    if item["kind"] == "context_binding" and _binding_needs_scope_review(
+        book, item, restored_card, scope_resolver=scope_resolver,
+    ):
+        book.review.add(rec_id)
     return item
 
 
@@ -237,7 +270,8 @@ def _reconcile_accept_edit(
     book: ContextBook,
     item: dict[str, Any],
     *,
-    scope_fingerprint: str | None,
+    scope_fingerprint: str | None = None,
+    scope_resolver: ScopeResolver | None = None,
     channel: str,
 ) -> dict[str, Any]:
     rec_id = str(item["id"])
@@ -277,16 +311,15 @@ def _reconcile_accept_edit(
             raise ValueError("missing")
         if book.status(skill_item) in ("revoked", "needs_review"):
             raise ValueError("invalid_transition")
-        if item.get("brokenScope") and scope_fingerprint is None:
-            raise ValueError("invalid_scope")
-        if scope_fingerprint is not None:
-            validate_hex64(scope_fingerprint, error_code="invalid_scope")
-            item["scopeFingerprint"] = scope_fingerprint
-            item["brokenScope"] = False
+        _ = scope_fingerprint
         card = {"type": "context_binding", "schema_version": CONTEXT_SCHEMA_VERSION, "id": rec_id, "version": new_ver, **norm}
     item["version"] = new_ver
     append_event(item, "reconcile_accept", book.now, channel, version=new_ver)
     stage_approved(book, item, card)
+    if kind == "context_binding" and _binding_needs_scope_review(
+        book, item, card, scope_resolver=scope_resolver,
+    ):
+        book.review.add(rec_id)
     return item
 
 
@@ -311,8 +344,22 @@ def reconcile_record(
         raise ValueError("missing")
     check_revision(book, rec_id, expected_revision)
 
+    if mode in ("accept_edit", "return_approved"):
+        cp = card_path_for(book.root, item["kind"], rec_id)
+        raw_md = book.changes.get(cp, book.raw.get(cp))
+        has_edit = (
+            not isinstance(raw_md, bytes)
+            or context_digest(raw_md) != item["approvedDigest"]
+            or rec_id in book.inspected
+            or item["digest"] != item["approvedDigest"]
+        )
+        if not has_edit:
+            raise ValueError("invalid_transition")
+
     if mode == "accept_edit":
-        return _reconcile_accept_edit(book, item, scope_fingerprint=scope_fingerprint, channel=channel)
+        return _reconcile_accept_edit(
+            book, item, scope_fingerprint=scope_fingerprint, scope_resolver=scope_resolver, channel=channel,
+        )
 
     if mode == "return_approved":
         vp = version_path(book.root, rec_id, int(item["version"]))
@@ -326,31 +373,10 @@ def reconcile_record(
         item["digest"] = item["approvedDigest"]
         item.pop("reviewedDigest", None)
         append_event(item, "reconcile_return", book.now, channel)
-        keep_in_review = False
-        if item["kind"] == "context_binding":
-            if item.get("brokenScope"):
-                keep_in_review = True
-            else:
-                skill_item = book.items.get(snap_card["skillId"])
-                if skill_item is None or skill_item["kind"] != "context_skill":
-                    keep_in_review = True
-                elif item["status"] in ("active", "paused"):
-                    if scope_resolver is not None:
-                        try:
-                            resolved = scope_resolver(snap_card["target"])
-                        except ValueError:
-                            keep_in_review = True
-                        else:
-                            if not isinstance(resolved, Mapping) or resolved.get("scopeFingerprint") != item.get("scopeFingerprint"):
-                                keep_in_review = True
-                    elif book.scope_checker is not None:
-                        try:
-                            res = book.scope_checker(snap_card)
-                            fp = res["scopeFingerprint"] if isinstance(res, Mapping) else str(res)
-                            if fp != item.get("scopeFingerprint"):
-                                keep_in_review = True
-                        except ValueError:
-                            keep_in_review = True
+        keep_in_review = (
+            item["kind"] == "context_binding"
+            and _binding_needs_scope_review(book, item, snap_card, scope_resolver=scope_resolver)
+        )
         if keep_in_review:
             book.review.add(rec_id)
         else:
@@ -367,6 +393,8 @@ def reconcile_record(
     raw_md = book.changes.get(cp, book.raw.get(cp))
     if not isinstance(raw_md, bytes) or context_digest(raw_md) != item["approvedDigest"]:
         raise ValueError("needs_review")
+    if not item.get("brokenScope") and scope_fingerprint == item.get("scopeFingerprint"):
+        raise ValueError("invalid_transition")
     item["scopeFingerprint"] = scope_fingerprint
     item["brokenScope"] = False
     append_event(item, "confirm_scope", book.now, channel)
@@ -484,7 +512,8 @@ def apply_owner_action(
         vu = payload["validUntil"] if "validUntil" in payload else _UNSET
         item = restore_record(
             book, payload["id"], version=payload["version"],
-            valid_until=vu, scope_fingerprint=scope_fingerprint, channel=channel,
+            valid_until=vu, scope_fingerprint=scope_fingerprint,
+            scope_resolver=scope_resolver, channel=channel,
         )
         return {"status": book.status(item), "changed": True, "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "reconcile":

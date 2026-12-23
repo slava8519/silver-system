@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...personalization import api
+from ...vault import api as vault_api
 from . import context_skills_cli
 
 _CLI_COMMANDS = {
@@ -81,7 +82,12 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     if args.action == "context":
         return context_skills_cli.run(root, args)
     if args.action == "check":
-        issues = api.check(root)
+        p5_issues = set(api.check(root, include_context=False))
+        ctx_report = vault_api.context_check(root)
+        ctx_codes = {str(item["code"]) for item in ctx_report["issues"]}
+        if not ctx_report.get("complete", True):
+            ctx_codes.add("context.damaged")
+        issues = sorted(p5_issues | ctx_codes)
         return {"status": "needs_review" if issues else "ok", "issues": issues}
     payload = {key: value for key, value in vars(args).items()
                if key not in {"command", "vault", "json_output"} and value is not None}

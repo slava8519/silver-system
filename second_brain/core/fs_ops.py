@@ -60,9 +60,7 @@ def staged_write(path: Path, data: bytes) -> Iterator[Path]:
             os.unlink(name)
 
 
-LINK_FALLBACK_ERRNOS = frozenset(
-    c for n in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK") if (c := getattr(errno, n, None)) is not None
-)
+LINK_FALLBACK_ERRNOS = frozenset(c for n in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK") if (c := getattr(errno, n, None)) is not None)
 
 
 def link_exclusive(staged: str | Path, target: str | Path) -> None:
@@ -83,10 +81,8 @@ def link_exclusive(staged: str | Path, target: str | Path) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
         except BaseException:
-            with suppress(OSError):
-                os.close(fd)
-            with suppress(OSError):
-                os.unlink(target)
+            with suppress(OSError): os.close(fd)
+            with suppress(OSError): os.unlink(target)
             raise
     sync_parent(Path(target))
 
@@ -164,8 +160,7 @@ def vault_lock(root: str | Path, *, write: bool) -> Iterator[None]:
     finally:
         HELD_LOCKS.files = held
         if locked_nt:
-            with suppress(OSError):
-                _win_unlock(fd)
+            with suppress(OSError): _win_unlock(fd)
         os.close(fd)
 
 
@@ -314,9 +309,7 @@ def _has_verified_original(root: Path, digest: str, created_originals: set[str])
     )
 
 
-def tx_allowed_path(
-    rel: Path, *, original_hash: str | None = None, reason: str | None = None, action: str | None = None,
-) -> bool:
+def tx_allowed_path(rel: Path, *, original_hash: str | None = None, reason: str | None = None, action: str | None = None) -> bool:
     rel = Path(rel)
     if (rel.is_absolute() or ".." in rel.parts or not rel.parts or any(p.startswith(".") for p in rel.parts)
             or action not in (None, "create", "update", "delete")
@@ -392,9 +385,7 @@ def _tx_doc_reason(obj: Mapping[str, Any]) -> str | None:
     return r if r is not None else k
 
 
-def tx_read_journal(
-    root: str | Path, *, cases: dict[Path, Path] | None = None, reasons: dict[Path, str] | None = None,
-) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
+def tx_read_journal(root: str | Path, *, cases: dict[Path, Path] | None = None, reasons: dict[Path, str] | None = None) -> tuple[dict[Path, tuple[bytes | None, str | None]], dict[Path, Path]]:
     root_path, journal = Path(root), tx_journal(root)
     if not journal.exists():
         return {}, {}
@@ -453,6 +444,24 @@ def previous_versions(root: str | Path) -> dict[Path, tuple[bytes | None, str | 
     return tx_read_journal(root)[0]
 
 
+def _prune_empty_context_dirs(root: Path, dirs: Iterable[Path]) -> None:
+    candidates: set[Path] = set()
+    for d in dirs:
+        while d != root:
+            with suppress(ValueError):
+                parts = d.relative_to(root).parts
+                if parts[:3] == ("Settings", "Workflows", "Context") or parts[:4] == ("Settings", "State", "preferences", "context"):
+                    candidates.add(d)
+                    d = d.parent
+                    continue
+            break
+    for d in sorted(candidates, key=lambda p: len(p.parts), reverse=True):
+        with suppress(OSError):
+            if not d.is_symlink() and d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+                sync_parent(d)
+
+
 def recover_files(root: str | Path, replace_bytes: ReplaceBytes, *, untouched: set[Path] | None = None) -> None:
     """Restore only our published bytes. Leave an external editor's version intact."""
     cases: dict[Path, Path] = {}
@@ -490,14 +499,13 @@ def recover_files(root: str | Path, replace_bytes: ReplaceBytes, *, untouched: s
         external.append(path.name)
         external_paths.add(path)
 
-    for path, (before, after_hash) in versions.items():
-        if path not in paired:
-            _restore_one(path, before, after_hash)
-    for path, (before, after_hash) in versions.items():
-        if path in paired and not (after_hash is not None and paired[path] in external_paths):
-            _restore_one(path, before, after_hash)
+    for step in (False, True):
+        for path, (before, after_hash) in versions.items():
+            if (path in paired) is step and not (step and after_hash is not None and paired[path] in external_paths):
+                _restore_one(path, before, after_hash)
     tx_journal(root).unlink()
     sync_parent(tx_journal(root))
+    _prune_empty_context_dirs(Path(root), (p.parent for p, (b, _) in versions.items() if b is None))
     if external:
         raise ConflictError("При отмене сценария сохранены внешние правки: " + ", ".join(external))
 
@@ -509,9 +517,7 @@ def _encode_journal_entry(rel: Path, before: bytes | None, digest: str | None, p
             entry["before"] = before.decode("utf-8")
         except UnicodeDecodeError:
             entry["before"], entry["beforeEncoding"] = base64.b64encode(before).decode("ascii"), "base64"
-    for k, v in (("pairedPath", paired_rel), ("reason", reason), ("originalHash", orig_hash)):
-        if v is not None:
-            entry[k] = v
+    entry.update({k: v for k, v in (("pairedPath", paired_rel), ("reason", reason), ("originalHash", orig_hash)) if v is not None})
     return entry
 
 
@@ -555,10 +561,8 @@ def _apply_publish(root: Path, journal: Path, entries: list[dict[str, Any]], nor
         raise
 
 
-def publish_files(
-    root: str | Path, changes: Sequence[tuple[Any, ...]], replace_bytes: ReplaceBytes,
-    *, case_name: str | None = None, reason: str | None = None, original_hash: str | None = None, reasons: Mapping[Path, str] | None = None,
-) -> None:
+def publish_files(root: str | Path, changes: Sequence[tuple[Any, ...]], replace_bytes: ReplaceBytes,
+                  *, case_name: str | None = None, reason: str | None = None, original_hash: str | None = None, reasons: Mapping[Path, str] | None = None) -> None:
     """Caller holds the exclusive lock and has verified the full scenario."""
     _validate_reason(reason)
     if original_hash is not None:

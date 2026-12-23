@@ -122,7 +122,20 @@ def _dispatch_context_route(
     if route == "proposals":
         if set(data.keys()) - _PROPOSAL_KEYS:
             raise ValueError("invalid_fields")
-        return 200, vault_api.context_owner_proposals(root, data or None)
+        res = vault_api.context_owner_proposals(root, data or None)
+        issues = set(res.get("issues", ()))
+        if res.get("fatal"):
+            raise ValueError(
+                "incompatible"
+                if "context.incompatible" in issues
+                and not (issues & {"context.damaged", "context.missing_pair", "context.unpaired"})
+                else "damaged"
+            )
+        if "context.damaged" in issues:
+            raise ValueError("damaged")
+        if "context.incompatible" in issues and not res.get("items"):
+            raise ValueError("incompatible")
+        return 200, res
     if route in ("candidates", "resolve"):
         sel = vault_api.context_candidates(root, data) if route == "candidates" else vault_api.context_resolve(root, data)
         sel_status = str(sel.get("status", ""))

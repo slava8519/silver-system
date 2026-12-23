@@ -505,6 +505,36 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
                 for canary in (CANARY_TITLE, CANARY_BODY, CANARY_COND, CANARY_GROUP):
                     self.assertNotIn(canary, text)
 
+    def test_personalization_check_catches_invalid_scope_after_reparent_cs21(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            sid = _seed_skill(root, title="Проверка области", body="Тело.")
+            bid = _seed_binding(root, skill_id=sid, target=fx["targets"]["P"], coverage="self")
+
+            ok_res = _subprocess_cli(root, "personalization", "check")
+            self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+            self.assertEqual(json.loads(ok_res.stdout), {"status": "ok", "issues": []})
+
+            p_rec = storage.read_record(storage.find_record(root, fx["ids"]["P"]))
+            upd = _subprocess_cli(root, "update", fx["ids"]["P"], "--revision", p_rec["revision"], "--direction", fx["ids"]["Home"])
+            self.assertEqual(upd.returncode, 0, upd.stderr)
+
+            bad_sub = _subprocess_cli(root, "personalization", "check")
+            self.assertEqual(bad_sub.returncode, 1, bad_sub.stdout)
+            bad_out = json.loads(bad_sub.stdout)
+            self.assertEqual(bad_out["status"], "needs_review")
+            self.assertIn("context.invalid_scope", bad_out["issues"])
+
+            bad_inproc = run_cli(root, "personalization", "check", json_flag=True)
+            self.assertEqual(bad_inproc.returncode, 1)
+            self.assertEqual(json.loads(bad_inproc.stdout), bad_out)
+
+            _apply(root, {"action": "reconcile", "id": bid, "mode": "confirm_scope"})
+            fixed_res = _subprocess_cli(root, "personalization", "check")
+            self.assertEqual(fixed_res.returncode, 0, fixed_res.stderr)
+            self.assertEqual(json.loads(fixed_res.stdout), {"status": "ok", "issues": []})
+
 
 if __name__ == "__main__":
     unittest.main()

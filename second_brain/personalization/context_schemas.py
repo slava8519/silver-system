@@ -133,7 +133,7 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
     keys = set(item.keys())
     if kind == "context_proposal":
         req = {"schema_version", "kind", "id", "status", "createdAt", "origin", "digest", "events", "evidenceFingerprint"}
-        opt = {"requestId", "baseRevision", "reviewedDigest"}
+        opt = {"requestId", "baseRevision", "reviewedDigest", "affectedIds"}
         if req - keys or keys - (req | opt) or item["status"] not in PROPOSAL_STATUSES:
             raise ValueError("damaged")
         validate_hex64(item["evidenceFingerprint"], error_code="damaged")
@@ -141,6 +141,12 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
             validate_uuidv4(item["requestId"])
         if "baseRevision" in item:
             validate_hex64(item["baseRevision"], error_code="damaged")
+        if "affectedIds" in item:
+            affected_ids = item["affectedIds"]
+            if not isinstance(affected_ids, list) or not affected_ids:
+                raise ValueError("damaged")
+            for aid in affected_ids:
+                validate_uuidv4(aid)
         return
 
     req = {"schema_version", "kind", "id", "status", "createdAt", "origin", "digest", "events",

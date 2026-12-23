@@ -129,6 +129,7 @@ def accept_proposal(
         affected.append({"kind": "context_binding", "id": res_bind["id"], "version": res_bind["version"]})
 
     p_item["status"] = "accepted"
+    p_item["affectedIds"] = list(dict.fromkeys(str(row["id"]) for row in affected))
     append_event(p_item, "accept_edited" if edited_change is not None else "accept", book.now, channel)
     for row in book.control["receipts"].values():
         if row.get("id") == pid:
@@ -169,6 +170,9 @@ def reject_proposal(
 
 
 def _proposal_references_any(book: ContextBook, pid: str, target_ids: set[str]) -> bool:
+    p_item = book.items.get(pid)
+    if p_item is not None and any(aid in target_ids for aid in (p_item.get("affectedIds") or ())):
+        return True
     card = book.cards.get(pid)
     change = card.get("change") if card else None
     if not isinstance(change, Mapping):
@@ -276,8 +280,10 @@ def prepare_scope_break_changes(
     *,
     now: str | None = None,
     scope_resolver: ScopeResolver | None = None,
+    channel: str = "owner_web",
 ) -> list[tuple[Path, bytes | None, bytes]]:
     """Return atomic publish_transaction entries marking matching non-revoked bindings as brokenScope."""
+    check_channel(channel)
     broken_ids = {tid for tid in broken_target_ids if isinstance(tid, str) and tid}
     if not broken_ids:
         return []
@@ -311,7 +317,7 @@ def prepare_scope_break_changes(
         if not is_broken:
             continue
         item["brokenScope"] = True
-        append_event(item, "scope_broken", book.now, "owner_web")
+        append_event(item, "scope_broken", book.now, channel)
         stage_state(book, item)
         changed = True
     if not changed:

@@ -24,7 +24,7 @@ SYNC_VERSION = 1
 SYNC_PRECEDENCE = ("conflicts", "damaged", "orphans", "drift")
 CONFLICT_CODES = frozenset({
     "state.sync_conflict", "record.duplicate_id", "record.duplicate_external_id",
-    "personalization.conflict", "personalization.duplicate", "context.conflict",
+    "personalization.conflict", "personalization.duplicate",
 })
 ORPHAN_CODES = frozenset({
     "state.orphan", "record.reference", "record.template_version", "receipt_target_missing",
@@ -37,7 +37,7 @@ DRIFT_CODES = frozenset({
     "gantt.snapshot", "intake_rule_direction", "fact_quote_mismatch", "fact_source_path",
     "receipt_source_path", "org.parent_cycle", "okr.source_unavailable", "gantt.source_unavailable",
     "completion.source_unavailable", "readiness.source_unavailable", "resolution.source_unavailable",
-    "context.invalid_scope",
+    "context.invalid_scope", "context.changed_card", "context.invalid_version",
 })
 
 

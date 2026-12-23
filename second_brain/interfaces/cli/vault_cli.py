@@ -236,12 +236,12 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return {"id": args.id, "total": len(refs), "references": refs}
     if args.command == "person-merge":
         return vault.merge_people(root, args.keep_id, args.merge_id, args.keep_revision,
-                                  args.merge_revision, dry_run=not args.apply)
+                                  args.merge_revision, dry_run=not args.apply, channel="cli")
     if args.command == "record-rename":
         return vault.rename_record(root, args.id, args.revision, args.title, dry_run=not args.apply)
     if args.command in ("record-archive", "record-delete"):
         operation = vault.archive_record if args.command == "record-archive" else vault.delete_record
-        return operation(root, args.id, args.revision, force=args.force, dry_run=not args.apply)
+        return operation(root, args.id, args.revision, force=args.force, dry_run=not args.apply, channel="cli")
     if args.command == "promote-to-project":
         return vault.promote_to_project(
             root, args.id, args.revision, args.title, entry_ids=args.entry_id, desk_texts=args.desk_text,

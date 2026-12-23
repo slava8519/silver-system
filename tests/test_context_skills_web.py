@@ -566,6 +566,28 @@ class ContextSkillsWebTest(unittest.TestCase):
         (self.root / "Settings/State/preferences/context/control.json").write_bytes(b"{corrupt")
         self.assertEqual(self.request("view", expected=409)["error"], "damaged")
 
+    def test_proposals_route_returns_409_on_damaged_and_incompatible_cs22(self) -> None:
+        self._seed_proposal({
+            "action": "save_pair",
+            "skill": {"title": "Очередь", "body": "Текст предложения."},
+            "binding": {"target": self.fx["targets"]["P"], "coverage": "self", "operations": ["analyze"], "match": "always"},
+        })
+        ctrl_path = self.root / "Settings/State/preferences/context/control.json"
+        orig_ctrl = ctrl_path.read_bytes()
+
+        # Corrupted control.json -> HTTP 409 damaged on /proposals and /view
+        ctrl_path.write_bytes(b"{corrupted_json")
+        self.assertEqual(self.request("proposals", expected=409)["error"], "damaged")
+        self.assertEqual(self.request("view", expected=409)["error"], "damaged")
+
+        # schema_version: 2 in control.json -> HTTP 409 incompatible on /proposals and /view
+        ctrl_obj = json.loads(orig_ctrl.decode("utf-8"))
+        ctrl_obj["schema_version"] = 2
+        ctrl_path.write_text(json.dumps(ctrl_obj), encoding="utf-8")
+        self.assertEqual(self.request("proposals", expected=409)["error"], "incompatible")
+        self.assertEqual(self.request("view", expected=409)["error"], "incompatible")
+        ctrl_path.write_bytes(orig_ctrl)
+
 
 if __name__ == "__main__":
     unittest.main()

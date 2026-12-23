@@ -15,8 +15,10 @@ from second_brain.personalization import api as p_api
 from second_brain.vault import api as vault_api
 
 if __package__:
+    from .cli_test_helpers import run_cli
     from .context_skills_fixture import FIXED_NOW, build_context_skills_vault
 else:
+    from cli_test_helpers import run_cli
     from context_skills_fixture import FIXED_NOW, build_context_skills_vault
 
 
@@ -281,12 +283,13 @@ class ContextSkillsLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 vault_api.context_owner_detail(root, a_id, now=FIXED_NOW)
 
-            # Receipt for forgotten proposal referencing A reports gone; forgetting pid_pair makes req_pair gone
+            # Receipt for forgotten proposal referencing A and save_pair pid_pair already deleted by forget(a_id) (CS-07)
+            self.assertIn(pid_pair, forget_res["forgotten"])
+            self.assertFalse((root / f"Settings/Workflows/Context/Proposals/{pid_pair}.md").exists())
+            self.assertFalse((root / f"Settings/State/preferences/context/{pid_pair}.json").exists())
             book = p_api.load_context_book(root, now=FIXED_NOW)
             self.assertEqual(p_api.context_read_receipt(book, request_id=req_drop)["status"], "gone")
-            self._apply(root, {"action": "forget", "id": pid_pair})
-            book_after = p_api.load_context_book(root, now=FIXED_NOW)
-            self.assertEqual(p_api.context_read_receipt(book_after, request_id=req_pair)["status"], "gone")
+            self.assertEqual(p_api.context_read_receipt(book, request_id=req_pair)["status"], "gone")
 
             # Forked and rebound bindings remain active; v1 snapshot referencing A is anonymized without renumbering
             for kept_bid in (b_keep_id, b_rebind_id):
@@ -522,6 +525,109 @@ class ContextSkillsLifecycleTests(unittest.TestCase):
             self.assertEqual(vault_api.context_owner_detail(root, bid_q, now=FIXED_NOW)["status"], "needs_review")
             self._apply(root, {"action": "reconcile", "id": bid_q, "mode": "confirm_scope"})
             self.assertEqual(vault_api.context_owner_detail(root, bid_q, now=FIXED_NOW)["status"], "active")
+
+    def test_forget_accepted_proposal_canary_and_save_binding_cs07(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            s_keep = self._apply(root, {"action": "save_skill", "skill": {"title": "Базовый", "body": "Базовое тело"}})["affected"][0]["id"]
+            c_pair, c_bind = "CS07_PAIR_CANARY_9182", "CS07_BIND_CANARY_9183"
+            cases = (
+                ("context_skill", {"action": "save_pair", "skill": {"title": f"Навык {c_pair}", "body": f"Тело {c_pair}."},
+                 "binding": {"target": fx["targets"]["P"], "coverage": "self", "operations": ["analyze"], "match": "when", "condition": f"Усл {c_pair}"}}),
+                ("context_binding", {"action": "save_binding", "binding": _binding_payload(s_keep, fx["targets"]["Q"], condition=f"Усл {c_bind}")}),
+            )
+            for kind, chg in cases:
+                pid, req_id = self._seed_proposal(root, chg)
+                acc = self._apply(root, {"action": "accept", "id": pid})
+                rec_id = next(r["id"] for r in acc["affected"] if r["kind"] == kind)
+                rev = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
+                prev = vault_api.context_owner_preview(root, {"action": "forget", "id": rec_id}, rev, now=FIXED_NOW)
+                self.assertEqual(prev["before"]["forgetPlan"]["proposalsCount"], 1)
+                self.assertIn(pid, prev["before"]["forgetPlan"]["ids"])
+                self._apply(root, {"action": "forget", "id": rec_id})
+                self.assertFalse((root / f"Settings/Workflows/Context/Proposals/{pid}.md").exists())
+                self.assertFalse((root / f"Settings/State/preferences/context/{pid}.json").exists())
+                self.assertEqual(vault_api.context_receipt(root, {"audience": "owner", "requestId": req_id}), {"status": "gone"})
+            self.assertEqual(vault_api.context_owner_detail(root, s_keep, now=FIXED_NOW)["status"], "active")
+            for p in (root / "Settings").rglob("*"):
+                if p.is_file():
+                    raw = p.read_text(encoding="utf-8", errors="ignore")
+                    self.assertNotIn(c_pair, raw)
+                    self.assertNotIn(c_bind, raw)
+
+    def test_reconcile_accept_edit_and_restore_preserve_scope_cs27(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            sid, bid = self._seed_pair(root, fx["targets"]["P"], title="Смена родителя", body="Текст")
+            self._apply(root, {"action": "save_binding", "binding": {"id": bid, **_binding_payload(sid, fx["targets"]["P"], condition="Когда v2")}})
+            fp_it = vault_api.context_owner_detail(root, bid, now=FIXED_NOW)["scopeFingerprint"]
+
+            p_rec = storage.read_record(storage.find_record(root, fx["ids"]["P"]))
+            storage.edit(root, fx["ids"]["P"], p_rec["revision"], {"direction": fx["ids"]["Home"]})
+            bind_md = root / f"Settings/Workflows/Context/Bindings/{bid}.md"
+            bind_md.write_bytes(bind_md.read_bytes().replace(b"order: 100", b"order: 120"))
+            q_p = {"target": fx["targets"]["P"], "operation": "analyze", "audience": "owner", "purpose": "owner"}
+
+            for action_payload, exp_ver in (({"action": "reconcile", "id": bid, "mode": "accept_edit"}, 3), ({"action": "restore", "id": bid, "version": 1}, 4)):
+                rev = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
+                self.assertTrue(vault_api.context_owner_preview(root, action_payload, rev, now=FIXED_NOW)["warnings"])
+                self._apply(root, action_payload)
+                d_row = vault_api.context_owner_detail(root, bid, now=FIXED_NOW)
+                self.assertEqual((d_row["status"], d_row["version"], d_row["scopeFingerprint"]), ("needs_review", exp_ver, fp_it))
+                self.assertEqual(vault_api.context_candidates(root, q_p, now=FIXED_NOW)["status"], "needs_review")
+
+            self._apply(root, {"action": "reconcile", "id": bid, "mode": "confirm_scope"})
+            d_ok = vault_api.context_owner_detail(root, bid, now=FIXED_NOW)
+            self.assertEqual((d_ok["status"], d_ok["version"]), ("active", 4))
+            self.assertNotEqual(d_ok["scopeFingerprint"], fp_it)
+            self.assertEqual(vault_api.context_candidates(root, q_p, now=FIXED_NOW)["status"], "ok")
+
+            # brokenScope=True is preserved across restore until confirm_scope
+            p_path = storage.find_record(root, fx["ids"]["P"])
+            p_raw = p_path.read_bytes()
+            vault_api.delete_record(root, fx["ids"]["P"], vault_api.Workspace(root).get_record(fx["ids"]["P"])["revision"], force=True)
+            self._apply(root, {"action": "restore", "id": bid, "version": 1})
+            d_brk = vault_api.context_owner_detail(root, bid, now=FIXED_NOW)
+            self.assertEqual((d_brk["status"], d_brk["brokenScope"]), ("needs_review", True))
+            p_path.write_bytes(p_raw)
+            self._apply(root, {"action": "reconcile", "id": bid, "mode": "confirm_scope"})
+            d_fixed = vault_api.context_owner_detail(root, bid, now=FIXED_NOW)
+            self.assertEqual((d_fixed["status"], d_fixed["brokenScope"]), ("active", False))
+
+    def test_scope_broken_channel_and_fork_expired_cs41_cs43(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root = fx["root"]
+            sid, bid_q = self._seed_pair(root, fx["targets"]["Q"], title="Каналы", body="Текст")
+            bid_p = self._apply(root, {"action": "save_binding", "binding": _binding_payload(sid, fx["targets"]["P"])})["affected"][0]["id"]
+            bid_per = self._apply(root, {"action": "save_binding", "binding": _binding_payload(sid, fx["targets"]["person_namesake"])})["affected"][0]["id"]
+            bid_t = self._apply(root, {"action": "save_binding", "binding": _binding_payload(sid, fx["targets"]["Trip"])})["affected"][0]["id"]
+
+            q_rev = vault_api.Workspace(root).get_record(fx["ids"]["Q"])["revision"]
+            self.assertEqual(run_cli(root, "record-archive", fx["ids"]["Q"], "--revision", q_rev, "--apply", "--force", json_flag=True).returncode, 0)
+            p_rev = vault_api.Workspace(root).get_record(fx["ids"]["P"])["revision"]
+            self.assertEqual(run_cli(root, "record-delete", fx["ids"]["P"], "--revision", p_rev, "--apply", "--force", json_flag=True).returncode, 0)
+            keep_rev = people_api.resolve_context_target(root, "person", fx["ids"]["person_a"])["revision"]
+            merge_rev = people_api.resolve_context_target(root, "person", fx["ids"]["person_namesake"])["revision"]
+            self.assertEqual(run_cli(root, "person-merge", fx["ids"]["person_a"], fx["ids"]["person_namesake"], "--keep-revision", keep_rev, "--merge-revision", merge_rev, "--apply", json_flag=True).returncode, 0)
+            for bid_cli in (bid_q, bid_p, bid_per):
+                ev = vault_api.context_owner_detail(root, bid_cli, now=FIXED_NOW)["events"][-1]
+                self.assertEqual((ev["action"], ev["channel"]), ("scope_broken", "cli"))
+
+            t_rev = vault_api.Workspace(root).get_record(fx["ids"]["Trip"])["revision"]
+            vault_api.archive_record(root, fx["ids"]["Trip"], t_rev, force=True, channel="owner_web")
+            ev_web = vault_api.context_owner_detail(root, bid_t, now=FIXED_NOW)["events"][-1]
+            self.assertEqual((ev_web["action"], ev_web["channel"]), ("scope_broken", "owner_web"))
+
+            _, exp_bid = self._seed_pair(root, fx["targets"]["Home"], title="Срочный форк", valid_until="2026-05-11T00:00:00Z")
+            later = "2026-05-12T00:00:00Z"
+            with patch("second_brain.personalization.context_model.datetime", _fixed_clock(later)):
+                skills_before = len(list((root / "Settings/Workflows/Context/Skills").glob("*.md")))
+                with self.assertRaisesRegex(ValueError, "invalid_fields"):
+                    self._apply(root, {"action": "fork", "id": exp_bid, "skill": {"title": "Копия", "body": "Новое тело"}}, now=later)
+                self.assertEqual(len(list((root / "Settings/Workflows/Context/Skills").glob("*.md"))), skills_before)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime
 import json
 from typing import Any, Mapping, Sequence
 
@@ -152,6 +153,59 @@ def _build_chain_lookup(
     return chain_public, chain_depth, list(revisions)
 
 
+def _inspected_may_match(
+    book: ContextBook,
+    rec_id: str,
+    b_card: Mapping[str, Any],
+    chain_depth: Mapping[tuple[Any, ...], int],
+    op: str,
+    purpose: str,
+    skip_ids: set[str],
+    now_dt: datetime,
+) -> bool:
+    insp = book.inspected.get(rec_id)
+    if insp is None:
+        return rec_id not in book.cards
+    wf = insp.get("fields") if isinstance(insp, Mapping) else None
+    if not isinstance(wf, Mapping):
+        return True
+    try:
+        norm_w_target = validate_target_shape(wf.get("target"))
+    except ValueError:
+        return True
+    w_depth = chain_depth.get(_target_key(norm_w_target))
+    if w_depth is None:
+        return False
+    if wf.get("coverage") == "self" and w_depth != 0:
+        return False
+    w_ops = wf.get("operations")
+    if (
+        isinstance(w_ops, list)
+        and bool(w_ops)
+        and all(isinstance(x, str) for x in w_ops)
+        and w_ops != ["*"]
+        and op not in w_ops
+    ):
+        return False
+    w_purpose = wf.get("purpose")
+    if isinstance(w_purpose, str) and w_purpose in _PURPOSE_SET and w_purpose != purpose:
+        return False
+    if "validUntil" in wf:
+        try:
+            if parse_strict_utc(wf["validUntil"]) <= now_dt:
+                return False
+        except ValueError:
+            pass
+    w_skill_id = wf.get("skillId")
+    if isinstance(w_skill_id, str) and w_skill_id == b_card["skillId"]:
+        w_s_item = book.items.get(w_skill_id)
+        if w_skill_id in skip_ids or (
+            isinstance(w_s_item, Mapping) and w_s_item.get("status") in ("paused", "revoked")
+        ):
+            return False
+    return True
+
+
 def _evaluate_applicable(
     book: ContextBook, norm_query: Mapping[str, Any], target_resolution: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -173,6 +227,10 @@ def _evaluate_applicable(
             continue
         b_card = _approved_snapshot(book, rec_id, b_item)
         if b_card is None:
+            return {"status": "needs_review"}
+        if rec_id in book.review and _inspected_may_match(
+            book, rec_id, b_card, chain_depth, op, purpose, skip_ids, now_dt,
+        ):
             return {"status": "needs_review"}
         depth = chain_depth.get(_target_key(b_card["target"]))
         if depth is None or (b_card["coverage"] == "self" and depth != 0):

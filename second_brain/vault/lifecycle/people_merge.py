@@ -154,6 +154,7 @@ def merge_people(
     merge_revision: str,
     *,
     dry_run: bool = False,
+    channel: str = "cli",
 ) -> dict[str, Any]:
     """Merge two canonical People/ cards, updating facts, versions, groups, Owner.md, and receipts."""
     root = vault_root(root)
@@ -164,6 +165,8 @@ def merge_people(
     keep_revision = validate_revision(keep_revision)
     merge_revision = validate_revision(merge_revision)
     validate_bool(dry_run, "dry_run")
+    if channel not in ("owner_web", "cli"):
+        raise ValueError("invalid_fields")
 
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
@@ -267,7 +270,7 @@ def merge_people(
             *owner_updates,
             *receipt_updates,
             *removals,
-            *personalization_api.prepare_scope_break_changes(root, {merge_id}),
+            *personalization_api.prepare_scope_break_changes(root, {merge_id}, channel=channel),
         ]
         plan_transaction.publish(root, tx_ops)
         return result

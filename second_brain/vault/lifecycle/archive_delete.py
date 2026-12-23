@@ -53,6 +53,7 @@ def archive_record(
     *,
     force: bool = False,
     dry_run: bool = False,
+    channel: str = "cli",
 ) -> dict[str, Any]:
     """Safely archive a managed card in Directions/, Notes/, Projects/, or Tasks/ to Archive/."""
     root = vault_root(root)
@@ -60,6 +61,8 @@ def archive_record(
     revision = validate_revision(revision)
     validate_bool(force, "force")
     validate_bool(dry_run, "dry_run")
+    if channel not in ("owner_web", "cli"):
+        raise ValueError("invalid_fields")
 
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
@@ -105,6 +108,7 @@ def archive_record(
                 root,
                 {record_id},
                 scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
+                channel=channel,
             ),
         )
         storage.publish_transaction(root, changes)
@@ -120,6 +124,7 @@ def delete_record(
     *,
     force: bool = False,
     dry_run: bool = False,
+    channel: str = "cli",
 ) -> dict[str, Any]:
     """Safely delete a managed card in Directions/, Notes/, Projects/, or Tasks/."""
     root = vault_root(root)
@@ -127,6 +132,8 @@ def delete_record(
     revision = validate_revision(revision)
     validate_bool(force, "force")
     validate_bool(dry_run, "dry_run")
+    if channel not in ("owner_web", "cli"):
+        raise ValueError("invalid_fields")
 
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
@@ -156,6 +163,7 @@ def delete_record(
                 root,
                 {record_id},
                 scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
+                channel=channel,
             ),
         )
         storage.publish_transaction(root, changes)

@@ -1248,6 +1248,7 @@
   "Восстановление приостановленной записи создаст новую версию, сохранив статус паузы.": "Restoring a paused record will create a new version while keeping its paused status.",
   "Забывание безвозвратно удалит записи ({0}), версии ({1}) и предложения ({2}); связанные привязки ({3}) также будут удалены.": "Forgetting will permanently delete records ({0}), versions ({1}), and proposals ({2}); linked bindings ({3}) will also be deleted.",
   "В истории переключённых привязок ({0}) будут обезличены ссылки на удаляемый навык.": "References to the deleted skill will be anonymized in the history of switched bindings ({0}).",
+  "Цепочка цели изменилась или разорвана; после этого действия связь останется на сверке до отдельного подтверждения области.": "The target chain has changed or is broken; after this action the binding will remain under review until scope is confirmed separately.",
   "Не удалось подтвердить целевой объект.": "Could not verify the target object.",
   "Не удалось прочитать каталоги карточек хранилища.": "Could not read the vault card directories.",
   "Не удалось прочитать заголовок карточки хранилища.": "Could not read the vault card header.",

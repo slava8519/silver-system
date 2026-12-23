@@ -500,6 +500,78 @@ class ContextSkillsSelectionTests(unittest.TestCase):
             )
             self.assertEqual([UUID_TO_SKILL[s["skillId"]] for s in r_paused["selected"]], ["risk", "dependencies"])
 
+    def test_manual_obsidian_binding_edits_never_bypass_needs_review_cs02(self) -> None:
+        with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(Path(tmp) / "vault")
+            root, targets = fx["root"], fx["targets"]
+            broad_sk = _seed_skill(root, title="Broad IT", body="Broad IT body.")
+            spec_sk = _seed_skill(root, title="Spec P", body="Spec P body.")
+            home_sk = _seed_skill(root, title="Home Unrelated", body="Home body.")
+            broad_bid = _seed_binding(
+                root, skill_id=broad_sk, target=targets["IT"], coverage="subtree",
+                operations=["analyze", "prepare"], purpose="owner", group="grp-cs02", order=500,
+            )
+            home_bid = _seed_binding(
+                root, skill_id=home_sk, target=targets["Home"], coverage="self",
+                operations=["analyze"], purpose="owner", order=10,
+            )
+            home_md = root / f"Settings/Workflows/Context/Bindings/{home_bid}.md"
+            home_md.write_bytes(home_md.read_bytes().replace(b'coverage: "self"\n', b'coverage: "subtree"\n'))
+
+            later = "2026-05-12T00:00:00Z"
+            cases: list[tuple[str, dict[str, Any], bytes, bytes, dict[str, Any], str]] = [
+                ("extend_expired_valid_until", {"target": targets["P"], "operations": ["analyze"], "valid_until": "2026-05-11T00:00:00Z"},
+                 b'validUntil: "2026-05-11T00:00:00Z"', b'validUntil: "2026-06-01T00:00:00Z"',
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, later),
+                ("expand_operations", {"target": targets["P"], "operations": ["prepare"]},
+                 b'operations: ["prepare"]', b'operations: ["analyze", "prepare"]',
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, FIXED_NOW),
+                ("coverage_self_to_subtree", {"target": targets["P"], "coverage": "self", "operations": ["prepare"]},
+                 b'coverage: "self"', b'coverage: "subtree"',
+                 {"target": targets["T"], "operation": "prepare", "purpose": "owner"}, FIXED_NOW),
+                ("move_target_into_chain", {"target": targets["Q"], "coverage": "self", "operations": ["analyze"]},
+                 fx["ids"]["Q"].encode(), fx["ids"]["P"].encode(),
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, FIXED_NOW),
+                ("move_target_out_of_chain", {"target": targets["P"], "coverage": "self", "operations": ["analyze"]},
+                 fx["ids"]["P"].encode(), fx["ids"]["Q"].encode(),
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, FIXED_NOW),
+                ("malformed_purpose_list", {"target": targets["P"], "operations": ["analyze"], "purpose": "deliverable"},
+                 b'purpose: "deliverable"', b'purpose: ["owner"]',
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, FIXED_NOW),
+                ("empty_operations", {"target": targets["P"], "operations": ["prepare"]},
+                 b'operations: ["prepare"]', b"operations: []",
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, FIXED_NOW),
+                ("malformed_valid_until", {"target": targets["P"], "operations": ["analyze"], "valid_until": "2026-05-11T00:00:00Z"},
+                 b'validUntil: "2026-05-11T00:00:00Z"', b'validUntil: "not-a-date"',
+                 {"target": targets["P"], "operation": "analyze", "purpose": "owner"}, later),
+            ]
+            for label, seed_kw, needle, repl, query_base, moment in cases:
+                with self.subTest(case=label):
+                    bid = _seed_binding(root, skill_id=spec_sk, group="grp-cs02", order=100, **seed_kw)
+                    bind_md = root / f"Settings/Workflows/Context/Bindings/{bid}.md"
+                    raw = bind_md.read_bytes()
+                    alt = raw.replace(needle, repl)
+                    self.assertNotEqual(alt, raw, f"Failed to tamper {label}: {raw!r}")
+                    q = {**query_base, "audience": "owner"}
+                    with patch("second_brain.personalization.context_model.datetime", _fixed_clock(moment)):
+                        c_pre = _call_vault(vault_api.context_candidates, root, q, now=moment)
+                    bind_md.write_bytes(alt)
+                    try:
+                        with patch("second_brain.personalization.context_model.datetime", _fixed_clock(moment)):
+                            cand_nr = _call_vault(vault_api.context_candidates, root, q, now=moment)
+                            self.assertEqual((cand_nr["status"], cand_nr["candidates"]), ("needs_review", []))
+                            res_nr = _call_vault(vault_api.context_resolve, root, {**q, "revision": c_pre["revision"], "votes": {}}, now=moment)
+                            self.assertIn(res_nr["status"], ("needs_review", "stale_revision"))
+                            self.assertEqual(res_nr["selected"], [])
+                    finally:
+                        _apply(root, {"action": "forget", "id": bid})
+
+            # Unrelated direction tamper on Home stays isolated -> BroadIT still matches cleanly on P
+            q_p = {"target": targets["P"], "operation": "analyze", "audience": "owner", "purpose": "owner"}
+            cand_ok = _call_vault(vault_api.context_candidates, root, q_p, now=FIXED_NOW)
+            self.assertEqual(cand_ok["status"], "ok")
+            self.assertEqual([c["bindingId"] for c in cand_ok["candidates"]], [broad_bid])
+
 
 if __name__ == "__main__":
     unittest.main()
