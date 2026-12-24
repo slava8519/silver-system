@@ -279,6 +279,20 @@ def _prune_expired_receipts_and_gone(book: ContextBook) -> None:
     }
 
 
+def _extract_referenced_ids(change: Mapping[str, Any]) -> list[str]:
+    refs: set[str] = set()
+    sk = change.get("skill")
+    if isinstance(sk, Mapping) and isinstance(sk.get("id"), str):
+        refs.add(sk["id"])
+    bd = change.get("binding")
+    if isinstance(bd, Mapping):
+        if isinstance(bd.get("id"), str):
+            refs.add(bd["id"])
+        if isinstance(bd.get("skillId"), str):
+            refs.add(bd["skillId"])
+    return sorted(refs)
+
+
 def propose_change(
     book: ContextBook,
     *,
@@ -303,7 +317,7 @@ def propose_change(
         return {"status": "disabled"}
 
     norm_change = validate_proposal_change(
-        change, allow_existing_id=True, require_record_revision=True, now=book.now, require_future=True,
+        change, allow_existing_id=True, require_record_revision=True, now=book.now, require_future=False,
     )
     input_fp = context_digest({"audience": audience, "change": norm_change, "revision": rev})
 
@@ -331,10 +345,20 @@ def propose_change(
 
     matching_id: str | None = None
     for pid, p_item in book.items.items():
-        if p_item["kind"] != "context_proposal" or p_item["status"] != "proposed" or p_item["origin"] != "agent_proposal":
+        if (
+            p_item["kind"] != "context_proposal"
+            or p_item["status"] != "proposed"
+            or p_item["origin"] != "agent_proposal"
+            or pid in book.review
+        ):
             continue
         p_card = book.cards.get(pid)
-        if p_card is not None and p_card.get("change") == norm_change:
+        if (
+            p_card is not None
+            and p_card.get("change") == norm_change
+            and p_item.get("evidenceFingerprint") == evidence_fp
+            and p_item.get("baseRevision") == base_revision
+        ):
             matching_id = pid
             break
 
@@ -362,6 +386,7 @@ def propose_change(
             "digest": context_digest(md_bytes),
             "events": [{"action": "propose", "at": book.now, "channel": channel}],
             "evidenceFingerprint": evidence_fp,
+            "referencedIds": _extract_referenced_ids(norm_change),
             "requestId": req_id,
         }
         if base_revision is not None:

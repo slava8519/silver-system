@@ -122,6 +122,32 @@ async function fetchAllCandidates(request, baseQuery) {
   }
 }
 
+export function renderCandidateInputs(candidatesBox, candidates, targetTitles, voteSelects) {
+  candidatesBox.replaceChildren();
+  const list = el("div", {className: "ctx-sim-list"});
+  list.append(node("h3", "", uiText("Кандидаты · ") + candidates.length));
+  for (const cand of candidates) {
+    const row = el("div", {className: "ctx-sim-row", dataset: {bindingId: cand.bindingId}});
+    const meta = el("div", {className: "ctx-badges"},
+      node("strong", "", `${cand.title} · v${cand.version}`),
+      node("span", "ctx-badge", cand.match === "always" ? contextMatches.always : contextMatches.when),
+      node("span", "muted", `${uiText("Уровень")} ${cand.depth} · ${uiText("Порядок")} ${cand.order}`),
+      cand.group ? node("span", "ctx-badge", `${uiText("Группа правил")}: ${cand.group}`) : null,
+      node("span", "muted", buildTargetLabel(cand.scope, targetTitles)));
+    row.append(meta);
+    if (cand.match === "when") {
+      row.append(node("p", "ctx-condition", cand.condition || ""));
+      const vote = el("select", {name: "vote-" + cand.bindingId, dataset: {voteBinding: cand.bindingId}});
+      for (const [val, label] of Object.entries(contextVoteLabels)) vote.append(option(val, label));
+      vote.value = "yes";
+      voteSelects.set(cand.bindingId, vote);
+      row.append(el("div", {className: "ctx-votes"}, labelled(uiText("Оценка условия"), vote)));
+    }
+    list.append(row);
+  }
+  candidatesBox.append(list);
+}
+
 export function openContextSimulation(ctx, target, initialOp = "analyze") {
   if (editorDialogOpen()) return null;
   const form = node("form", "pref-form ctx-sim-form");
@@ -161,10 +187,17 @@ export function openContextSimulation(ctx, target, initialOp = "analyze") {
   let activeRevision = null;
   let currentCandidates = [];
   const voteSelects = new Map();
-  let seq = 0;
+  let candSeq = 0;
+  let resolveSeq = 0;
+  let canSimulate = false;
+  let resolving = false;
 
   async function loadCandidates() {
-    const ticket = ++seq;
+    const ticket = ++candSeq;
+    resolveSeq += 1;
+    canSimulate = false;
+    resolving = false;
+    activeRevision = null;
     runBtn.disabled = true;
     voteSelects.clear();
     candidatesBox.replaceChildren(node("p", "muted", uiText("Загружаем кандидатов…")));
@@ -173,7 +206,7 @@ export function openContextSimulation(ctx, target, initialOp = "analyze") {
       const res = await fetchAllCandidates(ctx.request, {
         target, operation: opSelect.value, purpose: purposeSelect.value,
       });
-      if (ticket !== seq || !form.isConnected) return;
+      if (ticket !== candSeq || !form.isConnected) return;
       chainBox.replaceChildren(res.chain ? renderChain(res.chain, ctx.targetTitles) : "");
       if (res.status !== "ok") {
         activeRevision = res.revision || null;
@@ -184,42 +217,21 @@ export function openContextSimulation(ctx, target, initialOp = "analyze") {
       }
       activeRevision = res.revision;
       currentCandidates = res.candidates || [];
-      renderCandidateInputs();
+      renderCandidateInputs(candidatesBox, currentCandidates, ctx.targetTitles, voteSelects);
+      canSimulate = true;
       runBtn.disabled = false;
     } catch (error) {
-      if (ticket !== seq || !form.isConnected) return;
+      if (ticket !== candSeq || !form.isConnected) return;
+      canSimulate = false;
       candidatesBox.replaceChildren(notice(describeContextError(error)));
     }
   }
 
-  function renderCandidateInputs() {
-    candidatesBox.replaceChildren();
-    const list = el("div", {className: "ctx-sim-list"});
-    list.append(node("h3", "", uiText("Кандидаты · ") + currentCandidates.length));
-    for (const cand of currentCandidates) {
-      const row = el("div", {className: "ctx-sim-row", dataset: {bindingId: cand.bindingId}});
-      const meta = el("div", {className: "ctx-badges"},
-        node("strong", "", `${cand.title} · v${cand.version}`),
-        node("span", "ctx-badge", cand.match === "always" ? contextMatches.always : contextMatches.when),
-        node("span", "muted", `${uiText("Уровень")} ${cand.depth} · ${uiText("Порядок")} ${cand.order}`),
-        cand.group ? node("span", "ctx-badge", `${uiText("Группа правил")}: ${cand.group}`) : null,
-        node("span", "muted", buildTargetLabel(cand.scope, ctx.targetTitles)));
-      row.append(meta);
-      if (cand.match === "when") {
-        row.append(node("p", "ctx-condition", cand.condition || ""));
-        const vote = el("select", {name: "vote-" + cand.bindingId, dataset: {voteBinding: cand.bindingId}});
-        for (const [val, label] of Object.entries(contextVoteLabels)) vote.append(option(val, label));
-        vote.value = "yes";
-        voteSelects.set(cand.bindingId, vote);
-        row.append(el("div", {className: "ctx-votes"}, labelled(uiText("Оценка условия"), vote)));
-      }
-      list.append(row);
-    }
-    candidatesBox.append(list);
-  }
-
   async function runSimulation() {
-    if (!activeRevision) return;
+    if (!canSimulate || !activeRevision || resolving) return;
+    const myCand = candSeq;
+    const myResolve = ++resolveSeq;
+    resolving = true;
     runBtn.disabled = true;
     outcomeBox.replaceChildren(node("p", "muted", uiText("Сверяем…")));
     const votes = {};
@@ -229,17 +241,20 @@ export function openContextSimulation(ctx, target, initialOp = "analyze") {
       const res = await ctx.request("resolve", buildResolvePayload({
         target, operation: opSelect.value, purpose: purposeSelect.value, revision: activeRevision, votes,
       }));
-      if (!form.isConnected) return;
+      if (myResolve !== resolveSeq || myCand !== candSeq || !canSimulate || !form.isConnected) return;
       renderSimulationOutcome(outcomeBox, res, candMap, ctx.targetTitles);
     } catch (error) {
-      if (!form.isConnected) return;
+      if (myResolve !== resolveSeq || myCand !== candSeq || !canSimulate || !form.isConnected) return;
       if (error?.payload?.status) {
         renderSimulationOutcome(outcomeBox, error.payload, candMap, ctx.targetTitles);
       } else {
         outcomeBox.replaceChildren(notice(describeContextError(error)));
       }
     } finally {
-      if (form.isConnected) runBtn.disabled = !activeRevision;
+      if (myResolve === resolveSeq && myCand === candSeq) {
+        resolving = false;
+        if (form.isConnected) runBtn.disabled = !canSimulate || !activeRevision;
+      }
     }
   }
 

@@ -31,11 +31,11 @@ from .context_proposals import ScopeResolver
 from .context_repo import ContextBook, card_path_for, version_path
 from .context_stage import (
     append_event,
+    approved_snapshot_card,
     check_channel,
     check_revision,
     configure as configure,
     ensure_writable,
-    latest_snapshot_card,
     reserve_new_id,
     save_binding as save_binding,
     save_pair as save_pair,
@@ -104,7 +104,7 @@ def fork_binding(
         raise ValueError("needs_review")
     if eff == "revoked":
         raise ValueError("invalid_transition")
-    b_card = latest_snapshot_card(book, b_item)
+    b_card = approved_snapshot_card(book, b_item)
     if b_card is None:
         raise ValueError("damaged")
     norm_skill = validate_skill_fields(skill_data, allow_id=False, allow_revision=False)
@@ -284,7 +284,12 @@ def _reconcile_accept_edit(
     if set(insp["errors"]) & _DISALLOWED_RECONCILE_ERRORS or not isinstance(insp.get("fields"), dict):
         raise ValueError("incompatible" if "incompatible" in insp["errors"] else "invalid_fields")
     fields = insp["fields"]
-    if fields.get("type") != kind or fields.get("id") != rec_id:
+    if (
+        fields.get("type") != kind
+        or fields.get("id") != rec_id
+        or type(fields.get("schema_version")) is not int
+        or fields["schema_version"] != CONTEXT_SCHEMA_VERSION
+    ):
         raise ValueError("invalid_fields")
     new_ver = int(item["version"]) + 1
     if kind == "context_skill":
@@ -299,7 +304,7 @@ def _reconcile_accept_edit(
             "body": validate_body(insp.get("body")),
         }
     else:
-        approved_card = latest_snapshot_card(book, item)
+        approved_card = approved_snapshot_card(book, item)
         if approved_card is None:
             raise ValueError("damaged")
         raw_binding = {k: v for k, v in fields.items() if k not in {"type", "schema_version", "id", "version"}}
@@ -458,7 +463,7 @@ def apply_owner_action(
             skill_id=sk.get("id"), expected_revision=sk.get("revision"),
             new_id=reserved.get("skillId"), channel=channel,
         )
-        return {"status": book.status(item), "changed": True, "affected": [{"kind": "context_skill", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
+        return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": "context_skill", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "save_binding":
         change = _unwrap_change(payload, "save_binding", frozenset({"binding"}))
         bd = validate_binding_fields(
@@ -473,7 +478,7 @@ def apply_owner_action(
             book, binding_data=bd, scope_fingerprint=scope_fingerprint,
             binding_id=bid, expected_revision=exp_rev, new_id=reserved.get("bindingId"), channel=channel,
         )
-        return {"status": book.status(item), "changed": True, "affected": [{"kind": "context_binding", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
+        return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": "context_binding", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "save_pair":
         change = _unwrap_change(payload, "save_pair", frozenset({"skill", "binding"}))
         norm_skill = validate_skill_fields(change["skill"], allow_id=False, allow_revision=False)
@@ -488,7 +493,7 @@ def apply_owner_action(
             scope_fingerprint=scope_fingerprint, new_skill_id=reserved.get("skillId"),
             new_binding_id=reserved.get("bindingId"), channel=channel,
         )
-        return {"status": "active", "changed": True, "affected": [
+        return {"status": "active", "changed": bool(book.changes), "affected": [
             {"kind": "context_skill", "id": sk_item["id"], "version": sk_item["version"]},
             {"kind": "context_binding", "id": bd_item["id"], "version": bd_item["version"]},
         ], "revision": book.revision()}
@@ -498,7 +503,7 @@ def apply_owner_action(
             book, binding_id=payload["id"], skill_data=payload["skill"],
             new_skill_id=reserved.get("skillId"), channel=channel,
         )
-        return {"status": book.status(bd_item), "changed": True, "affected": [
+        return {"status": book.status(bd_item), "changed": bool(book.changes), "affected": [
             {"kind": "context_skill", "id": sk_item["id"], "version": sk_item["version"]},
             {"kind": "context_binding", "id": bd_item["id"], "version": bd_item["version"]},
         ], "revision": book.revision()}
@@ -506,7 +511,7 @@ def apply_owner_action(
         _check_payload_keys(payload, frozenset({"action", "id"}))
         fn = {"pause": pause_record, "resume": resume_record, "revoke": revoke_record}[action]
         item = fn(book, payload["id"], channel=channel)
-        return {"status": book.status(item), "changed": True, "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
+        return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "restore":
         _check_payload_keys(payload, frozenset({"action", "id", "version"}), frozenset({"validUntil"}))
         vu = payload["validUntil"] if "validUntil" in payload else _UNSET
@@ -515,14 +520,14 @@ def apply_owner_action(
             valid_until=vu, scope_fingerprint=scope_fingerprint,
             scope_resolver=scope_resolver, channel=channel,
         )
-        return {"status": book.status(item), "changed": True, "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
+        return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "reconcile":
         _check_payload_keys(payload, frozenset({"action", "id", "mode"}))
         item = reconcile_record(
             book, payload["id"], mode=payload["mode"],
             scope_fingerprint=scope_fingerprint, scope_resolver=scope_resolver, channel=channel,
         )
-        return {"status": book.status(item), "changed": True, "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
+        return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": item["kind"], "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "accept":
         _check_payload_keys(payload, frozenset({"action", "id"}), frozenset({"change"}))
         res = accept_proposal(
@@ -530,13 +535,13 @@ def apply_owner_action(
             scope_fingerprint=scope_fingerprint, new_skill_id=reserved.get("skillId"),
             new_binding_id=reserved.get("bindingId"), scope_resolver=scope_resolver, channel=channel,
         )
-        return {"status": "accepted", "changed": True, "affected": res["affected"], "revision": book.revision()}
+        return {"status": "accepted", "changed": bool(book.changes), "affected": res["affected"], "revision": book.revision()}
     if action == "reject":
         _check_payload_keys(payload, frozenset({"action", "id"}))
         p_item = reject_proposal(book, payload["id"], channel=channel)
-        return {"status": "rejected", "changed": True, "affected": [{"kind": "context_proposal", "id": p_item["id"]}], "revision": book.revision()}
+        return {"status": "rejected", "changed": bool(book.changes), "affected": [{"kind": "context_proposal", "id": p_item["id"]}], "revision": book.revision()}
     if action == "forget":
         _check_payload_keys(payload, frozenset({"action", "id"}))
         res = forget_record(book, payload["id"])
-        return {"status": "forgotten", "changed": True, "affected": [{"id": did} for did in res["forgotten"]], **res, "revision": book.revision()}
+        return {"status": "forgotten", "changed": bool(book.changes), "affected": [{"id": did} for did in res["forgotten"]], **res, "revision": book.revision()}
     raise ValueError("invalid_fields")

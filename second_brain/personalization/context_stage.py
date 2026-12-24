@@ -23,6 +23,8 @@ from .context_repo import (
     CONTEXT_CONTROL_PATH,
     ContextBook,
     card_path_for,
+    mark_load_error,
+    read_bytes_fast,
     serialize_context_json,
     state_path,
     version_path,
@@ -87,19 +89,59 @@ def stage_approved(
     book.review.discard(rec_id)
 
 
-def latest_snapshot_card(book: ContextBook, item: Mapping[str, Any]) -> dict[str, Any] | None:
+def approved_snapshot_card(book: ContextBook, item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Resolve and verify the approved immutable snapshot for a context_skill or context_binding."""
+    if item.get("kind") not in ("context_skill", "context_binding"):
+        return None
     rec_id = str(item["id"])
-    if rec_id in book.cards:
-        return book.cards[rec_id]
-    if item["kind"] in ("context_skill", "context_binding"):
-        vp = version_path(book.root, rec_id, int(item["version"]))
-        raw = book.changes.get(vp, book.raw.get(vp))
-        if isinstance(raw, bytes):
-            try:
-                return parse_context_card(raw, expected_kind=item["kind"], expected_id=rec_id)
-            except ValueError:
-                return None
-    return None
+    ver = int(item["version"])
+    entry = next((v for v in item.get("versions", ()) if v.get("version") == ver), None)
+    if entry is None or entry.get("unavailable") is True:
+        return None
+    if entry.get("digest") != item.get("approvedDigest"):
+        book.review.add(rec_id)
+        return None
+    vp = version_path(book.root, rec_id, ver)
+    if vp in book.changes:
+        raw = book.changes[vp]
+    elif vp in book.raw:
+        raw = book.raw[vp]
+    elif (
+        book.lazy_selection
+        and rec_id not in book.review
+        and item.get("digest") == item.get("approvedDigest")
+        and rec_id in book.cards
+    ):
+        card = book.cards[rec_id]
+        if (
+            isinstance(card, Mapping)
+            and card.get("type") == item["kind"]
+            and card.get("id") == rec_id
+            and card.get("version") == ver
+        ):
+            return dict(card)
+        raw = None
+    elif book.lazy_selection:
+        versions: storage.PreviousVersions = book.pending_versions or {}
+        try:
+            raw = read_bytes_fast(vp, versions)
+        except FileNotFoundError:
+            raw = None
+        except OSError as exc:
+            mark_load_error(book, exc)
+            return None
+        else:
+            book.raw[vp] = raw
+    else:
+        raw = None
+    if not isinstance(raw, bytes) or context_digest(raw) != entry["digest"]:
+        book.review.add(rec_id)
+        return None
+    try:
+        return parse_context_card(raw, expected_kind=str(item["kind"]), expected_id=rec_id, expected_version=ver)
+    except ValueError:
+        book.review.add(rec_id)
+        return None
 
 
 def reserve_new_id(book: ContextBook, kind: str, candidate: str | None) -> str:
@@ -175,7 +217,11 @@ def save_skill(
         raise ValueError("needs_review")
     if eff == "revoked":
         raise ValueError("invalid_transition")
-    new_ver = int(existing["version"]) + 1
+    cur_ver = int(existing["version"])
+    cur_card = {"type": "context_skill", "schema_version": CONTEXT_SCHEMA_VERSION, "id": sid, "version": cur_ver, "title": clean_title, "body": clean_body}
+    if context_digest(serialize_context_card(cur_card)) == existing["approvedDigest"]:
+        return existing
+    new_ver = cur_ver + 1
     existing["version"] = new_ver
     append_event(existing, "save_skill", book.now, channel, version=new_ver)
     card = {"type": "context_skill", "schema_version": CONTEXT_SCHEMA_VERSION, "id": sid, "version": new_ver, "title": clean_title, "body": clean_body}
@@ -243,7 +289,15 @@ def save_binding(
         raise ValueError("needs_review")
     if eff == "revoked":
         raise ValueError("invalid_transition")
-    new_ver = int(existing["version"]) + 1
+    cur_ver = int(existing["version"])
+    cur_card = {"type": "context_binding", "schema_version": CONTEXT_SCHEMA_VERSION, "id": bid, "version": cur_ver, **norm}
+    if (
+        not existing.get("brokenScope")
+        and scope_fingerprint == existing.get("scopeFingerprint")
+        and context_digest(serialize_context_card(cur_card)) == existing["approvedDigest"]
+    ):
+        return existing
+    new_ver = cur_ver + 1
     existing["version"] = new_ver
     existing["scopeFingerprint"] = scope_fingerprint
     existing["brokenScope"] = False

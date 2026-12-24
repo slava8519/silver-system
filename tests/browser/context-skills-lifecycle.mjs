@@ -68,6 +68,12 @@ async function confirmDialog(mode) {
   await until(`!${sel("dialog.editor-dialog[open]")}`);
 }
 
+async function clickPreview(mode) {
+  const s = `dialog.editor-dialog[open] [data-context-preview="${mode}"]:not([disabled])`;
+  await until(`${sel(s)}`);
+  await evaluate(`${sel(s)}.click()`);
+}
+
 function proposeViaCli(change) {
   const prev = cli(["personalization", "context", "preview", "--stdin"], {audience: "owner", change});
   assert.equal(prev.status, "preview");
@@ -133,7 +139,7 @@ try {
   await clickByText(`.ctx-card[data-id="${propHome.proposalId}"]`, "Уточнить и принять");
   await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
   await setField("body", "Предпочитать не более 1 пересадки и запас 30 минут.");
-  await evaluate(`${sel('[data-context-preview="accept_edit"]')}.click()`);
+  await clickPreview("accept_edit");
   await confirmDialog("accept_edit");
   await until(`!${sel(`.ctx-card[data-id="${propHome.proposalId}"]`)}`);
 
@@ -179,7 +185,7 @@ try {
   await setField("match", "always");
   await setField("opAll", false);
   await setField("op_analyze", true);
-  await evaluate(`${sel('[data-context-preview="save_binding"]')}.click()`);
+  await clickPreview("save_binding");
   await confirmDialog("save_binding");
   await until(`${sel('.ctx-card-section tbody tr[data-status="active"]')}`);
 
@@ -187,9 +193,10 @@ try {
   await until(`${sel('.ctx-card-section tbody tr[data-status="active"]')}`);
   await clickByText(".ctx-card-section tbody", "Создать копию");
   await until(`${sel('dialog.editor-dialog[open] input[name="title"]')}`);
+  await until(`${sel('dialog.editor-dialog[open] [data-context-preview="fork"]:not([disabled])')}`);
   await setField("title", "Независимый релиз P");
   await setField("body", "Особая методика только для P.");
-  await evaluate(`${sel('[data-context-preview="fork"]')}.click()`);
+  await clickPreview("fork");
   await confirmDialog("fork");
   await until(`${sel(".ctx-card-section tbody tr")}?.textContent.includes("Независимый релиз P")`);
 
@@ -251,8 +258,7 @@ try {
   }).status, "none");
   await until(`${sel(`.ctx-card[data-id="${homeSkillId}"][data-status="revoked"]`)}`);
   await clickByText(`.ctx-card[data-id="${homeSkillId}"]`, "Восстановить");
-  await until(`${sel('[data-context-preview="restore"]')}`);
-  await evaluate(`${sel('[data-context-preview="restore"]')}.click()`);
+  await clickPreview("restore");
   await confirmDialog("restore");
   assert.equal(cli(["personalization", "context", "candidates", "--stdin"], {
     target: targets.Trip, operation: "prepare", audience: "owner", purpose: "owner",
@@ -276,7 +282,7 @@ try {
   await goHash("#personalization?section=context");
   await until(`${sel(`.ctx-card[data-id="${perfSkillId}"][data-status="needs_review"]`)}`);
   await clickByText(`.ctx-card[data-id="${perfSkillId}"]`, "Сверить");
-  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
+  await until(`${sel("dialog.editor-dialog[open] .ctx-diff")} && ${sel('[data-context-preview="reconcile"]:not([disabled])')}`);
   await setField("reconcileMode", "return_approved");
   await until(`${sel('[data-context-apply="reconcile"]:not([disabled])')}`);
   await confirmDialog("reconcile");
@@ -292,8 +298,10 @@ try {
   await goHash("#personalization?section=context");
   await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="needs_review"]`)}`);
   await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Сверить");
-  await until(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"] option[value="confirm_scope"]')}`);
-  await setField("reconcileMode", "confirm_scope");
+  await until(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"] option[value="confirm_scope"]')} && ${sel('[data-context-preview="reconcile"]:not([disabled])')}`);
+  if (await evaluate(`${sel('dialog.editor-dialog[open] select[name="reconcileMode"]')}.value`) !== "confirm_scope") {
+    await setField("reconcileMode", "confirm_scope");
+  }
   await until(`${sel('[data-context-apply="reconcile"]:not([disabled])')}`);
   await confirmDialog("reconcile");
   await until(`${sel(`.ctx-card[data-id="${itBindP}"][data-status="active"]`)}`);
@@ -316,8 +324,9 @@ try {
   // 7b. CS-04 historical detail v1 on v2 skill (v2 current + diff + restore -> v3) & CS-05 two-tab stale_revision recovery
   await clickByText(`.ctx-card[data-id="${itSkillId}"]`, "Изменить");
   await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
+  await until(`${sel('dialog.editor-dialog[open] [data-context-preview="save_skill"]:not([disabled])')}`);
   await setField("body", "Обновлённая версия IT навыка v2.");
-  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await clickPreview("save_skill");
   await confirmDialog("save_skill");
   await until(`${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v2")`);
 
@@ -327,8 +336,7 @@ try {
   await setField("detailVersion", "1");
   await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
   await clickByText("dialog.editor-dialog[open]", "Восстановить эту версию");
-  await until(`${sel('[data-context-preview="restore"]')}`);
-  await evaluate(`${sel('[data-context-preview="restore"]')}.click()`);
+  await clickPreview("restore");
   await confirmDialog("restore");
   await until(`${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v3")`);
 
@@ -336,8 +344,9 @@ try {
   const draftBody = "Черновик тела после конфликта CS-05.";
   await clickByText(`.ctx-card[data-id="${itSkillId}"]`, "Изменить");
   await until(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}`);
+  await until(`${sel('dialog.editor-dialog[open] [data-context-preview="save_skill"]:not([disabled])')}`);
   await setField("body", draftBody);
-  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await clickPreview("save_skill");
   await until(`${sel('[data-context-apply="save_skill"]:not([disabled])')}`);
   execFileSync(python, [
     "-c",
@@ -357,15 +366,14 @@ try {
   await clickByText("dialog.editor-dialog[open] .pref-preview", "Обновить ревизию");
   await until(`${sel("dialog.editor-dialog[open] .ctx-diff")}`);
   assert.equal(await evaluate(`${sel('dialog.editor-dialog[open] textarea[name="body"]')}.value`), draftBody);
-  await evaluate(`${sel('[data-context-preview="save_skill"]')}.click()`);
+  await clickPreview("save_skill");
   await until(`${sel('[data-context-apply="save_skill"]:not([disabled])')}`);
   await clickTrusted('[data-context-apply="save_skill"]');
   await until(`!${sel("dialog.editor-dialog[open]")} && ${sel(`.ctx-card[data-id="${itSkillId}"]`)}?.textContent.includes("v5")`);
 
   // CS-25: human titles (not raw UUIDs) in .ctx-affected after preview
   await clickByText(`.ctx-card[data-id="${itBindP}"]`, "Изменить связь");
-  await until(`${sel('dialog.editor-dialog[open] [data-context-preview="save_binding"]')}`);
-  await evaluate(`${sel('dialog.editor-dialog[open] [data-context-preview="save_binding"]')}.click()`);
+  await clickPreview("save_binding");
   await until(`${sel("dialog.editor-dialog[open] .ctx-affected")}`);
   const affectedTxt = await evaluate(`${sel("dialog.editor-dialog[open] .ctx-affected")}.textContent`);
   assert.ok(!affectedTxt.includes(ids.Home) && !affectedTxt.includes(ids.P), `Raw UUID in .ctx-affected: ${affectedTxt}`);

@@ -287,6 +287,45 @@ export function buildForkPayload({bindingId, title, body}) {
   return {action: "fork", id: bindingId, skill: cleanSkill};
 }
 
+export function initEditorBaseSnapshot(mode, opts) {
+  if (mode === "save_skill" && opts.skill) return {title: opts.skill.title || "", body: opts.skill.body ?? ""};
+  if (mode === "save_binding" && opts.binding) {
+    const b = opts.binding;
+    return {
+      skillId: b.skillId || "", target: b.target || null, coverage: b.coverage || "self",
+      operations: Array.isArray(b.operations) ? [...b.operations] : ["*"], purpose: b.purpose || "owner",
+      match: b.match || "when", condition: b.condition || "", group: b.group || "", order: b.order ?? 100, validUntil: b.validUntil ?? null,
+    };
+  }
+  return null;
+}
+
+export function buildEditorPayload(mode, opts, st) {
+  if (mode === "save_pair") return buildSavePairPayload({skill: st.skillSection.read(), binding: st.bindingCtl.read()});
+  if (mode === "save_skill") return buildSaveSkillPayload({id: opts.skill?.id, revision: st.recordRevision || opts.skill?.revision, ...st.skillSection.read()});
+  if (mode === "save_binding") return buildSaveBindingPayload({id: opts.binding?.id, revision: st.recordRevision || opts.binding?.revision, ...st.bindingCtl.read()});
+  if (mode === "fork") return buildForkPayload({bindingId: opts.binding.id, ...st.skillSection.read()});
+  if (mode === "configure") return {action: "configure", enabled: Boolean(opts.enabled), proposals: Boolean(opts.proposals)};
+  if (mode === "restore") {
+    const p = {action: "restore", id: opts.id, version: opts.version};
+    const r = st.restoreState?.read();
+    if (r?.clear) p.validUntil = null;
+    else if (r?.validUntil) p.validUntil = r.validUntil;
+    return p;
+  }
+  if (mode === "reconcile") return {action: "reconcile", id: opts.id, mode: st.readReconcileMode ? st.readReconcileMode() : opts.reconcileMode};
+  if (mode === "accept_edit") {
+    const sub = st.acceptMeta?.subAction;
+    const change = sub === "save_pair"
+      ? buildSavePairPayload({skill: st.skillSection.read(), binding: st.bindingCtl.read()})
+      : sub === "save_skill"
+        ? buildSaveSkillPayload({id: st.acceptMeta.skillId, revision: st.acceptMeta.skillRev, ...st.skillSection.read()})
+        : buildSaveBindingPayload({id: st.acceptMeta.bindingId, revision: st.acceptMeta.bindingRev, ...st.bindingCtl.read()});
+    return {action: "accept", id: opts.id, change};
+  }
+  return {action: mode, id: opts.id};
+}
+
 export function collectExistingGroups(items = []) {
   const seen = new Set();
   for (const item of items) {
@@ -324,6 +363,23 @@ export function consequenceText(mode, opts = {}) {
   return map[mode] || "";
 }
 
+export const contextEditorTitles = {
+  save_pair: () => uiText("Создать навык для карточки"),
+  save_skill: opts => opts.skill ? uiText("Изменить навык во всех местах") : uiText("Новый ситуативный навык"),
+  save_binding: opts => opts.binding ? uiText("Изменить связь") : uiText("Привязать существующий навык"),
+  fork: () => uiText("Создать копию навыка для карточки"),
+  pause: () => uiText("Приостановить запись"),
+  resume: () => uiText("Возобновить запись"),
+  revoke: () => uiText("Отозвать запись"),
+  forget: () => uiText("Забыть запись"),
+  configure: () => uiText("Изменить режим ситуативных навыков"),
+  restore: () => uiText("Восстановить версию"),
+  reconcile: () => uiText("Сверка внешней правки"),
+  accept: () => uiText("Принять предложение"),
+  accept_edit: () => uiText("Уточнить и принять предложение"),
+  reject: () => uiText("Отклонить предложение"),
+};
+
 export function formatSnapshotSummary(snap, targetTitles) {
   if (!snap) return "—";
   if (typeof snap === "string") return snap;
@@ -337,14 +393,21 @@ export function formatSnapshotSummary(snap, targetTitles) {
     parts.push(snap.records.map(r => formatSnapshotSummary(r, targetTitles)).join("; "));
   }
   if (snap.title) parts.push(snap.title);
+  else if (snap.skillId) parts.push(snap.skillId);
   const recordsShareStatus = Array.isArray(snap.records) && snap.records.length > 0 && snap.records.every(r => r?.status === snap.status);
   if (snap.status && !recordsShareStatus) parts.push(contextStatuses[snap.status] || snap.status);
   if (snap.version != null && !snap.record) parts.push(`v${snap.version}`);
   if (snap.target) parts.push(buildTargetLabel(snap.target, targetTitles));
   if (snap.match) parts.push(snap.match === "always" ? contextMatches.always : snap.condition || contextMatches.when);
   if (snap.coverage) parts.push(contextCoverages[snap.coverage] || snap.coverage);
+  if (Array.isArray(snap.operations) && snap.operations.length) parts.push(formatOperationsLabel(snap.operations));
+  if (snap.purpose) parts.push(contextPurposes[snap.purpose] || snap.purpose);
+  if (snap.group) parts.push(`${uiText("Группа правил")}: ${snap.group}`);
+  if (snap.order != null) parts.push(`${uiText("Порядок")}: ${snap.order}`);
+  if (snap.validUntil) parts.push(`${uiText("До ")}${formatContextDateTime(snap.validUntil)}`);
+  if (snap.brokenScope) parts.push(contextActions.scope_broken);
   if (snap.enabled !== undefined) parts.push(`${uiText("Навыки")}: ${snap.enabled ? uiText("Вкл") : uiText("Выкл")}`);
   if (snap.proposals !== undefined) parts.push(`${uiText("Предложения")}: ${snap.proposals ? uiText("Вкл") : uiText("Выкл")}`);
-  if (snap.body) parts.push(snap.body.slice(0, 140) + (snap.body.length > 140 ? "…" : ""));
+  if (snap.body) parts.push(snap.body);
   return parts.join(" · ") || JSON.stringify(snap);
 }

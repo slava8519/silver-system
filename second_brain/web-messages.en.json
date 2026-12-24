@@ -1242,6 +1242,7 @@
   "Приостановка навыка отключит применение связанных привязок ({0}), сохранив их собственный статус.": "Pausing this skill will suspend its linked bindings ({0}) while preserving their own status.",
   "Отзыв навыка отключит все связанные привязки ({0}) с сохранением истории; возврат к работе возможен только через восстановление.": "Revoking this skill will disable all linked bindings ({0}) while preserving history; re-enabling requires restoring a snapshot.",
   "После отключения этой связи начнёт действовать более общее правило ({0}).": "After disabling this binding, a broader parent rule ({0}) will take effect.",
+  "После отключения этой связи может применяться более общее правило ({0}), если выполнено его условие.": "After disabling this binding, a broader parent rule ({0}) may apply if its condition is met.",
   "Обновление общей методики затронет привязки ({0}) после подтверждения.": "Updating this shared skill will affect linked bindings ({0}) once confirmed.",
   "Новая связь перекрывает более общее правило той же группы ({0}) на выбранной области.": "The new binding shadows a broader rule in the same group ({0}) on the selected scope.",
   "Будет создана независимая копия методики v1; остальные привязки исходного навыка не изменятся.": "An independent v1 copy of the skill will be created; other bindings of the original skill will remain unchanged.",

@@ -27,25 +27,30 @@ def _sha256_json(payload: object) -> str:
 def snapshot_card(
     book: personalization_api.ContextBook, rec_id: str, *, kind: str = "context_binding", version: int | None = None,
 ) -> dict[str, Any] | None:
-    """Read approved/inspected card fields from ContextBook without private cross-module access."""
-    if version is None and rec_id in book.cards:
-        return book.cards[rec_id]
+    """Read verified approved snapshot before falling back to inspected card fields."""
     item = book.items.get(rec_id)
     if item is None or item["kind"] != kind:
         return None
+    if version is None:
+        if kind in ("context_skill", "context_binding"):
+            snap = personalization_api.approved_snapshot_card(book, item)
+            if snap is not None:
+                return snap
+        if rec_id in book.cards:
+            return book.cards[rec_id]
+        insp = book.inspected.get(rec_id)
+        return dict(insp["fields"]) if insp and isinstance(insp.get("fields"), dict) else None
     if kind in ("context_skill", "context_binding"):
-        ver = int(item["version"]) if version is None else version
-        entry = next((v for v in item["versions"] if v["version"] == ver), None)
+        entry = next((v for v in item["versions"] if v["version"] == version), None)
         if entry is not None and not entry.get("unavailable"):
-            vp = book.root / "Settings" / "Workflows" / "Context" / "Versions" / rec_id / f"{ver}.md"
+            vp = book.root / "Settings" / "Workflows" / "Context" / "Versions" / rec_id / f"{version}.md"
             raw = book.changes.get(vp, book.raw.get(vp))
             if isinstance(raw, bytes) and personalization_api.context_digest(raw) == entry["digest"]:
                 try:
-                    return personalization_api.parse_context_card(raw, expected_kind=kind, expected_id=rec_id, expected_version=ver)
+                    return personalization_api.parse_context_card(raw, expected_kind=kind, expected_id=rec_id, expected_version=version)
                 except ValueError:
                     pass
-    insp = book.inspected.get(rec_id)
-    return dict(insp["fields"]) if version is None and insp and isinstance(insp.get("fields"), dict) else None
+    return None
 
 
 def target_key(target: Mapping[str, Any]) -> str | None:
@@ -179,8 +184,14 @@ def preview_target_titles(
         _collect_rows_targets(before.get("bindings"), targets)
         _collect_rows_targets(before.get("broaderRules"), targets)
         fp = before.get("forgetPlan")
-        if isinstance(fp, Mapping) and isinstance(fp.get("summaries"), Mapping):
-            _collect_rows_targets(list(fp["summaries"].values()), targets)
+        if isinstance(fp, Mapping):
+            if isinstance(fp.get("summaries"), Mapping):
+                _collect_rows_targets(list(fp["summaries"].values()), targets)
+            _collect_rows_targets(fp.get("anonymizedSnapshots"), targets)
+    cmp_block = preview_data.get("comparison")
+    if isinstance(cmp_block, Mapping):
+        _collect_mapping_targets(cmp_block.get("beforeBinding"), targets)
+        _collect_mapping_targets(cmp_block.get("afterBinding"), targets)
     if isinstance(preview_data.get("after"), Mapping):
         _collect_rows_targets(preview_data["after"].get("records"), targets)
     _collect_rows_targets(preview_data.get("affected"), targets)

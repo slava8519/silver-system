@@ -57,12 +57,93 @@ def _read_stdin_json_object() -> dict[str, Any]:
     return parsed
 
 
+_EPILOGS: dict[str, str] = {
+    "candidates": (
+        "Stdin JSON (1 line):\n"
+        '{"target":{"kind":"project","id":"ID"},"operation":"analyze","audience":"owner","purpose":"owner"}'
+    ),
+    "resolve": (
+        "Stdin JSON (1 line; votes must be a dict/object {}, never array):\n"
+        '{"target":{"kind":"project","id":"ID"},"operation":"analyze","audience":"owner","purpose":"owner","revision":"<64-hex>","votes":{}}'
+    ),
+    "verify": (
+        "Stdin JSON (1 line; votes must be a dict/object {}, never array):\n"
+        '{"target":{"kind":"project","id":"ID"},"operation":"analyze","audience":"owner","purpose":"owner","revision":"<64-hex>","votes":{}}'
+    ),
+    "preview": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","change":{"action":"save_pair","skill":{"title":"Title","body":"Body"},"binding":{"target":{"kind":"project","id":"ID"},"operations":["analyze"],"match":"always"}}}'
+    ),
+    "propose": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","revision":"<64-hex>","requestId":"<uuidv4>","change":{"action":"save_binding","binding":{"skillId":"<uuidv4>","target":{"kind":"project","id":"ID"},"operations":["analyze"],"match":"always"}}}'
+    ),
+    "receipt": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","requestId":"<uuidv4>"}'
+    ),
+    "check": "Stdin JSON (1 line):\n{}",
+}
+
+_INVALID_DECISIONS_HINT = (
+    "votes must be a JSON object {bindingId: 'yes'|'no'|'unclear'} "
+    "covering every candidate with match='when' (dict, never array)"
+)
+
+_DEFAULT_FIELDS_HINT = (
+    "expected a single UTF-8 JSON object via --stdin without duplicate keys or NaN/Infinity"
+)
+
+_SCHEMA_HINTS: dict[str, str] = {
+    "candidates": (
+        "required keys {target, operation, audience, purpose}; "
+        "optional {withoutPersonalization, skipSkillIds, offset, revision}; "
+        "operation in (analyze, answer, change, create, intake, prepare, report); "
+        "audience in (owner, third_party, unknown); purpose in (owner, deliverable)"
+    ),
+    "resolve": (
+        "required keys {target, operation, audience, purpose, revision, votes}; "
+        "optional {withoutPersonalization, skipSkillIds}; "
+        "votes must be a JSON object {bindingId: 'yes'|'no'|'unclear'}; "
+        "operation in (analyze, answer, change, create, intake, prepare, report); "
+        "audience in (owner, third_party, unknown); purpose in (owner, deliverable)"
+    ),
+    "verify": (
+        "required keys {target, operation, audience, purpose, revision, votes}; "
+        "optional {withoutPersonalization, skipSkillIds}; "
+        "votes must be a JSON object {bindingId: 'yes'|'no'|'unclear'}; "
+        "operation in (analyze, answer, change, create, intake, prepare, report); "
+        "audience in (owner, third_party, unknown); purpose in (owner, deliverable)"
+    ),
+    "preview": (
+        "required keys {audience, change} or {audience, lookup}; "
+        "optional {withoutPersonalization}; "
+        "audience in (owner, third_party, unknown); "
+        "change.action in (save_skill, save_binding, save_pair); "
+        "lookup={kind, id|title}"
+    ),
+    "propose": (
+        "required keys {audience, change, revision, requestId}; "
+        "optional {withoutPersonalization}; "
+        "audience in (owner, third_party, unknown); "
+        "change.action in (save_skill, save_binding, save_pair)"
+    ),
+    "receipt": (
+        "required keys {audience, requestId}; "
+        "optional {withoutPersonalization}; "
+        "audience in (owner, third_party, unknown); requestId=uuidv4"
+    ),
+    "check": "expected empty JSON object {}",
+}
+
+
 def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register `personalization context` subcommands onto the personalization action parser."""
     context_parser = actions.add_parser(
         "context",
         help="подбор и проверка ситуативных навыков по цели",
         allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = context_parser.add_subparsers(dest="context_action", required=True)
     for action, help_text in (
@@ -74,31 +155,46 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
         ("receipt", "сверить квитанцию предложения по requestId"),
         ("check", "проверить целостность ситуативных навыков без выдачи содержимого"),
     ):
-        cmd = sub.add_parser(action, help=help_text, allow_abbrev=False)
+        cmd = sub.add_parser(
+            action,
+            help=help_text,
+            allow_abbrev=False,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=_EPILOGS[action],
+        )
         cmd.add_argument("--stdin", action="store_true", required=True, help="прочитать один JSON-объект из stdin")
 
 
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Execute a `personalization context` CLI subcommand."""
     action = getattr(args, "context_action", None)
-    if (
-        action not in ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
-        or not getattr(args, "stdin", False)
-    ):
-        raise ValueError("invalid_fields")
-    data = _read_stdin_json_object()
-    if action == "check":
-        if data:
+    try:
+        if (
+            action not in ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
+            or not getattr(args, "stdin", False)
+        ):
             raise ValueError("invalid_fields")
-        return vault_api.context_check(root)
-    if action == "candidates":
-        return vault_api.context_candidates(root, data)
-    if action == "resolve":
-        return vault_api.context_resolve(root, data)
-    if action == "verify":
-        return vault_api.context_verify(root, data)
-    if action == "preview":
-        return vault_api.context_preview(root, data)
-    if action == "propose":
-        return vault_api.context_propose(root, data, channel="cli")
-    return vault_api.context_receipt(root, data)
+        data = _read_stdin_json_object()
+        if action == "check":
+            if data:
+                raise ValueError("invalid_fields")
+            return vault_api.context_check(root)
+        if action == "candidates":
+            return vault_api.context_candidates(root, data)
+        if action == "resolve":
+            return vault_api.context_resolve(root, data)
+        if action == "verify":
+            return vault_api.context_verify(root, data)
+        if action == "preview":
+            return vault_api.context_preview(root, data)
+        if action == "propose":
+            return vault_api.context_propose(root, data, channel="cli")
+        return vault_api.context_receipt(root, data)
+    except ValueError as exc:
+        code = str(exc)
+        if code == "invalid_decisions":
+            raise ValueError(f"invalid_decisions: {_INVALID_DECISIONS_HINT}") from None
+        if code == "invalid_fields":
+            hint = _SCHEMA_HINTS.get(str(action), _DEFAULT_FIELDS_HINT)
+            raise ValueError(f"invalid_fields: {hint}") from None
+        raise

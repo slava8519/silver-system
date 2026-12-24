@@ -16,6 +16,7 @@ from .context_model import (
     parse_strict_utc, selection_query_revision, validate_hex64, validate_target_shape, validate_uuidv4,
 )
 from .context_repo import ContextBook, card_path_for, mark_load_error, read_bytes_fast, verify_card_bytes, version_path
+from .context_stage import approved_snapshot_card
 
 _OPERATION_SET: frozenset[str] = frozenset(CONTEXT_OPERATIONS)
 _AUDIENCE_SET: frozenset[str] = frozenset(("owner", "third_party", "unknown"))
@@ -159,25 +160,8 @@ def _ensure_record_revision(book: ContextBook, rec_id: str, item: Mapping[str, A
 
 
 def _approved_snapshot(book: ContextBook, rec_id: str, item: Mapping[str, Any]) -> dict[str, Any] | None:
-    ver = int(item["version"])
-    vp = version_path(book.root, rec_id, ver)
-    snap_raw = book.changes.get(vp, book.raw.get(vp))
-    ver_entry = next((v for v in item.get("versions", []) if v.get("version") == ver), None)
-    if isinstance(snap_raw, bytes):
-        if (
-            ver_entry is None or ver_entry.get("unavailable")
-            or context_digest(snap_raw) != ver_entry.get("digest")
-            or ver_entry.get("digest") != item.get("approvedDigest")
-        ):
-            return None
-        try:
-            return parse_context_card(snap_raw, expected_kind=str(item["kind"]), expected_id=rec_id, expected_version=ver)
-        except ValueError:
-            return None
-    card = book.cards.get(rec_id)
-    if isinstance(card, Mapping) and card.get("type") == item["kind"] and card.get("id") == rec_id and card.get("version") == ver:
-        return dict(card)
-    return None
+    _ = rec_id
+    return approved_snapshot_card(book, item)
 
 
 def _build_chain_lookup(
@@ -217,7 +201,7 @@ def _inspected_may_match(
 ) -> bool:
     insp = book.inspected.get(rec_id)
     if insp is None:
-        return rec_id not in book.cards
+        return False
     wf = insp.get("fields") if isinstance(insp, Mapping) else None
     if not isinstance(wf, Mapping):
         return True

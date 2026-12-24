@@ -405,12 +405,19 @@ def verify_card_bytes(book: ContextBook, rec_id: str, item: Mapping[str, Any], m
         book.review.add(rec_id)
         book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
         return None
-    if kind in ("context_skill", "context_binding") and parsed["version"] != item["version"]:
-        book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
-        if not closed_reviewed:
-            book.add_issue("context.invalid_version")
-            book.review.add(rec_id)
-        return None
+    if kind in ("context_skill", "context_binding"):
+        if parsed["version"] != item["version"]:
+            book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
+            if not closed_reviewed:
+                book.add_issue("context.invalid_version")
+                book.review.add(rec_id)
+            return None
+        if md_digest != item["approvedDigest"]:
+            book.inspected[rec_id] = inspect_context_card(md_raw, kind=kind, expected_id=rec_id)
+            if not closed_reviewed:
+                book.add_issue("context.changed_card")
+                book.review.add(rec_id)
+            return None
     book.cards[rec_id] = parsed
     return parsed
 

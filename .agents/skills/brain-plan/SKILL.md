@@ -7,6 +7,8 @@ description: Задачи, планы, Гант, OKR. Готовность, ве
 
 По подтверждённому целевому объекту (`task`, `plan`, `objective`, `key_result`, или `gantt_group` по `cardId` сохранённой карточки с `stored: true`) до расчёта или подготовки изменения выполни [подбор ситуативных навыков](../brain-personalize/references/context-skills.md) (`answer`, `analyze`, `prepare`, `create` или `change` по поручению). Для задачи в нескольких планах подбирай по самой задаче; в закрытом плане действует снимок, текущие методики историю не меняют; перед зависимой записью проверь `verify`.
 
+Шаблоны `--stdin` (`personalization context`): `candidates` — `{"target":{"kind":"task","id":"ID"},"operation":"change","audience":"owner","purpose":"owner"}`; `resolve` — +`"revision":"<64-hex>"` и словарь `"votes":{}` (не массив). При ошибке схемы (`invalid_fields`, `invalid_decisions`), `rc!=0` или `conflict`/`uncertain`/`needs_review`/`damaged`/`over_budget` **не пиши** (исправь JSON или спроси владельца; при `none`/`disabled` продолжай штатно).
+
 ## Как пересчитать OKR
 
 Начни с `okr-progress --details calculation --match "Полное название плана" --limit 30` (при известном ID `okr-progress ПЛАН --details calculation --limit 30`; при неоднозначности `plan-list --match "название"`). При `truncated` продолжай с ID плана и `--offset` по `nextOffset`, сохраняя отбор. Сверь `planId`, `historical`, `closedAt`, `hierarchyRecorded`; закрытый период оценивай по снимку.

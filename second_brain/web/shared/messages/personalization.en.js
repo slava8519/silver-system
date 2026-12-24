@@ -418,5 +418,22 @@ export const personalizationMessages = {
   "Выбранный снимок": "Selected snapshot",
   "Текущая версия": "Current version",
   "В хранилище сейчас": "In vault now",
-  "Ваш черновик": "Your draft"
+  "Ваш черновик": "Your draft",
+  "Выберите навык…": "Select a skill…",
+  "Срок действия": "Expiry",
+  "Запись не найдена в хранилище. Обновите список.": "Record was not found in the vault. Refresh the list.",
+  "Запись отозвана в хранилище. Обновите список или восстановите нужную версию.": "Record was revoked in the vault. Refresh the list or restore a version.",
+  "Запись требует сверки после внешней правки. Откройте карточку и выполните сверку.": "Record requires review after an external edit. Open the card to reconcile it.",
+  "Обнаружены расхождения по полям. Выберите вариант для каждого конфликта и нажмите «Проверить изменения».": "Field conflicts detected. Choose a value for each conflict and click Check changes.",
+  "Изменения других полей подтянуты из хранилища. Проверьте форму и нажмите «Проверить изменения».": "Changes in other fields were merged from the vault. Review the form and click Check changes.",
+  "Подтянуты изменения из хранилища: ": "Merged changes from vault: ",
+  "Мой вариант": "My draft",
+  "Из хранилища": "From vault",
+  "Удаляемые снимки": "Snapshots to delete",
+  "Обезличенные снимки переключённых привязок": "Anonymized snapshots of switched bindings",
+  "Удалено": "Deleted",
+  "Ещё не создано": "Not created yet",
+  "Сравнение навыка": "Skill comparison",
+  "Сравнение привязки": "Binding comparison",
+  "Форма изменилась во время проверки. Нажмите «Проверить изменения» снова.": "Form changed during check. Click Check changes again."
 };

@@ -26,10 +26,10 @@ from .context_repo import (
 )
 from .context_stage import (
     append_event,
+    approved_snapshot_card,
     check_channel,
     check_revision,
     ensure_writable,
-    latest_snapshot_card,
     save_binding,
     save_pair,
     save_skill,
@@ -169,23 +169,134 @@ def reject_proposal(
     return p_item
 
 
-def _proposal_references_any(book: ContextBook, pid: str, target_ids: set[str]) -> bool:
+def proposal_references_any(book: ContextBook, pid: str, target_ids: set[str]) -> bool:
+    """Return True if proposal pid references any ID in target_ids without trusting mutable card edits."""
     p_item = book.items.get(pid)
-    if p_item is not None and any(aid in target_ids for aid in (p_item.get("affectedIds") or ())):
-        return True
-    card = book.cards.get(pid)
-    change = card.get("change") if card else None
-    if not isinstance(change, Mapping):
-        insp = book.inspected.get(pid)
-        fields = insp.get("fields") if insp else None
-        change = fields.get("change") if isinstance(fields, Mapping) else None
-    if not isinstance(change, Mapping):
+    if p_item is None or p_item.get("kind") != "context_proposal":
         return False
-    sk = change.get("skill")
-    bd = change.get("binding")
-    if isinstance(sk, Mapping) and sk.get("id") in target_ids:
+    if any(aid in target_ids for aid in (p_item.get("affectedIds") or ())):
         return True
-    return isinstance(bd, Mapping) and (bd.get("id") in target_ids or bd.get("skillId") in target_ids)
+    if "referencedIds" in p_item:
+        return bool(set(p_item["referencedIds"]) & target_ids)
+    pp = proposal_path(book.root, pid)
+    raw = book.changes.get(pp, book.raw.get(pp))
+    if not isinstance(raw, bytes) or context_digest(raw) != p_item.get("digest"):
+        raise ValueError("damaged")
+    try:
+        card = parse_context_card(raw, expected_kind="context_proposal", expected_id=pid)
+    except ValueError as exc:
+        raise ValueError("damaged") from exc
+    change = card.get("change")
+    if not isinstance(change, Mapping):
+        raise ValueError("damaged")
+    extracted: set[str] = set()
+    sk = change.get("skill")
+    if isinstance(sk, Mapping) and isinstance(sk.get("id"), str):
+        extracted.add(sk["id"])
+    bd = change.get("binding")
+    if isinstance(bd, Mapping):
+        if isinstance(bd.get("id"), str):
+            extracted.add(bd["id"])
+        if isinstance(bd.get("skillId"), str):
+            extracted.add(bd["skillId"])
+    return bool(extracted & target_ids)
+
+
+def _verify_snapshot(book: ContextBook, rec_id: str, kind: str, v_entry: Mapping[str, Any]) -> dict[str, Any]:
+    ver = int(v_entry["version"])
+    vp = version_path(book.root, rec_id, ver)
+    snap_raw = book.changes.get(vp, book.raw.get(vp))
+    if not isinstance(snap_raw, bytes) or context_digest(snap_raw) != v_entry.get("digest"):
+        raise ValueError("damaged")
+    try:
+        return parse_context_card(snap_raw, expected_kind=kind, expected_id=rec_id, expected_version=ver)
+    except ValueError as exc:
+        raise ValueError("damaged") from exc
+
+
+def plan_forget(book: ContextBook, record_id: str) -> dict[str, Any]:
+    """Build deterministic, fail-closed deletion and lineage-anonymization plan for forget."""
+    rec_id = validate_uuidv4(record_id)
+    item = book.items.get(rec_id)
+    if item is None or item.get("kind") not in ("context_skill", "context_binding", "context_proposal"):
+        raise ValueError("missing")
+
+    delete_ids: set[str] = {rec_id}
+    if item["kind"] == "context_skill":
+        for bid, b_item in sorted(book.items.items()):
+            if b_item["kind"] != "context_binding":
+                continue
+            card = approved_snapshot_card(book, b_item)
+            if card is None:
+                raise ValueError("damaged")
+            if card.get("skillId") == rec_id:
+                delete_ids.add(bid)
+    if item["kind"] in ("context_skill", "context_binding"):
+        for pid, p_item in sorted(book.items.items()):
+            if p_item["kind"] == "context_proposal" and proposal_references_any(book, pid, delete_ids):
+                delete_ids.add(pid)
+
+    delete_ids_sorted = sorted(delete_ids)
+    deleted_snapshots: list[dict[str, Any]] = []
+    for did in delete_ids_sorted:
+        d_item = book.items[did]
+        if d_item["kind"] in ("context_skill", "context_binding"):
+            vers: list[int] = []
+            for v_entry in d_item["versions"]:
+                if v_entry.get("unavailable"):
+                    continue
+                _verify_snapshot(book, did, str(d_item["kind"]), v_entry)
+                vers.append(int(v_entry["version"]))
+            deleted_snapshots.append({"id": did, "kind": d_item["kind"], "versions": vers})
+
+    anonymized_snapshots: list[dict[str, Any]] = []
+    if item["kind"] == "context_skill":
+        for bid in sorted(book.items):
+            if bid in delete_ids:
+                continue
+            b_item = book.items[bid]
+            if b_item["kind"] != "context_binding":
+                continue
+            b_card = approved_snapshot_card(book, b_item)
+            if b_card is None:
+                raise ValueError("damaged")
+            latest_ver = int(b_item["version"])
+            anon_vers: list[int] = []
+            for v_entry in b_item["versions"]:
+                if v_entry.get("unavailable"):
+                    continue
+                snap_card = _verify_snapshot(book, bid, "context_binding", v_entry)
+                ver = int(v_entry["version"])
+                if snap_card.get("skillId") == rec_id:
+                    if ver == latest_ver:
+                        raise ValueError("damaged")
+                    anon_vers.append(ver)
+            if anon_vers:
+                if b_item["versions"][-1].get("unavailable") is True or int(b_item["versions"][-1]["version"]) in anon_vers:
+                    raise ValueError("damaged")
+                target = b_card.get("target")
+                anonymized_snapshots.append({
+                    "id": bid,
+                    "kind": "context_binding",
+                    "target": dict(target) if isinstance(target, Mapping) else target,
+                    "currentVersion": latest_ver,
+                    "versions": anon_vers,
+                })
+
+    anonymized_bindings = [entry["id"] for entry in anonymized_snapshots]
+    versions_count = sum(len(e["versions"]) for e in deleted_snapshots) + sum(len(e["versions"]) for e in anonymized_snapshots)
+    bindings_count = sum(1 for did in delete_ids_sorted if book.items[did]["kind"] == "context_binding")
+    proposals_count = sum(1 for did in delete_ids_sorted if book.items[did]["kind"] == "context_proposal")
+    return {
+        "deleteIds": delete_ids_sorted,
+        "deletedSnapshots": deleted_snapshots,
+        "anonymizedSnapshots": anonymized_snapshots,
+        "anonymizedBindings": anonymized_bindings,
+        "versionsCount": versions_count,
+        "bindingsCount": bindings_count,
+        "anonymizedBindingsCount": len(anonymized_bindings),
+        "proposalsCount": proposals_count,
+    }
 
 
 def forget_record(
@@ -202,48 +313,29 @@ def forget_record(
         raise ValueError("missing")
     check_revision(book, rec_id, expected_revision)
 
-    delete_ids: set[str] = {rec_id}
-    if item["kind"] == "context_skill":
-        for bid, b_item in book.items.items():
-            if b_item["kind"] != "context_binding":
-                continue
-            card = latest_snapshot_card(book, b_item)
-            if card and card.get("skillId") == rec_id:
-                delete_ids.add(bid)
-    if item["kind"] in ("context_skill", "context_binding"):
-        for pid, p_item in book.items.items():
-            if p_item["kind"] == "context_proposal" and _proposal_references_any(book, pid, delete_ids):
-                delete_ids.add(pid)
+    plan = plan_forget(book, rec_id)
+    delete_ids = plan["deleteIds"]
+    anonymized_bindings = plan["anonymizedBindings"]
 
-    anonymized_bindings: list[str] = []
-    if item["kind"] == "context_skill":
-        for bid, b_item in list(book.items.items()):
-            if bid in delete_ids or b_item["kind"] != "context_binding":
+    for entry in plan["anonymizedSnapshots"]:
+        bid = entry["id"]
+        b_item = book.items[bid]
+        anon_set = set(entry["versions"])
+        for idx, v_entry in enumerate(b_item["versions"]):
+            ver = int(v_entry["version"])
+            if ver not in anon_set:
                 continue
-            modified = False
-            for idx, v_entry in enumerate(b_item["versions"]):
-                if v_entry.get("unavailable"):
-                    continue
-                vp = version_path(book.root, bid, int(v_entry["version"]))
-                snap_raw = book.changes.get(vp, book.raw.get(vp))
-                if not isinstance(snap_raw, bytes):
-                    continue
-                try:
-                    snap_card = parse_context_card(snap_raw, expected_kind="context_binding", expected_id=bid)
-                except ValueError:
-                    continue
-                if snap_card.get("skillId") == rec_id:
-                    if vp in book.raw:
-                        book.changes[vp] = None
-                    else:
-                        book.changes.pop(vp, None)
-                    b_item["versions"][idx] = {"version": v_entry["version"], "digest": None, "unavailable": True}
-                    modified = True
-            if modified:
-                anonymized_bindings.append(bid)
-                stage_state(book, b_item)
+            vp = version_path(book.root, bid, ver)
+            if vp in book.raw:
+                book.changes[vp] = None
+            else:
+                book.changes.pop(vp, None)
+            b_item["versions"][idx] = {"version": v_entry["version"], "digest": None, "unavailable": True}
+        if b_item["versions"][-1].get("unavailable") is True:
+            raise ValueError("damaged")
+        stage_state(book, b_item)
 
-    for did in sorted(delete_ids):
+    for did in delete_ids:
         d_item = book.items.pop(did)
         book.cards.pop(did, None)
         book.inspected.pop(did, None)
@@ -265,13 +357,14 @@ def forget_record(
         if ver_dir.exists():
             book.cleanup_dirs.add(ver_dir)
 
+    delete_set = set(delete_ids)
     receipts = book.control["receipts"]
     for req_id in list(receipts):
-        if receipts[req_id]["id"] in delete_ids:
+        if receipts[req_id]["id"] in delete_set:
             del receipts[req_id]
             book.control["gone"][req_id] = book.now
     _prune_gone(book)
-    return {"forgotten": sorted(delete_ids), "anonymizedBindings": sorted(anonymized_bindings)}
+    return {"forgotten": delete_ids, "anonymizedBindings": anonymized_bindings}
 
 
 def prepare_scope_break_changes(
@@ -294,7 +387,7 @@ def prepare_scope_break_changes(
     for rec_id, item in book.items.items():
         if item["kind"] != "context_binding" or item["status"] == "revoked":
             continue
-        card = latest_snapshot_card(book, item)
+        card = approved_snapshot_card(book, item)
         if card is None:
             insp = book.inspected.get(rec_id)
             card = insp.get("fields") if insp and isinstance(insp.get("fields"), dict) else None

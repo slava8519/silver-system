@@ -107,18 +107,21 @@ export function openContextDetail(ctx, item) {
     content,
     size: "full",
     trigger: ctx.trigger,
+    isDirty: () => false,
   });
 
+  let detailSeq = 0;
   async function loadVersion(version = null) {
+    const seq = ++detailSeq;
     statusEl.replaceChildren(node("p", "muted", uiText("Загружаем карточку…")));
     try {
       const payload = version != null ? {id: item.id, version} : {id: item.id};
       const detail = await ctx.request("detail", payload);
-      if (!content.isConnected) return;
+      if (seq !== detailSeq || !content.isConnected) return;
       if (detail?.targetTitles) mergeTargetTitles(ctx.targetTitles, detail.targetTitles);
       renderDetailBody(detail, version);
     } catch (error) {
-      if (content.isConnected) statusEl.replaceChildren(notice(describeContextError(error)));
+      if (seq === detailSeq && content.isConnected) statusEl.replaceChildren(notice(describeContextError(error)));
     }
   }
 

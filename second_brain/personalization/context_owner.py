@@ -8,6 +8,7 @@ from typing import Any, Mapping, Sequence
 from .context_cards import parse_context_card
 from .context_model import TARGET_KINDS, validate_uuidv4
 from .context_repo import ContextBook, card_path_for, version_path
+from .context_stage import approved_snapshot_card
 
 _SNIPPET_LIMIT = 200
 
@@ -18,19 +19,15 @@ def _step_key(step: Mapping[str, Any]) -> tuple[Any, ...]:
 
 def _card_or_snapshot(book: ContextBook, item: Mapping[str, Any]) -> dict[str, Any] | None:
     rec_id = str(item["id"])
+    if item["kind"] in ("context_skill", "context_binding"):
+        snap = approved_snapshot_card(book, item)
+        if snap is not None:
+            return snap
     if rec_id in book.cards:
         return book.cards[rec_id]
     insp = book.inspected.get(rec_id)
     if insp and isinstance(insp.get("fields"), dict):
         return dict(insp["fields"])
-    if item["kind"] in ("context_skill", "context_binding"):
-        vp = version_path(book.root, rec_id, int(item["version"]))
-        raw = book.changes.get(vp, book.raw.get(vp))
-        if isinstance(raw, bytes):
-            try:
-                return parse_context_card(raw, expected_kind=item["kind"], expected_id=rec_id)
-            except ValueError:
-                pass
     return None
 
 

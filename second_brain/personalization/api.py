@@ -56,6 +56,10 @@ from .context_model import (
     validate_valid_until as validate_valid_until,
 )
 from .context_fast_load import load_context_selection_book as load_context_selection_book
+from .context_lifecycle import (
+    plan_forget as plan_forget,
+    proposal_references_any as proposal_references_any,
+)
 from .context_proposals import (
     ScopeResolver as ScopeResolver,
     compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
@@ -79,6 +83,7 @@ from .context_selection import (
     validate_candidates_query as validate_candidates_query,
     validate_resolve_query as validate_resolve_query,
 )
+from .context_stage import approved_snapshot_card as approved_snapshot_card
 from .context_transitions import (
     apply_owner_action as context_apply_owner_action,
     configure as context_configure,
@@ -372,6 +377,7 @@ __all__ = [
     "ScopeResolver",
     "TARGET_KINDS",
     "VALUES",
+    "approved_snapshot_card",
     "check",
     "check_context_issues",
     "compute_proposal_evidence_fingerprint",
@@ -396,9 +402,11 @@ __all__ = [
     "owner_preview",
     "owner_view",
     "parse_context_card",
+    "plan_forget",
     "prepare_scope_break_changes",
     "proposal_evidence_fingerprint",
     "proposal_preview_revision",
+    "proposal_references_any",
     "propose",
     "read",
     "read_context_control_status",
