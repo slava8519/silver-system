@@ -38,6 +38,7 @@ export function parentView(hash, section) {
       if (["series-detail", "new-series"].includes(id)) return "#reports/series";
       return id || query ? "#reports" : "#overview";
     case "personalization": return query ? "#personalization" : "#overview";
+    case "glossary": return "#overview";
     case "gateway": return query ? "#gateway" : environmentsURL();
     case "map": return query ? "#map" : "#overview";
     case "activity": return "#overview";

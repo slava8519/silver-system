@@ -77,7 +77,7 @@ def check_preferences_bucket(
         _emit_unreadable(root, report, group=_UNREADABLE_GROUP_P5, message="Не удалось прочитать каталог структурированного состояния.")
         return
 
-    if not any(entry.name == "context" for entry in entries):
+    if not any(entry.name in ("context", "glossary") for entry in entries):
         raw_checker(
             root,
             ep,
@@ -96,6 +96,10 @@ def check_preferences_bucket(
         if entry.name == "context":
             if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
                 _emit_unreadable(root, report, group=_UNREADABLE_GROUP_CONTEXT, message="Недоступный каталог ситуативных навыков.")
+            continue
+        if entry.name == "glossary":
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                _emit_unreadable(root, report, group=_UNREADABLE_GROUP_P5, message="Недоступный каталог словаря.")
             continue
         if p5_unreadable:
             continue
@@ -134,5 +138,16 @@ def check_context_sync(root: Path, report: Any) -> None:
             0,
             message,
             group=group,
+            area=None,
+        )
+    if personalization_api.count_legacy_p5_files(root) > 0:
+        _emit_finding(
+            report,
+            "warn",
+            "glossary.legacy_p5",
+            root / "Settings",
+            0,
+            "Обнаружены устаревшие файлы персонализации (P5). Перенесите нужные правила в Ситуативные навыки и архивируйте старые файлы.",
+            group="glossary:legacy_p5",
             area=None,
         )

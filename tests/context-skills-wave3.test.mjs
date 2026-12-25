@@ -321,7 +321,7 @@ test("CS-16, CS-17, CS-23 & CS-24: panel URL init, server filter reset, Enter, p
     const inboxHost = doc.createElement("main");
     doc.body.append(inboxHost);
     await proposalInbox(inboxHost, async ep => {
-      if (ep === "personalization/proposals") return {enabled: true, proposals: true, items: []};
+      if (ep === "glossary/proposals") return {enabled: true, proposals: true, items: []};
       const err = new Error("incompatible");
       err.status = 409;
       err.payload = {code: "incompatible"};

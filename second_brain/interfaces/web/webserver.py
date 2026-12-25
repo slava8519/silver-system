@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(415, {"error": "Ожидался запрос JSON."})
             return
         # JSON escapes can use six bytes for one character of pasted text.
-        json_limit = 65536 if path.startswith("/api/personalization/") else (
+        json_limit = 65536 if path.startswith(("/api/personalization/", "/api/glossary/")) else (
             6 * MAX_TEXT_BYTES + 4096 if capture_text else 64000
         )
         if path in (
@@ -224,22 +224,31 @@ class Handler(BaseHTTPRequestHandler):
         content = self._body(json_limit)
         if content is None:
             return
-        if path.startswith("/api/personalization/"):
+        if path.startswith(("/api/personalization/", "/api/glossary/")):
             try:
                 data = _parse_strict_json(content)
             except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
-                if path.startswith("/api/personalization/context/"):
+                if path.startswith(("/api/personalization/context/", "/api/glossary/")):
+                    msg = (
+                        "Проверьте поля запроса словаря."
+                        if path.startswith("/api/glossary/")
+                        else "Проверьте поля запроса ситуативных навыков."
+                    )
                     self._send(
                         400,
                         {
                             "error": "invalid_fields",
                             "code": "invalid_fields",
-                            "message": "Проверьте поля запроса ситуативных навыков.",
+                            "message": msg,
                         },
                     )
                     return
                 raise
-            endpoint = path.removeprefix("/api/personalization/")
+            endpoint = (
+                "glossary/" + path.removeprefix("/api/glossary/")
+                if path.startswith("/api/glossary/")
+                else path.removeprefix("/api/personalization/")
+            )
             self._send(*self.server.owner_panel.request(self.server.vault.root, endpoint, data))
             return
         data = json.loads(content)
@@ -393,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
         if binding is not None and binding != self.server.vault_binding:
             raise ConflictError("На этом порту открыто другое хранилище. Обновите страницу.")
         restricted = self.server.gateway is not None and self.server.gateway.restricted
-        settings = path.startswith("/api/personalization/")
+        settings = path.startswith(("/api/personalization/", "/api/glossary/"))
         is_ops = path == "/api/ops" or path.startswith("/api/ops/")
         is_drafts = path == "/api/drafts" or path.startswith("/api/drafts/")
         private = is_ops or is_drafts or params.get("personal") == "1" or (post and (

@@ -5,7 +5,7 @@ description: Узнать даты встреч и поступлений, с к
 
 Запускай `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json`. При неоднозначности уточни путь. Не читай `People/*.md` и `Settings/Owner.md` напрямую.
 
-Для ответа владельцу после проверки области примени [подбор](../brain-personalize/SKILL.md#подбор) (`personalization resolve --operation arrivals --audience owner` с ID области; меняй только порядок дат и подробность; пропусти при запрете, в расследовании и для чужого адресата). После определения единой цели (по известному ID сразу; не подбирай по всем совпадениям поиска) до ответа выполни [подбор ситуативных навыков](../brain-personalize/references/context-skills.md) (`answer` для сведений, `prepare` для шага/маршрута/письма, `analyze` для оценки/сравнения).
+Для местных терминов в области используй [словарь](../brain-personalize/SKILL.md#словарь) (`glossary lookup --stdin`, `dataOnly: true`): бери `outputForm` из `active`, кандидатов `proposed` не угадывай. После определения единой цели (по известному ID сразу; не подбирай по всем совпадениям поиска) до ответа выполни [подбор ситуативных навыков](../brain-personalize/references/context-skills.md) (`answer` для сведений, `prepare` для шага/маршрута/письма, `analyze` для оценки/сравнения).
 
 [Карта, внимание и состояния](references/overview.md).
 

@@ -444,12 +444,15 @@ test("CS6.B helpers: consequences, snapshot summaries, mcpSourceKeys, and side-b
     const inboxHost = doc.createElement("main");
     doc.body.append(inboxHost);
     const api = async endpoint => {
-      if (endpoint === "personalization/proposals") {
+      if (endpoint === "glossary/proposals") {
         return {
-          enabled: true, learning: false, proposals: true, revision: "p5-rev",
+          enabled: true, proposals: true, revision: "gl-rev",
           directions: [{id: "d1", title: "ИТ"}], projects: [],
-          items: [{id: "p5-1", status: "proposed", scope: "direction", scope_id: "d1",
-            operation: "ask", key: "answer.detail", value: "brief", origin: "agent_proposal"}],
+          items: [{
+            id: "gl-1", proposalId: "gl-1", action: "save_term", status: "proposed",
+            scope: "direction", scopeId: "d1", term: "Release Gate", aliases: ["РГ"],
+            definition: "Контрольная точка", question: "Уточнить критерии", origin: "agent_proposal",
+          }],
         };
       }
       if (endpoint === "personalization/context/proposals") {
@@ -463,9 +466,9 @@ test("CS6.B helpers: consequences, snapshot summaries, mcpSourceKeys, and side-b
       return {};
     };
     await proposalInbox(inboxHost, api, "vault");
-    assert.equal(inboxHost.querySelectorAll(".pref-card").length, 1);
-    assert.equal(inboxHost.querySelectorAll(".ctx-card").length, 1);
-    assert.match(inboxHost.textContent, /предпочтение P5/);
+    assert.equal(inboxHost.querySelectorAll(".gl-proposal-card").length, 1);
+    assert.equal(inboxHost.querySelectorAll(".ctx-card[data-kind='context_proposal']").length, 1);
+    assert.match(inboxHost.textContent, /Словарь · новый термин/);
     assert.match(inboxHost.textContent, /ситуативный навык/);
   } finally {
     cleanup();

@@ -20,7 +20,7 @@ _WORKSPACE_EN: tuple[tuple[str, str], ...] = (
     ('>Люди</a>', '>People</a>'),
     ('>Карта связей</a>', '>Relationship map</a>'),
     ('>Окружения</a>', '>Environments</a>'),
-    ('>Персонализация</a>', '>Personalization</a>'),
+    ('>Навыки и словарь</a>', '>Skills & Glossary</a>'),
     ('>О системе</a>', '>About</a>'),
     ('>Назад</a>', '>Back</a>'),
     ('>Хранилище</a>', '>Vault</a>'),

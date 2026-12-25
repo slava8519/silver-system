@@ -248,3 +248,58 @@ export function discardDraft(payload, send = api, vaultBinding = undefined, sign
 export function resolveDraftItem(payload, send = api, vaultBinding = undefined, signal = undefined) {
   return send("drafts/resolve-item", {status: "resolved", resolution: {}, ...payload}, vaultBinding, signal);
 }
+
+/**
+ * Fetch paginated owner Glossary table view, counts, scopes, and diagnostics.
+ * @param {{query?: string, scope?: string, scopeId?: string, status?: string, offset?: number, limit?: number}} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function glossaryView(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("glossary/view", payload, vaultBinding, signal);
+}
+
+/**
+ * Fetch paginated pending Glossary proposals for Inbox & owner review.
+ * @param {{offset?: number, limit?: number}} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function glossaryProposals(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("glossary/proposals", payload, vaultBinding, signal);
+}
+
+/**
+ * Run batch or single-term Glossary lookup (read-only, dataOnly).
+ * @param {{terms?: string[], term?: string, directionId?: string, projectId?: string, includeProposed?: boolean}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function glossaryLookup(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("glossary/lookup", payload, vaultBinding, signal);
+}
+
+/**
+ * Preview an owner Glossary mutation and obtain a 300s one-time confirmation token.
+ * @param {{payload: Record<string, any>, revision: string}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function glossaryPreview(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("glossary/preview", payload, vaultBinding, signal);
+}
+
+/**
+ * Apply a previewed owner Glossary mutation atomically with revision and token.
+ * @param {{payload: Record<string, any>, revision: string, token: string}} payload
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function glossaryApply(payload, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("glossary/apply", payload, vaultBinding, signal);
+}

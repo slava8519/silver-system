@@ -2,321 +2,400 @@
 from __future__ import annotations
 
 from pathlib import Path
-import re
-import stat
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from ..core import storage
 from .context_cards import (
-    inspect_context_card as inspect_context_card,
-    parse_context_card as parse_context_card,
+    inspect_context_card as inspect_context_card, parse_context_card as parse_context_card,
     serialize_context_card as serialize_context_card,
 )
+from .context_fast_load import load_context_selection_book as load_context_selection_book
+from .context_lifecycle import plan_forget as plan_forget, proposal_references_any as proposal_references_any
 from .context_model import (
-    CONTEXT_ISSUE_CODES as CONTEXT_ISSUE_CODES,
-    CONTEXT_OPERATIONS as CONTEXT_OPERATIONS,
-    COVERAGE_VALUES as COVERAGE_VALUES,
-    LIFECYCLE_STATUSES as LIFECYCLE_STATUSES,
-    MATCH_VALUES as MATCH_VALUES,
-    MAX_BODY_BYTES as MAX_BODY_BYTES,
-    MAX_CANDIDATES as MAX_CANDIDATES,
-    MAX_CONDITION_LEN as MAX_CONDITION_LEN,
-    MAX_GROUP_LEN as MAX_GROUP_LEN,
-    MAX_OPEN_PROPOSALS as MAX_OPEN_PROPOSALS,
-    MAX_ORDER as MAX_ORDER,
-    MAX_RECEIPTS as MAX_RECEIPTS,
-    MAX_TITLE_LEN as MAX_TITLE_LEN,
-    PAGE_MAX_BYTES as PAGE_MAX_BYTES,
-    PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
-    PROPOSAL_ACTIONS as PROPOSAL_ACTIONS,
-    PROPOSAL_STATUSES as PROPOSAL_STATUSES,
-    PURPOSE_VALUES as PURPOSE_VALUES,
-    RESOLVE_MAX_BYTES as RESOLVE_MAX_BYTES,
-    RESOLVE_MAX_SKILLS as RESOLVE_MAX_SKILLS,
-    RETENTION_DAYS as RETENTION_DAYS,
-    TARGET_KINDS as TARGET_KINDS,
-    context_digest as context_digest,
+    CONTEXT_ISSUE_CODES as CONTEXT_ISSUE_CODES, CONTEXT_OPERATIONS as CONTEXT_OPERATIONS,
+    COVERAGE_VALUES as COVERAGE_VALUES, LIFECYCLE_STATUSES as LIFECYCLE_STATUSES,
+    MATCH_VALUES as MATCH_VALUES, MAX_BODY_BYTES as MAX_BODY_BYTES, MAX_CANDIDATES as MAX_CANDIDATES,
+    MAX_CONDITION_LEN as MAX_CONDITION_LEN, MAX_GROUP_LEN as MAX_GROUP_LEN,
+    MAX_OPEN_PROPOSALS as MAX_OPEN_PROPOSALS, MAX_ORDER as MAX_ORDER, MAX_RECEIPTS as MAX_RECEIPTS,
+    MAX_TITLE_LEN as MAX_TITLE_LEN, PAGE_MAX_BYTES as PAGE_MAX_BYTES, PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
+    PROPOSAL_ACTIONS as PROPOSAL_ACTIONS, PROPOSAL_STATUSES as PROPOSAL_STATUSES,
+    PURPOSE_VALUES as PURPOSE_VALUES, RESOLVE_MAX_BYTES as RESOLVE_MAX_BYTES,
+    RESOLVE_MAX_SKILLS as RESOLVE_MAX_SKILLS, RETENTION_DAYS as RETENTION_DAYS,
+    TARGET_KINDS as TARGET_KINDS, context_digest as context_digest,
     normalize_group_key as normalize_group_key,
     proposal_evidence_fingerprint as proposal_evidence_fingerprint,
-    proposal_preview_revision as proposal_preview_revision,
-    record_revision as record_revision,
-    registry_revision as registry_revision,
-    selection_query_revision as selection_query_revision,
-    validate_binding_fields as validate_binding_fields,
-    validate_body as validate_body,
-    validate_condition as validate_condition,
-    validate_group as validate_group,
-    validate_operations as validate_operations,
-    validate_order as validate_order,
-    validate_proposal_change as validate_proposal_change,
-    validate_skill_fields as validate_skill_fields,
-    validate_target_shape as validate_target_shape,
-    validate_title as validate_title,
-    validate_uuidv4 as validate_uuidv4,
-    validate_valid_until as validate_valid_until,
-)
-from .context_fast_load import load_context_selection_book as load_context_selection_book
-from .context_lifecycle import (
-    plan_forget as plan_forget,
-    proposal_references_any as proposal_references_any,
+    proposal_preview_revision as proposal_preview_revision, record_revision as record_revision,
+    registry_revision as registry_revision, selection_query_revision as selection_query_revision,
+    validate_binding_fields as validate_binding_fields, validate_body as validate_body,
+    validate_condition as validate_condition, validate_group as validate_group,
+    validate_operations as validate_operations, validate_order as validate_order,
+    validate_proposal_change as validate_proposal_change, validate_skill_fields as validate_skill_fields,
+    validate_target_shape as validate_target_shape, validate_title as validate_title,
+    validate_uuidv4 as validate_uuidv4, validate_valid_until as validate_valid_until,
 )
 from .context_proposals import (
-    ScopeResolver as ScopeResolver,
-    compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
-    lookup_reference as context_lookup_reference,
-    preview_proposal as context_preview_proposal,
-    propose_change as context_propose_change,
-    read_receipt as context_read_receipt,
+    ScopeResolver as ScopeResolver, compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
+    lookup_reference as context_lookup_reference, preview_proposal as context_preview_proposal,
+    propose_change as context_propose_change, read_receipt as context_read_receipt,
 )
 from .context_repo import (
-    ContextBook as ContextBook,
-    ScopeChecker as ScopeChecker,
-    check_context_issues as check_context_issues,
-    is_context_rel_path,
-    load_context,
-    read_context_control_status as read_context_control_status,
+    ContextBook as ContextBook, ScopeChecker as ScopeChecker, check_context_issues as check_context_issues,
+    load_context, read_context_control_status as read_context_control_status,
 )
 from .context_selection import (
-    context_candidates as context_candidates,
-    context_resolve as context_resolve,
-    context_verify as context_verify,
-    validate_candidates_query as validate_candidates_query,
-    validate_resolve_query as validate_resolve_query,
+    context_candidates as context_candidates, context_resolve as context_resolve, context_verify as context_verify,
+    validate_candidates_query as validate_candidates_query, validate_resolve_query as validate_resolve_query,
 )
 from .context_stage import approved_snapshot_card as approved_snapshot_card
 from .context_transitions import (
-    apply_owner_action as context_apply_owner_action,
-    configure as context_configure,
+    apply_owner_action as context_apply_owner_action, configure as context_configure,
     context_owner_detail_data as context_owner_detail_data,
     context_owner_proposals_data as context_owner_proposals_data,
     context_owner_view_data as context_owner_view_data,
     prepare_scope_break_changes as prepare_scope_break_changes,
 )
-from .model import KEYS as KEYS, VALUES as VALUES
-from .model import (
-    EGRESS_MODES as EGRESS_MODES,
-    OPTIONAL,
-    RULE,
-    SCHEDULE_JOBS as SCHEDULE_JOBS,
-    SCHEDULE_POLICY_PATH as SCHEDULE_POLICY_PATH,
-    TOOLS,
-    Row,
-    context,
-    digest,
-    fields,
-    validate_id,
-    validate_rule,
-    validate_schedule_policy as _validate_schedule_policy,
+from .glossary_model import (
+    GLOSSARY_CARDS_DIR as GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH as GLOSSARY_CONTROL_PATH,
+    GLOSSARY_OWNER_ACTIONS, GLOSSARY_SCOPES as GLOSSARY_SCOPES, GLOSSARY_STATE_DIR as GLOSSARY_STATE_DIR,
+    GLOSSARY_STATUSES as GLOSSARY_STATUSES, MAX_SEARCH_LIMIT, norm_term as norm_term,
+    pick_alias_key, scope_fingerprint as scope_fingerprint, validate_uuidv4 as _validate_glossary_uuid,
 )
-from .owner import simulate, view
-from .repository import (
-    FOLDERS,
-    Book,
-    load,
-    parse_schedule_policy_bytes as _parse_schedule_policy_bytes,
-    read_control,
-    read_schedule_policy as _read_schedule_policy,
+from .glossary_ops import (
+    check_access, dispatch_owner_action, filter_glossary_rows, glossary_lookup as _glossary_lookup,
+    glossary_propose as _glossary_propose, glossary_search as _glossary_search,
+    is_fresh_retention, map_channel, parse_glossary_query, prepare_proposal,
+)
+from .glossary_repo import (
+    GlossaryBook as GlossaryBook, count_legacy_p5_files as count_legacy_p5_files,
+    load_glossary as load_glossary,
+)
+from .schedule_policy import (
+    EGRESS_MODES as EGRESS_MODES, SCHEDULE_JOBS as SCHEDULE_JOBS,
+    SCHEDULE_POLICY_PATH as SCHEDULE_POLICY_PATH, parse_schedule_policy_bytes as _parse_schedule_policy_bytes,
+    read_schedule_policy as _read_schedule_policy, validate_schedule_policy as _validate_schedule_policy,
     write_schedule_policy as _write_schedule_policy,
 )
-from .selection import empty, resolve, validate_query
-from .transitions import create, fresh, prune, reconcile, same_slot, valid
+
+Row = dict[str, Any]
+GlossaryScopeResolver = ScopeResolver
+
+
+def _need(ok: bool, code: str) -> None:
+    if not ok:
+        raise ValueError(code)
+
+
+def make_vault_scope_resolver(root: Path) -> ScopeResolver:
+    """Create a lightweight scope resolver backed by Directions/ and Projects/ headers only."""
+    dirs: dict[str, str] = {}
+    projs: dict[str, tuple[str, str | None]] = {}
+    ambiguous: set[str] = set()
+    loaded = False
+
+    def _ensure() -> None:
+        nonlocal loaded
+        if loaded:
+            return
+        loaded = True
+        ver, seen = storage.previous_versions(root), set()
+        for path in storage.versioned_paths(root, ("Directions", "Projects"), ver):
+            try:
+                rec, _ = storage.parse_record(path, storage.read_version(path, ver) if path in ver else storage.read_header(path), kinds=("direction", "project"))
+            except (ValueError, OSError, storage.UnmanagedMarkdown, storage.UnsupportedSchema):
+                continue
+            rid = str(rec["id"])
+            if rid in seen:
+                ambiguous.add(rid)
+                dirs.pop(rid, None)
+                projs.pop(rid, None)
+            elif rec["type"] == "direction":
+                dirs[rid] = str(rec["title"])
+            else:
+                projs[rid] = (str(rec["title"]), str(rec["direction"]) if rec.get("direction") else None)
+            seen.add(rid)
+
+    def _resolve(req: Mapping[str, Any]) -> Mapping[str, Any]:
+        if req.get("mode", "scope") == "context":
+            dir_id, proj_id = req.get("directionId"), req.get("projectId")
+            if dir_id is None and proj_id is None:
+                return {"directionId": None, "projectId": None}
+            _ensure()
+            if proj_id is not None:
+                _need(isinstance(proj_id, str) and proj_id in projs and proj_id not in ambiguous, "invalid_scope")
+                _need(dir_id is None or dir_id == projs[proj_id][1], "invalid_scope")
+                dir_id = projs[proj_id][1]
+            _need(dir_id is None or (isinstance(dir_id, str) and dir_id in dirs and dir_id not in ambiguous), "invalid_scope")
+            return {"directionId": dir_id, "projectId": proj_id}
+        scope, scope_id = req.get("scope", "vault"), req.get("scopeId")
+        if scope == "vault":
+            _need(scope_id is None, "invalid_scope")
+            return {"scope": "vault", "scopeId": None, "directionId": None, "scopeFingerprint": scope_fingerprint("vault", None)}
+        _ensure()
+        if scope == "direction" and isinstance(scope_id, str) and scope_id in dirs and scope_id not in ambiguous:
+            return {"scope": "direction", "scopeId": scope_id, "directionId": scope_id, "title": dirs[scope_id], "scopeFingerprint": scope_fingerprint("direction", scope_id)}
+        if scope == "project" and isinstance(scope_id, str) and scope_id in projs and scope_id not in ambiguous:
+            return {"scope": "project", "scopeId": scope_id, "directionId": projs[scope_id][1], "title": projs[scope_id][0], "scopeFingerprint": scope_fingerprint("project", scope_id)}
+        raise ValueError("invalid_scope")
+
+    return _resolve
 
 
 def load_context_book(
-    root: Path,
-    *,
-    now: str | None = None,
-    scope_checker: ScopeChecker | None = None,
-    require_scopes: bool = True,
-    use_lock: bool = False,
-    fast: bool = False,
+    root: Path, *, now: str | None = None, scope_checker: ScopeChecker | None = None,
+    require_scopes: bool = True, use_lock: bool = False, fast: bool = False,
 ) -> ContextBook:
     """Load ContextBook cleanly without writing anything on empty/read-only vaults."""
     if fast:
-        return load_context_selection_book(
-            root,
-            now=now,
-            scope_checker=scope_checker,
-            use_lock=use_lock,
-        )
-    return load_context(
-        root,
-        now=now,
-        scope_checker=scope_checker,
-        require_scopes=require_scopes,
-        use_lock=use_lock,
+        return load_context_selection_book(root, now=now, scope_checker=scope_checker, use_lock=use_lock)
+    return load_context(root, now=now, scope_checker=scope_checker, require_scopes=require_scopes, use_lock=use_lock)
+
+
+def glossary_lookup(
+    root: Path | str, query: Mapping[str, Any] | None = None, *, terms: Sequence[str] | None = None,
+    direction_id: str | None = None, project_id: str | None = None, include_proposed: bool = True,
+    audience: str = "owner", without_personalization: bool = False,
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Batch lookup up to 50 terms/aliases across active and proposed glossary cards."""
+    vault_root = Path(root).expanduser().resolve()
+    return _glossary_lookup(
+        vault_root, query, terms=terms, direction_id=direction_id, project_id=project_id,
+        include_proposed=include_proposed, audience=audience, without_personalization=without_personalization,
+        scope_resolver=scope_resolver or make_vault_scope_resolver(vault_root), now=now,
     )
 
 
+def glossary_search(
+    root: Path | str, filters: Mapping[str, Any] | None = None, *, query: str | None = None, scope: str | None = None,
+    scope_id: str | None = None, status: str | None = None, limit: int | None = None, offset: int | None = None,
+    audience: str = "owner", without_personalization: bool = False,
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Search and paginate glossary entries."""
+    return _glossary_search(
+        root, filters, query=query, scope=scope, scope_id=scope_id, status=status, limit=limit, offset=offset,
+        audience=audience, without_personalization=without_personalization, scope_resolver=scope_resolver, now=now,
+    )
+
+
+def glossary_preview(
+    root: Path | str, payload: Mapping[str, Any], *, scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Preview an agent glossary proposal ('save_term' or 'add_alias') without disk writes."""
+    _need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "change", "withoutPersonalization"}) and "change" in payload, "invalid_fields")
+    if not check_access(payload.get("audience"), payload.get("withoutPersonalization", False)):
+        return {"status": "disabled"}
+    vault_root = Path(root).expanduser().resolve()
+    resolver = scope_resolver or make_vault_scope_resolver(vault_root)
+    with storage.vault_lock(vault_root, write=False):
+        book = load_glossary(vault_root, now=now, scope_resolver=resolver, require_scopes=True, use_lock=False)
+        _need(not book.fatal, "damaged")
+        if not book.control["enabled"] or not book.control["proposals"]:
+            return {"status": "disabled"}
+        norm, prev_rev, conflicts, _ = prepare_proposal(book, payload["change"], resolver)
+        return {"status": "preview", "revision": prev_rev, "conflicts": conflicts, "change": norm}
+
+
+def glossary_propose(
+    root: Path | str, payload: Mapping[str, Any], *, channel: str = "cli",
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Submit an idempotent agent glossary proposal into proposalsQueue (never activates)."""
+    vault_root = Path(root).expanduser().resolve()
+    return _glossary_propose(
+        vault_root, payload, channel=channel,
+        scope_resolver=scope_resolver or make_vault_scope_resolver(vault_root), now=now,
+    )
+
+
+def glossary_receipt(
+    root: Path | str, payload: Mapping[str, Any] | None = None, *, request_id: str | None = None,
+    audience: str = "owner", without_personalization: bool = False, now: str | None = None,
+) -> dict[str, Any]:
+    """Read idempotent proposal receipt status ('proposed' | 'missing' | 'gone' | 'disabled')."""
+    if payload is not None:
+        _need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "requestId", "request_id", "withoutPersonalization"}), "invalid_fields")
+        request_id = pick_alias_key(payload, "requestId", "request_id", request_id)
+        audience, without_personalization = payload.get("audience", audience), payload.get("withoutPersonalization", without_personalization)
+    if not check_access(audience, without_personalization):
+        return {"status": "disabled"}
+    req_id = _validate_glossary_uuid(request_id)
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        book = load_glossary(vault_root, now=now, require_scopes=False, use_lock=False)
+        _need(not book.fatal, "damaged")
+        if not book.initialized:
+            return {"status": "missing"}
+        if not book.control["enabled"] or not book.control["proposals"]:
+            return {"status": "disabled"}
+        if (gone_at := book.control["gone"].get(req_id)) is not None and is_fresh_retention(book.now, gone_at):
+            return {"status": "gone"}
+        if (row := book.control["receipts"].get(req_id)) is not None and is_fresh_retention(book.now, row["createdAt"]):
+            return {"status": "proposed", "id": row["id"], "action": row["action"], "revision": row["revision"], "requestId": req_id, "createdAt": row["createdAt"]}
+        return {"status": "missing"}
+
+
+def glossary_check(
+    root: Path | str, *, scope_resolver: ScopeResolver | None = None, use_lock: bool = True, now: str | None = None,
+) -> dict[str, Any]:
+    """Run PII-free Glossary integrity check + legacy P5 file count."""
+    vault_root = Path(root).expanduser().resolve()
+
+    def _run() -> dict[str, Any]:
+        legacy_count = count_legacy_p5_files(vault_root)
+        book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
+        counts = {"active": 0, "proposed": 0, "archived": 0}
+        for item in book.items.values():
+            if (st := str(item["status"])) in counts:
+                counts[st] += 1
+        issues = [{"code": code, "count": count} for code, count in sorted(book.issue_counts.items())]
+        return {"status": "damaged" if book.fatal else ("needs_review" if issues else "ok"), "counts": counts, "issues": issues, "legacyP5Count": legacy_count}
+
+    if use_lock:
+        with storage.vault_lock(vault_root, write=False):
+            return _run()
+    return _run()
+
+
+def glossary_owner_view(
+    root: Path | str, filters: Mapping[str, Any] | None = None, *,
+    directions: Sequence[Mapping[str, Any]] = (), projects: Sequence[Mapping[str, Any]] = (),
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Return paginated owner Glossary table view with counts, issues, and legacyP5Count."""
+    q_spec = parse_glossary_query(filters)
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
+        if book.fatal:
+            raise ValueError("damaged")
+        counts = {"active": 0, "proposed": 0, "archived": 0}
+        for item in book.items.values():
+            if (st := str(item["status"])) in counts:
+                counts[st] += 1
+        items, total, next_offset = filter_glossary_rows(book, q_spec, status_key="lifecycleStatus")
+        return {
+            "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]), "revision": book.revision(),
+            "counts": counts, "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
+            "issues": [{"code": c, "count": n} for c, n in sorted(book.issue_counts.items())],
+            "legacyP5Count": count_legacy_p5_files(vault_root), "items": items, "total": total, "nextOffset": next_offset,
+        }
+
+
+def glossary_owner_proposals(
+    root: Path | str, filters: Mapping[str, Any] | None = None, *,
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Return paginated open glossary proposals for Inbox & owner review."""
+    flt = filters or {}
+    if not isinstance(flt, Mapping) or (set(flt.keys()) - {"offset", "limit"}):
+        raise ValueError("invalid_fields")
+    offset, limit = flt.get("offset", 0), flt.get("limit", 20)
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= MAX_SEARCH_LIMIT):
+        raise ValueError("invalid_fields")
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
+        if book.fatal:
+            raise ValueError("damaged")
+        rows, seen = [], set()
+        for q in book.control["proposalsQueue"]:
+            seen.add(pid := str(q["proposalId"]))
+            status = book.status(book.items[pid]) if pid in book.items else "proposed"
+            rows.append({"id": pid, **q, "status": status, "conflicts": book.find_conflicts(q["scope"], q["scopeId"], q["term"], q["aliases"], exclude_id=q.get("targetTermId") or pid)})
+        for rid, item in sorted(book.items.items()):
+            if item["status"] == "proposed" and rid not in seen:
+                v = book.item_view(rid)
+                rows.append({"proposalId": rid, "action": "save_term", "targetTermId": None, "proposedAt": item["createdAt"],
+                             "conflicts": book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=rid), **v})
+        total = len(rows)
+        return {"revision": book.revision(), "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+                "total": total, "offset": offset, "limit": limit, "nextOffset": offset + limit if offset + limit < total else None,
+                "items": rows[offset : offset + limit]}
+
+
+def glossary_owner_preview(
+    root: Path | str, payload: Mapping[str, Any], revision: str | None = None, *,
+    scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Preview an owner Glossary mutation in-memory without writing to disk."""
+    _need(isinstance(payload, Mapping) and payload.get("action") in GLOSSARY_OWNER_ACTIONS, "invalid_fields")
+    vault_root = Path(root).expanduser().resolve()
+    resolver = scope_resolver or make_vault_scope_resolver(vault_root)
+    with storage.vault_lock(vault_root, write=False):
+        book = load_glossary(vault_root, now=now, scope_resolver=resolver, require_scopes=True, use_lock=False)
+        _need(not book.fatal, "damaged")
+        cur_rev = book.revision()
+        _need(revision is None or revision == cur_rev, "stale_revision")
+        res = dispatch_owner_action(book, payload, "owner_web", resolver)
+        return {"revision": cur_rev, "action": res["action"], "valid": True,
+                "summary": {"changed": res["changed"], "id": res.get("id")}, "conflicts": [],
+                **{k: res[k] for k in ("id", "item") if k in res}}
+
+
+def glossary_owner_apply(
+    root: Path | str, payload: Mapping[str, Any], revision: str, *,
+    channel: str = "owner_web", scope_resolver: ScopeResolver | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """Validate revision under write_lock, apply an owner Glossary mutation, and publish atomically."""
+    _need(isinstance(payload, Mapping) and payload.get("action") in GLOSSARY_OWNER_ACTIONS, "invalid_fields")
+    _need(isinstance(revision, str), "stale_revision")
+    via, vault_root = map_channel(channel), Path(root).expanduser().resolve()
+    resolver = scope_resolver or make_vault_scope_resolver(vault_root)
+    with storage.write_lock(vault_root):
+        book = load_glossary(vault_root, now=now, scope_resolver=resolver, require_scopes=True, use_lock=False)
+        _need(not book.fatal, "damaged")
+        _need(revision == book.revision(), "stale_revision")
+        res = dispatch_owner_action(book, payload, via, resolver)
+        if book.changes:
+            book.publish()
+        return {**res, "revision": book.revision()}
+
+
+def prepare_glossary_scope_break_changes(
+    root: Path, broken_target_ids: Iterable[str], *, now: str | None = None,
+    scope_resolver: ScopeResolver | None = None, channel: str = "owner_web",
+) -> list[tuple[Path, bytes | None, bytes]]:
+    """Return atomic publish_transaction updates marking brokenScope=True for matching glossary terms."""
+    via = map_channel(channel)
+    if not (broken_ids := {tid for tid in broken_target_ids if isinstance(tid, str) and tid}):
+        return []
+    book = load_glossary(root, now=now, require_scopes=False, use_lock=False)
+    if not book.initialized or book.fatal or not book.items:
+        return []
+    resolver = scope_resolver or make_vault_scope_resolver(root)
+    changed = False
+    for rec_id, item in book.items.items():
+        meta = book.control["members"].get(rec_id, {})
+        scope, scope_id = meta.get("scope", "vault"), meta.get("scopeId")
+        if scope == "vault" or not scope_id or item.get("brokenScope") is True:
+            continue
+        is_broken = scope_id in broken_ids
+        if not is_broken and scope == "project":
+            try:
+                is_broken = resolver({"mode": "scope", "scope": "project", "scopeId": scope_id}).get("directionId") in broken_ids
+            except ValueError:
+                pass
+        if is_broken:
+            item["brokenScope"], item["updatedAt"] = True, book.now
+            item["events"].append({"type": "scope_broken", "at": book.now, "via": via})
+            book.stage_state(rec_id, item, scope, scope_id)
+            changed = True
+    return [(p, b, a) for p, b, a in book.prepare_publish()[0] if a is not None] if changed else []
+
+
 def check(root: Path, *, include_context: bool = True) -> list[str]:
+    """Return sorted error/drift/orphan codes for Glossary (and Context Skills when include_context=True)."""
     with storage.vault_lock(root, write=False):
-        p5_issues: set[str] = set()
-        if any((root / p).exists() or (root / p).is_symlink() for p in FOLDERS):
-            p5_issues = set(load(root).issues)
+        gl_report = glossary_check(root, use_lock=False)
+        codes = {str(item["code"]) for item in gl_report["issues"]}
         if not include_context:
-            return sorted(p5_issues)
+            return sorted(codes)
         ctx_report = check_context_issues(root, use_lock=False)
         ctx_codes = {str(item["code"]) for item in ctx_report["issues"]}
         if not ctx_report["complete"]:
             ctx_codes.add("context.damaged")
-        return sorted(p5_issues | ctx_codes)
-
-
-def owner_view(root: Path) -> Row:
-    with storage.vault_lock(root, write=False):
-        return view(load(root))
-
-
-def owner_preview(root: Path, payload: Row) -> Row:
-    with storage.vault_lock(root, write=False):
-        return simulate(load(root), payload)
-
-
-def owner_apply(root: Path, payload: Row, revision: str) -> Row:
-    with storage.write_lock(root):
-        book = load(root)
-        if revision != book.revision():
-            raise ValueError("stale_revision")
-        result = simulate(book, payload)
-        if result["status"] != "duplicate":
-            book.publish()
-        return {k: v for k, v in result.items() if k in ("id", "status", "count")} | {"revision": book.revision()}
-
-
-def _proposal(data: Row, write: bool) -> Row:
-    required = RULE | {"audience"} | ({"revision", "request_id"} if write else set())
-    fields(data, required, OPTIONAL | {"without_personalization"})
-    if data["audience"] != "owner" or type(data.get("without_personalization", False)) is not bool:
-        raise ValueError("invalid_fields")
-    if write:
-        validate_id(data["request_id"])
-        if not isinstance(data["revision"], str) or not re.fullmatch("[a-f0-9]{64}", data["revision"]):
-            raise ValueError("invalid_fields")
-    rule = {k: v for k, v in data.items() if k in RULE | OPTIONAL}
-    validate_rule(rule, basic=True)
-    return rule
-
-
-def _receipt(book: Book, identifier: str, fingerprint: str | None = None) -> Row:
-    gone = book.control["gone"].get(identifier)
-    if gone and fresh(book, gone):
-        return {"status": "gone"}
-    row = book.control["receipts"].get(identifier)
-    if row:
-        if fingerprint and row["fingerprint"] != fingerprint:
-            raise ValueError("conflict")
-        return dict(status="proposed", id=row["id"], revision=row["revision"], request_id=identifier)
-    return {"status": "missing"}
-
-
-def _preview(book: Book, rule: Row) -> Row:
-    valid(book, rule)
-    current = resolve(book, context(rule))
-    if any(entry["key"] == rule["key"] for entry in current["omitted"]):
-        raise ValueError("conflict")
-    revision = digest([book.revision(), rule])
-    matches = [v for v in current["selected"] if v["key"] == rule["key"]]
-    return dict(status="preview", rule=rule, revision=revision, current=matches,
-                change="replace" if same_slot(book, rule, ("active", "paused")) else "add")
-
-
-def _disabled(root: Path, action: str) -> bool:
-    ctrl = read_control(root, storage.previous_versions(root))
-    if not ctrl["generation"]:
-        for folder in FOLDERS:
-            base = storage.inside_vault(root, folder)
-            if base.exists():
-                for p in base.iterdir():
-                    if p.name.startswith("."):
-                        continue
-                    if is_context_rel_path(p.relative_to(root)):
-                        info = p.lstat()
-                        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                            raise ValueError("damaged")
-                        continue
-                    raise ValueError("damaged")
-    return not ctrl["enabled"] or action != "resolve" and not ctrl["proposals"]
-
-
-def read(root: Path, payload: Row, *, available_tools: Iterable[str] = TOOLS.values()) -> Row:
-    if not isinstance(payload, dict):
-        raise ValueError("invalid_fields")
-    data = dict(payload)
-    action = data.pop("action", None)
-    if action == "resolve":
-        validate_query(data)
-        if data["audience"] != "owner" or data.get("without_personalization"):
-            return empty("disabled")
-    elif action == "receipt":
-        fields(data, {"request_id"})
-        validate_id(data["request_id"])
-    elif action == "preview":
-        rule = _proposal(data, False)
-        if data.get("without_personalization"):
-            return {"status": "disabled"}
-    else:
-        raise ValueError("invalid_fields")
-    with storage.vault_lock(root, write=False):
-        try:
-            if _disabled(root, action):
-                return empty("disabled") if action == "resolve" else {"status": "disabled"}
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, RecursionError):
-            return empty("partial")
-        scopes = action == "preview" or "project_id" in data or "direction_id" in data
-        book = load(root, scopes=scopes)
-        if book.fatal:
-            return empty("partial")
-        if action == "receipt":
-            return _receipt(book, data["request_id"])
-        if action == "preview":
-            return _preview(book, rule)
-        return resolve(book, data, available_tools)
-
-
-def propose(root: Path, payload: Row, channel: str = "mcp") -> Row:
-    if not isinstance(payload, dict) or payload.get("action") != "propose" or channel not in ("mcp", "cli"):
-        raise ValueError("invalid_fields")
-    data = dict(payload)
-    del data["action"]
-    rule = _proposal(data, True)
-    if data.get("without_personalization"):
-        return {"status": "disabled"}
-    with storage.vault_lock(root, write=False):
-        try:
-            if _disabled(root, "propose"):
-                return {"status": "disabled"}
-        except (ValueError, KeyError, TypeError, OSError, AttributeError, RecursionError):
-            raise ValueError("damaged") from None
-    with storage.write_lock(root):
-        book = load(root)
-        if book.fatal:
-            raise ValueError("damaged")
-        if not book.control["enabled"] or not book.control["proposals"]:
-            return {"status": "disabled"}
-        identifier = data["request_id"]
-        fingerprint = digest(data)
-        receipt = _receipt(book, identifier, fingerprint)
-        if receipt["status"] != "missing":
-            return receipt
-        if data["revision"] != _preview(book, rule)["revision"]:
-            raise ValueError("stale_revision")
-        prune(book)
-        reconcile(book)
-        matching = [i for i in same_slot(book, rule, ("proposed",)) if i["origin"] == "agent_proposal"
-                    and i["rule"] == rule]
-        if len(book.control["receipts"]) >= 10000:
-            raise ValueError("queue_full")
-        if matching:
-            item = matching[0]
-        else:
-            if sum(book.status(i) == "proposed" and i["origin"] == "agent_proposal"
-                   for i in book.items.values()) >= 20:
-                raise ValueError("queue_full")
-            item = create(book, rule, "agent_proposal", "proposed", channel=channel, request_id=identifier)
-        book.control["receipts"][identifier] = dict(id=item["id"], revision=book.revisions[item["id"]],
-                                                     fingerprint=fingerprint)
-        book.publish()
-        return _receipt(book, identifier)
+        return sorted(codes | ctx_codes)
 
 
 def validate_schedule_policy(data: Mapping[str, Any], *, strict_egress: bool = True) -> Row:
@@ -336,100 +415,34 @@ def read_schedule_policy(root: Path | str, *, strict: bool = False) -> Row:
         return _read_schedule_policy(vault_root, strict=strict)
 
 
-def write_schedule_policy(
-    root: Path | str,
-    data: Mapping[str, Any],
-    *,
-    expected_revision: str | None = None,
-) -> Row:
+def write_schedule_policy(root: Path | str, data: Mapping[str, Any], *, expected_revision: str | None = None) -> Row:
     """Validate and atomically write Settings/Schedule.md (owner-gated)."""
-    vault_root = Path(root).expanduser().resolve()
-    return _write_schedule_policy(vault_root, data, expected_revision=expected_revision)
+    return _write_schedule_policy(Path(root).expanduser().resolve(), data, expected_revision=expected_revision)
 
 
 __all__ = [
-    "CONTEXT_ISSUE_CODES",
-    "CONTEXT_OPERATIONS",
-    "COVERAGE_VALUES",
-    "ContextBook",
-    "EGRESS_MODES",
-    "KEYS",
-    "LIFECYCLE_STATUSES",
-    "MATCH_VALUES",
-    "MAX_BODY_BYTES",
-    "MAX_CANDIDATES",
-    "MAX_CONDITION_LEN",
-    "MAX_GROUP_LEN",
-    "MAX_OPEN_PROPOSALS",
-    "MAX_ORDER",
-    "MAX_RECEIPTS",
-    "MAX_TITLE_LEN",
-    "PAGE_MAX_BYTES",
-    "PAGE_MAX_ITEMS",
-    "PROPOSAL_ACTIONS",
-    "PROPOSAL_STATUSES",
-    "PURPOSE_VALUES",
-    "RESOLVE_MAX_BYTES",
-    "RESOLVE_MAX_SKILLS",
-    "RETENTION_DAYS",
-    "SCHEDULE_JOBS",
-    "SCHEDULE_POLICY_PATH",
-    "ScopeResolver",
-    "TARGET_KINDS",
-    "VALUES",
-    "approved_snapshot_card",
-    "check",
-    "check_context_issues",
-    "compute_proposal_evidence_fingerprint",
-    "context_apply_owner_action",
-    "context_candidates",
-    "context_configure",
-    "context_digest",
-    "context_lookup_reference",
-    "context_owner_detail_data",
-    "context_owner_proposals_data",
-    "context_owner_view_data",
-    "context_preview_proposal",
-    "context_propose_change",
-    "context_read_receipt",
-    "context_resolve",
-    "context_verify",
-    "inspect_context_card",
-    "load_context_book",
-    "load_context_selection_book",
-    "normalize_group_key",
-    "owner_apply",
-    "owner_preview",
-    "owner_view",
-    "parse_context_card",
-    "plan_forget",
-    "prepare_scope_break_changes",
-    "proposal_evidence_fingerprint",
-    "proposal_preview_revision",
-    "proposal_references_any",
-    "propose",
-    "read",
-    "read_context_control_status",
-    "read_schedule_policy",
-    "record_revision",
-    "registry_revision",
-    "selection_query_revision",
-    "serialize_context_card",
-    "validate_binding_fields",
-    "validate_body",
-    "validate_candidates_query",
-    "validate_condition",
-    "validate_group",
-    "validate_operations",
-    "validate_order",
-    "validate_proposal_change",
-    "validate_resolve_query",
-    "validate_schedule_policy",
-    "validate_schedule_policy_bytes",
-    "validate_skill_fields",
-    "validate_target_shape",
-    "validate_title",
-    "validate_uuidv4",
-    "validate_valid_until",
-    "write_schedule_policy",
+    "CONTEXT_ISSUE_CODES", "CONTEXT_OPERATIONS", "COVERAGE_VALUES", "ContextBook", "EGRESS_MODES",
+    "GLOSSARY_CARDS_DIR", "GLOSSARY_CONTROL_PATH", "GLOSSARY_SCOPES", "GLOSSARY_STATE_DIR", "GLOSSARY_STATUSES",
+    "GlossaryBook", "GlossaryScopeResolver", "LIFECYCLE_STATUSES", "MATCH_VALUES",
+    "MAX_BODY_BYTES", "MAX_CANDIDATES", "MAX_CONDITION_LEN", "MAX_GROUP_LEN", "MAX_OPEN_PROPOSALS",
+    "MAX_ORDER", "MAX_RECEIPTS", "MAX_TITLE_LEN", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
+    "PROPOSAL_ACTIONS", "PROPOSAL_STATUSES", "PURPOSE_VALUES", "RESOLVE_MAX_BYTES", "RESOLVE_MAX_SKILLS",
+    "RETENTION_DAYS", "SCHEDULE_JOBS", "SCHEDULE_POLICY_PATH", "ScopeResolver", "TARGET_KINDS",
+    "approved_snapshot_card", "check", "check_context_issues", "compute_proposal_evidence_fingerprint",
+    "context_apply_owner_action", "context_candidates", "context_configure", "context_digest",
+    "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
+    "context_owner_view_data", "context_preview_proposal", "context_propose_change",
+    "context_read_receipt", "context_resolve", "context_verify", "count_legacy_p5_files",
+    "glossary_check", "glossary_lookup", "glossary_owner_apply", "glossary_owner_preview",
+    "glossary_owner_proposals", "glossary_owner_view", "glossary_preview", "glossary_propose",
+    "glossary_receipt", "glossary_search", "inspect_context_card", "load_context_book",
+    "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "norm_term",
+    "normalize_group_key", "parse_context_card", "plan_forget", "prepare_glossary_scope_break_changes",
+    "prepare_scope_break_changes", "proposal_evidence_fingerprint", "proposal_preview_revision",
+    "proposal_references_any", "read_context_control_status", "read_schedule_policy", "record_revision",
+    "registry_revision", "scope_fingerprint", "selection_query_revision", "serialize_context_card", "validate_binding_fields",
+    "validate_body", "validate_candidates_query", "validate_condition", "validate_group",
+    "validate_operations", "validate_order", "validate_proposal_change", "validate_resolve_query",
+    "validate_schedule_policy", "validate_schedule_policy_bytes", "validate_skill_fields",
+    "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "write_schedule_policy",
 ]

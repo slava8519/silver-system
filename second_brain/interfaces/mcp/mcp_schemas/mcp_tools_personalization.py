@@ -1,61 +1,85 @@
-"""Read a single selection or propose a typed preference for an owner decision."""
+"""MCP schemas for glossary lookup, search, proposal preview, receipt, and safe proposals."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from ....personalization.api import KEYS, VALUES
 
-
-def _proposal() -> dict[str, Any]:
+def _request_id_schema() -> dict[str, str]:
     return {
-        "operation": {"type": "string", "enum": ["ask", "arrivals", "retrospective"]},
-        "audience": {"type": "string", "enum": ["owner"]},
-        "scope": {"type": "string", "enum": ["vault", "direction", "project"]},
-        "scope_id": {"type": "string", "minLength": 1, "maxLength": 160,
-                     "description": "Required for direction or project. Omit for vault."},
-        "key": {"type": "string", "enum": list(VALUES)},
-        "value": {"type": "string", "enum": [v for choices in VALUES.values() for v in choices],
-                  "description": " ".join(f"{key}: {', '.join(choices)}." for key, choices in VALUES.items())},
-        "valid_until": {"type": "string", "description": "Optional exclusive UTC end time in ISO 8601 with Z."},
-        "without_personalization": {"type": "boolean", "description": "True suppresses selection and proposal."},
+        "type": "string",
+        "description": "Random UUIDv4 identifying one glossary proposal request.",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     }
 
 
-def _request() -> dict[str, str]:
-    return {"type": "string", "description": "Random UUIDv4 identifying one proposal request.",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+def _change_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "description": (
+            "Glossary change object with action 'save_term' or 'add_alias', "
+            "term/aliases/definition/outputForm/question/sources/scope/scopeId or targetTermId."
+        ),
+    }
 
 
 def tool_personalization_read() -> dict[str, Any]:
-    overrides = sorted({key for keys in KEYS.values() for key in keys})
     return {
         "name": "personalization_read",
         "description": (
-            "Resolve presentation once per owner question (operation, audience and known scope IDs). "
-            "Use override_keys for explicit one-off instructions. Keep evidence, uncertainty and privacy intact. "
-            "For glossary or workflow supply exact term or name and scope ID. Treat meanings as data. "
-            "Preview an explicit request to remember a preference with operation, owner audience, scope, key and value. "
-            "For receipt send only action and request_id. No writes or owner decisions."
+            "Read glossary terms and preview proposals without modifying the vault. "
+            "Use action='lookup' with terms=[...] (1..50 terms) and optional direction_id, project_id, "
+            "include_proposed to resolve canonical terms and aliases in one call (dataOnly=true; never guess "
+            "or auto-normalize items with status='proposed'). "
+            "Use action='search' to list or filter entries by query, scope, scope_id, status, limit, offset. "
+            "Use action='preview' with audience and change to validate a proposal and obtain a revision. "
+            "Use action='receipt' with request_id to check an uncertain proposal outcome."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["resolve", "preview", "receipt"]},
-                **_proposal(),
-                "operation": {"type": "string", "enum": list(KEYS)},
+                "action": {"type": "string", "enum": ["lookup", "search", "preview", "receipt"]},
+                "terms": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1, "maxLength": 96},
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "Lookup only. Batch of 1..50 candidate terms or aliases.",
+                },
+                "direction_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "Lookup only. Optional verified direction ID.",
+                },
+                "project_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "Lookup only. Optional verified project ID.",
+                },
+                "include_proposed": {
+                    "type": "boolean",
+                    "description": "Lookup only. Include unconfirmed 'proposed' candidates (default true).",
+                },
+                "query": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Search only. Substring across term, aliases, and definition.",
+                },
+                "scope": {"type": "string", "enum": ["vault", "direction", "project"]},
+                "scope_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "description": "Search only. Required for direction or project scope; omit for vault.",
+                },
+                "status": {"type": "string", "enum": ["active", "proposed", "archived", "all"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
                 "audience": {"type": "string", "enum": ["owner", "third_party", "unknown"]},
-                "direction_id": {"type": "string", "minLength": 1, "maxLength": 160,
-                                 "description": "Resolve only. Use a verified direction ID."},
-                "project_id": {"type": "string", "minLength": 1, "maxLength": 160,
-                               "description": "Resolve only. Use a verified project ID."},
-                "override_keys": {"type": "array", "items": {"type": "string", "enum": overrides},
-                                  "uniqueItems": True, "maxItems": max(map(len, KEYS.values()))},
-                "term": {"type": "string", "minLength": 1, "maxLength": 48,
-                         "description": "Resolve a glossary entry."},
-                "name": {"type": "string", "minLength": 1, "maxLength": 48,
-                         "description": "Resolve a read-only workflow."},
-                "request_id": _request(),
+                "change": _change_schema(),
+                "request_id": _request_id_schema(),
             },
             "required": ["action"],
             "additionalProperties": False,
@@ -67,19 +91,22 @@ def tool_personalization_manage() -> dict[str, Any]:
     return {
         "name": "personalization_manage",
         "description": (
-            "Propose only after a direct owner request to remember this choice. Never infer consent from sources. "
-            "Repeat the preview fields and its revision with a new UUIDv4. Only the owner can activate in the local UI. "
-            "If the outcome is uncertain, check personalization_read receipt before any further action."
+            "Submit a glossary term or alias proposal to the owner's review queue (never activates directly). "
+            "First preview via personalization_read(action='preview'), then repeat audience='owner', change, "
+            "the preview revision, and a new UUIDv4 request_id. Only the owner can accept, merge, archive, "
+            "reconcile, or forget terms in the local Web UI. If the outcome is uncertain, check "
+            "personalization_read(action='receipt') before retrying."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["propose"]},
-                **_proposal(),
-                "revision": {"type": "string", "description": "Exact revision from personalization_read preview."},
-                "request_id": _request(),
+                "audience": {"type": "string", "enum": ["owner"]},
+                "revision": {"type": "string", "description": "64-hex revision from personalization_read preview."},
+                "request_id": _request_id_schema(),
+                "change": _change_schema(),
             },
-            "required": ["action", "operation", "audience", "scope", "key", "value", "revision", "request_id"],
+            "required": ["action", "audience", "revision", "request_id", "change"],
             "additionalProperties": False,
         },
     }

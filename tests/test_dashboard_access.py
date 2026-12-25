@@ -73,7 +73,7 @@ class DashboardAccess(unittest.TestCase):
         self.assertNotIn(link.path.encode(), body)
         self.assertEqual(self.request("/api/person?id=unknown&personal=1")[0], 403)
         self.assertEqual(self.request("/api/gateway", self.headers, post=True)[0], 403)
-        self.assertEqual(self.request("/api/personalization/view", self.headers, post=True)[0], 403)
+        self.assertEqual(self.request("/api/glossary/view", self.headers, post=True)[0], 403)
         status, headers, _ = self.request(target)
         self.assertEqual((status, headers["Location"]), (303, "/?lang=en"))
         self.assertIn("SameSite=Strict", headers["Set-Cookie"])
@@ -81,7 +81,7 @@ class DashboardAccess(unittest.TestCase):
         self.assertEqual(self.request(target)[0], 403)
         authorized = {**self.headers, "Cookie": headers["Set-Cookie"].split(";")[0]}
         self.assertIn(b'data-owner="1"', self.request("/", authorized)[2])
-        self.assertEqual(self.request("/api/personalization/view", authorized, post=True)[0], 200)
+        self.assertEqual(self.request("/api/glossary/view", authorized, post=True)[0], 200)
         self.assertEqual(self.request("/api/gateway", authorized, post=True)[0], 400)
 
     def test_owner_grant_expires_and_cannot_move_between_servers(self):

@@ -154,45 +154,62 @@ test("log filters work locally and do not expose unrecognized diagnostic fields"
   } finally { cleanup(); }
 });
 
-test("personalization filters can be reset without writing settings or leaving the active tab", async () => {
+test("glossary filters can be reset without writing settings or leaving the active tab", async () => {
   const {doc, cleanup} = installDOM();
   try {
     const main = doc.createElement("main");
-    const state = {enabled:true, proposals:true, learning:false, signals:[], issues:[], projects:[], directions:[],
-      items:[{id:"first", status:"active", operation:"ask", scope:"vault", key:"answer.detail", value:"brief", origin:"owner_entry"}]};
-    await personalizationPage(main, new URLSearchParams(), async path => {
-      if (path === "planning-vault") return {name:"V", root:"/V", binding:"vault"};
-      assert.equal(path, "personalization/view");
-      return state;
+    const items = [{
+      id: "11111111-1111-4111-8111-111111111111", status: "active", scope: "vault", scopeId: null,
+      term: "Release Gate", aliases: ["РГ"], definition: "Контрольная точка", origin: "owner_entry",
+    }];
+    await personalizationPage(main, new URLSearchParams("section=glossary"), async (path, payload) => {
+      if (path === "planning-vault") return {name: "V", root: "/V", binding: "vault"};
+      assert.equal(path, "glossary/view");
+      const filtered = payload.scope === "direction";
+      return {
+        enabled: true, proposals: true, revision: "r1",
+        counts: {active: 1, proposed: 0, archived: 0},
+        directions: [{id: "it", title: "ИТ-проекты"}], projects: [], issues: [], legacyP5Count: 0,
+        items: filtered ? [] : items, total: filtered ? 0 : 1, nextOffset: null,
+      };
     });
-    const picker = main.querySelector('[name="operation"]');
-    picker.value = "arrivals";
-    picker.dispatch("change");
-    assert.equal(main.querySelector(".pref-card"), null);
-    const reset = main.querySelector(".pref-filters .text-link");
+    const scopeSel = main.querySelector('[name="glScope"]');
+    scopeSel.value = "direction:it";
+    scopeSel.dispatch("change");
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(main.querySelectorAll(".gl-table tbody tr").length, 0);
+    const reset = main.querySelector(".gl-filters .text-link");
     assert.equal(reset.hidden, false);
     reset.click();
+    await new Promise(r => setTimeout(r, 0));
     assert.equal(reset.hidden, true);
-    assert.equal(main.querySelector(".pref-card").dataset.id, "first");
-    assert.equal(main.querySelector(".pref-tabs [aria-current]").dataset.tab, "active");
+    assert.equal(main.querySelector(".gl-table tbody tr").dataset.glId, "11111111-1111-4111-8111-111111111111");
+    assert.equal(main.querySelector(".pref-tabs [aria-current]").dataset.glTab, "active");
   } finally { cleanup(); }
 });
 
-test("the paused banner leads mobile users to the main switch without changing saved modes", async () => {
+test("paused glossary shows caution banner and disables proposal toggle without mutating state", async () => {
   const {doc, cleanup} = installDOM();
   try {
     const main = doc.createElement("main");
     doc.body.append(main);
-    await personalizationPage(main, new URLSearchParams(), async path => {
-      if (path === "planning-vault") return {name:"V", root:"/V", binding:"vault"};
-      assert.equal(path, "personalization/view");
-      return {enabled:false, proposals:true, learning:false, signals:[], issues:[], projects:[], directions:[],
-        items:[{id:"first", status:"active", operation:"ask", scope:"vault", key:"answer.detail", value:"brief", origin:"owner_entry"}]};
+    await personalizationPage(main, new URLSearchParams("section=glossary"), async path => {
+      if (path === "planning-vault") return {name: "V", root: "/V", binding: "vault"};
+      assert.equal(path, "glossary/view");
+      return {
+        enabled: false, proposals: true, revision: "r1",
+        counts: {active: 1, proposed: 0, archived: 0},
+        directions: [], projects: [], issues: [], legacyP5Count: 2,
+        items: [{
+          id: "22222222-2222-4222-8222-222222222222", status: "active", scope: "vault", scopeId: null,
+          term: "Iso E Super", aliases: ["изо е"], definition: "Древесный компонент.", origin: "owner_entry",
+        }],
+        total: 1, nextOffset: null,
+      };
     });
-    main.querySelector(".pref-jump").click();
-    assert.equal(doc.activeElement, main.querySelector("[data-mode=enabled]"));
-    assert.equal(doc.activeElement.getAttribute("aria-checked"), "false");
-    assert.ok(main.querySelector("[data-mode=proposals]").disabled);
-    assert.ok(main.querySelector("[data-action=new]").disabled);
+    assert.match(main.textContent, /Словарь на паузе/);
+    assert.match(main.textContent, /устаревшие файлы P5: 2/);
+    assert.equal(main.querySelector("[data-gl-mode=enabled]").getAttribute("aria-checked"), "false");
+    assert.ok(main.querySelector("[data-gl-mode=proposals]").disabled);
   } finally { cleanup(); }
 });

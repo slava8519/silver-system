@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from . import (
     mcp_inbox_tools,
@@ -16,7 +16,7 @@ from . import (
     mcp_vault_tools,
 )
 from .mcp_schemas import optional_bool, require_str
-from ...personalization import api as personalization
+from ...vault import api as vault_api
 
 
 def tool_vault_overview(
@@ -113,6 +113,51 @@ def _okr_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     return mcp_planning.tool_okr_manage(root, args)
 
 
+def _call_vault_glossary(fn_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    fn = getattr(vault_api, fn_name)
+    return cast("dict[str, Any]", fn(*args, **kwargs))
+
+
+def _glossary_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    action = require_str(args, "action")
+    if action == "lookup":
+        if args.keys() - {"action", "terms", "direction_id", "project_id", "include_proposed"} or not isinstance(args.get("terms"), list):
+            raise ValueError("invalid_fields")
+        payload: dict[str, Any] = {"terms": args["terms"]}
+        for src, dst in (("direction_id", "directionId"), ("project_id", "projectId"), ("include_proposed", "includeProposed")):
+            if args.get(src) is not None:
+                payload[dst] = args[src]
+        return _call_vault_glossary("glossary_lookup", root, payload)
+    if action == "search":
+        if args.keys() - {"action", "query", "scope", "scope_id", "status", "limit", "offset"}:
+            raise ValueError("invalid_fields")
+        keymap = (("query", "query"), ("scope", "scope"), ("scope_id", "scopeId"), ("status", "status"), ("limit", "limit"), ("offset", "offset"))
+        return _call_vault_glossary("glossary_search", root, {dst: args[src] for src, dst in keymap if args.get(src) is not None})
+    if action == "preview":
+        if args.keys() - {"action", "audience", "change"} or not isinstance(args.get("change"), dict):
+            raise ValueError("invalid_fields")
+        return _call_vault_glossary("glossary_preview", root, {"audience": require_str(args, "audience"), "change": args["change"]})
+    if action == "receipt":
+        if args.keys() - {"action", "audience", "request_id"}:
+            raise ValueError("invalid_fields")
+        return _call_vault_glossary("glossary_receipt", root, {"audience": args.get("audience") or "owner", "requestId": require_str(args, "request_id")})
+    raise ValueError("invalid_fields")
+
+
+def _glossary_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    if require_str(args, "action") != "propose" or args.keys() - {"action", "audience", "revision", "request_id", "change"}:
+        raise ValueError("invalid_fields")
+    if not isinstance(args.get("change"), dict):
+        raise ValueError("invalid_fields")
+    payload = {
+        "audience": require_str(args, "audience"),
+        "revision": require_str(args, "revision"),
+        "requestId": require_str(args, "request_id"),
+        "change": args["change"],
+    }
+    return _call_vault_glossary("glossary_propose", root, payload, channel="mcp")
+
+
 def build_tool_handlers(
     root: Path,
     *,
@@ -153,10 +198,9 @@ def build_tool_handlers(
             effective_lang=effective_lang(),
         ),
         "open_web": open_web,
-        "personalization_read": lambda args: personalization.read(root, args, available_tools=available_tools),
-        "personalization_manage": lambda args: personalization.propose(root, args, channel="mcp"),
+        "personalization_read": lambda args: _glossary_read(root, args),
+        "personalization_manage": lambda args: _glossary_manage(root, args),
         "ops_undo": lambda args: mcp_ops_tools.tool_ops_undo(root, args),
         "draft_manage": lambda args: mcp_ops_tools.tool_draft_manage(root, args),
     }
-    available_tools = frozenset(handlers)
     return handlers

@@ -50,7 +50,7 @@ def run_subcommand(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
         return True, okr_cli.run(root, args)
     if getattr(args, "okr_progress", False):
         return True, okr_progress_cli.run(root, args)
-    if args.command == "personalization":
+    if args.command in ("personalization", "glossary"):
         return True, personalization_cli.run(root, args)
     if getattr(args, "project_activity", False):
         return True, project_activity_cli.run(root, args)

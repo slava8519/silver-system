@@ -14,7 +14,6 @@ import uuid
 from second_brain.catalog import api as catalog
 from second_brain.core import storage
 from second_brain.personalization import api as p_api
-from second_brain.personalization import repository as p_repo
 from second_brain.search import api as search
 from second_brain.vault import api as vault_api
 from second_brain.vault import egress_policy, ops_visibility, vault_check
@@ -404,34 +403,33 @@ class ContextSkillsStorageTests(unittest.TestCase):
             root = fx["root"]
             sid, _ = self._seed_pair(root)
 
-            # Context active while P5 is uninitialized -> P5 stays disabled without damaged error
-            self.assertEqual(p_api.read(root, {"action": "resolve", "operation": "ask", "audience": "owner"})["status"], "disabled")
+            # Context active while Glossary is uninitialized -> Glossary returns status="none" without damaged error
+            self.assertEqual(p_api.glossary_lookup(root, {"terms": ["Release Gate"]})["status"], "none")
             self.assertEqual(p_api.check(root), [])
-            self.assertEqual(p_repo.load(root).issues, set())
 
-            # Initialize P5 rule and verify P5 unaffected by context pause
-            p_rule = {"action": "save", "operation": "ask", "scope": "vault",
-                      "key": "answer.detail", "value": "brief"}
-            p_rev = p_api.owner_preview(root, p_rule)["revision"]
-            p_api.owner_apply(root, p_rule, p_rev)
-            p_cfg = {"action": "configure", "enabled": True, "proposals": True, "learning": False}
-            p_api.owner_apply(root, p_cfg, p_api.owner_preview(root, p_cfg)["revision"])
+            # Initialize Glossary term and verify Glossary unaffected by Context pause
+            g_rev = p_api.glossary_owner_view(root, now=FIXED_NOW)["revision"]
+            p_api.glossary_owner_apply(
+                root,
+                {"action": "save", "term": "Release Gate", "aliases": ["РГ"], "definition": "Контрольная точка.", "scope": "vault"},
+                g_rev,
+                now=FIXED_NOW,
+            )
             self._apply(root, {"action": "configure", "enabled": False, "proposals": False})
 
-            p5_res = p_api.read(root, {"action": "resolve", "operation": "ask", "audience": "owner"})
-            self.assertEqual(p5_res["status"], "ok")
-            self.assertEqual(p5_res["selected"][0]["value"], "brief")
-            self.assertEqual(p_repo.load(root).issues, set())
+            g_res = p_api.glossary_lookup(root, {"terms": ["РГ"]}, now=FIXED_NOW)
+            self.assertEqual(g_res["status"], "ok")
+            self.assertEqual(g_res["matches"][0]["term"], "Release Gate")
             self.assertEqual(p_api.check(root), [])
 
-            # Re-enable context, pause P5 -> context stays enabled, P5 disabled
+            # Re-enable context, pause Glossary -> Context stays enabled, Glossary disabled
             self._apply(root, {"action": "configure", "enabled": True, "proposals": True})
-            p_off = {"action": "configure", "enabled": False, "proposals": False, "learning": False}
-            p_api.owner_apply(root, p_off, p_api.owner_preview(root, p_off)["revision"])
+            g_off = {"action": "configure", "enabled": False, "proposals": False}
+            p_api.glossary_owner_apply(root, g_off, p_api.glossary_owner_view(root, now=FIXED_NOW)["revision"], now=FIXED_NOW)
             self.assertTrue(vault_api.context_owner_view(root)["enabled"])
-            self.assertEqual(p_api.read(root, {"action": "resolve", "operation": "ask", "audience": "owner"})["status"], "disabled")
+            self.assertEqual(p_api.glossary_lookup(root, {"terms": ["РГ"]}, now=FIXED_NOW)["status"], "disabled")
 
-            # Tamper context skill -> personalization.api.check includes context.* alongside P5
+            # Tamper context skill -> personalization.api.check includes context.* alongside glossary
             skill_md = root / f"Settings/Workflows/Context/Skills/{sid}.md"
             skill_md.write_bytes(skill_md.read_bytes().replace("Проверить риски.".encode("utf-8"), "Правка.".encode("utf-8")))
             self.assertIn("context.changed_card", p_api.check(root))
@@ -541,29 +539,37 @@ class ContextSkillsStorageTests(unittest.TestCase):
                 finally:
                     ctx_dir.chmod(0o755)
 
-            # b) P5 isolation rejects symlink or regular file at Context / preferences/context / lowercase context
+            # b) Context & Glossary isolation reject symlink or regular file at protected paths
             bad_targets = [
-                ("wf_Context_file", "Settings/Workflows/Context", "file"),
-                ("wf_Context_link", "Settings/Workflows/Context", "link"),
-                ("wf_context_lower_file", "Settings/Workflows/context", "file"),
-                ("wf_context_lower_link", "Settings/Workflows/context", "link"),
-                ("pref_context_file", "Settings/State/preferences/context", "file"),
-                ("pref_context_link", "Settings/State/preferences/context", "link"),
+                ("ctx_wf_file", "Settings/Workflows/Context", "file", "context"),
+                ("ctx_wf_link", "Settings/Workflows/Context", "link", "context"),
+                ("ctx_pref_file", "Settings/State/preferences/context", "file", "context"),
+                ("ctx_pref_link", "Settings/State/preferences/context", "link", "context"),
+                ("gl_dir_file", "Settings/Glossary", "file", "glossary"),
+                ("gl_dir_link", "Settings/Glossary", "link", "glossary"),
+                ("gl_pref_file", "Settings/State/preferences/glossary", "file", "glossary"),
+                ("gl_pref_link", "Settings/State/preferences/glossary", "link", "glossary"),
             ]
-            for label, rel, kind in bad_targets:
+            for label, rel, kind, domain in bad_targets:
                 with self.subTest(case=label):
-                    v_root = build_context_skills_vault(Path(tmp) / f"p5_{label}")["root"]
+                    v_root = build_context_skills_vault(Path(tmp) / f"iso_{label}")["root"]
                     p = v_root / rel
                     p.parent.mkdir(parents=True, exist_ok=True)
                     if kind == "file":
                         p.write_text("junk", encoding="utf-8")
                     else:
                         p.symlink_to(ext_dir)
-                    book = p_repo.load(v_root)
-                    self.assertTrue(book.fatal)
-                    self.assertIn("damaged", book.issues)
-                    self.assertEqual(p_api.read(v_root, {"action": "resolve", "operation": "ask", "audience": "owner"})["status"], "partial")
-                    self.assertIn("damaged", p_api.check(v_root))
+                    if domain == "context":
+                        self.assertIn("context.damaged", p_api.check(v_root))
+                        ctx_chk = vault_api.context_check(v_root)
+                        self.assertEqual(ctx_chk["status"], "issues")
+                        self.assertTrue(ctx_chk["unreadable"])
+                    else:
+                        book = p_api.load_glossary(v_root)
+                        self.assertTrue(book.fatal)
+                        self.assertIn("glossary.damaged", book.issues)
+                        self.assertEqual(vault_api.glossary_lookup(v_root, {"terms": ["Термин"]})["status"], "damaged")
+                        self.assertIn("glossary.damaged", p_api.check(v_root))
 
     def test_generation_lifecycle_state_tamper_and_multi_version_counts(self) -> None:
         with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):

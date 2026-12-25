@@ -251,7 +251,11 @@ class ContextSkillsWebTest(unittest.TestCase):
         self.assertEqual((empty_view["total"], empty_view["items"]), (0, []))
         self.assertFalse((self.root / "Settings/Workflows/Context").exists())
         self.assertFalse((self.root / "Settings/State/preferences/context").exists())
-        self.assertFalse(self.request("view", prefix="/api/personalization/")["enabled"])
+        glossary_empty = self.request("view", prefix="/api/glossary/")
+        self.assertEqual((glossary_empty["total"], glossary_empty["items"]), (0, []))
+        self.assertIsInstance(glossary_empty["enabled"], bool)
+        self.assertFalse((self.root / "Settings/Glossary").exists())
+        self.assertFalse((self.root / "Settings/State/preferences/glossary").exists())
 
         # Preview save_pair gives first-approval warning without creating files; apply materializes v1.
         pair_payload = self._pair_payload(self.fx["targets"]["P"])

@@ -48,17 +48,21 @@ class ContextSkillsLifecycleBrowserTest(unittest.TestCase):
         task_q = planning.create_task("Проверить витрину", project=fx["ids"]["Q"], due="2026-05-19", request_id="cs-task-q-virt")
         planning.add_task(fx["ids"]["plan_a"], task_q["id"])
 
-        # 3. Seed one P5 proposal so #inbox displays `предпочтение P5` vs `ситуативный навык` side-by-side
-        p5_rev = p_api.owner_view(root)["revision"]
-        p5_rev = p_api.owner_apply(root, {"action": "configure", "enabled": True, "proposals": True, "learning": False}, p5_rev)["revision"]
-        p5_prev = p_api.read(root, {
-            "action": "preview", "scope": "direction", "scope_id": fx["ids"]["IT"],
-            "operation": "ask", "audience": "owner", "key": "answer.detail", "value": "brief",
-        })
-        p_api.propose(root, {
-            "action": "propose", "scope": "direction", "scope_id": fx["ids"]["IT"],
-            "operation": "ask", "audience": "owner", "key": "answer.detail", "value": "brief",
-            "revision": p5_prev["revision"], "request_id": str(uuid.uuid4()),
+        # 3. Seed one Glossary proposal so #inbox displays `Словарь` vs `ситуативный навык` side-by-side
+        gl_change = {
+            "action": "save_term",
+            "term": "Release Gate",
+            "aliases": ["РГ"],
+            "definition": "Контрольная точка готовности перед выкладкой.",
+            "scope": "direction",
+            "scopeId": fx["ids"]["IT"],
+        }
+        gl_prev = p_api.glossary_preview(root, {"audience": "owner", "change": gl_change})
+        p_api.glossary_propose(root, {
+            "audience": "owner",
+            "change": gl_change,
+            "revision": gl_prev["revision"],
+            "requestId": str(uuid.uuid4()),
         }, channel="cli")
 
         inbox_before = tuple((root / "Inbox").rglob("*"))

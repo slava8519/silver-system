@@ -142,17 +142,36 @@ class PersonalizationIsolationTests(unittest.TestCase):
         self.assertTrue((self.root / "Notes/Second.md").exists())
 
     def test_check_reports_orphans_without_leaking_names_or_content(self) -> None:
-        path = self.paths[0]
-        path.parent.mkdir(parents=True)
-        path.write_text(MARKER, encoding="utf-8")
+        import uuid
+
+        # Legacy P5 file emits non-fatal glossary.legacy_p5 warning without failing vault_check
+        legacy_path = self.paths[0]
+        legacy_path.parent.mkdir(parents=True)
+        legacy_path.write_text(MARKER, encoding="utf-8")
+        legacy_res = vault.check_vault(self.root)
+        self.assertEqual(legacy_res["status"], "ok")
+        self.assertIn("glossary.legacy_p5", {w["code"] for w in legacy_res.get("warnings", [])})
+        self.assertNotIn(MARKER, repr(legacy_res))
+
+        # Unpaired/corrupt Glossary v2 card & state report personalization.glossary.* without leaking names or content
+        term_id = str(uuid.uuid4())
+        gl_card = self.root / f"Settings/Glossary/{term_id}.md"
+        gl_card.parent.mkdir(parents=True, exist_ok=True)
+        gl_card.write_text(
+            f'---\ntype: "glossary_term"\nschema_version: 2\nid: "{term_id}"\nterm: "{MARKER}"\n'
+            f'aliases: []\nscope: "vault"\n---\n# {MARKER}\n\nСекретное описание {MARKER}\n',
+            encoding="utf-8",
+        )
         for state_present in (False, True):
             if state_present:
-                state_store.write_domain(self.root, "preference", "control", "unexpected", MARKER)
+                gl_ctrl = self.root / "Settings/State/preferences/glossary/control.json"
+                gl_ctrl.parent.mkdir(parents=True, exist_ok=True)
+                gl_ctrl.write_text(json.dumps({"unexpected": MARKER}), encoding="utf-8")
             result = vault.check_vault(self.root)
             issues = result["issues"]["items"]
-            self.assertTrue(any(row["code"].startswith("personalization.") for row in issues), result)
+            self.assertTrue(any(row["code"].startswith("personalization.glossary.") for row in issues), result)
             self.assertNotIn(MARKER, repr(result))
-            self.assertNotIn(path.stem, repr(result))
+            self.assertNotIn(term_id, repr(result))
             self.assertFalse(any(row["code"] == "state.orphan" for row in issues))
 
     def test_pending_generation_hides_a_partial_forget_until_recovery(self) -> None:

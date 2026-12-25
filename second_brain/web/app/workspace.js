@@ -27,6 +27,11 @@ async function renderRoute(ctx) {
     if (!filters.has("view")) filters.set("view", "plans");
     history.replaceState(history.state, "", "#activity?" + filters);
   }
+  if (/^#glossary(?:$|\?)/.test(location.hash)) {
+    const filters = new URLSearchParams(location.hash.split("?")[1]);
+    if (!filters.has("section")) filters.set("section", "glossary");
+    history.replaceState(history.state, "", "#personalization?" + filters);
+  }
   if (location.hash.split("?")[0] === "#ask") history.replaceState(history.state, "", "#overview");
   const raw = location.hash.slice(1) || "overview";
   const split = raw.indexOf("?");

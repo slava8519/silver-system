@@ -123,11 +123,11 @@ try {
     },
   });
 
-  // 2. #inbox?view=questions shows P5 ("предпочтение P5") and situational skills ("ситуативный навык") side-by-side
+  // 2. #inbox?view=questions shows Glossary ("Словарь · новый термин") and situational skills ("ситуативный навык") side-by-side
   await goHash("#inbox?view=questions");
-  await until(`${sel('.pref-card')} && document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 3`);
+  await until(`${sel('.gl-proposal-card')} && document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 3`);
   const inboxText = await evaluate(`${sel(".pref-library")}.textContent`);
-  assert.match(inboxText, /предпочтение P5/);
+  assert.match(inboxText, /Словарь · новый термин/);
   assert.match(inboxText, /ситуативный навык/);
 
   // Accept Perfumery proposal as-is
@@ -143,10 +143,10 @@ try {
   await confirmDialog("accept_edit");
   await until(`!${sel(`.ctx-card[data-id="${propHome.proposalId}"]`)}`);
 
-  // Accept IT proposal as-is; P5 card stays in Inbox untouched
+  // Accept IT proposal as-is; Glossary card stays in Inbox untouched
   await clickByText(`.ctx-card[data-id="${propIT.proposalId}"]`, "Принять");
   await confirmDialog("accept");
-  await until(`document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 0 && ${sel('.pref-card')}`);
+  await until(`document.querySelectorAll('.ctx-card[data-kind="context_proposal"]').length === 0 && ${sel('.gl-proposal-card')}`);
 
   // 3. CLI verification across all 3 domains
   const cPerf = cli(["personalization", "context", "candidates", "--stdin"], {

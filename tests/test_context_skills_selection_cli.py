@@ -433,46 +433,49 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
                 })
                 self.assertEqual(prev["status"], "disabled")
 
-            # Seed P5 workflow rule independently
-            p5_rev = p_api.owner_view(root)["revision"]
-            p5_api_cfg = {"action": "configure", "enabled": True, "proposals": True, "learning": False}
-            p5_rev = p_api.owner_apply(root, p5_api_cfg, p5_rev)["revision"]
-            p5_api_save = {
-                "action": "save", "scope": "direction", "scope_id": fx["ids"]["IT"], "operation": "workflow",
-                "key": "workflow.steps", "steps": ["scope", "search", "sources", "review"], "value": "Релизный чек",
+            # Seed Glossary term independently (via vault_api)
+            g_rev = vault_api.glossary_owner_view(root)["revision"]  # type: ignore[attr-defined]
+            g_save = {
+                "action": "save",
+                "term": "Релизный чек",
+                "aliases": ["релиз чек"],
+                "definition": "Проверка готовности сборки перед выпуском.",
+                "scope": "direction",
+                "scopeId": fx["ids"]["IT"],
             }
-            p5_api_res = p_api.owner_apply(root, p5_api_save, p5_rev)
-            p5_rev = p5_api_res["revision"]
+            g_rev = vault_api.glossary_owner_apply(root, g_save, g_rev)["revision"]  # type: ignore[attr-defined]
 
-            # Matrix of P5 vs CS modes
-            def _p5_wf() -> dict[str, Any]:
+            # Matrix of Glossary vs CS modes
+            def _glossary_lookup() -> dict[str, Any]:
                 res = run_cli(
-                    root, "personalization", "resolve", "--operation", "workflow",
-                    "--audience", "owner", "--direction-id", fx["ids"]["IT"], "--name", "Релизный чек", json_flag=True,
+                    root, "glossary", "lookup", "--term", "релиз чек",
+                    "--direction-id", fx["ids"]["IT"], json_flag=True,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
                 return json.loads(res.stdout)
 
             # Both on
-            self.assertEqual(_p5_wf()["status"], "ok")
+            self.assertEqual(_glossary_lookup()["status"], "ok")
             self.assertEqual(_cli_json(root, "candidates", q_p)["status"], "ok")
 
-            # P5 on, CS off
+            # Glossary on, CS off
             _apply(root, {"action": "configure", "enabled": False, "proposals": True})
-            self.assertEqual(_p5_wf()["status"], "ok")
+            self.assertEqual(_glossary_lookup()["status"], "ok")
             self.assertEqual(_cli_json(root, "candidates", q_p)["status"], "disabled")
 
-            # P5 off, CS on
+            # Glossary off, CS on
             _apply(root, {"action": "configure", "enabled": True, "proposals": True})
-            p_api.owner_apply(root, {"action": "configure", "enabled": False, "proposals": False, "learning": False}, p5_rev)
-            self.assertEqual(_p5_wf()["status"], "disabled")
+            vault_api.glossary_owner_apply(root, {"action": "configure", "enabled": False, "proposals": False}, g_rev)  # type: ignore[attr-defined]
+            self.assertEqual(_glossary_lookup()["status"], "disabled")
             self.assertEqual(_cli_json(root, "candidates", q_p)["status"], "ok")
 
             # Both off
             _apply(root, {"action": "configure", "enabled": False, "proposals": False})
-            self.assertEqual(_p5_wf()["status"], "disabled")
+            self.assertEqual(_glossary_lookup()["status"], "disabled")
             self.assertEqual(_cli_json(root, "candidates", q_p)["status"], "disabled")
             _apply(root, {"action": "configure", "enabled": True, "proposals": True})
+            g_rev2 = vault_api.glossary_owner_view(root)["revision"]  # type: ignore[attr-defined]
+            vault_api.glossary_owner_apply(root, {"action": "configure", "enabled": True, "proposals": True}, g_rev2)  # type: ignore[attr-defined]
 
             # 3. Non-regression & zero canary leakage across search, show --brief, overview & MCP
             search_api.rebuild(root)
@@ -515,7 +518,10 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
 
             ok_res = _subprocess_cli(root, "personalization", "check")
             self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
-            self.assertEqual(json.loads(ok_res.stdout), {"status": "ok", "issues": []})
+            ok_out = json.loads(ok_res.stdout)
+            self.assertEqual((ok_out["status"], ok_out["issues"]), ("ok", []))
+            self.assertIn("glossary", ok_out)
+            self.assertIn("context", ok_out)
 
             p_rec = storage.read_record(storage.find_record(root, fx["ids"]["P"]))
             upd = _subprocess_cli(root, "update", fx["ids"]["P"], "--revision", p_rec["revision"], "--direction", fx["ids"]["Home"])
@@ -534,7 +540,10 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
             _apply(root, {"action": "reconcile", "id": bid, "mode": "confirm_scope"})
             fixed_res = _subprocess_cli(root, "personalization", "check")
             self.assertEqual(fixed_res.returncode, 0, fixed_res.stderr)
-            self.assertEqual(json.loads(fixed_res.stdout), {"status": "ok", "issues": []})
+            fixed_out = json.loads(fixed_res.stdout)
+            self.assertEqual((fixed_out["status"], fixed_out["issues"]), ("ok", []))
+            self.assertIn("glossary", fixed_out)
+            self.assertIn("context", fixed_out)
 
     def test_cli_uniform_invalid_scope_across_shape_and_lookup_cs34(self) -> None:
         with TemporaryDirectory() as tmp, patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):

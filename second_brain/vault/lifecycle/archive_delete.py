@@ -111,6 +111,13 @@ def archive_record(
                 channel=channel,
             ),
         )
+        changes.extend(
+            personalization_api.prepare_glossary_scope_break_changes(
+                root,
+                {record_id},
+                channel=channel,
+            ),
+        )
         storage.publish_transaction(root, changes)
         if archived_state is not None:
             result["archivedState"] = archived_state.relative_to(root).as_posix()
@@ -163,6 +170,13 @@ def delete_record(
                 root,
                 {record_id},
                 scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
+                channel=channel,
+            ),
+        )
+        changes.extend(
+            personalization_api.prepare_glossary_scope_break_changes(
+                root,
+                {record_id},
                 channel=channel,
             ),
         )

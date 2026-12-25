@@ -545,23 +545,21 @@ class StateSyncTests(unittest.TestCase):
         team = teams.create("Семья", request_id="sync-priv-team")
         teams.set_context(revision=teams.context()["revision"], owner=owner["id"], team=team["id"])
 
-        # Add personalization rule with secret value and corrupt its control seal
+        # Add glossary term with secret value and corrupt its control seal
         secret_value = "секретныйТерминВладельцаXYZ"
-        view = personalization.owner_view(self.root)
-        personalization.owner_apply(
+        view = personalization.glossary_owner_view(self.root)
+        personalization.glossary_owner_apply(
             self.root,
             {
                 "action": "save",
-                "operation": "glossary",
-                "key": "glossary.term",
                 "scope": "direction",
-                "scope_id": direction["id"],
+                "scopeId": direction["id"],
                 "term": secret_value,
-                "value": "значение термина",
+                "definition": "значение термина",
             },
             view["revision"],
         )
-        ctrl_path = self.root / "Settings/State/preferences/control.json"
+        ctrl_path = self.root / "Settings/State/preferences/glossary/control.json"
         ctrl = json.loads(ctrl_path.read_text(encoding="utf-8"))
         ctrl["seal"] = "0" * 64
         ctrl_path.write_text(json.dumps(ctrl, ensure_ascii=False), encoding="utf-8")

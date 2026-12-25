@@ -185,6 +185,19 @@ def _translate_draft_response(data: Mapping[str, Any], result: dict[str, Any]) -
         result["targetKey"] = "[redacted]"
 
 
+def _glossary_diagnostic(item: Any) -> Any:
+    if isinstance(item, str):
+        return english_message(item)
+    if isinstance(item, dict):
+        out = dict(item)
+        if isinstance(out.get("message"), str):
+            out["message"] = english_message(out["message"])
+        if isinstance(out.get("reason"), str):
+            out["reason"] = english_message(out["reason"])
+        return out
+    return item
+
+
 def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
     """Translate transport-owned fields only. An answer or saved reason is source data."""
     if path.startswith("/api/personalization/context/"):
@@ -196,6 +209,17 @@ def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(data.get("warnings"), list):
             context_out["warnings"] = [_warning(w) for w in data["warnings"]]
         return context_out
+    if path.startswith("/api/glossary/"):
+        glossary_out: dict[str, Any] = dict(data)
+        if "error" in data:
+            glossary_out["error"] = english_message(str(data["error"]))
+        if isinstance(data.get("message"), str):
+            glossary_out["message"] = english_message(data["message"])
+        for key in ("warnings", "issues", "conflicts"):
+            entries = data.get(key)
+            if isinstance(entries, list):
+                glossary_out[key] = [_glossary_diagnostic(entry) for entry in entries]
+        return glossary_out
     if "error" in data:
         return {**data, "error": english_message(str(data["error"]))}
     result: dict[str, Any] = dict(data)

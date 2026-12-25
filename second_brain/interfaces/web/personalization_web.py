@@ -1,24 +1,24 @@
-"""Local owner controls. A preview is scoped to one server, vault, revision and action."""
+"""Local owner controls for schedule policy, situational context skills, and glossary."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-import hashlib
 import hmac
-import json
 from pathlib import Path
 import secrets
 from threading import Lock
 from time import monotonic
 from typing import Any
 
+from . import context_skills_web, glossary_web
+
 
 class OwnerPanel:
-    """Keep only short-lived fingerprints of outstanding reviews in memory."""
+    """Keep short-lived one-time preview token stores in memory per server instance."""
 
     def __init__(self) -> None:
         self.lock = Lock()
-        self.pending: dict[str, tuple[float, bytes]] = {}
+        self.glossary_pending: dict[str, tuple[float, bytes]] = {}
         self.context_pending: dict[str, tuple[float, bytes, dict[str, str], str | None]] = {}
 
     def issue_context_token(
@@ -53,43 +53,53 @@ class OwnerPanel:
         with self.lock:
             self.context_pending.clear()
 
-    def _issue(self, digest: bytes) -> str:
+    def issue_glossary_token(self, digest: bytes) -> str:
         token = secrets.token_urlsafe(32)
         with self.lock:
             now = monotonic()
-            self.pending = {key: pair for key, pair in self.pending.items() if pair[0] > now}
-            if len(self.pending) >= 128:
-                del self.pending[next(iter(self.pending))]
-            self.pending[token] = (now + 300, digest)
+            self.glossary_pending = {k: v for k, v in self.glossary_pending.items() if v[0] > now}
+            if len(self.glossary_pending) >= 128:
+                del self.glossary_pending[next(iter(self.glossary_pending))]
+            self.glossary_pending[token] = (now + 300, digest)
         return token
 
-    def _consume(self, token: str, digest: bytes) -> None:
+    def consume_glossary_token(self, token: str, digest: bytes) -> None:
         with self.lock:
-            review = self.pending.pop(token, None)
-        if not review or review[0] <= monotonic() or not hmac.compare_digest(review[1], digest):
-            raise ValueError("review_required")
+            entry = self.glossary_pending.get(token)
+            if not entry:
+                raise ValueError("review_required")
+            if entry[0] <= monotonic():
+                self.glossary_pending.pop(token, None)
+                raise ValueError("review_required")
+            if not hmac.compare_digest(entry[1], digest):
+                raise ValueError("review_required")
+            self.glossary_pending.pop(token, None)
+
+    def clear_glossary_tokens(self) -> None:
+        with self.lock:
+            self.glossary_pending.clear()
 
     def request(
         self, root: Path, endpoint: str, data: dict[str, Any],
     ) -> tuple[int, dict[str, Any]]:
         if endpoint.startswith("context/"):
-            from . import context_skills_web
-
             return context_skills_web.handle_context_request(self, root, endpoint.removeprefix("context/"), data)
+        if endpoint.startswith("glossary/"):
+            return glossary_web.handle_glossary_request(self, root, endpoint.removeprefix("glossary/"), data)
+        if endpoint != "schedule":
+            return 400, {"error": "invalid_fields"}
         try:
-            return 200, self._dispatch(root, endpoint, data)
+            return 200, self._schedule_endpoint(root, data)
         except ValueError as exc:
             code = str(exc)
             if code not in {
-                "invalid_fields", "invalid_scope", "invalid_value", "invalid_date", "invalid_transition",
-                "stale_revision", "conflict", "damaged", "disabled", "duplicate", "queue_full",
-                "invalid_steps", "alias_exists", "missing", "review_required",
+                "invalid_fields", "stale_revision", "conflict", "damaged",
                 "invalid_schema_version", "invalid_type", "invalid_policy_version", "invalid_egress_mode",
-                "invalid_allow_general_inbox", "invalid_timezone", "invalid_tagged_sources",
+                "invalid_allow_general_inbox", "invalid_timezone", "invalid_zone", "invalid_tagged_sources",
                 "invalid_recipients", "invalid_jobs", "invalid_schedule_policy",
             }:
                 code = "invalid_fields"
-            return (409 if code in {"stale_revision", "review_required", "conflict"} else 400), {"error": code}
+            return (409 if code in {"stale_revision", "conflict"} else 400), {"error": code}
 
     def _schedule_endpoint(self, root: Path, data: dict[str, Any]) -> dict[str, Any]:
         from ...personalization import api
@@ -115,45 +125,3 @@ class OwnerPanel:
         if current.get("exists") and expected_rev is None:
             raise ValueError("stale_revision")
         return api.write_schedule_policy(root, policy_data, expected_revision=expected_rev)
-
-    def _dispatch(self, root: Path, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
-        from ...personalization import api
-
-        if endpoint == "schedule":
-            return self._schedule_endpoint(root, data)
-        if endpoint in {"view", "proposals"} and not data:
-            view = api.owner_view(root)
-            if endpoint == "proposals":
-                return {
-                    "revision": view["revision"], "enabled": view["enabled"], "vault": view["vault"],
-                    "directions": view["directions"], "projects": view["projects"],
-                    "items": [item for item in view["items"] if item["status"] == "proposed"],
-                }
-            return view
-        if endpoint == "resolve" and data.get("action") == "resolve":
-            return api.read(root, data)
-        fields = {"payload", "revision"}
-        if endpoint == "apply":
-            fields.add("token")
-        payload, revision = data.get("payload"), data.get("revision")
-        if (endpoint not in {"preview", "apply"} or set(data) != fields
-                or not isinstance(payload, dict) or not isinstance(revision, str)):
-            raise ValueError("invalid_fields")
-        stat = root.stat()
-        body = json.dumps([str(root), stat.st_dev, stat.st_ino, payload, revision], sort_keys=True, allow_nan=False)
-        digest = hashlib.sha256(body.encode()).digest()
-        if endpoint == "preview":
-            preview = api.owner_preview(root, payload)
-            if preview["revision"] != revision:
-                raise ValueError("stale_revision")
-            return {**preview, "token": self._issue(digest)}
-        token = data["token"]
-        if not isinstance(token, str):
-            raise ValueError("review_required")
-        self._consume(token, digest)
-        result = api.owner_apply(root, payload, revision)
-        if payload["action"] == "forget":
-            # Other open reviews are already stale. Drop their fingerprints now.
-            with self.lock:
-                self.pending.clear()
-        return result

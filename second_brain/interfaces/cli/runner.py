@@ -586,6 +586,7 @@ def main() -> int:
             "period-events",
             "person-review",
             "personalization",
+            "glossary",
             "read",
         )
         or (args.command == "list" and isinstance(result, dict))
@@ -602,11 +603,19 @@ def main() -> int:
         ):
             return 1
         return 0
-    checking = args.command == "check" or (
-        args.command == "personalization"
-        and (
-            args.action == "check"
-            or (args.action == "context" and getattr(args, "context_action", None) == "check")
+    checking = (
+        args.command == "check"
+        or (
+            args.command == "glossary"
+            and getattr(args, "glossary_action", None) == "check"
+        )
+        or (
+            args.command == "personalization"
+            and (
+                args.action == "check"
+                or (args.action == "context" and getattr(args, "context_action", None) == "check")
+                or (args.action == "glossary" and getattr(args, "glossary_action", None) == "check")
+            )
         )
     )
     return 1 if checking and result["status"] != "ok" else 0

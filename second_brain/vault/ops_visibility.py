@@ -22,7 +22,7 @@ SAFE_SUMMARY_VOCABULARY: dict[str, str] = {
 }
 
 _PRIVATE_RECORD_KINDS = frozenset({
-    "person", "owner", "preference",
+    "person", "owner", "preference", "glossary_term",
     "context_skill", "context_binding", "context_proposal",
 })
 _PRIVATE_LINK_RE = re.compile(

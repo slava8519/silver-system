@@ -122,7 +122,7 @@ class PackageBuildTests(unittest.TestCase):
             inbox = (skills / "brain-intake/SKILL.md").read_text()
             queue = (skills / "brain-intake/references/queue.md").read_text()
             plan = skills / "brain-plan/references"
-            for word in ("inbox-new", "kind=card_question", "gantt-feedback"):
+            for word in ("inbox-new", "kind=card_question", "gantt-feedback", "glossary lookup"):
                 self.assertIn(word, inbox)
             for word in ("inbox-triage --ask", "inbox-triage --resolved", "inbox-apply", "review", "stale"):
                 self.assertIn(word, queue)

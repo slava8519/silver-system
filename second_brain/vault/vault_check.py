@@ -24,12 +24,15 @@ SYNC_VERSION = 1
 SYNC_PRECEDENCE = ("conflicts", "damaged", "orphans", "drift")
 CONFLICT_CODES = frozenset({
     "state.sync_conflict", "record.duplicate_id", "record.duplicate_external_id",
-    "personalization.conflict", "personalization.duplicate",
+    "glossary.duplicate", "glossary.alias_exists",
+    "personalization.glossary.duplicate", "personalization.glossary.alias_exists",
 })
 ORPHAN_CODES = frozenset({
     "state.orphan", "record.reference", "record.template_version", "receipt_target_missing",
-    "receipt_missing", "source_missing", "fact_source_missing", "personalization.missing_card",
-    "personalization.missing_state", "personalization.missing_control", "personalization.unpaired",
+    "receipt_missing", "source_missing", "fact_source_missing",
+    "glossary.missing_card", "glossary.missing_state", "glossary.missing_control", "glossary.unpaired",
+    "personalization.glossary.missing_card", "personalization.glossary.missing_state",
+    "personalization.glossary.missing_control", "personalization.glossary.unpaired",
     "context.missing_pair", "context.unpaired",
 })
 DRIFT_CODES = frozenset({
@@ -38,6 +41,8 @@ DRIFT_CODES = frozenset({
     "receipt_source_path", "org.parent_cycle", "okr.source_unavailable", "gantt.source_unavailable",
     "completion.source_unavailable", "readiness.source_unavailable", "resolution.source_unavailable",
     "context.invalid_scope", "context.changed_card", "context.invalid_version",
+    "glossary.changed_card", "glossary.invalid_scope",
+    "personalization.glossary.changed_card", "personalization.glossary.invalid_scope",
 })
 
 
@@ -152,6 +157,7 @@ class Findings(SourceFindings):
         finding: Finding = {"code": code, "path": rel, "line": line, "message": message}
         group_key = group or (
             f"personalization:{code}" if code.startswith("personalization.")
+            else f"glossary:{code}" if code.startswith("glossary.")
             else f"context:{code}" if code.startswith("context.")
             else f"{code}:{rel}:{line}"
         )
@@ -169,7 +175,7 @@ class Findings(SourceFindings):
         deduped_items: list[tuple[Finding, str]] = []
         seen_state_items: set[tuple[str, str, str]] = set()
         for finding, group_key in self._item_entries:
-            if finding["code"].startswith(("state.", "personalization.", "context.")):
+            if finding["code"].startswith(("state.", "personalization.", "context.", "glossary.")):
                 key = (finding["code"], finding["path"], group_key)
                 if key in seen_state_items:
                     continue

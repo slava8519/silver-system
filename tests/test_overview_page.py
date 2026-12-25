@@ -67,14 +67,6 @@ class OverviewPageTests(unittest.TestCase):
         with chromium() as profile:
             self.browser_html("reports/new", profile, "report-source-draft.mjs")
 
-    def test_personalization_review_in_chromium(self) -> None:
-        for name in ("Work", "Home", "Perfumery"):
-            direction = storage.read_record(storage.create(self.root, "direction", name))["id"]
-            storage.create(self.root, "project", name + " project", direction=direction)
-        with chromium() as profile:
-            self.browser_html("personalization", profile, "personalization.mjs")
-        self.assertFalse(self.get("/api/inbox")["items"])
-
     def test_gateway_source_controls_in_chromium(self) -> None:
         env = storage.read_record(storage.create(
             self.root, "note", "Сборка", "## Источники\n- mcp: logs\n- mcp: not-in-profile", aliases=["environment/v1"],
@@ -159,7 +151,7 @@ class OverviewPageTests(unittest.TestCase):
 
     def browser_html(self, route, profile, script="document.mjs"):
         url = f"http://127.0.0.1:{self.http.server_port}/#{route}"
-        if script in {"gateway-local.mjs", "gateway.mjs", "personalization.mjs"}:
+        if script in {"gateway-local.mjs", "gateway.mjs"}:
             url = owner_url(self.http.server_port, self.http.owner.key, fragment="#" + route)
         node = shutil.which("node")
         if node:

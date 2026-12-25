@@ -1298,5 +1298,20 @@
   "Недоступный каталог состояния.": "The state directory is unreadable.",
   "Не удалось прочитать каталог структурированного состояния.": "Could not read the structured state directory.",
   "Недоступный каталог ситуативных навыков.": "The context skills directory is unreadable.",
-  "Не удалось прочитать файл служебного состояния.": "Could not read the service state file."
+  "Не удалось прочитать файл служебного состояния.": "Could not read the service state file.",
+  "Словарь отключён для этого запроса или режима.": "Glossary is disabled for this request or mode.",
+  "Запрошенная запись или квитанция словаря больше недоступна.": "The requested glossary record or receipt is no longer available.",
+  "Запрошенный термин или квитанция словаря не найдены.": "The requested glossary term or receipt was not found.",
+  "Проверьте поля запроса словаря.": "Check the glossary request fields.",
+  "Указанная область словаря не найдена или недоступна.": "The specified glossary scope was not found or is unavailable.",
+  "Запрошенное действие недопустимо для текущего статуса термина.": "The requested action is not permitted for the term's current status.",
+  "Состояние словаря изменилось. Обновите страницу и повторите просмотр.": "Glossary state has changed. Refresh the page and preview again.",
+  "Такой алиас или термин уже используется в выбранной области.": "This alias or term is already in use in the selected scope.",
+  "Термин с таким каноническим именем уже есть в выбранной области.": "A term with this canonical name already exists in the selected scope.",
+  "Карточка термина была изменена вручную и требует сверки перед изменением.": "The term card was edited externally and requires review before modification.",
+  "Связанное направление или проект в архиве; сначала уточните область или архивируйте термин.": "The linked area or project is archived; update the scope or archive the term first.",
+  "Реестр словаря повреждён. Запустите диагностику хранилища.": "The glossary registry is damaged. Run vault diagnostics.",
+  "Достигнут предел открытых предложений словаря.": "The limit of open glossary proposals has been reached.",
+  "Конфликт идентификатора или квитанции словаря.": "Glossary ID or receipt conflict.",
+  "Маршрут словаря не найден.": "Glossary route not found."
 }
