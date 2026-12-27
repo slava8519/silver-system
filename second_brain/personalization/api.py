@@ -54,6 +54,11 @@ from .context_transitions import (
     context_owner_view_data as context_owner_view_data,
     prepare_scope_break_changes as prepare_scope_break_changes,
 )
+from .glossary_migration import (
+    glossary_migrate_v1_apply as glossary_migrate_v1_apply,
+    glossary_migrate_v1_preview as glossary_migrate_v1_preview,
+    glossary_migrate_v1_rollback as glossary_migrate_v1_rollback,
+)
 from .glossary_model import (
     GLOSSARY_CARDS_DIR as GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH as GLOSSARY_CONTROL_PATH,
     GLOSSARY_OWNER_ACTIONS, GLOSSARY_SCOPES as GLOSSARY_SCOPES, GLOSSARY_STATE_DIR as GLOSSARY_STATE_DIR,
@@ -61,13 +66,18 @@ from .glossary_model import (
     pick_alias_key, scope_fingerprint as scope_fingerprint, validate_uuidv4 as _validate_glossary_uuid,
 )
 from .glossary_ops import (
-    check_access, dispatch_owner_action, filter_glossary_rows, glossary_lookup as _glossary_lookup,
-    glossary_propose as _glossary_propose, glossary_search as _glossary_search,
-    is_fresh_retention, map_channel, parse_glossary_query, prepare_proposal,
+    build_forget_plan, check_access, dispatch_owner_action, filter_glossary_rows,
+    glossary_lookup as _glossary_lookup, glossary_propose as _glossary_propose,
+    glossary_search as _glossary_search, is_fresh_retention, map_channel,
+    parse_glossary_query, prepare_proposal, queue_proposal_view,
 )
 from .glossary_repo import (
     GlossaryBook as GlossaryBook, count_legacy_p5_files as count_legacy_p5_files,
     load_glossary as load_glossary,
+)
+from .glossary_scope import (
+    list_vault_scopes as list_vault_scopes,
+    make_vault_scope_resolver as make_vault_scope_resolver,
 )
 from .schedule_policy import (
     EGRESS_MODES as EGRESS_MODES, SCHEDULE_JOBS as SCHEDULE_JOBS,
@@ -78,6 +88,7 @@ from .schedule_policy import (
 
 Row = dict[str, Any]
 GlossaryScopeResolver = ScopeResolver
+_BEFORE_KEYS = ("id", "term", "scope", "scopeId", "status", "aliases", "definition", "outputForm", "question", "sources")
 
 
 def _need(ok: bool, code: str) -> None:
@@ -85,59 +96,25 @@ def _need(ok: bool, code: str) -> None:
         raise ValueError(code)
 
 
-def make_vault_scope_resolver(root: Path) -> ScopeResolver:
-    """Create a lightweight scope resolver backed by Directions/ and Projects/ headers only."""
-    dirs: dict[str, str] = {}
-    projs: dict[str, tuple[str, str | None]] = {}
-    ambiguous: set[str] = set()
-    loaded = False
+def _glossary_counts(book: GlossaryBook) -> dict[str, int]:
+    counts = {"active": 0, "proposed": 0, "archived": 0}
+    for item in book.items.values():
+        if (st := str(item["status"])) in counts:
+            counts[st] += 1
+    counts["proposed"] += sum(1 for q in book.control["proposalsQueue"] if str(q["proposalId"]) not in book.items)
+    return counts
 
-    def _ensure() -> None:
-        nonlocal loaded
-        if loaded:
-            return
-        loaded = True
-        ver, seen = storage.previous_versions(root), set()
-        for path in storage.versioned_paths(root, ("Directions", "Projects"), ver):
-            try:
-                rec, _ = storage.parse_record(path, storage.read_version(path, ver) if path in ver else storage.read_header(path), kinds=("direction", "project"))
-            except (ValueError, OSError, storage.UnmanagedMarkdown, storage.UnsupportedSchema):
-                continue
-            rid = str(rec["id"])
-            if rid in seen:
-                ambiguous.add(rid)
-                dirs.pop(rid, None)
-                projs.pop(rid, None)
-            elif rec["type"] == "direction":
-                dirs[rid] = str(rec["title"])
-            else:
-                projs[rid] = (str(rec["title"]), str(rec["direction"]) if rec.get("direction") else None)
-            seen.add(rid)
 
-    def _resolve(req: Mapping[str, Any]) -> Mapping[str, Any]:
-        if req.get("mode", "scope") == "context":
-            dir_id, proj_id = req.get("directionId"), req.get("projectId")
-            if dir_id is None and proj_id is None:
-                return {"directionId": None, "projectId": None}
-            _ensure()
-            if proj_id is not None:
-                _need(isinstance(proj_id, str) and proj_id in projs and proj_id not in ambiguous, "invalid_scope")
-                _need(dir_id is None or dir_id == projs[proj_id][1], "invalid_scope")
-                dir_id = projs[proj_id][1]
-            _need(dir_id is None or (isinstance(dir_id, str) and dir_id in dirs and dir_id not in ambiguous), "invalid_scope")
-            return {"directionId": dir_id, "projectId": proj_id}
-        scope, scope_id = req.get("scope", "vault"), req.get("scopeId")
-        if scope == "vault":
-            _need(scope_id is None, "invalid_scope")
-            return {"scope": "vault", "scopeId": None, "directionId": None, "scopeFingerprint": scope_fingerprint("vault", None)}
-        _ensure()
-        if scope == "direction" and isinstance(scope_id, str) and scope_id in dirs and scope_id not in ambiguous:
-            return {"scope": "direction", "scopeId": scope_id, "directionId": scope_id, "title": dirs[scope_id], "scopeFingerprint": scope_fingerprint("direction", scope_id)}
-        if scope == "project" and isinstance(scope_id, str) and scope_id in projs and scope_id not in ambiguous:
-            return {"scope": "project", "scopeId": scope_id, "directionId": projs[scope_id][1], "title": projs[scope_id][0], "scopeFingerprint": scope_fingerprint("project", scope_id)}
-        raise ValueError("invalid_scope")
-
-    return _resolve
+def _before_snapshot(book: GlossaryBook, raw_id: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_id, str) or not raw_id:
+        return None
+    if raw_id in book.items:
+        view = book.item_view(raw_id)
+        return {k: view[k] for k in _BEFORE_KEYS}
+    if (q_hit := next((q for q in book.control["proposalsQueue"] if q.get("proposalId") == raw_id), None)) is not None:
+        view = queue_proposal_view(book, q_hit)
+        return {k: view[k] for k in _BEFORE_KEYS}
+    return None
 
 
 def load_context_book(
@@ -193,7 +170,7 @@ def glossary_preview(
         if not book.control["enabled"] or not book.control["proposals"]:
             return {"status": "disabled"}
         norm, prev_rev, conflicts, _ = prepare_proposal(book, payload["change"], resolver)
-        return {"status": "preview", "revision": prev_rev, "conflicts": conflicts, "change": norm}
+        return {"status": "preview", "revision": prev_rev, "dataOnly": True, "conflicts": conflicts, "change": norm}
 
 
 def glossary_propose(
@@ -244,12 +221,8 @@ def glossary_check(
     def _run() -> dict[str, Any]:
         legacy_count = count_legacy_p5_files(vault_root)
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
-        counts = {"active": 0, "proposed": 0, "archived": 0}
-        for item in book.items.values():
-            if (st := str(item["status"])) in counts:
-                counts[st] += 1
         issues = [{"code": code, "count": count} for code, count in sorted(book.issue_counts.items())]
-        return {"status": "damaged" if book.fatal else ("needs_review" if issues else "ok"), "counts": counts, "issues": issues, "legacyP5Count": legacy_count}
+        return {"status": "damaged" if book.fatal else ("needs_review" if issues else "ok"), "counts": _glossary_counts(book), "issues": issues, "legacyP5Count": legacy_count}
 
     if use_lock:
         with storage.vault_lock(vault_root, write=False):
@@ -269,14 +242,10 @@ def glossary_owner_view(
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
         if book.fatal:
             raise ValueError("damaged")
-        counts = {"active": 0, "proposed": 0, "archived": 0}
-        for item in book.items.values():
-            if (st := str(item["status"])) in counts:
-                counts[st] += 1
         items, total, next_offset = filter_glossary_rows(book, q_spec, status_key="lifecycleStatus")
         return {
-            "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]), "revision": book.revision(),
-            "counts": counts, "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
+            "dataOnly": True, "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]), "revision": book.revision(),
+            "counts": _glossary_counts(book), "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
             "issues": [{"code": c, "count": n} for c, n in sorted(book.issue_counts.items())],
             "legacyP5Count": count_legacy_p5_files(vault_root), "items": items, "total": total, "nextOffset": next_offset,
         }
@@ -284,6 +253,7 @@ def glossary_owner_view(
 
 def glossary_owner_proposals(
     root: Path | str, filters: Mapping[str, Any] | None = None, *,
+    directions: Sequence[Mapping[str, Any]] = (), projects: Sequence[Mapping[str, Any]] = (),
     scope_resolver: ScopeResolver | None = None, now: str | None = None,
 ) -> dict[str, Any]:
     """Return paginated open glossary proposals for Inbox & owner review."""
@@ -298,20 +268,37 @@ def glossary_owner_proposals(
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
         if book.fatal:
             raise ValueError("damaged")
-        rows, seen = [], set()
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for q in book.control["proposalsQueue"]:
             seen.add(pid := str(q["proposalId"]))
-            status = book.status(book.items[pid]) if pid in book.items else "proposed"
-            rows.append({"id": pid, **q, "status": status, "conflicts": book.find_conflicts(q["scope"], q["scopeId"], q["term"], q["aliases"], exclude_id=q.get("targetTermId") or pid)})
+            tid = q.get("targetTermId")
+            if q["action"] == "save_term" and tid is None and pid in book.items:
+                v = book.item_view(pid)
+                conflicts = book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=pid)
+                rows.append({**v, "proposalId": pid, "action": "save_term", "targetTermId": None, "requestId": str(q["requestId"]),
+                             "proposedAt": str(q["proposedAt"]), "targetStatus": None, "queueOnly": False, "conflicts": conflicts, "dataOnly": True})
+            else:
+                qv = queue_proposal_view(book, q)
+                conflicts = book.find_conflicts(qv["scope"], qv["scopeId"], qv["term"], qv["aliases"], exclude_id=(str(tid) if tid is not None else pid))
+                if q["action"] == "add_alias" and isinstance(tid, str) and (t_card := book.cards.get(tid)) is not None:
+                    existing = {norm_term(t_card["term"]), *(norm_term(a) for a in t_card["aliases"])}
+                    conflicts.extend({"code": "alias_exists", "id": tid, "term": t_card["term"], "status": "active", "matchedKey": norm_term(a)}
+                                     for a in qv["aliases"] if norm_term(a) in existing)
+                rows.append({**qv, "conflicts": conflicts, "dataOnly": True})
         for rid, item in sorted(book.items.items()):
             if item["status"] == "proposed" and rid not in seen:
                 v = book.item_view(rid)
-                rows.append({"proposalId": rid, "action": "save_term", "targetTermId": None, "proposedAt": item["createdAt"],
-                             "conflicts": book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=rid), **v})
+                rows.append({**v, "proposalId": rid, "action": "save_term", "targetTermId": None, "proposedAt": item["createdAt"],
+                             "targetStatus": None, "queueOnly": False, "dataOnly": True,
+                             "conflicts": book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=rid)})
         total = len(rows)
-        return {"revision": book.revision(), "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
-                "total": total, "offset": offset, "limit": limit, "nextOffset": offset + limit if offset + limit < total else None,
-                "items": rows[offset : offset + limit]}
+        return {
+            "dataOnly": True, "revision": book.revision(), "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+            "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
+            "total": total, "offset": offset, "limit": limit,
+            "nextOffset": offset + limit if offset + limit < total else None, "items": rows[offset : offset + limit],
+        }
 
 
 def glossary_owner_preview(
@@ -327,10 +314,33 @@ def glossary_owner_preview(
         _need(not book.fatal, "damaged")
         cur_rev = book.revision()
         _need(revision is None or revision == cur_rev, "stale_revision")
+        action = str(payload.get("action"))
+        forget_plan: dict[str, Any] | None = None
+        if action == "forget":
+            forget_plan = build_forget_plan(book, str(payload.get("id") or payload.get("proposalId") or ""))
+            before = _before_snapshot(book, forget_plan["id"])
+        elif action == "save":
+            before = _before_snapshot(book, payload.get("id"))
+        elif action == "merge_alias":
+            before = _before_snapshot(book, payload.get("targetTermId"))
+        elif action == "accept":
+            raw_pid = payload.get("id") or payload.get("proposalId")
+            q_hit = next((q for q in book.control["proposalsQueue"] if q.get("proposalId") == raw_pid), None)
+            before = _before_snapshot(book, q_hit["targetTermId"] if (q_hit is not None and q_hit.get("targetTermId") is not None) else raw_pid)
+        elif action in ("archive", "restore", "reconcile"):
+            before = _before_snapshot(book, payload.get("id") or payload.get("proposalId"))
+        else:
+            before = None
         res = dispatch_owner_action(book, payload, "owner_web", resolver)
-        return {"revision": cur_rev, "action": res["action"], "valid": True,
-                "summary": {"changed": res["changed"], "id": res.get("id")}, "conflicts": [],
-                **{k: res[k] for k in ("id", "item") if k in res}}
+        out: dict[str, Any] = {
+            "revision": cur_rev, "action": res["action"], "valid": True, "dataOnly": True, "before": before,
+            "summary": {"changed": res["changed"], "id": res.get("id")}, "conflicts": [],
+            **{k: res[k] for k in ("id", "item") if k in res},
+        }
+        if forget_plan is not None:
+            out["forgetPlan"] = forget_plan
+            out.setdefault("item", forget_plan["item"])
+        return out
 
 
 def glossary_owner_apply(
@@ -349,7 +359,7 @@ def glossary_owner_apply(
         res = dispatch_owner_action(book, payload, via, resolver)
         if book.changes:
             book.publish()
-        return {**res, "revision": book.revision()}
+        return {**res, "revision": book.revision(), "dataOnly": True}
 
 
 def prepare_glossary_scope_break_changes(
@@ -387,7 +397,7 @@ def prepare_glossary_scope_break_changes(
 def check(root: Path, *, include_context: bool = True) -> list[str]:
     """Return sorted error/drift/orphan codes for Glossary (and Context Skills when include_context=True)."""
     with storage.vault_lock(root, write=False):
-        gl_report = glossary_check(root, use_lock=False)
+        gl_report = glossary_check(root, scope_resolver=make_vault_scope_resolver(root), use_lock=False)
         codes = {str(item["code"]) for item in gl_report["issues"]}
         if not include_context:
             return sorted(codes)
@@ -433,9 +443,10 @@ __all__ = [
     "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
     "context_owner_view_data", "context_preview_proposal", "context_propose_change",
     "context_read_receipt", "context_resolve", "context_verify", "count_legacy_p5_files",
-    "glossary_check", "glossary_lookup", "glossary_owner_apply", "glossary_owner_preview",
+    "glossary_check", "glossary_lookup", "glossary_migrate_v1_apply", "glossary_migrate_v1_preview",
+    "glossary_migrate_v1_rollback", "glossary_owner_apply", "glossary_owner_preview",
     "glossary_owner_proposals", "glossary_owner_view", "glossary_preview", "glossary_propose",
-    "glossary_receipt", "glossary_search", "inspect_context_card", "load_context_book",
+    "glossary_receipt", "glossary_search", "inspect_context_card", "list_vault_scopes", "load_context_book",
     "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "norm_term",
     "normalize_group_key", "parse_context_card", "plan_forget", "prepare_glossary_scope_break_changes",
     "prepare_scope_break_changes", "proposal_evidence_fingerprint", "proposal_preview_revision",

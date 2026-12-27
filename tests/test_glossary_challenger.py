@@ -5,16 +5,20 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import statistics
 from tempfile import TemporaryDirectory
 import threading
 import time
 from typing import Any
 import unittest
+from unittest.mock import patch
 import uuid
 
 from second_brain.core import storage
 from second_brain.interfaces.mcp import tool_registry
 from second_brain.interfaces.web.webserver import start_background, stop_background
+from second_brain.people import api as people_api
+from second_brain.personalization import api as personalization_api
 from second_brain.personalization import glossary_model as g_model
 from second_brain.vault import api as vault_api
 
@@ -355,6 +359,116 @@ class GlossaryChallengerRegressionsTests(unittest.TestCase):
                 view["revision"], now=FIXED_NOW,
             )
             self.assertFalse(rebound["item"]["brokenScope"])
+
+    def test_bug_gl_a07_scope_isolation_zero_notes_people_io_and_perf(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fx_empty = build_glossary_vault(Path(tmp) / "empty")
+            empty_root = fx_empty["root"]
+            self.assertEqual(vault_api.glossary_lookup(empty_root, {"terms": ["X"]}, now=FIXED_NOW)["status"], "none")
+            t_empty = time.perf_counter()
+            res_empty = vault_api.glossary_lookup(empty_root, {"terms": ["X"]}, now=FIXED_NOW)
+            empty_ms = (time.perf_counter() - t_empty) * 1000.0
+            self.assertEqual(res_empty["status"], "none")
+            self.assertLessEqual(empty_ms, 2.0, f"empty_ms={empty_ms:.3f}")
+            self.assertFalse((empty_root / "Settings/Glossary").exists())
+            self.assertFalse((empty_root / "Settings/State/preferences/glossary").exists())
+
+            fx = build_glossary_vault(Path(tmp) / "v1200")
+            root, ids = fx["root"], fx["ids"]
+            aliases = seed_200_terms(root, ids)
+            (root / "People/alice.md").write_text("---\ntype: person\nschema_version: 1\nid: p-alice\ntitle: Alice\n---\n", encoding="utf-8")
+            (root / "Settings/Owner.md").write_text("---\nowner: p-alice\n---\n", encoding="utf-8")
+            (root / "Versions/v1").mkdir(parents=True, exist_ok=True)
+            (root / "Versions/v1/snap.md").write_text("---\ntype: note\nschema_version: 1\nid: v-1\ntitle: Snap\n---\n", encoding="utf-8")
+            (root / "Drafts").mkdir(parents=True, exist_ok=True)
+            (root / "Drafts/d1.md").write_text("# Draft\n", encoding="utf-8")
+
+            def _run_lookup() -> tuple[dict[str, Any], float]:
+                t0 = time.perf_counter()
+                out = vault_api.glossary_lookup(root, {"terms": aliases[:30], "projectId": ids["P"]}, now=FIXED_NOW)
+                return out, (time.perf_counter() - t0) * 1000.0
+
+            res0, cold0_ms = _run_lookup()
+            self.assertEqual(res0["status"], "ok")
+            warm0_ms = statistics.median(_run_lookup()[1] for _ in range(7))
+            self.assertLessEqual(cold0_ms, 50.0, f"cold0_ms={cold0_ms:.2f}")
+            self.assertLessEqual(warm0_ms, 50.0, f"warm0_ms={warm0_ms:.2f}")
+
+            for i in range(1200):
+                (root / f"Notes/synthetic-{i}.md").write_text(f"# Note {i}\n", encoding="utf-8")
+
+            res1200, cold1200_ms = _run_lookup()
+            self.assertEqual(res1200["status"], "ok")
+            warm1200_ms = statistics.median(_run_lookup()[1] for _ in range(7))
+            self.assertLessEqual(cold1200_ms, 50.0, f"cold1200_ms={cold1200_ms:.2f}")
+            self.assertLessEqual(warm1200_ms, 50.0, f"warm1200_ms={warm1200_ms:.2f}")
+
+            with patch.object(people_api, "index_people_targets", wraps=people_api.index_people_targets) as people_idx, \
+                 patch.object(storage, "read_header", wraps=storage.read_header) as headers, \
+                 patch.object(storage, "versioned_paths", wraps=storage.versioned_paths) as vpaths:
+                lu = vault_api.glossary_lookup(root, {"terms": aliases[:30], "projectId": ids["P"]}, now=FIXED_NOW)
+                self.assertEqual(lu["status"], "ok")
+                self.assertEqual(vpaths.call_count, 1)
+                ov = vault_api.glossary_owner_view(root, now=FIXED_NOW)
+                op = vault_api.glossary_owner_proposals(root, now=FIXED_NOW)
+                chk = vault_api.glossary_check(root, now=FIXED_NOW)
+                self.assertEqual((len(ov["directions"]), len(op["directions"]), chk["status"]), (3, 3, "ok"))
+            self.assertEqual(people_idx.call_count, 0)
+            outside = [c.args[0].relative_to(root).as_posix() for c in headers.call_args_list if c.args[0].relative_to(root).parts[0] not in {"Directions", "Projects"}]
+            self.assertEqual(outside, [])
+
+    def test_bug_gl_a07_scope_validation_parent_direction_parity(self) -> None:
+        with TemporaryDirectory() as tmp:
+            fx = build_glossary_vault(Path(tmp) / "v")
+            root, ids = fx["root"], fx["ids"]
+            solo_p = str(storage.read_record(storage.create(root, "project", "SoloProject"))["id"])
+
+            # Lazy: vault-only and empty-context queries perform 0 directory scans; subsequent calls reuse cache
+            resolver = personalization_api.make_vault_scope_resolver(root)
+            with patch.object(storage, "versioned_paths", wraps=storage.versioned_paths) as vpaths:
+                self.assertEqual(resolver({"mode": "context", "directionId": None, "projectId": None}), {"directionId": None, "projectId": None})
+                self.assertEqual(resolver({"mode": "scope", "scope": "vault", "scopeId": None})["scope"], "vault")
+                self.assertEqual(vpaths.call_count, 0)
+                self.assertEqual(resolver({"mode": "scope", "scope": "project", "scopeId": solo_p})["directionId"], None)
+                self.assertEqual(resolver({"mode": "scope", "scope": "project", "scopeId": ids["P"]})["directionId"], ids["IT"])
+                self.assertEqual(vpaths.call_count, 1)
+
+            # Mismatched directionId rejected in both context and scope modes
+            for bad_req in (
+                {"mode": "context", "projectId": ids["P"], "directionId": ids["Home"]},
+                {"mode": "scope", "scope": "project", "scopeId": ids["P"], "directionId": ids["Home"]},
+                {"mode": "context", "projectId": solo_p, "directionId": ids["IT"]},
+                {"mode": "scope", "scope": "project", "scopeId": solo_p, "directionId": ids["IT"]},
+            ):
+                with self.assertRaisesRegex(ValueError, "invalid_scope"):
+                    resolver(bad_req)
+
+            seed_glossary_samples(root, ids)
+
+            # Malformed direction field & duplicate ID across Directions/Projects -> invalid_scope
+            (root / "Projects/bad_dir.md").write_text('---\ntype: "project"\nschema_version: 1\nid: "proj-baddir"\ntitle: "BadDir"\ndirection: ""\n---\n', encoding="utf-8")
+            (root / "Projects/dup_dir.md").write_text(f'---\ntype: "project"\nschema_version: 1\nid: "{ids["Home"]}"\ntitle: "Dup"\n---\n', encoding="utf-8")
+            resolver2 = personalization_api.make_vault_scope_resolver(root)
+            for bad_req in (
+                {"mode": "context", "projectId": "proj-baddir"},
+                {"mode": "scope", "scope": "project", "scopeId": "proj-baddir"},
+                {"mode": "context", "directionId": ids["Home"]},
+                {"mode": "scope", "scope": "direction", "scopeId": ids["Home"]},
+            ):
+                with self.assertRaisesRegex(ValueError, "invalid_scope"):
+                    resolver2(bad_req)
+
+            # Deleted parent direction -> invalid_scope in both modes & glossary_check
+            Path(storage.find_record(root, ids["IT"])).unlink()
+            resolver3 = personalization_api.make_vault_scope_resolver(root)
+            for bad_req in (
+                {"mode": "context", "projectId": ids["P"]},
+                {"mode": "scope", "scope": "project", "scopeId": ids["P"]},
+            ):
+                with self.assertRaisesRegex(ValueError, "invalid_scope"):
+                    resolver3(bad_req)
+            self.assertEqual(vault_api.glossary_lookup(root, {"terms": ["ТТ"], "projectId": ids["P"]}, now=FIXED_NOW)["status"], "invalid_scope")
+            self.assertIn("glossary.invalid_scope", personalization_api.check(root, include_context=False))
 
 
 if __name__ == "__main__":

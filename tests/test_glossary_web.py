@@ -305,6 +305,39 @@ class GlossaryWebTests(unittest.TestCase):
         self.assertEqual((len(paused_view["items"]), paused_view["total"], paused_view["nextOffset"]), (1, 2, 1))
         self.assertEqual(self.request("lookup", {"terms": ["Canary"]}, expected=403)["error"], "disabled")
 
+    def test_http_id_filter_before_preview_proposals_metadata_and_data_only(self) -> None:
+        dir_id = str(storage.read_record(storage.create(self.root, "direction", "IT", "Services.", request_id="web-dir-it"))["id"])
+        v0 = self.request("view")
+        self.assertTrue(v0["dataOnly"])
+        pv_save = self.request("preview", {
+            "payload": {"action": "save", "term": "Release Gate", "definition": "Контроль.", "outputForm": "RG", "sources": ["Notes/A.md"], "scope": "direction", "scopeId": dir_id},
+            "revision": v0["revision"],
+        })
+        self.assertTrue(pv_save["dataOnly"])
+        self.assertIsNone(pv_save["before"])
+        saved = self.request("apply", {"payload": {"action": "save", "term": "Release Gate", "definition": "Контроль.", "outputForm": "RG", "sources": ["Notes/A.md"], "scope": "direction", "scopeId": dir_id}, "revision": v0["revision"], "token": pv_save["token"]})
+        self.assertTrue(saved["dataOnly"])
+
+        # GL-A03: /api/glossary/view supports {"id": ..., "status": "all"} and /api/glossary/preview includes before
+        by_id = self.request("view", {"id": saved["id"], "status": "all"})
+        self.assertEqual((by_id["total"], by_id["items"][0]["id"], by_id["dataOnly"]), (1, saved["id"], True))
+        edit_payload = {"action": "save", "id": saved["id"], "term": "Release Gate", "definition": "Updated.", "outputForm": "RG2", "sources": ["Notes/B.md"], "scope": "vault", "scopeId": None}
+        pv_edit = self.request("preview", {"payload": edit_payload, "revision": saved["revision"]})
+        self.assertTrue(pv_edit["dataOnly"])
+        self.assertEqual((pv_edit["before"]["outputForm"], pv_edit["before"]["sources"]), ("RG", ["Notes/A.md"]))
+        pv_fg = self.request("preview", {"payload": {"action": "forget", "id": saved["id"]}, "revision": saved["revision"]})
+        self.assertEqual((pv_fg["before"]["id"], pv_fg["forgetPlan"]["deletedCount"]), (saved["id"], 1))
+
+        # GL-A08 & GL-A18: /api/glossary/proposals returns directions/projects/dataOnly and /api/glossary/lookup returns dataOnly
+        p_prop = vault_api.glossary_preview(self.root, {"audience": "owner", "change": {"action": "save_term", "term": "Канарейка", "definition": "", "question": "Q?", "scope": "direction", "scopeId": dir_id}})
+        vault_api.glossary_propose(self.root, {"audience": "owner", "revision": p_prop["revision"], "requestId": str(uuid.uuid4()), "change": p_prop["change"]})
+        props = self.request("proposals")
+        self.assertTrue(props["dataOnly"])
+        self.assertEqual([d["id"] for d in props["directions"]], [dir_id])
+        self.assertEqual(props["projects"], [])
+        lu = self.request("lookup", {"terms": ["Release Gate"]})
+        self.assertTrue(lu["dataOnly"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,16 +97,19 @@ function renderDefinitionCell(ctx, item) {
 function renderActionsCell(ctx, item) {
   const td = el("td", {className: "gl-row-actions", dataset: {label: uiText("Действия")}});
   const tools = el("div", {className: "work-tools"});
-  const add = (label, mode, cls = "button button-secondary") => {
+  const targetBlocked = item.targetStatus === "needs_review";
+  const add = (label, mode, cls = "button button-secondary", disabled = false) => {
     const btn = button(label, cls, () => openGlossaryEditor(ctx, mode, item));
     btn.dataset.glRowAction = mode;
+    btn.disabled = disabled;
     tools.append(btn);
+    return btn;
   };
   if (item.status === "needs_review" || item.brokenScope) {
     add(uiText("Сверить"), "reconcile", "button button-primary");
   } else if (item.status === "proposed") {
-    add(uiText("Уточнить и принять"), "accept", "button button-primary");
-    add(uiText("Сделать алиасом…"), "merge_alias");
+    add(uiText("Уточнить и принять"), "accept", "button button-primary", targetBlocked);
+    if (item.action !== "add_alias") add(uiText("Сделать алиасом…"), "merge_alias", "button button-secondary", targetBlocked);
     add(uiText("Отклонить"), "archive", "pager-action");
   } else if (item.status === "active") {
     add(uiText("Изменить"), "edit");
@@ -123,13 +126,19 @@ function renderGlossaryRow(ctx, item, titleMap) {
   const tr = el("tr", {dataset: {glId: item.id, glStatus: item.status}});
   const termTd = el("td", {className: "gl-term-cell", dataset: {label: uiText("Термин")}});
   const badges = el("div", {className: "ctx-badges"}, node("span", "gl-badge", formatScopeLabel(item, titleMap)));
+  if (item.action === "add_alias") badges.append(node("span", "gl-badge", uiText("Алиасы")));
+  else if (item.targetTermId) badges.append(node("span", "gl-badge", uiText("Правка термина")));
   if (item.status === "needs_review") badges.append(node("span", "gl-badge gl-badge-warn", glossaryStatuses.needs_review));
   if (item.brokenScope) badges.append(node("span", "gl-badge gl-badge-warn", uiText("Нарушена область")));
+  if (item.targetStatus === "needs_review") badges.append(node("span", "gl-badge gl-badge-warn", uiText("Требует сверки")));
   if (item.origin === "agent_proposal" && item.status === "proposed") {
     badges.append(node("span", "muted", glossaryOrigins.agent_proposal));
   }
   termTd.append(node("strong", "gl-term-name", item.term), badges);
   if (item.question) termTd.append(node("p", "gl-question", `${uiText("Уточнить")}: ${item.question}`));
+  if (item.targetStatus === "needs_review") {
+    termTd.append(node("p", "gl-question", uiText("Целевой термин требует сверки. Сначала сверьте его в таблице словаря, затем принимайте алиас или правку.")));
+  }
   tr.append(termTd, renderAliasesCell(item.aliases), renderDefinitionCell(ctx, item), renderActionsCell(ctx, item));
   return tr;
 }
@@ -137,11 +146,14 @@ function renderGlossaryRow(ctx, item, titleMap) {
 export function renderGlossaryProposalCard(ctx, item) {
   const id = item.id || item.proposalId || "";
   const titleMap = buildScopeTitleMap(ctx.directions, ctx.projects);
+  const isTargetReview = item.targetStatus === "needs_review";
   const card = el("article", {
     className: "ctx-card gl-proposal-card",
     dataset: {status: item.status || "proposed", kind: "glossary_proposal", id},
   });
-  const kindLabel = item.action === "add_alias" ? uiText("Словарь · алиас") : uiText("Словарь · новый термин");
+  const kindLabel = item.action === "add_alias"
+    ? uiText("Словарь · алиас")
+    : item.targetTermId ? uiText("Словарь · правка термина") : uiText("Словарь · новый термин");
   const badges = el("div", {className: "ctx-badges"},
     node("span", "ctx-badge", glossaryStatuses[item.status] || glossaryStatuses.proposed),
     node("span", "ctx-badge", kindLabel),
@@ -150,6 +162,8 @@ export function renderGlossaryProposalCard(ctx, item) {
   card.append(badges, node("h3", "ctx-card-title", item.term || id));
   const metaParts = [
     Array.isArray(item.aliases) && item.aliases.length ? `${uiText("Алиасы")}: ${item.aliases.join(", ")}` : "",
+    item.outputForm ? `${uiText("В отчётах")}: ${item.outputForm}` : "",
+    Array.isArray(item.sources) && item.sources.length ? `${uiText("Источники")}: ${item.sources.join(", ")}` : "",
     item.proposedAt || item.createdAt ? formatGlossaryDateTime(item.proposedAt || item.createdAt) : "",
   ].filter(Boolean);
   if (metaParts.length) card.append(node("p", "muted ctx-meta", metaParts.join(" · ")));
@@ -158,18 +172,48 @@ export function renderGlossaryProposalCard(ctx, item) {
   if (Array.isArray(item.conflicts) && item.conflicts.length) {
     card.append(node("p", "pref-caution", uiText("Возможен конфликт с действующим термином в области — проверьте или добавьте алиасом.")));
   }
+  if (isTargetReview && item.status !== "needs_review") {
+    card.append(node("p", "pref-caution", uiText("Целевой термин требует сверки. Сначала сверьте его в таблице словаря, затем принимайте алиас или правку.")));
+  }
   const tools = el("div", {className: "work-tools"});
   if (item.status === "needs_review") {
     tools.append(button(uiText("Сверить"), "button button-primary", () => openGlossaryEditor(ctx, "reconcile", item)));
   } else {
-    tools.append(
-      button(uiText("Уточнить и принять"), "button button-primary", () => openGlossaryEditor(ctx, "accept", item)),
-      button(uiText("Сделать алиасом…"), "button button-secondary", () => openGlossaryEditor(ctx, "merge_alias", item)),
-      button(uiText("Отклонить"), "button button-secondary", () => openGlossaryEditor(ctx, "archive", item)),
-    );
+    const acceptBtn = button(uiText("Уточнить и принять"), "button button-primary", () => openGlossaryEditor(ctx, "accept", item));
+    acceptBtn.disabled = isTargetReview;
+    tools.append(acceptBtn);
+    if (item.action !== "add_alias") {
+      const mergeBtn = button(uiText("Сделать алиасом…"), "button button-secondary", () => openGlossaryEditor(ctx, "merge_alias", item));
+      mergeBtn.disabled = isTargetReview;
+      tools.append(mergeBtn);
+    }
+    tools.append(button(uiText("Отклонить"), "button button-secondary", () => openGlossaryEditor(ctx, "archive", item)));
   }
   card.append(tools);
   return card;
+}
+
+export function renderGlossaryInboxSection(container, glCtx, glData, glErr, {
+  offset = 0, limit = 20, onPage = null, onRetry = null,
+} = {}) {
+  if (glErr) {
+    container.append(el("div", {className: "gl-inbox-err"},
+      notice(describeGlossaryError(glErr)), button(uiText("Повторить"), "button button-secondary", () => onRetry?.())));
+    return;
+  }
+  const glItems = Array.isArray(glData?.items) ? glData.items : [];
+  if (glData && !glData.enabled && glItems.length) {
+    container.append(node("p", "pref-caution", uiText("Словарь на паузе. Включите «Использовать словарь», чтобы подтверждённые термины применялись.")));
+  }
+  for (const item of glItems) container.append(renderGlossaryProposalCard(glCtx, item));
+  const total = glData?.total ?? glItems.length;
+  if (offset > 0 || glData?.nextOffset != null || total > limit) {
+    const pager = el("div", {className: "pager", dataset: {glInboxPager: "1"}},
+      node("span", "pager-range", `${uiText("Всего записей: ")}${total}`));
+    if (offset > 0) pager.append(button(uiText("Назад"), "pager-action", () => onPage?.(Math.max(0, offset - limit))));
+    if (glData?.nextOffset != null) pager.append(button(uiText("Дальше"), "pager-action", () => onPage?.(glData.nextOffset)));
+    container.append(pager);
+  }
 }
 
 function renderGlossaryView(ui, ctxRef, data, action, result) {
@@ -281,13 +325,8 @@ export async function mountGlossaryPanel(host, {
   const scopeSel = buildScopeSelect("glScope", directions, projects, filter.scopeCode, uiText("Все области"));
   scopeSel.setAttribute("aria-label", uiText("Фильтр области"));
   const resetBtn = button(uiText("Сбросить фильтры"), "text-link", () => {
-    filter.query = "";
-    filter.scopeCode = "";
-    filter.offset = 0;
-    searchInput.value = "";
-    scopeSel.value = "";
-    refresh();
-    searchInput.focus();
+    filter.query = ""; filter.scopeCode = ""; filter.offset = 0;
+    searchInput.value = ""; scopeSel.value = ""; refresh(); searchInput.focus();
   });
 
   const ctxRef = {
@@ -307,8 +346,7 @@ export async function mountGlossaryPanel(host, {
   createBtn.dataset.glAction = "create";
 
   const headBar = el("div", {className: "pref-bar"},
-    node("h2", "work-heading", uiText("Словарь")),
-    el("div", {className: "work-tools"}, lookupBtn, createBtn));
+    node("h2", "work-heading", uiText("Словарь")), el("div", {className: "work-tools"}, lookupBtn, createBtn));
   const switchesBar = el("div", {className: "gl-switches"});
   const filtersBar = el("div", {className: "gl-filters"}, searchInput, scopeSel, resetBtn);
   controlsWrap.append(switchesBar, filtersBar);
@@ -340,27 +378,16 @@ export async function mountGlossaryPanel(host, {
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
     const mySeq = ++searchSeq;
-    filter.query = searchInput.value;
-    filter.offset = 0;
-    searchTimer = setTimeout(() => {
-      if (mySeq === searchSeq) refresh();
-    }, 180);
+    filter.query = searchInput.value; filter.offset = 0;
+    searchTimer = setTimeout(() => { if (mySeq === searchSeq) refresh(); }, 180);
   });
   searchInput.addEventListener("keydown", ev => {
     if (ev.key === "Enter") {
-      ev.preventDefault();
-      clearTimeout(searchTimer);
-      searchSeq++;
-      filter.query = searchInput.value;
-      filter.offset = 0;
-      refresh();
+      ev.preventDefault(); clearTimeout(searchTimer); searchSeq++;
+      filter.query = searchInput.value; filter.offset = 0; refresh();
     }
   });
-  scopeSel.addEventListener("change", () => {
-    filter.scopeCode = scopeSel.value;
-    filter.offset = 0;
-    refresh();
-  });
+  scopeSel.addEventListener("change", () => { filter.scopeCode = scopeSel.value; filter.offset = 0; refresh(); });
 
   await refresh();
 }

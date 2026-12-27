@@ -1,94 +1,147 @@
-"""Operations for Glossary v2: batch lookup, search, proposals, and owner mutations."""
+"""Operations for Glossary v2: batch lookup, search, proposals, and re-exported transitions."""
 from __future__ import annotations
 
-from datetime import timedelta
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 import uuid
 
 from ..core import storage
 from .glossary_model import (
-    DEFAULT_SEARCH_LIMIT, GLOSSARY_CONTROL_PATH, GLOSSARY_OWNER_ACTIONS, GLOSSARY_RECONCILE_MODES, GLOSSARY_SCHEMA_VERSION, GLOSSARY_SCOPES, GLOSSARY_STATUSES,
-    MAX_ALIASES, MAX_LOOKUP_TERMS, MAX_OPEN_PROPOSALS, MAX_RECEIPTS, MAX_SEARCH_LIMIT, RETENTION_DAYS, glossary_digest, norm_term, parse_glossary_card, parse_strict_utc,
-    pick_alias_key, proposal_preview_revision, validate_aliases, validate_hex64, validate_proposal_change, validate_scope, validate_term, validate_term_fields, validate_uuidv4,
+    DEFAULT_SEARCH_LIMIT, GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH, GLOSSARY_SCOPES, GLOSSARY_STATUSES,
+    MAX_LOOKUP_TERMS, MAX_OPEN_PROPOSALS, MAX_RECEIPTS, MAX_SEARCH_LIMIT,
+    glossary_digest, norm_term, pick_alias_key, proposal_preview_revision,
+    validate_hex64, validate_proposal_change, validate_term, validate_uuidv4,
 )
-from .glossary_repo import GlossaryBook, ScopeResolver, card_path, load_glossary, state_path
+from .glossary_repo import GlossaryBook, ScopeResolver, load_glossary
+from .glossary_transitions import (
+    CARD_FIELD_KEYS as CARD_FIELD_KEYS,
+    build_forget_plan as build_forget_plan,
+    dispatch_owner_action as dispatch_owner_action,
+    get_glossary_item as get_glossary_item,
+    is_fresh_retention as is_fresh_retention,
+    need as need,
+    new_glossary_item as new_glossary_item,
+    prune_glossary_retention as prune_glossary_retention,
+    resolve_glossary_scope as resolve_glossary_scope,
+    sync_queue_from_book as sync_queue_from_book,
+    try_parse_glossary_card as try_parse_glossary_card,
+)
 
 _CHANNEL_MAP = {"cli": "owner_cli", "mcp": "agent_mcp", "owner_web": "owner_web", "owner_cli": "owner_cli", "agent_cli": "agent_cli", "agent_mcp": "agent_mcp", "migration": "migration"}
 _LOOKUP_KEYS = frozenset({"terms", "term", "directionId", "direction_id", "projectId", "project_id", "includeProposed", "include_proposed", "audience", "withoutPersonalization"})
-_VIEW_KEYS = frozenset({"query", "scope", "scopeId", "scope_id", "status", "limit", "offset"})
+_VIEW_KEYS = frozenset({"id", "query", "scope", "scopeId", "scope_id", "status", "limit", "offset"})
 _SEARCH_KEYS = _VIEW_KEYS | {"audience", "withoutPersonalization"}
-_CARD_KEYS = ("term", "aliases", "definition", "outputForm", "question", "sources", "scope", "scopeId")
-
-
-def _need(ok: bool, err: str = "invalid_fields") -> None:
-    if not ok:
-        raise ValueError(err)
-
-
-def _get_item(book: GlossaryBook, rec_id: str) -> dict[str, Any]:
-    if (item := book.items.get(rec_id)) is None:
-        raise ValueError("missing")
-    return item
 
 
 def map_channel(channel: str) -> str:
     """Validate and normalize an action channel name."""
-    _need(channel in _CHANNEL_MAP)
+    need(channel in _CHANNEL_MAP)
     return _CHANNEL_MAP[channel]
-
-
-def is_fresh_retention(now_str: str, at_str: str) -> bool:
-    """Return True iff timestamp is within the 30-day retention window relative to now_str."""
-    now_dt, at_dt = parse_strict_utc(now_str), parse_strict_utc(at_str)
-    return now_dt - timedelta(days=RETENTION_DAYS) < at_dt <= now_dt
-
-
-def _prune_retention(book: GlossaryBook) -> None:
-    book.control["receipts"] = {k: v for k, v in book.control["receipts"].items() if is_fresh_retention(book.now, v["createdAt"])}
-    book.control["gone"] = {k: v for k, v in book.control["gone"].items() if is_fresh_retention(book.now, v)}
 
 
 def check_access(audience: Any, without_p: Any) -> bool:
     """Validate audience/withoutPersonalization flags and return True if personalization is allowed."""
-    _need(audience in ("owner", "third_party", "unknown") and type(without_p) is bool)
+    need(audience in ("owner", "third_party", "unknown") and type(without_p) is bool)
     return audience == "owner" and not without_p
 
 
-def _resolve_scope(resolver: ScopeResolver, scope: str, scope_id: str | None) -> str:
-    try:
-        return str(resolver({"mode": "scope", "scope": scope, "scopeId": scope_id})["scopeFingerprint"])
-    except ValueError as exc:
-        raise ValueError("invalid_scope") from exc
+def make_glossary_receipt(
+    req_id: str, rec_id: str, action: str, revision: str, fingerprint: str, created_at: str,
+    *, target_term_id: str | None = None,
+) -> dict[str, Any]:
+    """Build a control.json receipt entry, including targetTermId when present."""
+    rc: dict[str, Any] = {"requestId": req_id, "id": rec_id, "action": action, "revision": revision, "fingerprint": fingerprint, "createdAt": created_at}
+    if target_term_id is not None:
+        rc["targetTermId"] = target_term_id
+    return rc
 
 
-def _try_parse_card(raw_md: bytes | None, rec_id: str) -> dict[str, Any] | None:
-    try:
-        return parse_glossary_card(raw_md, expected_id=rec_id) if isinstance(raw_md, bytes) else None
-    except ValueError:
+def queue_proposal_view(book: GlossaryBook, q: Mapping[str, Any]) -> dict[str, Any]:
+    """Render a clean, live-aware view dict for a proposalsQueue entry."""
+    pid, action = str(q["proposalId"]), str(q["action"])
+    tid = str(q["targetTermId"]) if q.get("targetTermId") is not None else None
+    if tid is None and pid in book.items:
+        return {**book.item_view(pid), "proposalId": pid, "action": action, "targetTermId": None,
+                "requestId": str(q["requestId"]), "proposedAt": str(q["proposedAt"]), "targetStatus": None, "queueOnly": False, "dataOnly": True}
+    t_view = book.item_view(tid) if tid is not None and tid in book.items else None
+    src: Mapping[str, Any] = t_view if (action == "add_alias" and t_view is not None) else q
+    return {
+        "id": pid, "proposalId": pid, "action": action, "targetTermId": tid, "term": str(src["term"] or q["term"]),
+        "aliases": list(q.get("aliases") or ()), "definition": str(src.get("definition") or q.get("definition", "")),
+        "outputForm": src.get("outputForm"), "question": q.get("question"), "sources": list(q.get("sources") or ()),
+        "scope": str(src["scope"]), "scopeId": src.get("scopeId"), "status": "proposed", "lifecycleStatus": "proposed",
+        "targetStatus": t_view["status"] if t_view is not None else ("missing" if tid is not None else None),
+        "brokenScope": bool(t_view["brokenScope"]) if t_view is not None else False, "origin": "agent_proposal",
+        "revision": book.revisions.get(tid, "") if tid is not None else "", "createdAt": str(q["proposedAt"]),
+        "updatedAt": str(q["proposedAt"]), "approvedAt": None, "proposedAt": str(q["proposedAt"]),
+        "requestId": str(q["requestId"]), "path": f"{GLOSSARY_CARDS_DIR}/{tid or pid}.md", "queueOnly": True, "dataOnly": True,
+    }
+
+
+def _extract_block_keys(book: GlossaryBook, rid: str, item: Mapping[str, Any], meta: Mapping[str, Any] | None) -> tuple[str, str | None, list[str]] | None:
+    if item.get("verifiedScope") is False:
         return None
+    snap = item.get("snapshot")
+    if isinstance(snap, Mapping) and snap.get("scope") in GLOSSARY_SCOPES:
+        b_scope, b_scope_id = str(snap["scope"]), snap.get("scopeId")
+        raw_term, raw_aliases = snap.get("term"), snap.get("aliases")
+    elif isinstance(meta, Mapping) and meta.get("scope") in GLOSSARY_SCOPES:
+        b_scope, b_scope_id = str(meta["scope"]), meta.get("scopeId")
+        insp = book.inspected.get(rid)
+        raw_insp = insp.get("fields") if isinstance(insp, Mapping) else None
+        insp_f: Mapping[str, Any] = raw_insp if isinstance(raw_insp, Mapping) else {}
+        raw_term, raw_aliases = insp_f.get("term"), insp_f.get("aliases")
+    else:
+        return None
+    if isinstance(meta, Mapping) and meta.get("scope") in GLOSSARY_SCOPES:
+        b_scope, b_scope_id = str(meta["scope"]), meta.get("scopeId")
+    keys = [nt] if isinstance(raw_term, str) and (nt := norm_term(raw_term)) else []
+    if isinstance(raw_aliases, (list, tuple)):
+        keys.extend(na for a in raw_aliases if isinstance(a, str) and (na := norm_term(a)))
+    return b_scope, (str(b_scope_id) if b_scope_id is not None else None), keys
 
 
-def _allow_empty_archived(prev_status: str, item: Mapping[str, Any]) -> bool:
-    return prev_status == "proposed" or (prev_status == "archived" and item.get("approvedDigest") is None)
-
-
-def _archive_state(book: GlossaryBook, rec_id: str, item: dict[str, Any], scope: str, scope_id: str | None, via: str) -> None:
-    item["status"], item["updatedAt"] = "archived", book.now
-    if item.get("approvedDigest") is None:
-        item["reviewedDigest"] = item["digest"]
-    item["events"].append({"type": "archived", "at": book.now, "via": via})
-    book.stage_state(rec_id, item, scope, scope_id)
-
-
-def _done(book: GlossaryBook, action: str, rec_id: str) -> dict[str, Any]:
-    return {"changed": True, "action": action, "id": rec_id, "item": book.item_view(rec_id)}
-
-
-def _new_item(book: GlossaryBook, rec_id: str, status: str, origin: str, fp: str, via: str, ev_type: str, **extra: Any) -> dict[str, Any]:
-    return {"schema_version": GLOSSARY_SCHEMA_VERSION, "id": rec_id, "status": status, "origin": origin, "createdAt": book.now, "updatedAt": book.now,
-            "approvedAt": book.now if status == "active" else None, "approvedVia": via if status == "active" else None, "digest": "",
-            "approvedDigest": None, "scopeFingerprint": fp, "events": [{"type": ev_type, "at": book.now, "via": via}], **extra}
+def _index_lookup_entries(book: GlossaryBook, allowed: set[tuple[str, str | None]], include_proposed: bool) -> tuple[
+    dict[tuple[str, str | None], dict[str, tuple[str, str, str, Mapping[str, Any]]]],
+    dict[tuple[str, str | None], dict[str, tuple[str, str, str | None]]],
+    dict[tuple[str, str | None], dict[str, tuple[str, str, str | None]]],
+]:
+    index: dict[tuple[str, str | None], dict[str, tuple[str, str, str, Mapping[str, Any]]]] = {}
+    block_active: dict[tuple[str, str | None], dict[str, tuple[str, str, str | None]]] = {}
+    block_proposed: dict[tuple[str, str | None], dict[str, tuple[str, str, str | None]]] = {}
+    for rid, item in book.items.items():
+        st, meta = book.status(item), book.control["members"].get(rid)
+        meta_st = meta.get("status") if isinstance(meta, Mapping) else None
+        item_st = item.get("status")
+        lifecycle = "active" if "active" in (item_st, meta_st) else ("proposed" if "proposed" in (item_st, meta_st) else str(item.get("lifecycleStatus") or item_st or "proposed"))
+        is_broken = bool(item.get("brokenScope")) or rid in book.scope_mismatches
+        if st in ("active", "proposed") and (st == "active" or include_proposed) and not is_broken and (card := book.cards.get(rid)) is not None:
+            if (s_key := (str(card["scope"]), card.get("scopeId"))) in allowed:
+                bucket = index.setdefault(s_key, {})
+                for key, m_by in ((norm_term(card["term"]), "term"), *((norm_term(a), "alias") for a in card["aliases"])):
+                    if (prev := bucket.get(key)) is None or (prev[2] == "proposed" and st == "active"):
+                        bucket[key] = (rid, m_by, st, card)
+        elif (st == "needs_review" or is_broken) and lifecycle in ("active", "proposed") and (lifecycle == "active" or include_proposed):
+            if (ext := _extract_block_keys(book, rid, item, meta if isinstance(meta, Mapping) else None)) is not None and (ext[0], ext[1]) in allowed and ext[2]:
+                b_bucket = (block_active if lifecycle == "active" else block_proposed).setdefault((ext[0], ext[1]), {})
+                for k in ext[2]:
+                    b_bucket.setdefault(k, (rid, ext[0], ext[1]))
+    if include_proposed:
+        for q in book.control["proposalsQueue"]:
+            if q.get("action") != "add_alias":
+                continue
+            tid = str(q.get("targetTermId") or "")
+            t_item, t_card = book.items.get(tid), book.cards.get(tid)
+            if t_item is None or book.status(t_item) != "active" or t_item.get("brokenScope") or tid in book.scope_mismatches or t_card is None:
+                continue
+            if (s_key := (str(t_card["scope"]), t_card.get("scopeId"))) in allowed:
+                a_card = {"term": t_card["term"], "definition": t_card["definition"], "outputForm": t_card["outputForm"],
+                          "question": q.get("question"), "scope": t_card["scope"], "scopeId": t_card["scopeId"], "targetTermId": tid}
+                bucket = index.setdefault(s_key, {})
+                for alias in q.get("aliases", ()):
+                    if (ak := norm_term(str(alias))) and bucket.get(ak) is None:
+                        bucket[ak] = (str(q["proposalId"]), "alias", "proposed", a_card)
+    return index, block_active, block_proposed
 
 
 def glossary_lookup(
@@ -98,16 +151,18 @@ def glossary_lookup(
 ) -> dict[str, Any]:
     """Batch lookup up to 50 terms/aliases across active and proposed glossary cards."""
     if query is not None:
-        _need(isinstance(query, Mapping) and not (set(query.keys()) - _LOOKUP_KEYS) and not ("terms" in query and "term" in query))
+        need(isinstance(query, Mapping) and not (set(query.keys()) - _LOOKUP_KEYS) and not ("terms" in query and "term" in query))
         terms = [query["term"]] if "term" in query else query.get("terms")
-        direction_id, project_id, include_proposed = pick_alias_key(query, "directionId", "direction_id", direction_id), pick_alias_key(query, "projectId", "project_id", project_id), pick_alias_key(query, "includeProposed", "include_proposed", include_proposed)
+        direction_id = pick_alias_key(query, "directionId", "direction_id", direction_id)
+        project_id = pick_alias_key(query, "projectId", "project_id", project_id)
+        include_proposed = pick_alias_key(query, "includeProposed", "include_proposed", include_proposed)
         audience, without_personalization = query.get("audience", audience), query.get("withoutPersonalization", without_personalization)
     if not check_access(audience, without_personalization):
         return {"status": "disabled", "revision": None, "dataOnly": True, "matches": [], "unknown": []}
     if type(include_proposed) is not bool or not isinstance(terms, (list, tuple)) or not (1 <= len(terms) <= MAX_LOOKUP_TERMS):
         raise ValueError("invalid_fields")
     clean_terms = [validate_term(t) for t in terms]
-    _need((direction_id is None or isinstance(direction_id, str)) and (project_id is None or isinstance(project_id, str)), "invalid_scope")
+    need((direction_id is None or isinstance(direction_id, str)) and (project_id is None or isinstance(project_id, str)), "invalid_scope")
     vault_root = Path(root).expanduser().resolve()
     with storage.vault_lock(vault_root, write=False):
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=False, use_lock=False)
@@ -119,50 +174,83 @@ def glossary_lookup(
         except ValueError:
             return {"status": "invalid_scope", "revision": book.revision(), "dataOnly": True, "matches": [], "unknown": []}
         chain = [*([("project", str(ctx["projectId"]))] if ctx.get("projectId") else []), *([("direction", str(ctx["directionId"]))] if ctx.get("directionId") else []), ("vault", None)]
-        allowed = set(chain)
-        index: dict[tuple[str, str | None], dict[str, tuple[str, str, str, Mapping[str, Any]]]] = {}
-        for rid, item in book.items.items():
-            if (st := book.status(item)) in ("active", "proposed") and (st == "active" or include_proposed) and not item.get("brokenScope") and rid not in book.scope_mismatches and (card := book.cards.get(rid)) is not None and (s_key := (str(card["scope"]), card.get("scopeId"))) in allowed:
-                bucket: dict[str, tuple[str, str, str, Mapping[str, Any]]] = index.setdefault(s_key, {})
-                for key, m_by in ((norm_term(card["term"]), "term"), *((norm_term(a), "alias") for a in card["aliases"])):
-                    if (prev := bucket.get(key)) is None or (prev[2] == "proposed" and st == "active"):
-                        bucket[key] = (rid, m_by, st, card)
-        hits = [(idx, q_raw, next((x for sk in chain if (x := index.get(sk, {}).get(norm_term(q_raw))) is not None), None)) for idx, q_raw in enumerate(clean_terms)]
-        matches = [{"index": idx, "term": h[3]["term"], "matchedBy": h[1], "status": h[2], "definition": h[3]["definition"],
-                    "outputForm": h[3]["outputForm"], "question": h[3]["question"], "scope": h[3]["scope"], "scopeId": h[3]["scopeId"], "id": h[0]}
-                   for idx, _, h in hits if h is not None]
-        return {"status": "ok", "revision": book.revision(), "dataOnly": True, "matches": matches, "unknown": [q_raw for _, q_raw, h in hits if h is None]}
+        index, block_active, block_proposed = _index_lookup_entries(book, set(chain), include_proposed)
+        matches, unknown, needs_review = [], [], []
+        for idx, q_raw in enumerate(clean_terms):
+            q_norm = norm_term(q_raw)
+            matched_hit: tuple[str, str, str, Mapping[str, Any]] | None = None
+            blocked: tuple[str, str, str | None] | None = None
+            for sk in chain:
+                if (ab := block_active.get(sk, {}).get(q_norm)) is not None:
+                    blocked = ab; break
+                if (h := index.get(sk, {}).get(q_norm)) is not None and h[2] == "active":
+                    matched_hit = h; break
+                if include_proposed and (pb := block_proposed.get(sk, {}).get(q_norm)) is not None:
+                    blocked = pb; break
+                if h is not None:
+                    matched_hit = h; break
+            if blocked is not None:
+                needs_review.append({"index": idx, "term": q_raw, "id": blocked[0], "scope": blocked[1], "scopeId": blocked[2], "status": "needs_review"})
+            elif matched_hit is not None:
+                row: dict[str, Any] = {
+                    "index": idx, "term": matched_hit[3]["term"], "matchedBy": matched_hit[1], "status": matched_hit[2],
+                    "definition": matched_hit[3]["definition"], "outputForm": matched_hit[3]["outputForm"], "question": matched_hit[3]["question"],
+                    "scope": matched_hit[3]["scope"], "scopeId": matched_hit[3]["scopeId"], "id": matched_hit[0],
+                }
+                if matched_hit[3].get("targetTermId") is not None:
+                    row["targetTermId"] = matched_hit[3]["targetTermId"]
+                matches.append(row)
+            else:
+                unknown.append(q_raw)
+        res: dict[str, Any] = {"status": "needs_review" if needs_review else "ok", "revision": book.revision(), "dataOnly": True, "matches": matches, "unknown": unknown}
+        return {**res, "needsReview": needs_review} if needs_review else res
 
 
 def parse_glossary_query(
     filters: Mapping[str, Any] | None = None, *, query: str | None = None, scope: str | None = None, scope_id: str | None = None,
     status: str | None = None, limit: int | None = None, offset: int | None = None, audience: str = "owner",
-    without_personalization: bool = False, allowed_keys: frozenset[str] = _VIEW_KEYS,
-) -> tuple[str, str, str | None, str | None, int, int, bool]:
+    without_personalization: bool = False, allowed_keys: frozenset[str] = _VIEW_KEYS, rec_id: str | None = None,
+) -> tuple[str, str, str | None, str | None, int, int, bool, str | None]:
     """Validate search/view filters and return normalized query tuple plus access flag."""
     if filters is not None:
-        _need(isinstance(filters, Mapping) and not (set(filters.keys()) - allowed_keys))
-        query, scope, status = filters.get("query", query), filters.get("scope", scope), filters.get("status", status)
+        need(isinstance(filters, Mapping) and not (set(filters.keys()) - allowed_keys))
+        rec_id, query, scope, status = filters.get("id", rec_id), filters.get("query", query), filters.get("scope", scope), filters.get("status", status)
         scope_id, limit, offset = pick_alias_key(filters, "scopeId", "scope_id", scope_id), filters.get("limit", limit), filters.get("offset", offset)
         audience, without_personalization = filters.get("audience", audience), filters.get("withoutPersonalization", without_personalization)
     allowed, eff_status = check_access(audience, without_personalization), ("active" if status is None else status)
-    _need(eff_status in (*GLOSSARY_STATUSES, "all"))
-    _need(scope in (None, "all", *GLOSSARY_SCOPES) and not (scope == "vault" and scope_id is not None) and (scope_id is None or isinstance(scope_id, str)), "invalid_scope")
+    need(eff_status in (*GLOSSARY_STATUSES, "all"))
+    need(scope in (None, "all", *GLOSSARY_SCOPES) and not (scope == "vault" and scope_id is not None) and (scope_id is None or isinstance(scope_id, str)), "invalid_scope")
     eff_limit, eff_offset = (DEFAULT_SEARCH_LIMIT if limit is None else limit), (0 if offset is None else offset)
-    _need(type(eff_limit) is int and 1 <= eff_limit <= MAX_SEARCH_LIMIT and type(eff_offset) is int and eff_offset >= 0 and (query is None or isinstance(query, str)))
-    return (norm_term(query) if isinstance(query, str) and query.strip() else ""), str(eff_status), scope, scope_id, eff_limit, eff_offset, allowed
+    need(type(eff_limit) is int and 1 <= eff_limit <= MAX_SEARCH_LIMIT and type(eff_offset) is int and eff_offset >= 0 and (query is None or isinstance(query, str)))
+    return (norm_term(query) if isinstance(query, str) and query.strip() else ""), str(eff_status), scope, scope_id, eff_limit, eff_offset, allowed, (None if rec_id is None else validate_uuidv4(rec_id))
 
 
-def filter_glossary_rows(
-    book: GlossaryBook, query_spec: tuple[str, str, str | None, str | None, int, int, bool], *, status_key: str = "status",
-) -> tuple[list[dict[str, Any]], int, int | None]:
-    """Filter, sort, and paginate glossary item views by status/lifecycleStatus, scope, and query."""
-    q_norm, eff_status, scope, scope_id, eff_limit, eff_offset, _ = query_spec
-    rows = [v for rid in sorted(book.items) if (v := book.item_view(rid))
-            and (eff_status == "all" or v[status_key] == eff_status) and (scope in (None, "all") or v["scope"] == scope)
-            and (scope_id is None or v["scopeId"] == scope_id)
-            and (not q_norm or q_norm in norm_term(" ".join([v["term"], *v["aliases"], v["definition"], v["outputForm"] or "", v["question"] or ""])))]
-    rows.sort(key=lambda r: (norm_term(r["term"]), r["id"]))
+def filter_glossary_rows(book: GlossaryBook, query_spec: Sequence[Any], *, status_key: str = "status") -> tuple[list[dict[str, Any]], int, int | None]:
+    """Filter, sort, and paginate glossary item views and queue-only proposals."""
+    q_norm, eff_status, scope, scope_id, eff_limit, eff_offset, _ = query_spec[:7]
+    rec_id = query_spec[7] if len(query_spec) > 7 else None
+    if rec_id is not None:
+        if rec_id in book.items:
+            candidates = [book.item_view(rec_id)]
+        elif (q_hit := next((q for q in book.control["proposalsQueue"] if q.get("proposalId") == rec_id), None)) is not None:
+            candidates = [queue_proposal_view(book, q_hit)]
+        else:
+            candidates = []
+    else:
+        candidates = [book.item_view(rid) for rid in sorted(book.items)]
+        candidates.extend(queue_proposal_view(book, q) for q in book.control["proposalsQueue"] if str(q["proposalId"]) not in book.items)
+    rows: list[dict[str, Any]] = []
+    for v in candidates:
+        if not ((eff_status == "all" or v.get(status_key) == eff_status) and (scope in (None, "all") or v.get("scope") == scope) and (scope_id is None or v.get("scopeId") == scope_id)):
+            continue
+        if q_norm:
+            raw_al = v.get("aliases")
+            aliases = raw_al if isinstance(raw_al, (list, tuple)) else ()
+            hay = " ".join([str(v.get("term") or ""), *(str(a) for a in aliases), str(v.get("definition") or ""), str(v.get("outputForm") or ""), str(v.get("question") or "")])
+            if q_norm not in norm_term(hay):
+                continue
+        rows.append(v)
+    rows.sort(key=lambda r: (norm_term(str(r.get("term") or "")), str(r.get("id") or "")))
     total = len(rows)
     return rows[eff_offset : eff_offset + eff_limit], total, (eff_offset + eff_limit if eff_offset + eff_limit < total else None)
 
@@ -189,15 +277,17 @@ def prepare_proposal(book: GlossaryBook, change: Any, resolver: ScopeResolver) -
     """Validate proposal change, compute scope fingerprint, conflicts, and preview revision."""
     norm = validate_proposal_change(change)
     if norm["action"] == "save_term":
-        fp = _resolve_scope(resolver, norm["scope"], norm["scopeId"])
-        if norm["targetTermId"] is not None:
-            t_item = _get_item(book, norm["targetTermId"])
-            _need(book.status(t_item) != "needs_review", "needs_review")
+        fp = resolve_glossary_scope(resolver, norm["scope"], norm["scopeId"])
+        if (tid := norm["targetTermId"]) is not None:
+            t_item = get_glossary_item(book, tid)
+            need(book.status(t_item) != "needs_review", "needs_review")
+            need(t_item["status"] == "active" and not t_item.get("brokenScope"), "invalid_transition")
+            need(bool(norm["definition"]), "invalid_fields")
         conflicts = book.find_conflicts(norm["scope"], norm["scopeId"], norm["term"], norm["aliases"], exclude_id=norm["targetTermId"])
     else:
-        t_item = _get_item(book, tid := norm["targetTermId"])
-        _need(book.status(t_item) != "needs_review", "needs_review")
-        _need(t_item["status"] == "active" and not t_item.get("brokenScope"), "invalid_transition")
+        t_item = get_glossary_item(book, tid := norm["targetTermId"])
+        need(book.status(t_item) != "needs_review", "needs_review")
+        need(t_item["status"] == "active" and not t_item.get("brokenScope"), "invalid_transition")
         t_card, fp = book.cards[tid], str(t_item["scopeFingerprint"])
         existing = {norm_term(t_card["term"]), *(norm_term(a) for a in t_card["aliases"])}
         conflicts = book.find_conflicts(t_card["scope"], t_card["scopeId"], t_card["term"], norm["aliases"], exclude_id=tid)
@@ -205,12 +295,25 @@ def prepare_proposal(book: GlossaryBook, change: Any, resolver: ScopeResolver) -
     return norm, proposal_preview_revision(book.revision(), norm, fp), conflicts, fp
 
 
+def _same_proposal(q: Mapping[str, Any], norm: Mapping[str, Any]) -> bool:
+    if q.get("action") != norm["action"] or q.get("targetTermId") != norm["targetTermId"]:
+        return False
+    if [norm_term(str(a)) for a in q.get("aliases", ())] != [norm_term(a) for a in norm["aliases"]]:
+        return False
+    if q.get("question") != norm.get("question") or list(q.get("sources") or ()) != list(norm.get("sources") or ()):
+        return False
+    return True if norm["action"] == "add_alias" else (
+        norm_term(str(q.get("term", ""))) == norm_term(norm["term"]) and q.get("scope") == norm["scope"]
+        and q.get("scopeId") == norm["scopeId"] and q.get("definition") == norm["definition"] and q.get("outputForm") == norm.get("outputForm")
+    )
+
+
 def glossary_propose(
     root: Path | str, payload: Mapping[str, Any], *, channel: str = "cli",
     scope_resolver: ScopeResolver, now: str | None = None,
 ) -> dict[str, Any]:
     """Submit an idempotent agent glossary proposal into proposalsQueue (never activates)."""
-    _need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "revision", "requestId", "request_id", "change", "withoutPersonalization"}) and "change" in payload)
+    need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "revision", "requestId", "request_id", "change", "withoutPersonalization"}) and "change" in payload)
     if not check_access(payload.get("audience"), payload.get("withoutPersonalization", False)):
         return {"status": "disabled"}
     req_id, rev = validate_uuidv4(pick_alias_key(payload, "requestId", "request_id")), validate_hex64(payload.get("revision"))
@@ -218,232 +321,43 @@ def glossary_propose(
     vault_root = Path(root).expanduser().resolve()
     with storage.write_lock(vault_root):
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=False, use_lock=False)
-        _need(not book.fatal, "damaged")
+        need(not book.fatal, "damaged")
         if not book.control["enabled"] or not book.control["proposals"]:
             return {"status": "disabled"}
         if (gone_at := book.control["gone"].get(req_id)) is not None and is_fresh_retention(book.now, gone_at):
             return {"status": "gone"}
-        norm, expected_rev, _, fp = prepare_proposal(book, payload["change"], scope_resolver)
+        norm = validate_proposal_change(payload["change"])
         input_fp = glossary_digest({"audience": "owner", "change": norm, "revision": rev})
         if (rc := book.control["receipts"].get(req_id)) is not None:
-            _need(rc["fingerprint"] == input_fp, "conflict")
-            return {"status": "proposed", "id": rc["id"], "requestId": req_id, "revision": rc["revision"], "deduplicated": True}
-        _need(rev == expected_rev, "stale_revision")
-        _prune_retention(book)
-        _need(len(book.control["receipts"]) < MAX_RECEIPTS, "queue_full")
-        dedup_q = next((q for q in book.control["proposalsQueue"] if q["action"] == norm["action"] and q["targetTermId"] == norm["targetTermId"]
-                        and (q["action"] == "add_alias" or (norm_term(q["term"]) == norm_term(norm["term"]) and q["scope"] == norm["scope"] and q["scopeId"] == norm["scopeId"]))
-                        and [norm_term(a) for a in q["aliases"]] == [norm_term(a) for a in norm["aliases"]] and q["definition"] == norm.get("definition", q["definition"])), None)
-        if dedup_q is not None:
-            pid, rec_rev, dedup = str(dedup_q["proposalId"]), book.revisions.get(str(dedup_q["proposalId"]), expected_rev), True
+            need(rc["fingerprint"] == input_fp, "conflict")
+            return {"status": "proposed", "id": rc["id"], "requestId": req_id, "revision": rc["revision"], "deduplicated": True, "dataOnly": True}
+        norm, expected_rev, _, fp = prepare_proposal(book, payload["change"], scope_resolver)
+        need(rev == expected_rev, "stale_revision"); prune_glossary_retention(book)
+        need(len(book.control["receipts"]) < MAX_RECEIPTS, "queue_full")
+        if (dedup_q := next((q for q in book.control["proposalsQueue"] if _same_proposal(q, norm)), None)) is not None:
+            pid = str(dedup_q["proposalId"])
+            rec_rev, dedup = book.revisions.get(str(dedup_q["targetTermId"]) if dedup_q.get("targetTermId") is not None else pid, expected_rev), True
             book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
         else:
-            _need(len(book.control["proposalsQueue"]) < MAX_OPEN_PROPOSALS, "queue_full")
+            need(len(book.control["proposalsQueue"]) < MAX_OPEN_PROPOSALS, "queue_full")
             pid, dedup = str(uuid.uuid4()), False
-            if norm["action"] == "save_term":
-                c_data = {k: norm[k] for k in _CARD_KEYS}
-                book.stage_card(pid, c_data, _new_item(book, pid, "proposed", "agent_proposal", fp, via, "proposed", requestId=req_id))
-                rec_rev, q_row = book.revisions[pid], {"proposalId": pid, "action": "save_term", "targetTermId": norm["targetTermId"], **c_data, "requestId": req_id, "proposedAt": book.now}
+            if norm["action"] == "save_term" and norm["targetTermId"] is None:
+                c_data = {k: norm[k] for k in CARD_FIELD_KEYS}
+                book.stage_card(pid, c_data, new_glossary_item(book, pid, "proposed", "agent_proposal", fp, via, "proposed", requestId=req_id))
+                rec_rev = book.revisions[pid]
+                q_row = {"proposalId": pid, "action": "save_term", "targetTermId": None, **c_data, "requestId": req_id, "proposedAt": book.now}
+            elif norm["action"] == "save_term":
+                c_data, rec_rev = {k: norm[k] for k in CARD_FIELD_KEYS}, book.revisions[norm["targetTermId"]]
+                book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
+                q_row = {"proposalId": pid, "action": "save_term", "targetTermId": norm["targetTermId"], **c_data, "requestId": req_id, "proposedAt": book.now}
             else:
                 t_card, rec_rev = book.cards[norm["targetTermId"]], book.revisions[norm["targetTermId"]]
                 book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
-                q_row = {"proposalId": pid, "action": "add_alias", "targetTermId": norm["targetTermId"], "term": t_card["term"], "aliases": norm["aliases"], "definition": t_card["definition"],
-                         "outputForm": t_card["outputForm"], "question": norm["question"], "sources": norm["sources"], "scope": t_card["scope"], "scopeId": t_card["scopeId"], "requestId": req_id, "proposedAt": book.now}
+                q_row = {"proposalId": pid, "action": "add_alias", "targetTermId": norm["targetTermId"], "term": t_card["term"],
+                         "aliases": norm["aliases"], "definition": t_card["definition"], "outputForm": t_card["outputForm"],
+                         "question": norm["question"], "sources": norm["sources"], "scope": t_card["scope"], "scopeId": t_card["scopeId"],
+                         "requestId": req_id, "proposedAt": book.now}
             book.control["proposalsQueue"].append(q_row)
-        book.control["receipts"][req_id] = {"requestId": req_id, "id": pid, "action": norm["action"], "revision": rec_rev, "fingerprint": input_fp, "createdAt": book.now}
+        book.control["receipts"][req_id] = make_glossary_receipt(req_id, pid, norm["action"], rec_rev, input_fp, book.now, target_term_id=norm["targetTermId"])
         book.publish()
-        return {"status": "proposed", "id": pid, "requestId": req_id, "revision": rec_rev, "deduplicated": dedup}
-
-
-def _drop_q(book: GlossaryBook, pid: str) -> dict[str, Any] | None:
-    return next((dict(book.control["proposalsQueue"].pop(idx)) for idx, e in enumerate(book.control["proposalsQueue"]) if e["proposalId"] == pid), None)
-
-
-def _apply_save(book: GlossaryBook, payload: Mapping[str, Any], via: str, resolver: ScopeResolver) -> dict[str, Any]:
-    fields = validate_term_fields(payload, allow_empty_def_with_question=False)
-    fp = _resolve_scope(resolver, fields["scope"], fields["scopeId"])
-    if (raw_id := payload.get("id")) is not None:
-        rec_id = validate_uuidv4(raw_id)
-        item, meta = _get_item(book, rec_id), book.control["members"][rec_id]
-        _need(book.status(item) != "needs_review", "needs_review")
-        _need(item["status"] == "active", "invalid_transition")
-        _need(not (item.get("brokenScope") and fields["scope"] == meta["scope"] and fields["scopeId"] == meta["scopeId"]), "broken_scope")
-        book.assert_unique_active(fields["scope"], fields["scopeId"], fields["term"], fields["aliases"], exclude_id=rec_id)
-        item["updatedAt"], item["scopeFingerprint"] = book.now, fp
-        item.pop("brokenScope", None); item.pop("reviewedDigest", None)
-        item["events"].append({"type": "updated", "at": book.now, "via": via})
-        book.stage_card(rec_id, fields, item)
-        return _done(book, "save", rec_id)
-    book.assert_unique_active(fields["scope"], fields["scopeId"], fields["term"], fields["aliases"])
-    new_id = str(uuid.uuid4())
-    book.stage_card(new_id, fields, _new_item(book, new_id, "active", "owner_entry", fp, via, "created"))
-    return _done(book, "save", new_id)
-
-
-def _apply_accept(book: GlossaryBook, payload: Mapping[str, Any], via: str, resolver: ScopeResolver) -> dict[str, Any]:
-    pid = validate_uuidv4(payload.get("id") or payload.get("proposalId"))
-    if (q := next((row for row in book.control["proposalsQueue"] if row["proposalId"] == pid), None)) and q["action"] == "add_alias":
-        return {**_apply_merge_alias(book, {"targetTermId": q["targetTermId"], "aliases": payload.get("aliases", q["aliases"]), "proposalId": pid}, via), "action": "accept"}
-    item = _get_item(book, pid)
-    _need(book.status(item) != "needs_review", "needs_review")
-    _need(item["status"] == "proposed", "invalid_transition")
-    fields = validate_term_fields({**book.cards[pid], **{k: payload[k] for k in _CARD_KEYS if k != "question" and k in payload}, "question": payload.get("question")}, allow_empty_def_with_question=False)
-    fp = _resolve_scope(resolver, fields["scope"], fields["scopeId"])
-    book.assert_unique_active(fields["scope"], fields["scopeId"], fields["term"], fields["aliases"], exclude_id=pid)
-    _drop_q(book, pid)
-    item.update({"status": "active", "updatedAt": book.now, "approvedAt": book.now, "approvedVia": via, "scopeFingerprint": fp})
-    item.pop("brokenScope", None); item.pop("reviewedDigest", None)
-    item["events"].append({"type": "accepted", "at": book.now, "via": via})
-    book.stage_card(pid, fields, item)
-    return _done(book, "accept", pid)
-
-
-def _apply_merge_alias(book: GlossaryBook, payload: Mapping[str, Any], via: str) -> dict[str, Any]:
-    tid = validate_uuidv4(payload.get("targetTermId"))
-    item = _get_item(book, tid)
-    _need(book.status(item) != "needs_review", "needs_review")
-    _need(item["status"] == "active", "invalid_transition")
-    _need(bool(new_aliases := validate_aliases(payload.get("aliases"))))
-    card, merged = dict(book.cards[tid]), list(book.cards[tid]["aliases"])
-    t_norm, seen = norm_term(card["term"]), {norm_term(card["term"]), *(norm_term(a) for a in merged)}
-    for alias in new_aliases:
-        _need((ak := norm_term(alias)) != t_norm)
-        if ak not in seen:
-            seen.add(ak); merged.append(alias)
-    _need(len(merged) <= MAX_ALIASES)
-    src_id = validate_uuidv4(raw_src) if (raw_src := payload.get("sourceId") or payload.get("proposalId")) is not None else None
-    book.assert_unique_active(card["scope"], card["scopeId"], card["term"], merged, exclude_id=tid)
-    card["aliases"], item["updatedAt"] = merged, book.now
-    item.pop("reviewedDigest", None)
-    item["events"].append({"type": "merged_alias", "at": book.now, "via": via})
-    book.stage_card(tid, {k: card[k] for k in _CARD_KEYS}, item)
-    if src_id is not None and src_id != tid:
-        _drop_q(book, src_id)
-        if src_id in book.items and book.items[src_id]["status"] == "proposed":
-            s_card = book.card_fields(src_id)
-            _archive_state(book, src_id, book.items[src_id], s_card.get("scope", "vault"), s_card.get("scopeId"), via)
-    return _done(book, "merge_alias", tid)
-
-
-def _apply_archive_or_restore(book: GlossaryBook, payload: Mapping[str, Any], action: str, via: str, resolver: ScopeResolver) -> dict[str, Any]:
-    rec_id = validate_uuidv4(payload.get("id") or payload.get("proposalId"))
-    if action == "archive" and (q := _drop_q(book, rec_id)) is not None and q["action"] == "add_alias" and rec_id not in book.items:
-        book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
-        return {"changed": True, "action": "archive", "id": rec_id}
-    item = _get_item(book, rec_id)
-    _need(book.status(item) != "needs_review", "needs_review")
-    card = book.cards[rec_id]
-    if action == "archive":
-        _need(item["status"] != "archived", "invalid_transition")
-        _drop_q(book, rec_id)
-        _archive_state(book, rec_id, item, card["scope"], card["scopeId"], via)
-        return _done(book, "archive", rec_id)
-    _need(item["status"] == "archived", "invalid_transition")
-    _need(not item.get("brokenScope"), "broken_scope")
-    fp = _resolve_scope(resolver, card["scope"], card["scopeId"])
-    book.assert_unique_active(card["scope"], card["scopeId"], card["term"], card["aliases"], exclude_id=rec_id)
-    item.update({"status": "active", "updatedAt": book.now, "approvedAt": book.now, "approvedVia": via, "approvedDigest": item["digest"], "scopeFingerprint": fp})
-    item.pop("reviewedDigest", None)
-    item["events"].append({"type": "restored", "at": book.now, "via": via})
-    book.stage_state(rec_id, item, card["scope"], card["scopeId"])
-    return _done(book, "restore", rec_id)
-
-
-def _apply_reconcile(book: GlossaryBook, payload: Mapping[str, Any], via: str, resolver: ScopeResolver) -> dict[str, Any]:
-    rec_id, mode = validate_uuidv4(payload.get("id")), payload.get("mode")
-    _need(mode in GLOSSARY_RECONCILE_MODES)
-    item = _get_item(book, rec_id)
-    _need(rec_id in book.review or bool(item.get("brokenScope")) or rec_id in book.scope_mismatches, "invalid_transition")
-    raw_md = book.changes.get(cp := card_path(book.root, rec_id), book.raw.get(cp))
-    item.pop("brokenScope", None); book.review.discard(rec_id); book.scope_mismatches.discard(rec_id)
-    if mode == "accept_card":
-        if not isinstance(raw_md, bytes):
-            raise ValueError("missing")
-        parsed = parse_glossary_card(raw_md, expected_id=rec_id)
-        fields = validate_term_fields(parsed, allow_empty_def_with_question=(item["status"] != "active"))
-        fp, md_dig = _resolve_scope(resolver, parsed["scope"], parsed["scopeId"]), glossary_digest(raw_md)
-        if item["status"] == "active":
-            book.assert_unique_active(parsed["scope"], parsed["scopeId"], parsed["term"], parsed["aliases"], exclude_id=rec_id)
-            item.update({"approvedDigest": md_dig, "approvedAt": book.now, "approvedVia": via})
-            item.pop("reviewedDigest", None)
-        else:
-            item["reviewedDigest"] = md_dig
-        item.update({"digest": md_dig, "scopeFingerprint": fp, "updatedAt": book.now, "snapshot": fields})
-        item["events"].append({"type": "reconciled", "at": book.now, "via": via})
-        book.cards[rec_id] = parsed
-        book.stage_state(rec_id, item, parsed["scope"], parsed["scopeId"])
-    elif mode in ("restore_state", "rebind_scope"):
-        if mode == "restore_state":
-            if not isinstance(snap := item.get("snapshot"), dict):
-                raise ValueError("damaged")
-            fields = validate_term_fields(snap, allow_empty_def_with_question=_allow_empty_archived(item["status"], item))
-        else:
-            scope, scope_id = validate_scope(payload.get("scope", "vault"), pick_alias_key(payload, "scopeId", "scope_id"))
-            item["scopeFingerprint"] = _resolve_scope(resolver, scope, scope_id)
-            card = dict(book.cards.get(rec_id) or (_try_parse_card(raw_md, rec_id) or {}))
-            _need(bool(card), "missing")
-            fields = {**{k: card[k] for k in _CARD_KEYS[:6]}, "scope": scope, "scopeId": scope_id}
-        if item["status"] == "active":
-            book.assert_unique_active(fields["scope"], fields["scopeId"], fields["term"], fields["aliases"], exclude_id=rec_id)
-        item.pop("reviewedDigest", None); item["updatedAt"] = book.now
-        item["events"].append({"type": "reconciled", "at": book.now, "via": via})
-        book.stage_card(rec_id, fields, item)
-        if item["status"] == "archived" and item.get("approvedDigest") is None:
-            item["reviewedDigest"] = item["digest"]
-            book.stage_state(rec_id, item, fields["scope"], fields["scopeId"])
-    else:
-        _drop_q(book, rec_id)
-        prev_status, item["status"], item["updatedAt"] = item["status"], "archived", book.now
-        item["events"].append({"type": "archived", "at": book.now, "via": via})
-        if isinstance(raw_md, bytes) and (parsed_arch := _try_parse_card(raw_md, rec_id)) is not None:
-            item["digest"] = item["reviewedDigest"] = glossary_digest(raw_md)
-            item["snapshot"], book.cards[rec_id] = {k: parsed_arch[k] for k in _CARD_KEYS}, parsed_arch
-            book.stage_state(rec_id, item, parsed_arch["scope"], parsed_arch["scopeId"])
-        elif isinstance(snap := item.get("snapshot"), dict):
-            fields = validate_term_fields(snap, allow_empty_def_with_question=_allow_empty_archived(prev_status, item))
-            book.stage_card(rec_id, fields, item)
-            item["reviewedDigest"] = item["digest"]
-            book.stage_state(rec_id, item, fields["scope"], fields["scopeId"])
-        else:
-            raise ValueError("damaged")
-    return _done(book, "reconcile", rec_id)
-
-
-def _apply_forget(book: GlossaryBook, payload: Mapping[str, Any]) -> dict[str, Any]:
-    rec_id = validate_uuidv4(payload.get("id") or payload.get("proposalId"))
-    q_removed = _drop_q(book, rec_id)
-    _need(rec_id in book.items or q_removed is not None, "missing")
-    for store in (book.items, book.cards, book.inspected, book.revisions, book.control["members"]):
-        store.pop(rec_id, None)
-    book.review.discard(rec_id)
-    for p in (card_path(book.root, rec_id), state_path(book.root, rec_id)):
-        book.changes.pop(p, None)
-        if p in book.raw:
-            book.changes[p] = None
-    book.control["gone"][rec_id] = book.now
-    for req_id in [k for k, v in book.control["receipts"].items() if v["id"] == rec_id]:
-        book.control["gone"][req_id] = book.now
-        del book.control["receipts"][req_id]
-    _prune_retention(book)
-    book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
-    return {"changed": True, "action": "forget", "id": rec_id}
-
-
-def dispatch_owner_action(book: GlossaryBook, payload: Mapping[str, Any], via: str, resolver: ScopeResolver) -> dict[str, Any]:
-    """Apply an owner Glossary mutation in-memory onto GlossaryBook."""
-    _need((action := payload.get("action")) in GLOSSARY_OWNER_ACTIONS)
-    if action != "configure":
-        dispatch = {"save": lambda: _apply_save(book, payload, via, resolver), "accept": lambda: _apply_accept(book, payload, via, resolver),
-                    "merge_alias": lambda: _apply_merge_alias(book, payload, via), "reconcile": lambda: _apply_reconcile(book, payload, via, resolver), "forget": lambda: _apply_forget(book, payload)}
-        return dispatch[str(action)]() if str(action) in dispatch else _apply_archive_or_restore(book, payload, str(action), via, resolver)
-    keys = set(payload.keys()) - {"action"}
-    _need(bool(keys) and not (keys - {"enabled", "proposals"}))
-    changed = False
-    for flag in ("enabled", "proposals"):
-        if flag in payload:
-            _need(type(payload[flag]) is bool)
-            changed = changed or (book.control[flag] != payload[flag])
-            book.control[flag] = payload[flag]
-    if changed or not book.initialized:
-        book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
-    return {"changed": changed, "action": "configure", "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"])}
+        return {"status": "proposed", "id": pid, "requestId": req_id, "revision": rec_rev, "deduplicated": dedup, "dataOnly": True}

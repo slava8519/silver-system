@@ -41,8 +41,9 @@ DRIFT_CODES = frozenset({
     "receipt_source_path", "org.parent_cycle", "okr.source_unavailable", "gantt.source_unavailable",
     "completion.source_unavailable", "readiness.source_unavailable", "resolution.source_unavailable",
     "context.invalid_scope", "context.changed_card", "context.invalid_version",
-    "glossary.changed_card", "glossary.invalid_scope",
+    "glossary.changed_card", "glossary.invalid_scope", "glossary.state_mismatch",
     "personalization.glossary.changed_card", "personalization.glossary.invalid_scope",
+    "personalization.glossary.state_mismatch",
 })
 
 

@@ -5,7 +5,7 @@ import {
   buildTargetTitlesMap, describeContextError, mergeTargetTitles, mountContextPanel, renderContextProposalCard,
 } from "./context-panel.js";
 import {describeGlossaryError} from "./glossary-labels.js";
-import {mountGlossaryPanel, renderGlossaryProposalCard} from "./glossary-panel.js";
+import {mountGlossaryPanel, renderGlossaryInboxSection} from "./glossary-panel.js";
 
 function sectionNav(active, onSelect) {
   const nav = el("nav", {className: "ctx-section-nav", "aria-label": uiText("Разделы персонализации")});
@@ -74,26 +74,44 @@ export async function personalizationPage(view, params, api) {
   await refresh();
 }
 
+function queueError(err) {
+  if (!err) return null;
+  if (err.payload?.code || err.payload?.error) return err;
+  return err.status !== 403 && err.status !== 404 ? err : null;
+}
+
 export async function proposalInbox(view, api, binding) {
   if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0") return;
   const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
   const panel = node("section", "work-panel pref-library");
   view.append(panel);
-  let revision = 0;
+  let revision = 0, glOffset = 0;
+  const glLimit = 20;
+  let cachedAreas = {directions: [], projects: []};
 
   async function refresh(_action, result) {
     if (!panel.isConnected) return;
     const ticket = ++revision;
     try {
       const [glData, ctxData] = await Promise.all([
-        glossaryProposals({}, api, binding),
+        glossaryProposals({offset: glOffset, limit: glLimit}, api, binding).catch(error => ({_err: error})),
         ctxRequest("proposals").catch(error => ({_err: error})),
       ]);
       if (!panel.isConnected || ticket !== revision) return;
-      const glItems = Array.isArray(glData?.items) ? glData.items : [];
-      const ctxItems = (Array.isArray(ctxData?.items) ? ctxData.items : []).filter(item => item?.kind === "context_proposal");
-      const dirs = glData?.directions || [];
-      const projs = glData?.projects || [];
+      const glErr = queueError(glData?._err);
+      const ctxErr = queueError(ctxData?._err);
+      const glItems = !glErr && Array.isArray(glData?.items) ? glData.items : [];
+      if (!glErr && glOffset > 0 && !glItems.length && Number(glData?.total) > 0) {
+        glOffset = Math.max(0, Math.floor((glData.total - 1) / glLimit) * glLimit);
+        return refresh(_action, result);
+      }
+      if (!glErr && (glData?.directions?.length || glData?.projects?.length)) {
+        cachedAreas = {directions: glData.directions || [], projects: glData.projects || []};
+      }
+      const ctxItems = !ctxErr && Array.isArray(ctxData?.items)
+        ? ctxData.items.filter(item => item?.kind === "context_proposal")
+        : [];
+      const dirs = cachedAreas.directions, projs = cachedAreas.projects;
       const glCtx = {
         api, binding, refresh, revision: glData?.revision || "",
         directions: dirs, projects: projs, items: [],
@@ -104,27 +122,28 @@ export async function proposalInbox(view, api, binding) {
         targetTitles: mergeTargetTitles(buildTargetTitlesMap(dirs, projs), ctxData?.targetTitles),
         items: ctxItems, vault: "",
       };
-      const ctxErr = ctxData?._err && (
-        ctxData._err.payload?.code || ctxData._err.payload?.error
-        || (ctxData._err.status !== 403 && ctxData._err.status !== 404)
-      ) ? ctxData._err : null;
 
-      panel.hidden = !glItems.length && !ctxItems.length && !result && !ctxErr;
+      panel.hidden = !glItems.length && !ctxItems.length && !result && !ctxErr && !glErr;
       panel.replaceChildren(el("div", {className: "pref-bar"},
         node("h2", "work-heading", uiText("Предложения: навыки и словарь")),
         el("div", {className: "work-tools"},
           link(uiText("Ситуативные навыки"), "#personalization?section=context", "text-link"),
           link(uiText("Словарь"), "#personalization?section=glossary&status=proposed", "text-link"))));
-      if (glData && !glData.enabled && glItems.length) {
-        panel.append(node("p", "pref-caution", uiText("Словарь на паузе. Включите «Использовать словарь», чтобы подтверждённые термины применялись.")));
-      }
-      if (ctxData && !ctxData._err && !ctxData.enabled && ctxItems.length) {
+      if (ctxData && !ctxErr && !ctxData.enabled && ctxItems.length) {
         panel.append(node("p", "pref-caution", uiText("Ситуативные навыки на паузе. После принятия они не применятся, пока режим не включён.")));
       }
-      if (ctxErr) panel.append(notice(describeContextError(ctxErr)));
+      if (ctxErr) {
+        panel.append(el("div", {className: "gl-inbox-err"},
+          notice(describeContextError(ctxErr)),
+          button(uiText("Повторить"), "button button-secondary", () => refresh())));
+      }
       if (result) panel.append(el("p", {role: "status", className: "pref-saved"}, uiText("Изменения сохранены.")));
       for (const item of ctxItems) panel.append(renderContextProposalCard(ctxCtx, item));
-      for (const item of glItems) panel.append(renderGlossaryProposalCard(glCtx, item));
+      renderGlossaryInboxSection(panel, glCtx, glErr ? null : glData, glErr, {
+        offset: glOffset, limit: glLimit,
+        onPage: next => { glOffset = next; refresh(); },
+        onRetry: () => refresh(),
+      });
     } catch (error) {
       if (!panel.isConnected || ticket !== revision) return;
       panel.hidden = false;

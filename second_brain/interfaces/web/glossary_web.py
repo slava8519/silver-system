@@ -58,7 +58,7 @@ _ERROR_MESSAGES: dict[str, str] = {
 
 _GLOSSARY_ROUTES = frozenset({"view", "proposals", "lookup", "preview", "apply"})
 _OWNER_ACTIONS = frozenset({"save", "accept", "merge_alias", "archive", "restore", "reconcile", "forget", "configure"})
-_VIEW_KEYS = frozenset({"query", "scope", "scopeId", "status", "offset", "limit"})
+_VIEW_KEYS = frozenset({"id", "query", "scope", "scopeId", "status", "offset", "limit"})
 _PROPOSAL_KEYS = frozenset({"offset", "limit"})
 _LOOKUP_KEYS = frozenset({"terms", "term", "directionId", "projectId", "includeProposed"})
 _PREVIEW_KEYS = frozenset({"payload", "revision"})

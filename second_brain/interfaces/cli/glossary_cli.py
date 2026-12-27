@@ -11,7 +11,7 @@ from typing import Any, cast
 from ...vault import api as vault_api
 
 _MAX_STDIN_BYTES = 65536
-_ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check")
+_ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1")
 _SCOPE_CHOICES = ("vault", "direction", "project")
 _STATUS_CHOICES = ("active", "proposed", "archived", "all")
 
@@ -37,6 +37,7 @@ _EPILOGS: dict[str, str] = {
         '{"audience":"owner","requestId":"<uuidv4>"}'
     ),
     "check": "No stdin required:\n{}",
+    "migrate-v1": "Flags (preview by default; confirm mutation with --apply):\n{}",
 }
 
 _DEFAULT_FIELDS_HINT = (
@@ -67,6 +68,10 @@ _SCHEMA_HINTS: dict[str, str] = {
         "(requestId=uuidv4) or --request-id <uuidv4>"
     ),
     "check": "glossary check accepts no input payload",
+    "migrate-v1": (
+        "default runs read-only preview; --apply requires --backup-dir DIR; "
+        "--rollback DIR cannot be combined with --apply or --backup-dir"
+    ),
 }
 
 _SCOPE_HINT = (
@@ -242,6 +247,34 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
         epilog=_EPILOGS["check"],
     )
 
+    migrate = sub.add_parser(
+        "migrate-v1",
+        help="проверить или выполнить миграцию словаря P5 v1 в v2",
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_EPILOGS["migrate-v1"],
+    )
+    migrate.add_argument("--apply", action="store_true", help="применить миграцию после создания резервной копии")
+    migrate.add_argument("--backup-dir", metavar="DIR", help="каталог вне хранилища для резервной копии")
+    migrate.add_argument("--rollback", metavar="DIR", help="откатить миграцию по резервной копии")
+
+
+def _migrate_v1(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    apply_flag = bool(getattr(args, "apply", False))
+    backup_dir = getattr(args, "backup_dir", None)
+    rollback_dir = getattr(args, "rollback", None)
+    if rollback_dir is not None:
+        if not rollback_dir or apply_flag or backup_dir is not None:
+            raise ValueError("invalid_fields")
+        return _call_vault_glossary("glossary_migrate_v1_rollback", root, backup_dir=Path(rollback_dir))
+    if apply_flag:
+        if not backup_dir:
+            raise ValueError("invalid_fields")
+        return _call_vault_glossary("glossary_migrate_v1_apply", root, backup_dir=Path(backup_dir))
+    if backup_dir is not None:
+        raise ValueError("invalid_fields")
+    return _call_vault_glossary("glossary_migrate_v1_preview", root)
+
 
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Execute a `glossary` CLI subcommand."""
@@ -269,7 +302,9 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
             else:
                 raise ValueError("invalid_fields")
             return _call_vault_glossary("glossary_receipt", root, data)
-        return _call_vault_glossary("glossary_check", root)
+        if action == "check":
+            return _call_vault_glossary("glossary_check", root)
+        return _migrate_v1(root, args)
     except ValueError as exc:
         code = str(exc).split(":", 1)[0].strip()
         if code == "invalid_fields":

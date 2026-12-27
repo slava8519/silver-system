@@ -15,7 +15,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from second_brain.interfaces.web import guide_web
-from tools import build_package
+from tools import build_package, build_wheel
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -420,6 +420,85 @@ print("ISOLATED_OK")
                 text=True,
             )
             self.assertEqual(ed_docs.stdout.strip(), str((src / "docs").resolve()))
+
+    def test_clean_wheel_builder_ignores_stale_build_and_excludes_retired_p5_files(self) -> None:
+        if not build_wheel.find_uv():
+            check = subprocess.run(
+                [sys.executable, "-c", "import setuptools, wheel; assert int(setuptools.__version__.split('.')[0]) >= 61"],
+                capture_output=True,
+                text=True,
+            )
+            if check.returncode != 0:
+                self.skipTest("Neither uv nor setuptools>=61+wheel is available to build a PEP 621 wheel offline.")
+        with _temp_dir() as tmp:
+            src = tmp / "src"
+            src.mkdir()
+            _stage_source_copy(src)
+            for stale_rel in build_wheel.RETIRED_P5_PATHS:
+                stale = src / "build" / "lib" / stale_rel
+                stale.parent.mkdir(parents=True, exist_ok=True)
+                stale.write_text("# stale 1609ba2 artifact\n", encoding="utf-8")
+            dist = tmp / "dist"
+            report = build_wheel.build_clean_wheel(src, dist)
+            self.assertIsNone(report["requiresDist"])
+            self.assertEqual(report["retiredP5Files"], [])
+            wheel = Path(report["wheel"])
+            with ZipFile(wheel) as archive:
+                self.assertEqual(build_wheel.find_retired_p5_in_wheel(archive.namelist()), [])
+                metadata_name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+                metadata = Parser().parsestr(archive.read(metadata_name).decode("utf-8"))
+                self.assertIsNone(metadata.get_all("Requires-Dist"))
+
+            dirty_wheel = tmp / "dirty.whl"
+            with ZipFile(wheel) as src_z, ZipFile(dirty_wheel, "w") as dst_z:
+                for info in src_z.infolist():
+                    dst_z.writestr(info, src_z.read(info.filename))
+                dst_z.writestr(build_wheel.RETIRED_P5_PATHS[0], b"# leaked\n")
+            with self.assertRaisesRegex(ValueError, "Retired P5"):
+                build_wheel.inspect_wheel(dirty_wheel)
+
+    def test_wheel_upgrade_over_1609ba2_removes_all_retired_p5_files(self) -> None:
+        with _temp_dir() as tmp:
+            p5_src = tmp / "p5_src"
+            p5_src.mkdir()
+            (p5_src / "pyproject.toml").write_text(
+                '[build-system]\nrequires = ["setuptools>=61.0"]\nbuild-backend = "setuptools.build_meta"\n'
+                '[project]\nname = "second-brain"\nversion = "0.1.0"\nrequires-python = ">=3.9"\ndependencies = []\n'
+                '[tool.setuptools.packages.find]\ninclude = ["second_brain", "second_brain.*"]\nexclude = ["second_brain.web*"]\n'
+                '[tool.setuptools.package-data]\nsecond_brain = ["web/**"]\n',
+                encoding="utf-8",
+            )
+            (p5_src / "second_brain" / "personalization").mkdir(parents=True)
+            (p5_src / "second_brain" / "__init__.py").write_text("", encoding="utf-8")
+            (p5_src / "second_brain" / "personalization" / "__init__.py").write_text("", encoding="utf-8")
+            for rel in build_wheel.RETIRED_P5_PATHS:
+                target = p5_src / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("// retired P5\n" if rel.endswith(".js") else "# retired P5\n", encoding="utf-8")
+            old_dist = tmp / "old_dist"
+            old_dist.mkdir()
+            old_wheel = self._build_wheel(p5_src, old_dist)
+
+            new_dist = tmp / "new_dist"
+            new_wheel = Path(build_wheel.build_clean_wheel(ROOT, new_dist)["wheel"])
+
+            venv = tmp / "venv"
+            env = _clean_env()
+            subprocess.run([sys.executable, "-m", "venv", str(venv)], env=env, check=True, capture_output=True)
+            vpy = _venv_executable(venv, "python")
+            subprocess.run([str(vpy), "-m", "pip", "install", "--no-index", "--no-deps", str(old_wheel)], env=env, check=True, capture_output=True)
+            sp_dir = Path(subprocess.check_output(
+                [str(vpy), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], env=env, cwd=tmp, text=True,
+            ).strip())
+            for rel in build_wheel.RETIRED_P5_PATHS:
+                self.assertTrue((sp_dir / rel).is_file(), f"Missing P5 seed file before upgrade: {rel}")
+
+            subprocess.run(
+                [str(vpy), "-m", "pip", "install", "--upgrade", "--no-index", "--no-deps", str(new_wheel)],
+                env=env, cwd=tmp, check=True, capture_output=True,
+            )
+            for rel in build_wheel.RETIRED_P5_PATHS:
+                self.assertFalse((sp_dir / rel).exists(), f"Retired P5 file survived wheel upgrade: {rel}")
 
 
 if __name__ == "__main__":

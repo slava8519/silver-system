@@ -1,12 +1,15 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, labelled, node, notice, option} from "../shared/dom.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
-import {glossaryApply, glossaryLookup, glossaryPreview, glossaryView} from "../shared/api.js";
+import {glossaryApply, glossaryLookup, glossaryPreview} from "../shared/api.js";
 import {
   buildGlossaryPayload, buildScopeTitleMap, describeGlossaryError, formatLineList, formatScopeLabel,
   glossaryActions, glossaryConsequenceText, glossaryEditorTitle, glossaryReconcileModes,
-  glossaryScopeNames, glossaryStatuses, scopeCode,
+  glossaryScopeNames, glossaryStatuses, parseScopeCode, scopeCode,
 } from "./glossary-labels.js";
+import {
+  extractGlossarySnapshot, mountGlossaryMergePicker, renderGlossaryDiff, resolveGlossaryConflict,
+} from "./glossary-conflict.js";
 
 export function buildScopeSelect(name, directions = [], projects = [], initialCode = "vault", allLabel = "") {
   const select = el("select", {name});
@@ -27,7 +30,12 @@ export function buildScopeSelect(name, directions = [], projects = [], initialCo
     }
     select.append(group);
   }
-  select.value = initialCode || (allLabel ? "" : "vault");
+  const targetCode = initialCode || (allLabel ? "" : "vault");
+  if (targetCode && targetCode !== "vault" && targetCode.includes(":") && ![...select.options].some(o => o.value === targetCode)) {
+    const parsed = parseScopeCode(targetCode);
+    select.append(option(targetCode, `${glossaryScopeNames[parsed.scope] || parsed.scope} · ${parsed.scopeId}`));
+  }
+  select.value = targetCode;
   return select;
 }
 
@@ -36,9 +44,8 @@ function buildTermFormControls(fieldsBox, ctx, mode, item) {
   if (item?.question) {
     fieldsBox.append(el("p", {className: "pref-caution"}, `${uiText("Вопрос уточнения")}: ${item.question}`));
   }
-  const initialAliases = mode === "accept" && isAddAlias ? (item?.aliases || []) : (item?.aliases || []);
   const aliasesArea = el("textarea", {
-    name: "aliases", rows: 3, value: formatLineList(initialAliases),
+    name: "aliases", rows: 3, value: formatLineList(item?.aliases || []),
     placeholder: uiText("По одному варианту в строке…"),
   });
   if (isAddAlias) {
@@ -46,7 +53,10 @@ function buildTermFormControls(fieldsBox, ctx, mode, item) {
       node("p", "muted", `${uiText("Целевой термин")}: ${item?.term || item?.targetTermId || ""}`),
       labelled(uiText("Добавляемые алиасы / варианты ASR (по одному в строке)"), aliasesArea),
     );
-    return () => ({aliasesText: aliasesArea.value});
+    return {
+      read: () => ({aliasesText: aliasesArea.value}),
+      setValues: next => { if (next?.aliases !== undefined) aliasesArea.value = formatLineList(next.aliases); },
+    };
   }
   const termInput = el("input", {name: "term", required: true, maxLength: 96, value: item?.term || ""});
   const scopeSel = buildScopeSelect("scope", ctx.directions, ctx.projects, scopeCode(item?.scope, item?.scopeId));
@@ -70,54 +80,27 @@ function buildTermFormControls(fieldsBox, ctx, mode, item) {
     labelled(uiText("Как писать в отчётах (необязательно)"), outInput),
     labelled(uiText("Источники (необязательно)"), srcArea),
   );
-  return () => ({
-    term: termInput.value, scopeCode: scopeSel.value, aliasesText: aliasesArea.value,
-    definition: defArea.value, outputForm: outInput.value, sourcesText: srcArea.value,
-  });
-}
-
-function buildMergeAliasControls(fieldsBox, ctx, item, onReady) {
-  const defaultAliases = [];
-  if (item?.term) defaultAliases.push(item.term);
-  for (const a of item?.aliases || []) {
-    if (a && !defaultAliases.includes(a)) defaultAliases.push(a);
-  }
-  const targetSel = el("select", {name: "targetTermId", required: true});
-  const aliasesArea = el("textarea", {name: "aliases", required: true, rows: 3, value: formatLineList(defaultAliases)});
-  const statusNote = node("p", "muted", uiText("Загружаем подтверждённые термины…"));
-  const titleMap = buildScopeTitleMap(ctx.directions, ctx.projects);
-  const populate = terms => {
-    targetSel.replaceChildren();
-    const active = (terms || []).filter(t => t.status === "active" && t.id !== (item?.id || item?.proposalId));
-    if (!active.length) {
-      targetSel.append(option("", uiText("Нет подтверждённых терминов")));
-      statusNote.textContent = uiText("Сначала подтвердите или создайте хотя бы один термин.");
-      onReady(false);
-      return;
-    }
-    for (const t of active) {
-      targetSel.append(option(t.id, `${t.term} (${formatScopeLabel(t, titleMap)})`));
-    }
-    if (item?.targetTermId && active.some(t => t.id === item.targetTermId)) targetSel.value = item.targetTermId;
-    statusNote.textContent = "";
-    onReady(true);
+  return {
+    read: () => ({
+      term: termInput.value, scopeCode: scopeSel.value, aliasesText: aliasesArea.value,
+      definition: defArea.value, outputForm: outInput.value, sourcesText: srcArea.value,
+    }),
+    setValues: next => {
+      if (!next) return;
+      if (next.term !== undefined) termInput.value = next.term;
+      if (next.scope !== undefined) {
+        const code = scopeCode(next.scope, next.scopeId);
+        if (code !== "vault" && code.includes(":") && ![...scopeSel.options].some(o => o.value === code)) {
+          scopeSel.append(option(code, next.scopeId || code));
+        }
+        scopeSel.value = code;
+      }
+      if (next.aliases !== undefined) aliasesArea.value = formatLineList(next.aliases);
+      if (next.definition !== undefined) defArea.value = next.definition;
+      if (next.outputForm !== undefined) outInput.value = next.outputForm || "";
+      if (next.sources !== undefined) srcArea.value = formatLineList(next.sources);
+    },
   };
-  const preloaded = (ctx.items || []).filter(t => t.status === "active");
-  if (preloaded.length) populate(preloaded);
-  else {
-    onReady(false);
-    glossaryView({status: "active", limit: 100}, ctx.api, ctx.binding).then(res => {
-      if (targetSel.isConnected) populate(res?.items || []);
-    }).catch(err => {
-      if (targetSel.isConnected) statusNote.textContent = describeGlossaryError(err);
-    });
-  }
-  fieldsBox.append(
-    statusNote,
-    labelled(uiText("Целевой подтверждённый термин"), targetSel),
-    labelled(uiText("Добавляемые алиасы (по одному в строке)"), aliasesArea),
-  );
-  return () => ({targetTermId: targetSel.value, aliasesText: aliasesArea.value});
 }
 
 function buildReconcileControls(fieldsBox, ctx, item) {
@@ -145,22 +128,117 @@ function renderPreviewSummary(previewBox, mode, payload, res, ctx) {
       wrap.append(node("p", "pref-caution", msg));
     }
   }
-  const box = el("div", {className: "pref-example"});
-  box.append(node("strong", "", uiText("Предпросмотр изменения")));
+  if (mode === "forget" && res?.forgetPlan) {
+    const fp = res.forgetPlan;
+    const depCount = Array.isArray(fp.dependentProposals) ? fp.dependentProposals.length : (fp.deletedCount ?? 0);
+    const planBox = el("div", {className: "pref-example"});
+    planBox.append(
+      node("strong", "", uiText("Будет удалено безвозвратно")),
+      node("p", "", `${uiText("Термин")}: ${fp.term || res?.item?.term || payload?.id || ""}`),
+      node("p", "muted", `${uiText("Зависимых предложений: ")}${depCount}`),
+    );
+    wrap.append(planBox);
+  }
   const targetItem = res?.item || payload;
-  if (targetItem?.term) {
-    const scopeTxt = formatScopeLabel({scope: targetItem.scope || "vault", scopeId: targetItem.scopeId}, titleMap);
-    box.append(node("p", "", `${targetItem.term} · ${scopeTxt}`));
+  if (res?.before && mode !== "configure") {
+    wrap.append(
+      node("strong", "", uiText("Предпросмотр изменения")),
+      renderGlossaryDiff(uiText("Сейчас"), res.before, uiText("После"), targetItem, titleMap),
+    );
+  } else {
+    const box = el("div", {className: "pref-example"});
+    box.append(node("strong", "", uiText("Предпросмотр изменения")));
+    if (targetItem?.term) {
+      const scopeTxt = formatScopeLabel({scope: targetItem.scope || "vault", scopeId: targetItem.scopeId}, titleMap);
+      box.append(node("p", "", `${targetItem.term} · ${scopeTxt}`));
+    }
+    if (Array.isArray(targetItem?.aliases) && targetItem.aliases.length) {
+      box.append(node("p", "muted", `${uiText("Алиасы")}: ${targetItem.aliases.join(", ")}`));
+    }
+    if (targetItem?.definition) box.append(node("p", "", targetItem.definition));
+    if (targetItem?.outputForm) box.append(node("p", "muted", `${uiText("В отчётах")}: ${targetItem.outputForm}`));
+    if (targetItem?.question) box.append(node("p", "muted", `${uiText("Вопрос уточнения")}: ${targetItem.question}`));
+    if (Array.isArray(targetItem?.sources) && targetItem.sources.length) {
+      box.append(node("p", "muted", `${uiText("Источники")}: ${targetItem.sources.join(", ")}`));
+    }
+    if (mode === "configure") {
+      box.append(node("p", "", `${uiText("Словарь")}: ${payload.enabled ? uiText("Вкл") : uiText("Выкл")} · ${uiText("Предложения из чата")}: ${payload.proposals ? uiText("Вкл") : uiText("Выкл")}`));
+    }
+    wrap.append(box);
   }
-  if (Array.isArray(targetItem?.aliases) && targetItem.aliases.length) {
-    box.append(node("p", "muted", `${uiText("Алиасы")}: ${targetItem.aliases.join(", ")}`));
-  }
-  if (targetItem?.definition) box.append(node("p", "", targetItem.definition));
-  if (mode === "configure") {
-    box.append(node("p", "", `${uiText("Словарь")}: ${payload.enabled ? uiText("Вкл") : uiText("Выкл")} · ${uiText("Предложения из чата")}: ${payload.proposals ? uiText("Вкл") : uiText("Выкл")}`));
-  }
-  wrap.append(box);
   previewBox.append(wrap);
+}
+
+function showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error) {
+  invalidate(false);
+  previewBox.replaceChildren(notice(describeGlossaryError(error)));
+  const code = error?.payload?.code || error?.payload?.error || error?.message || "";
+  if (code !== "stale_revision" && code !== "conflict") return;
+  st.hadConflict = true;
+  const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
+    refreshBtn.disabled = true;
+    try {
+      const outcome = await resolveGlossaryConflict({
+        ctx, mode, item, previewBox, readDraft: readState,
+        applyDraft: next => termCtl?.setValues(next), getBase: () => st.baseSnapshot,
+        onRevision: rev => { st.revision = rev; },
+        onMerged: serverSnap => { st.baseSnapshot = serverSnap; invalidate(true); },
+      });
+      if (!previewBox.isConnected) return;
+      st.blocked = outcome?.ok === false;
+      if (!st.blocked) invalidate(true);
+      else syncButtons();
+    } catch (err) {
+      if (previewBox.isConnected) previewBox.replaceChildren(notice(describeGlossaryError(err)));
+    }
+  });
+  previewBox.append(refreshBtn);
+}
+
+async function runEditorPreview(st, ctx, mode, item, form, previewBox, readState, termCtl, syncButtons, invalidate) {
+  if (st.previewing || st.applying || !st.ready || st.blocked || !form.reportValidity()) return;
+  const seqAtStart = st.editSeq, mySeq = ++st.previewSeq;
+  const payload = buildGlossaryPayload(mode, readState(), item), payloadKey = JSON.stringify(payload);
+  st.previewing = true;
+  invalidate(false);
+  previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
+  try {
+    const res = await glossaryPreview({payload, revision: st.revision}, ctx.api, ctx.binding);
+    if (!form.isConnected || mySeq !== st.previewSeq) return;
+    if (seqAtStart !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== payloadKey) {
+      previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменение» снова.")));
+      return;
+    }
+    st.revision = res.revision || st.revision;
+    st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.revision, token: res.token};
+    renderPreviewSummary(previewBox, mode, payload, res, ctx);
+  } catch (error) {
+    if (form.isConnected && mySeq === st.previewSeq) showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error);
+  } finally {
+    if (mySeq === st.previewSeq) { st.previewing = false; if (form.isConnected) syncButtons(); }
+  }
+}
+
+async function runEditorApply(st, ctx, mode, item, form, previewBox, readState, termCtl, session, syncButtons, invalidate, ev) {
+  if (st.previewing || st.applying || st.blocked || !st.reviewed || (ev && ev.isTrusted === false)) return;
+  if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== st.reviewed.payloadKey) {
+    invalidate(false);
+    return;
+  }
+  st.applying = true;
+  syncButtons();
+  try {
+    const result = await glossaryApply({payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token}, ctx.api, ctx.binding);
+    if (result?.revision) ctx.revision = result.revision;
+    st.dirty = false; st.saved = true;
+    await ctx.refresh?.(mode, result);
+    session.close();
+  } catch (error) {
+    if (form.isConnected) showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error);
+  } finally {
+    st.applying = false;
+    if (form.isConnected) syncButtons();
+  }
 }
 
 export function openGlossaryEditor(ctx, mode, item = null) {
@@ -172,14 +250,12 @@ export function openGlossaryEditor(ctx, mode, item = null) {
   form.append(fieldsBox);
 
   const st = {
-    dirty: false, previewing: false, applying: false, ready: true,
-    editSeq: 0, previewSeq: 0, reviewed: null, revision: ctx.revision || "",
+    dirty: false, previewing: false, applying: false, ready: true, blocked: false,
+    hadConflict: false, saved: false, editSeq: 0, previewSeq: 0, reviewed: null,
+    revision: ctx.revision || "",
+    baseSnapshot: ["edit", "accept"].includes(mode)
+      ? extractGlossarySnapshot(item, item?.action === "add_alias" ? "add_alias" : "edit") : null,
   };
-  let readState = () => item || {};
-  if (["create", "edit", "accept"].includes(mode)) readState = buildTermFormControls(fieldsBox, ctx, mode, item);
-  else if (mode === "merge_alias") readState = buildMergeAliasControls(fieldsBox, ctx, item, flag => { st.ready = flag; });
-  else if (mode === "reconcile") readState = buildReconcileControls(fieldsBox, ctx, item);
-
   const previewBox = el("div", {className: "pref-preview", role: "status"});
   const previewBtn = button(uiText("Проверить изменение"), "button button-secondary");
   const applyLabel = glossaryActions[mode === "create" || mode === "edit" ? "save" : mode] || uiText("Применить");
@@ -187,87 +263,27 @@ export function openGlossaryEditor(ctx, mode, item = null) {
   const cancelBtn = button(uiText("Отменить"), "button button-secondary", () => session.requestClose());
   previewBtn.dataset.glPreview = mode;
   applyBtn.dataset.glApply = mode;
-  form.append(previewBox, el("div", {className: "work-tools"}, cancelBtn, previewBtn, applyBtn));
-  form.addEventListener("submit", ev => ev.preventDefault());
 
   const syncButtons = () => {
     const busy = st.previewing || st.applying;
-    previewBtn.disabled = busy || !st.ready;
-    applyBtn.disabled = busy || !st.ready || !st.reviewed || st.reviewed.editSeq !== st.editSeq;
+    previewBtn.disabled = busy || !st.ready || st.blocked;
+    applyBtn.disabled = busy || !st.ready || st.blocked || !st.reviewed || st.reviewed.editSeq !== st.editSeq;
     cancelBtn.disabled = st.applying;
   };
-  const invalidate = (bump = true) => {
-    if (bump) st.editSeq += 1;
-    st.reviewed = null;
-    syncButtons();
-  };
-  const showError = error => {
-    invalidate(false);
-    previewBox.replaceChildren(notice(describeGlossaryError(error)));
-    const code = error?.payload?.code || error?.payload?.error || error?.message || "";
-    if (code === "stale_revision") {
-      const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
-        refreshBtn.disabled = true;
-        try {
-          const fresh = await glossaryView({limit: 1}, ctx.api, ctx.binding);
-          if (fresh?.revision) st.revision = ctx.revision = fresh.revision;
-          invalidate(true);
-          previewBox.replaceChildren(node("p", "muted", uiText("Ревизия обновлена. Нажмите «Проверить изменение».")));
-        } catch (err) {
-          if (previewBox.isConnected) previewBox.replaceChildren(notice(describeGlossaryError(err)));
-        }
-      });
-      previewBox.append(refreshBtn);
-    }
-  };
-  const runPreview = async () => {
-    if (st.previewing || st.applying || !st.ready || !form.reportValidity()) return;
-    const seqAtStart = st.editSeq, mySeq = ++st.previewSeq;
-    const payload = buildGlossaryPayload(mode, readState(), item);
-    const payloadKey = JSON.stringify(payload);
-    st.previewing = true;
-    invalidate(false);
-    previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
-    try {
-      const res = await glossaryPreview({payload, revision: st.revision}, ctx.api, ctx.binding);
-      if (!form.isConnected || mySeq !== st.previewSeq) return;
-      if (seqAtStart !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== payloadKey) {
-        previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменение» снова.")));
-        return;
-      }
-      st.revision = res.revision || st.revision;
-      st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.revision, token: res.token};
-      renderPreviewSummary(previewBox, mode, payload, res, ctx);
-    } catch (error) {
-      if (form.isConnected && mySeq === st.previewSeq) showError(error);
-    } finally {
-      if (mySeq === st.previewSeq) { st.previewing = false; if (form.isConnected) syncButtons(); }
-    }
-  };
-  const runApply = async ev => {
-    if (st.previewing || st.applying || !st.reviewed || (ev && ev.isTrusted === false)) return;
-    if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== st.reviewed.payloadKey) {
-      invalidate(false);
-      return;
-    }
-    st.applying = true;
-    syncButtons();
-    try {
-      const result = await glossaryApply({
-        payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token,
-      }, ctx.api, ctx.binding);
-      if (result?.revision) ctx.revision = result.revision;
-      st.dirty = false;
-      await ctx.refresh?.(mode, result);
-      session.close();
-    } catch (error) {
-      if (form.isConnected) showError(error);
-    } finally {
-      st.applying = false;
-      if (form.isConnected) syncButtons();
-    }
-  };
+  const invalidate = (bump = true) => { if (bump) st.editSeq += 1; st.reviewed = null; syncButtons(); };
 
+  let termCtl = null, readState = () => item || {};
+  if (["create", "edit", "accept"].includes(mode)) {
+    termCtl = buildTermFormControls(fieldsBox, ctx, mode, item);
+    readState = termCtl.read;
+  } else if (mode === "merge_alias") {
+    readState = mountGlossaryMergePicker(fieldsBox, ctx, item, flag => { st.ready = flag; syncButtons(); });
+  } else if (mode === "reconcile") {
+    readState = buildReconcileControls(fieldsBox, ctx, item);
+  }
+
+  form.append(previewBox, el("div", {className: "work-tools"}, cancelBtn, previewBtn, applyBtn));
+  form.addEventListener("submit", ev => ev.preventDefault());
   const session = openEditorDialog({
     title: glossaryEditorTitle(mode, item),
     context: ctx.vault || "",
@@ -276,17 +292,19 @@ export function openGlossaryEditor(ctx, mode, item = null) {
     trigger: ctx.trigger,
     isDirty: () => st.dirty,
     isBusy: () => st.previewing || st.applying,
+    onClose: () => { if (st.hadConflict && !st.saved) ctx.refresh?.(); },
   });
   syncButtons();
-  form.addEventListener("input", () => { st.dirty = true; invalidate(true); });
+  const triggerPreview = () => runEditorPreview(st, ctx, mode, item, form, previewBox, readState, termCtl, syncButtons, invalidate);
+  form.addEventListener("input", ev => { if (ev.target?.name !== "targetTermSearch") { st.dirty = true; invalidate(true); } });
   form.addEventListener("change", ev => {
-    st.dirty = true;
-    invalidate(true);
-    if (mode === "reconcile" && ev.target?.name === "reconcileMode") runPreview();
+    if (ev.target?.name === "targetTermSearch") return;
+    st.dirty = true; invalidate(true);
+    if (mode === "reconcile" && ev.target?.name === "reconcileMode") triggerPreview();
   });
-  previewBtn.addEventListener("click", runPreview);
-  applyBtn.addEventListener("click", runApply);
-  if (["archive", "restore", "reconcile", "forget", "configure"].includes(mode)) runPreview();
+  previewBtn.addEventListener("click", triggerPreview);
+  applyBtn.addEventListener("click", ev => runEditorApply(st, ctx, mode, item, form, previewBox, readState, termCtl, session, syncButtons, invalidate, ev));
+  if (["archive", "restore", "reconcile", "forget", "configure"].includes(mode)) triggerPreview();
   return session;
 }
 
@@ -331,26 +349,16 @@ export function openGlossaryLookupModal(ctx) {
       const res = await glossaryLookup(query, ctx.api, ctx.binding);
       if (mySeq !== seq || !form.isConnected) return;
       resultsBox.replaceChildren();
-      if (res.status === "none") {
-        resultsBox.append(node("p", "muted", uiText("Словарь пуст — совпадений нет.")));
-        return;
-      }
+      if (res.status === "none") { resultsBox.append(node("p", "muted", uiText("Словарь пуст — совпадений нет."))); return; }
       const matches = Array.isArray(res.matches) ? res.matches : [];
-      if (!matches.length) {
-        resultsBox.append(node("p", "muted", uiText("Совпадений в выбранной области не найдено.")));
-        return;
-      }
+      if (!matches.length) { resultsBox.append(node("p", "muted", uiText("Совпадений в выбранной области не найдено."))); return; }
       for (const m of matches) {
         const card = el("div", {className: "gl-lookup-item", dataset: {status: m.status}});
-        const head = el("div", {className: "ctx-badges"},
-          node("strong", "", m.term),
-          node("span", "gl-badge", glossaryStatuses[m.status] || m.status),
+        card.append(el("div", {className: "ctx-badges"},
+          node("strong", "", m.term), node("span", "gl-badge", glossaryStatuses[m.status] || m.status),
           node("span", "muted", m.matchedBy === "alias" ? uiText("совпало по алиасу") : uiText("совпало по термину")),
-          node("span", "muted", formatScopeLabel(m, titleMap)));
-        card.append(head);
-        if (m.status === "proposed") {
-          card.append(node("p", "pref-caution", uiText("Кандидат на уточнении — ИИ не должен угадывать и нормализовать его автоматически.")));
-        }
+          node("span", "muted", formatScopeLabel(m, titleMap))));
+        if (m.status === "proposed") card.append(node("p", "pref-caution", uiText("Кандидат на уточнении — ИИ не должен угадывать и нормализовать его автоматически.")));
         if (m.definition) card.append(node("p", "", m.definition));
         if (m.outputForm) card.append(node("p", "muted", `${uiText("В отчётах")}: ${m.outputForm}`));
         if (m.question) card.append(node("p", "muted", `${uiText("Вопрос")}: ${m.question}`));

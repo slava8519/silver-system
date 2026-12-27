@@ -8,13 +8,19 @@ import {
   GLOSSARY_RECONCILE_MODES, GLOSSARY_SCOPES, GLOSSARY_STATUSES, buildGlossaryPayload, buildScopeTitleMap,
   describeGlossaryError, emptyGlossaryMessage, formatAliasesPreview, formatGlossaryDateTime,
   formatLineList, formatScopeLabel, glossaryActions, glossaryCardPath, glossaryConsequenceText,
-  glossaryEditorTitle, glossaryOrigins, glossaryReconcileModes, glossaryScopeNames,
-  glossaryStatuses, glossaryTabLabels, parseLineList, parseScopeCode, scopeCode,
+  glossaryEditorTitle, glossaryFieldLabels, glossaryOrigins, glossaryReconcileModes, glossaryScopeNames,
+  glossaryStatuses, glossaryTabLabels, isQueueOnlyProposal, parseLineList, parseScopeCode, scopeCode,
 } from "../second_brain/web/personalization/glossary-labels.js";
+import {
+  checkGlossaryConflictStatus, extractGlossarySnapshot, mergeGlossaryFields, mountGlossaryMergePicker,
+  renderGlossaryConflictResolution, renderGlossaryDiff, resolveGlossaryConflict,
+} from "../second_brain/web/personalization/glossary-conflict.js";
 import {
   buildScopeSelect, openGlossaryEditor, openGlossaryLookupModal,
 } from "../second_brain/web/personalization/glossary-editor.js";
-import {mountGlossaryPanel, renderGlossaryProposalCard} from "../second_brain/web/personalization/glossary-panel.js";
+import {
+  mountGlossaryPanel, renderGlossaryInboxSection, renderGlossaryProposalCard,
+} from "../second_brain/web/personalization/glossary-panel.js";
 import {personalizationPage, proposalInbox} from "../second_brain/web/personalization/panel.js";
 import {quickCommands} from "../second_brain/web/app/command-palette.js";
 import {parentView} from "../second_brain/web/app/workspace-navigation.js";
@@ -167,7 +173,8 @@ test("glossary-editor builds payloads, drives preview->apply, preserves draft on
     await flush();
     await doc.body.querySelector('[data-gl-apply="create"]').click();
     await flush();
-    assert.equal(refreshed, 1);
+    // GL-A03: resolveGlossaryConflict refreshes table/revision on stale_revision, then apply refreshes again.
+    assert.equal(refreshed, 2);
 
     lookupSession = openGlossaryLookupModal(ctx);
     assert.ok(lookupSession);
@@ -398,6 +405,287 @@ test("glossary-editor handles accept add_alias, merge_alias async load, reconcil
     await flush();
     assert.match(doc.body.querySelector(".gl-lookup-results").textContent, /lookup fail/);
     session.close();
+  } finally {
+    session?.close();
+    cleanup();
+  }
+});
+
+test("glossary-conflict 3-way merge, status checks, diff, forgetPlan, and stale_revision edit/accept flows", async () => {
+  const base = {
+    term: "Release Gate", scope: "direction", scopeId: "d-it",
+    aliases: ["РГ"], definition: "Старое описание", outputForm: "", sources: [],
+  };
+  const server = {
+    term: "Release Gate", scope: "direction", scopeId: "d-it",
+    aliases: ["РГ", "rg"], definition: "Серверное описание", outputForm: "Release Gate", sources: ["Notes/S.md"],
+  };
+  const draft = {
+    term: "Release Gate", scope: "vault", scopeId: null,
+    aliases: ["РГ"], definition: "Моё описание", outputForm: "", sources: [],
+  };
+
+  const snap = extractGlossarySnapshot(base);
+  assert.equal(snap.scope, "direction");
+  assert.deepEqual(extractGlossarySnapshot({action: "add_alias", aliases: ["а1"]}, "accept"), {aliases: ["а1"]});
+
+  const merged = mergeGlossaryFields(base, server, draft, "edit");
+  assert.equal(merged.hasConflicts, true);
+  assert.deepEqual(merged.conflicts.map(c => c.field), ["definition"]);
+  assert.deepEqual(merged.autoMerged.map(m => m.field), ["aliases", "outputForm", "sources"]);
+  assert.equal(merged.merged.scope, "vault");
+  assert.equal(merged.merged.scopeId, null);
+  assert.equal(merged.merged.outputForm, "Release Gate");
+  assert.deepEqual(merged.merged.sources, ["Notes/S.md"]);
+
+  assert.equal(checkGlossaryConflictStatus(null).status, "missing");
+  assert.equal(checkGlossaryConflictStatus({status: "needs_review"}).status, "needs_review");
+  assert.equal(checkGlossaryConflictStatus({status: "archived"}, "edit").status, "archived");
+  assert.equal(checkGlossaryConflictStatus({status: "active"}, "accept").status, "active");
+  assert.equal(checkGlossaryConflictStatus({status: "proposed", targetStatus: "needs_review"}, "accept").status, "needs_review");
+  assert.equal(checkGlossaryConflictStatus({status: "active"}, "edit").ok, true);
+
+  assert.equal(isQueueOnlyProposal({action: "add_alias"}), true);
+  assert.equal(glossaryCardPath({id: "p-1", action: "add_alias", targetTermId: "t-1"}), "Settings/Glossary/t-1.md");
+  assert.equal(glossaryCardPath({id: "p-1", action: "add_alias"}), null);
+  assert.equal(glossaryFieldLabels.outputForm, "В отчётах");
+  assert.equal(buildGlossaryPayload("edit", {
+    term: "Т", scopeCode: "vault", aliasesText: "", definition: "Оп", outputForm: "", sourcesText: "",
+  }, {id: "g-1"}).scopeId, null);
+  assert.equal(buildGlossaryPayload("accept", {
+    term: "Т", scopeCode: "vault", aliasesText: "", definition: "Оп", outputForm: "", sourcesText: "",
+  }, {id: "p-1"}).scopeId, null);
+
+  const {doc, cleanup} = installDOM();
+  let session = null;
+  try {
+    const titleMap = buildScopeTitleMap([{id: "d-it", title: "ИТ"}], []);
+    const diffEl = renderGlossaryDiff("Сейчас", base, "После", server, titleMap);
+    assert.match(diffEl.textContent, /Release Gate/);
+    assert.match(diffEl.textContent, /Notes\/S\.md/);
+
+    const previewBox = doc.createElement("div");
+    doc.body.append(previewBox);
+    const chosen = [];
+    renderGlossaryConflictResolution(previewBox, {
+      mergeResult: merged, serverSnapshot: server, draftSnapshot: merged.merged, titleMap,
+      onChoose: (field, which, val) => chosen.push([field, which, val]),
+    });
+    const srvBtn = previewBox.querySelectorAll(".ctx-conflict-choices button")[1];
+    srvBtn.click();
+    assert.equal(srvBtn.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(chosen, [["definition", "server", "Серверное описание"]]);
+    previewBox.remove();
+
+    // End-to-end stale_revision in edit mode via openGlossaryEditor + resolveGlossaryConflict + close refresh
+    let refreshCount = 0;
+    let failOnce = true;
+    const item = {id: "g-1", status: "active", ...base};
+    let serverRecord = {id: "g-1", status: "active", ...server};
+    const ctx = {
+      vault: "V", revision: "rev-1", directions: [{id: "d-it", title: "ИТ"}], projects: [], items: [item],
+      refresh: async () => { refreshCount += 1; },
+      api: async (ep, body) => {
+        if (ep === "glossary/view") return {revision: "rev-2", items: [serverRecord]};
+        if (ep === "glossary/preview") {
+          if (body.payload.action === "forget") {
+            return {
+              revision: body.revision, valid: true, token: "tok-f",
+              before: serverRecord, item: serverRecord,
+              forgetPlan: {id: "g-1", term: "Release Gate", dependentProposals: [{proposalId: "p-1"}], deletedCount: 1},
+            };
+          }
+          if (failOnce) {
+            failOnce = false;
+            const err = new Error("stale");
+            err.status = 409;
+            err.payload = {code: "stale_revision"};
+            throw err;
+          }
+          return {revision: body.revision, valid: true, token: "tok-2", before: serverRecord, item: body.payload};
+        }
+        if (ep === "glossary/apply") return {changed: true, revision: "rev-3", id: "g-1"};
+        return {};
+      },
+    };
+
+    session = openGlossaryEditor(ctx, "edit", item);
+    const defArea = doc.body.querySelector('textarea[name="definition"]');
+    defArea.value = "Моё описание";
+    defArea.dispatch("input");
+    await doc.body.querySelector('[data-gl-preview="edit"]').click();
+    await flush();
+    assert.match(doc.body.querySelector(".pref-preview").textContent, /Обновите ревизию/);
+
+    await doc.body.querySelector(".pref-preview button").click();
+    await flush();
+    assert.equal(ctx.revision, "rev-2");
+    assert.equal(doc.body.querySelector('input[name="outputForm"]').value, "Release Gate");
+    assert.equal(doc.body.querySelector('textarea[name="sources"]').value, "Notes/S.md");
+    doc.body.querySelectorAll("dialog .ctx-conflict-choices button")[1].click();
+    assert.equal(defArea.value, "Серверное описание");
+
+    await doc.body.querySelector('[data-gl-preview="edit"]').click();
+    await flush();
+    assert.match(doc.body.querySelector(".pref-preview").textContent, /Сейчас/);
+    assert.match(doc.body.querySelector(".pref-preview").textContent, /После/);
+    await doc.body.querySelector('[data-gl-apply="edit"]').click();
+    await flush();
+    assert.equal(refreshCount, 2);
+
+    // Blocked status on stale_revision + refresh on close without saving
+    serverRecord = {id: "g-1", status: "needs_review", ...server};
+    failOnce = true;
+    session = openGlossaryEditor(ctx, "edit", item);
+    await doc.body.querySelector('[data-gl-preview="edit"]').click();
+    await flush();
+    await doc.body.querySelector(".pref-preview button").click();
+    await flush();
+    assert.match(doc.body.querySelector(".pref-preview").textContent, /требует сверки/);
+    assert.equal(doc.body.querySelector('[data-gl-preview="edit"]').disabled, true);
+    session.close();
+    assert.equal(refreshCount, 4);
+
+    // forgetPlan preview
+    session = openGlossaryEditor(ctx, "forget", serverRecord);
+    await flush();
+    assert.match(doc.body.querySelector(".pref-preview").textContent, /Зависимых предложений: 1/);
+    session.close();
+
+    // Direct resolveGlossaryConflict for accept fallback to proposals
+    const box2 = doc.createElement("div");
+    doc.body.append(box2);
+    const rAcc = await resolveGlossaryConflict({
+      ctx: {
+        ...ctx,
+        api: async ep => ep === "glossary/proposals"
+          ? {revision: "rev-9", items: [{id: "p-9", proposalId: "p-9", action: "add_alias", status: "proposed", aliases: ["а1", "а2"]}]}
+          : {revision: "rev-8", items: []},
+      },
+      mode: "accept",
+      item: {id: "p-9", proposalId: "p-9", action: "add_alias", aliases: ["а1"]},
+      previewBox: box2,
+      readDraft: () => ({aliasesText: "а1"}),
+      applyDraft: () => {},
+      getBase: () => ({aliases: ["а1"]}),
+    });
+    assert.equal(rAcc.ok, true);
+    assert.deepEqual(rAcc.mergeResult.autoMerged.map(m => m.field), ["aliases"]);
+  } finally {
+    session?.close();
+    cleanup();
+  }
+});
+
+test("merge_alias search/pagination (101+ targets), Inbox pagination, and independent error/retry queues", async () => {
+  const {doc, cleanup} = installDOM();
+  let session = null;
+  try {
+    const viewQueries = [];
+    const page1 = Array.from({length: 50}, (_, i) => ({id: `t-${i}`, status: "active", term: `Term ${i}`, scope: "vault"}));
+    const page2 = [{id: "t-100", status: "active", term: "Target 101", scope: "vault"}];
+    const ctx = {
+      vault: "V", revision: "rev-1", directions: [], projects: [], items: [],
+      refresh: async () => {},
+      api: async (ep, body) => {
+        if (ep === "glossary/view") {
+          viewQueries.push(body);
+          if (body.query === "Target 101") return {revision: "rev-1", items: page2, nextOffset: null};
+          if (body.query === "empty") return {revision: "rev-1", items: [], nextOffset: null};
+          if (body.offset === 50) return {revision: "rev-1", items: page2, nextOffset: null};
+          return {revision: "rev-1", items: page1, nextOffset: 50};
+        }
+        return {};
+      },
+    };
+    session = openGlossaryEditor(ctx, "merge_alias", {id: "p-new", term: "Алиас101"});
+    await flush();
+    const previewBtn = doc.body.querySelector('[data-gl-preview="merge_alias"]');
+    assert.equal(previewBtn.disabled, false);
+    const moreBtn = doc.body.querySelector(".gl-picker-tools button");
+    assert.equal(moreBtn.hidden, false);
+    moreBtn.click();
+    await flush();
+    assert.ok(doc.body.querySelector('select[name="targetTermId"] option[value="t-100"]'));
+
+    const searchInput = doc.body.querySelector('input[name="targetTermSearch"]');
+    searchInput.value = "Target 101";
+    searchInput.dispatch("keydown", {key: "Enter"});
+    await flush();
+    assert.equal(doc.body.querySelector('select[name="targetTermId"]').value, "t-100");
+
+    searchInput.value = "empty";
+    searchInput.dispatch("keydown", {key: "Enter"});
+    await flush();
+    assert.equal(previewBtn.disabled, true);
+    assert.match(doc.body.textContent, /Нет подходящих подтверждённых терминов/);
+    session.close();
+
+    // Direct mountGlossaryMergePicker error branch
+    const fb = doc.createElement("div");
+    doc.body.append(fb);
+    let readyState = true;
+    mountGlossaryMergePicker(fb, {
+      ...ctx,
+      api: async () => { throw new Error("picker fail"); },
+    }, {id: "p-x", term: "X"}, flag => { readyState = flag; });
+    await flush();
+    assert.equal(readyState, false);
+    assert.match(fb.textContent, /picker fail/);
+
+    // Independent Inbox queues + pagination + needs_review target block
+    const inbox = doc.createElement("main");
+    doc.body.append(inbox);
+    let failGl = true;
+    const propOffsets = [];
+    const inboxApi = async (ep, body) => {
+      if (ep === "glossary/proposals") {
+        propOffsets.push(body?.offset ?? 0);
+        if (failGl) {
+          const e = new Error("damaged");
+          e.status = 409;
+          e.payload = {code: "damaged"};
+          throw e;
+        }
+        return {
+          enabled: true, proposals: true, revision: "r-p",
+          directions: [{id: "d-it", title: "ИТ"}], projects: [],
+          total: 21, offset: body?.offset ?? 0, limit: 20, nextOffset: (body?.offset ?? 0) === 0 ? 20 : null,
+          items: (body?.offset ?? 0) === 0
+            ? [{id: "p-1", proposalId: "p-1", action: "save_term", status: "proposed", scope: "direction", scopeId: "d-it", term: "Кандидат 1"}]
+            : [{id: "p-21", proposalId: "p-21", action: "add_alias", targetTermId: "t-brk", targetStatus: "needs_review", status: "proposed", scope: "vault", term: "ТТ", aliases: ["тт-2"]}],
+        };
+      }
+      if (ep === "personalization/context/proposals") {
+        return {
+          enabled: true, revision: "r-c",
+          items: [{id: "cp-1", kind: "context_proposal", status: "proposed", action: "save_skill", title: "Навык из чата", origin: "agent_proposal"}],
+        };
+      }
+      return {};
+    };
+    await proposalInbox(inbox, inboxApi, "b1");
+    assert.equal(inbox.querySelector("section").hidden, false);
+    assert.equal(inbox.querySelectorAll('[data-kind="context_proposal"]').length, 1);
+    assert.match(inbox.querySelector(".gl-inbox-err").textContent, /проверить целостность/);
+
+    failGl = false;
+    inbox.querySelector(".gl-inbox-err button").click();
+    await flush();
+    assert.equal(inbox.querySelectorAll(".gl-proposal-card").length, 1);
+    assert.ok(inbox.querySelector('[data-gl-inbox-pager="1"]'));
+    inbox.querySelector('[data-gl-inbox-pager="1"] button').click();
+    await flush();
+    assert.deepEqual(propOffsets, [0, 0, 20]);
+    assert.match(inbox.textContent, /Целевой термин требует сверки/);
+    assert.equal(inbox.querySelector(".gl-proposal-card button").disabled, true);
+
+    const errHost = doc.createElement("div");
+    doc.body.append(errHost);
+    let retried = 0;
+    renderGlossaryInboxSection(errHost, {directions: [], projects: []}, null, new Error("boom"), {onRetry: () => { retried += 1; }});
+    errHost.querySelector(".gl-inbox-err button").click();
+    assert.equal(retried, 1);
   } finally {
     session?.close();
     cleanup();

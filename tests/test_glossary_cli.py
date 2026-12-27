@@ -57,7 +57,8 @@ class GlossaryCLITests(unittest.TestCase):
         for parent_name in ("glossary", "personalization"):
             g_parser, subs = _find_glossary_subparsers(parent_name)
             self.assertEqual(g_parser.formatter_class, argparse.RawDescriptionHelpFormatter)
-            self.assertEqual(set(subs), {"lookup", "search", "preview", "propose", "receipt", "check"})
+            # GL-A16 added `migrate-v1` for deterministic P5 v1 -> v2 preview/apply/rollback.
+            self.assertEqual(set(subs), {"lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1"})
             for name, sub in subs.items():
                 self.assertEqual(sub.formatter_class, argparse.RawDescriptionHelpFormatter, (parent_name, name))
                 help_text = sub.format_help()
@@ -165,7 +166,7 @@ class GlossaryCLITests(unittest.TestCase):
 
         def fake_preview(_root: Path, payload: dict[str, Any]) -> dict[str, Any]:
             calls.append(("preview", payload))
-            return {"status": "preview", "revision": rev, "conflicts": [], "change": payload["change"]}
+            return {"status": "preview", "revision": rev, "dataOnly": True, "conflicts": [], "change": payload["change"]}
 
         def fake_propose(_root: Path, payload: dict[str, Any], *, channel: str = "cli") -> dict[str, Any]:
             calls.append(("propose", (payload, channel)))
@@ -209,6 +210,7 @@ class GlossaryCLITests(unittest.TestCase):
             prev_in = {"audience": "owner", "change": {"action": "save_term", "term": "Iso E Super", "definition": "Аромат", "scope": "vault"}}
             r_prev = run_cli(self.root, "glossary", "preview", "--stdin", stdin=json.dumps(prev_in), json_flag=True)
             self.assertEqual(r_prev.returncode, 0, r_prev.stderr)
+            self.assertIs(json.loads(r_prev.stdout).get("dataOnly"), True)
 
             prop_in = {"audience": "owner", "revision": rev, "requestId": rid, "change": prev_in["change"]}
             r_prop = run_cli(self.root, "personalization", "glossary", "propose", "--stdin", stdin=json.dumps(prop_in), json_flag=True)
@@ -305,6 +307,42 @@ class GlossaryCLITests(unittest.TestCase):
                 glossary_cli.run(self.root, argparse.Namespace(glossary_action="lookup", stdin=True))
         with self.assertRaisesRegex(ValueError, "^invalid_fields$"):
             personalization_cli.run(self.root, argparse.Namespace(command="personalization", action="unknown"))
+
+    def test_migrate_v1_cli_dispatch_validation_and_real_preview_data_only(self) -> None:
+        real_prev = run_cli(
+            self.root,
+            "glossary",
+            "preview",
+            "--stdin",
+            stdin=json.dumps({"audience": "owner", "change": {"action": "save_term", "term": "RG", "definition": "Release Gate", "scope": "vault"}}),
+            json_flag=True,
+        )
+        self.assertEqual(real_prev.returncode, 0, real_prev.stderr)
+        self.assertIs(json.loads(real_prev.stdout).get("dataOnly"), True)
+
+        calls: list[tuple[str, Any]] = []
+        with (
+            patch.object(vault_api, "glossary_migrate_v1_preview", lambda r: calls.append(("preview", r)) or {"status": "ok", "migratable": 0}, create=True),
+            patch.object(vault_api, "glossary_migrate_v1_apply", lambda r, *, backup_dir: calls.append(("apply", r, backup_dir)) or {"status": "ok", "migrated": 0}, create=True),
+            patch.object(vault_api, "glossary_migrate_v1_rollback", lambda r, *, backup_dir: calls.append(("rollback", r, backup_dir)) or {"status": "ok"}, create=True),
+        ):
+            r1 = run_cli(self.root, "glossary", "migrate-v1", json_flag=True)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            r2 = run_cli(self.root, "glossary", "migrate-v1", "--apply", "--backup-dir", "/tmp/bk-cli", json_flag=True)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            r3 = run_cli(self.root, "personalization", "glossary", "migrate-v1", "--rollback", "/tmp/bk-cli", json_flag=True)
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertEqual([c[0] for c in calls], ["preview", "apply", "rollback"])
+
+        for bad_args in (
+            ("glossary", "migrate-v1", "--apply"),
+            ("glossary", "migrate-v1", "--apply", "--rollback", "/tmp/bk"),
+            ("glossary", "migrate-v1", "--rollback", "/tmp/bk", "--backup-dir", "/tmp/bk2"),
+            ("glossary", "migrate-v1", "--backup-dir", "/tmp/bk"),
+        ):
+            res = run_cli(self.root, *bad_args, json_flag=True)
+            self.assertEqual(res.returncode, 1, bad_args)
+            self.assertTrue(res.stderr.startswith("invalid_fields:"), (bad_args, res.stderr))
 
 
 if __name__ == "__main__":

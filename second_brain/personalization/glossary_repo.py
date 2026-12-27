@@ -3,144 +3,54 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-import json, os, stat, unicodedata, uuid
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
+import uuid
 
 from ..core import storage
+from .glossary_cards import (
+    CARD_FIELD_KEYS, inspect_glossary_card, is_legacy_p5_glossary_card, norm_term,
+    parse_glossary_card, sanitize_card_fields, serialize_glossary_card, validate_term_fields,
+)
 from .glossary_model import (
-    GLOSSARY_CARDS_DIR, GLOSSARY_CHANNELS, GLOSSARY_CONTROL_PATH, GLOSSARY_EVENT_TYPES,
-    GLOSSARY_ORIGINS, GLOSSARY_PROPOSAL_ACTIONS, GLOSSARY_SCHEMA_VERSION, GLOSSARY_SCOPES,
-    GLOSSARY_STATE_DIR, GLOSSARY_STATUSES, UUIDV4_LOWER_RE,
-    glossary_digest, glossary_now_utc, inspect_glossary_card, is_legacy_p5_glossary_card,
-    norm_term, parse_glossary_card, parse_json_strict, parse_strict_utc, record_revision,
-    registry_revision, serialize_glossary_card, validate_aliases, validate_definition,
-    validate_hex64, validate_output_form, validate_question, validate_scope,
-    validate_sources, validate_term, validate_uuidv4,
+    GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH, GLOSSARY_SCHEMA_VERSION, GLOSSARY_STATE_DIR,
+    glossary_digest, glossary_now_utc, need, parse_strict_utc, record_revision,
+    registry_revision, scope_fingerprint,
+)
+from .glossary_schemas import (
+    IGNORED_NAMES as IGNORED_NAMES,
+    card_path as card_path,
+    count_legacy_p5_files as count_legacy_p5_files,
+    default_glossary_control as default_glossary_control,
+    has_glossary_presence as has_glossary_presence,
+    is_glossary_rel_path as is_glossary_rel_path,
+    parse_json_bytes as parse_json_bytes,
+    read_bytes_fast,
+    safe_inside_vault,
+    serialize_glossary_json as serialize_glossary_json,
+    state_path as state_path,
+    validate_control_dict as validate_control_dict,
+    validate_state_item as validate_state_item,
+    walk_glossary_dir,
 )
 
 ScopeResolver = Callable[[Mapping[str, Any]], Mapping[str, Any]]
-IGNORED_NAMES = frozenset({".DS_Store"})
-_QUEUE_KEYS = frozenset({"proposalId", "action", "targetTermId", "term", "aliases", "definition", "outputForm", "question", "sources", "scope", "scopeId", "requestId", "proposedAt"})
 
 
-def _need(ok: bool, err: str = "damaged") -> None:
-    if not ok:
-        raise ValueError(err)
-
-
-def is_glossary_rel_path(relative: str | PurePath) -> bool:
-    """Return True if relative path is inside Settings/Glossary or Settings/State/preferences/glossary."""
-    parts = [p.rstrip(" .").casefold() for p in PurePath(relative).parts]
-    return (len(parts) >= 2 and parts[:2] == ["settings", "glossary"]) or (len(parts) >= 4 and parts[:4] == ["settings", "state", "preferences", "glossary"])
-
-
-def card_path(root: Path, term_id: str) -> Path:
-    """Return Settings/Glossary/<id>.md path."""
-    return root / GLOSSARY_CARDS_DIR / f"{term_id}.md"
-
-
-def state_path(root: Path, term_id: str) -> Path:
-    """Return Settings/State/preferences/glossary/<id>.json path."""
-    return root / GLOSSARY_STATE_DIR / f"{term_id}.json"
-
-
-def default_glossary_control() -> dict[str, Any]:
-    """Return initial in-memory defaults for glossary/control.json."""
-    return {"schema_version": GLOSSARY_SCHEMA_VERSION, "enabled": True, "proposals": True, "generation": "",
-            "members": {}, "proposalsQueue": [], "receipts": {}, "gone": {}, "seal": ""}
-
-
-def serialize_glossary_json(data: Mapping[str, Any]) -> bytes:
-    """Serialize glossary state/control JSON deterministically."""
-    return (json.dumps(dict(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-
-
-def parse_json_bytes(raw: bytes) -> dict[str, Any]:
-    """Parse strict UTF-8 JSON object bytes without BOM, NUL, NaN, or duplicate keys."""
-    _need(not raw.startswith(b"\xef\xbb\xbf") and b"\x00" not in raw)
-    try:
-        parsed = parse_json_strict(raw.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ValueError("damaged") from exc
-    _need(isinstance(parsed, dict))
-    return dict(parsed)
-
-
-def _validate_queue_entry(entry: Any) -> None:
-    _need(isinstance(entry, dict) and set(entry.keys()) == _QUEUE_KEYS and entry["action"] in GLOSSARY_PROPOSAL_ACTIONS)
-    validate_uuidv4(entry["proposalId"], error_code="damaged")
-    if entry["targetTermId"] is not None:
-        validate_uuidv4(entry["targetTermId"], error_code="damaged")
-    try:
-        term = validate_term(entry["term"])
-        validate_aliases(entry["aliases"], term_norm=norm_term(term) if entry["action"] == "save_term" else None)
-        q = validate_question(entry["question"])
-        validate_definition(entry["definition"], allow_empty=bool(q is not None or entry["action"] == "add_alias"))
-        validate_output_form(entry["outputForm"])
-        validate_sources(entry["sources"])
-        validate_scope(entry["scope"], entry["scopeId"])
-    except ValueError as exc:
-        raise ValueError("damaged") from exc
-    validate_uuidv4(entry["requestId"], error_code="damaged")
-    parse_strict_utc(entry["proposedAt"], error_code="damaged")
-
-
-def validate_control_dict(ctrl: dict[str, Any]) -> None:
-    """Validate glossary/control.json schema and SHA-256 seal."""
-    _need(set(ctrl.keys()) == {"schema_version", "enabled", "proposals", "generation", "members", "proposalsQueue", "receipts", "gone", "seal"})
-    _need(type(ctrl["schema_version"]) is int and ctrl["schema_version"] == GLOSSARY_SCHEMA_VERSION and type(ctrl["enabled"]) is bool and type(ctrl["proposals"]) is bool)
-    validate_uuidv4(ctrl["generation"], error_code="damaged")
-    _need(isinstance(ctrl["members"], dict) and isinstance(ctrl["proposalsQueue"], list) and isinstance(ctrl["receipts"], dict) and isinstance(ctrl["gone"], dict))
-    for mid, meta in ctrl["members"].items():
-        validate_uuidv4(mid, error_code="damaged")
-        _need(isinstance(meta, dict) and set(meta.keys()) == {"status", "scope", "scopeId"} and meta["status"] in GLOSSARY_STATUSES and meta["scope"] in GLOSSARY_SCOPES)
-        try:
-            validate_scope(meta["scope"], meta["scopeId"])
-        except ValueError as exc:
-            raise ValueError("damaged") from exc
-    for q_entry in ctrl["proposalsQueue"]:
-        _validate_queue_entry(q_entry)
-    for req_id, rc in ctrl["receipts"].items():
-        validate_uuidv4(req_id, error_code="damaged")
-        _need(isinstance(rc, dict) and set(rc.keys()) == {"requestId", "id", "action", "revision", "fingerprint", "createdAt"} and rc["requestId"] == req_id and rc["action"] in GLOSSARY_PROPOSAL_ACTIONS)
-        validate_uuidv4(rc["id"], error_code="damaged")
-        validate_hex64(rc["revision"], error_code="damaged")
-        validate_hex64(rc["fingerprint"], error_code="damaged")
-        parse_strict_utc(rc["createdAt"], error_code="damaged")
-    for gone_id, at in ctrl["gone"].items():
-        validate_uuidv4(gone_id, error_code="damaged")
-        parse_strict_utc(at, error_code="damaged")
-    validate_hex64(ctrl["seal"], error_code="damaged")
-    _need(ctrl["seal"] == glossary_digest({k: v for k, v in ctrl.items() if k != "seal"}))
-
-
-def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
-    """Validate Settings/State/preferences/glossary/<uuidv4>.json schema."""
-    req = {"schema_version", "id", "status", "origin", "createdAt", "updatedAt", "approvedAt", "approvedVia", "digest", "approvedDigest", "scopeFingerprint", "events"}
-    keys = set(item.keys())
-    _need(not (req - keys) and not (keys - (req | {"requestId", "reviewedDigest", "brokenScope", "snapshot"})))
-    _need(type(item["schema_version"]) is int and item["schema_version"] == GLOSSARY_SCHEMA_VERSION and item["id"] == expected_id)
-    validate_uuidv4(expected_id, error_code="damaged")
-    _need(item["status"] in GLOSSARY_STATUSES and item["origin"] in GLOSSARY_ORIGINS)
-    parse_strict_utc(item["createdAt"], error_code="damaged")
-    parse_strict_utc(item["updatedAt"], error_code="damaged")
-    if item["approvedAt"] is not None:
-        parse_strict_utc(item["approvedAt"], error_code="damaged")
-    _need(item["approvedVia"] is None or item["approvedVia"] in ("owner_web", "owner_cli", "migration"))
-    validate_hex64(item["digest"], error_code="damaged")
-    if item["approvedDigest"] is not None:
-        validate_hex64(item["approvedDigest"], error_code="damaged")
-    validate_hex64(item["scopeFingerprint"], error_code="damaged")
-    _need(isinstance(events := item["events"], list) and bool(events))
-    for ev in events:
-        _need(isinstance(ev, dict) and set(ev.keys()) == {"type", "at", "via"} and ev["type"] in GLOSSARY_EVENT_TYPES and ev["via"] in GLOSSARY_CHANNELS)
-        parse_strict_utc(ev["at"], error_code="damaged")
-    if "requestId" in item:
-        validate_uuidv4(item["requestId"], error_code="damaged")
-    if "reviewedDigest" in item:
-        validate_hex64(item["reviewedDigest"], error_code="damaged")
-    _need(("brokenScope" not in item or type(item["brokenScope"]) is bool) and ("snapshot" not in item or isinstance(item["snapshot"], dict)))
+def _merge_with_snapshot(card: dict[str, Any], snap: dict[str, Any]) -> dict[str, Any]:
+    use_snap_scope = card["scope"] == "vault" and snap["scope"] != "vault"
+    scope = snap["scope"] if use_snap_scope else card["scope"]
+    scope_id = snap["scopeId"] if use_snap_scope else (card["scopeId"] if card["scopeId"] is not None else (snap["scopeId"] if scope == snap["scope"] else None))
+    return {
+        "term": card["term"] or snap["term"],
+        "aliases": list(card["aliases"]) if card["aliases"] else list(snap["aliases"]),
+        "definition": card["definition"] or snap["definition"],
+        "outputForm": card["outputForm"] if card["outputForm"] is not None else snap["outputForm"],
+        "question": card["question"] if card["question"] is not None else snap["question"],
+        "sources": list(card["sources"]) if card["sources"] else list(snap["sources"]),
+        "scope": scope,
+        "scopeId": scope_id,
+    }
 
 
 @dataclass
@@ -168,7 +78,7 @@ class GlossaryBook:
         self.issue_counts[code] += 1
 
     def status(self, item: Mapping[str, Any]) -> str:
-        """Return effective status ('needs_review' when tampered/missing pair)."""
+        """Return effective status ('needs_review' when tampered/missing pair/state mismatch)."""
         return "needs_review" if str(item["id"]) in self.review else str(item["status"])
 
     def compute_record_revision(self, rec_id: str, *, md_bytes: bytes | None = None, state_bytes: bytes | None = None) -> str:
@@ -183,23 +93,35 @@ class GlossaryBook:
 
     def card_fields(self, rec_id: str) -> dict[str, Any]:
         if rec_id in self.cards:
-            return self.cards[rec_id]
+            card = self.cards[rec_id]
+            return {**card, "aliases": list(card["aliases"]), "sources": list(card["sources"])}
         if (insp := self.inspected.get(rec_id)) and isinstance(insp.get("fields"), dict):
-            return dict(insp["fields"])
+            return sanitize_card_fields(insp["fields"])
+        if (item := self.items.get(rec_id)) and isinstance(item.get("snapshot"), dict):
+            return sanitize_card_fields(item["snapshot"])
         meta = self.control["members"].get(rec_id, {})
-        return {"term": "", "aliases": [], "definition": "", "outputForm": None, "question": None, "sources": [], "scope": meta.get("scope", "vault"), "scopeId": meta.get("scopeId")}
+        return sanitize_card_fields({"scope": meta.get("scope", "vault"), "scopeId": meta.get("scopeId")})
 
     def item_view(self, rec_id: str) -> dict[str, Any]:
-        item, card = self.items[rec_id], self.card_fields(rec_id)
+        item = self.items[rec_id]
+        insp = self.inspected.get(rec_id)
+        raw_snap = item.get("snapshot")
+        snap = sanitize_card_fields(raw_snap) if isinstance(raw_snap, dict) else None
+        card = self.card_fields(rec_id)
+        if rec_id not in self.cards and snap is not None and (insp is None or not insp.get("valid")):
+            card = _merge_with_snapshot(card, snap)
+        edited = sanitize_card_fields(insp["fields"]) if isinstance(insp, dict) and isinstance(insp.get("fields"), dict) else None
         return {
-            "id": rec_id, "term": card.get("term", ""), "aliases": list(card.get("aliases") or ()),
-            "definition": card.get("definition", ""), "outputForm": card.get("outputForm"), "question": card.get("question"),
-            "sources": list(card.get("sources") or ()), "scope": card.get("scope", "vault"), "scopeId": card.get("scopeId"),
+            "id": rec_id, "term": card["term"], "aliases": list(card["aliases"]),
+            "definition": card["definition"], "outputForm": card["outputForm"], "question": card["question"],
+            "sources": list(card["sources"]), "scope": card["scope"], "scopeId": card["scopeId"],
             "status": self.status(item), "lifecycleStatus": item["status"],
             "brokenScope": bool(item.get("brokenScope", False) or rec_id in self.scope_mismatches),
+            "missingState": bool(item.get("missingState", False)),
+            "verifiedScope": bool(item.get("verifiedScope", True)),
             "origin": item["origin"], "revision": self.revisions.get(rec_id, ""),
             "createdAt": item["createdAt"], "updatedAt": item["updatedAt"], "approvedAt": item["approvedAt"],
-            "path": f"{GLOSSARY_CARDS_DIR}/{rec_id}.md",
+            "snapshot": snap, "edited": edited, "path": f"{GLOSSARY_CARDS_DIR}/{rec_id}.md",
         }
 
     def find_conflicts(self, scope: str, scope_id: str | None, term: str, aliases: Sequence[str], *, exclude_id: str | None = None) -> list[dict[str, Any]]:
@@ -220,30 +142,42 @@ class GlossaryBook:
             if rid == exclude_id or self.status(item) != "active" or (card := self.cards.get(rid)) is None or card["scope"] != scope or card.get("scopeId") != scope_id:
                 continue
             other_t, other_a = norm_term(card["term"]), {norm_term(a) for a in card["aliases"]}
-            _need(t_norm != other_t, "duplicate")
-            _need(t_norm not in other_a and not (a_norms & ({other_t} | other_a)), "alias_exists")
+            need(t_norm != other_t, "duplicate")
+            need(t_norm not in other_a and not (a_norms & ({other_t} | other_a)), "alias_exists")
 
     def stage_card(self, rec_id: str, card: Mapping[str, Any], item: dict[str, Any]) -> None:
-        md_bytes = serialize_glossary_card({"id": rec_id, **card})
+        clean = validate_term_fields(card, allow_empty_def_with_question=True)
+        md_bytes = serialize_glossary_card({"id": rec_id, **clean})
+        item.pop("missingState", None)
+        item.pop("verifiedScope", None)
         item["digest"] = glossary_digest(md_bytes)
         if item["status"] == "active":
             item["approvedDigest"] = item["digest"]
-        item["snapshot"] = {k: (list(card[k]) if k in ("aliases", "sources") else card[k]) for k in ("term", "aliases", "definition", "outputForm", "question", "sources", "scope", "scopeId")}
+        item["snapshot"] = {k: (list(clean[k]) if k in ("aliases", "sources") else clean[k]) for k in CARD_FIELD_KEYS}
         state_bytes = serialize_glossary_json(item)
-        self.changes[card_path(self.root, rec_id)], self.changes[state_path(self.root, rec_id)] = md_bytes, state_bytes
-        self.cards[rec_id] = {"type": "glossary_term", "schema_version": GLOSSARY_SCHEMA_VERSION, "id": rec_id, **card}
-        self.items[rec_id], self.control["members"][rec_id] = item, {"status": item["status"], "scope": card["scope"], "scopeId": card["scopeId"]}
+        self.changes[card_path(self.root, rec_id)] = md_bytes
+        self.changes[state_path(self.root, rec_id)] = state_bytes
+        self.cards[rec_id] = {"type": "glossary_term", "schema_version": GLOSSARY_SCHEMA_VERSION, "id": rec_id, **clean}
+        self.items[rec_id] = item
+        self.control["members"][rec_id] = {
+            "status": item["status"], "scope": clean["scope"], "scopeId": clean["scopeId"], "stateDigest": glossary_digest(item),
+        }
         self.revisions[rec_id] = self.compute_record_revision(rec_id, md_bytes=md_bytes, state_bytes=state_bytes)
 
     def stage_state(self, rec_id: str, item: dict[str, Any], scope: str, scope_id: str | None) -> None:
+        item.pop("missingState", None)
+        item.pop("verifiedScope", None)
         state_bytes = serialize_glossary_json(item)
-        self.changes[state_path(self.root, rec_id)], self.items[rec_id] = state_bytes, item
-        self.control["members"][rec_id] = {"status": item["status"], "scope": scope, "scopeId": scope_id}
+        self.changes[state_path(self.root, rec_id)] = state_bytes
+        self.items[rec_id] = item
+        self.control["members"][rec_id] = {
+            "status": item["status"], "scope": scope, "scopeId": scope_id, "stateDigest": glossary_digest(item),
+        }
         self.revisions[rec_id] = self.compute_record_revision(rec_id, state_bytes=state_bytes)
 
     def prepare_publish(self) -> tuple[list[tuple[Path, bytes | None, bytes | None]], list[Path]]:
         """Prepare atomic publish_transaction updates."""
-        _need(not self.fatal)
+        need(not self.fatal)
         if not self.changes:
             return [], []
         ctrl = {k: v for k, v in self.control.items() if k != "seal"}
@@ -259,128 +193,148 @@ class GlossaryBook:
             storage.publish_transaction(self.root, updates)
 
 
-def _lstat_opt(path: Path) -> os.stat_result | None:
+def _synthetic_missing_state_item(
+    book: GlossaryBook, rec_id: str, status: str, scope: str, scope_id: str | None,
+    md_raw: bytes | None, *, verified_scope: bool,
+) -> dict[str, Any]:
+    return {
+        "schema_version": GLOSSARY_SCHEMA_VERSION,
+        "id": rec_id,
+        "status": status,
+        "missingState": True,
+        "verifiedScope": verified_scope,
+        "origin": "owner_entry" if status == "active" else "agent_proposal",
+        "createdAt": book.now,
+        "updatedAt": book.now,
+        "approvedAt": None,
+        "approvedVia": None,
+        "digest": glossary_digest(md_raw) if isinstance(md_raw, bytes) else "",
+        "approvedDigest": None,
+        "scopeFingerprint": scope_fingerprint(scope, scope_id),
+        "events": [],
+    }
+
+
+def _has_member_state_mismatch(item: Mapping[str, Any], meta: Mapping[str, Any]) -> bool:
+    if item["status"] != meta["status"]:
+        return True
+    if "stateDigest" in meta and meta["stateDigest"] != glossary_digest(item):
+        return True
+    if item["status"] == "active" and (
+        item.get("approvedDigest") is None
+        or item["approvedDigest"] != item["digest"]
+        or item.get("approvedAt") is None
+        or item.get("approvedVia") is None
+    ):
+        return True
+    if isinstance(snap := item.get("snapshot"), dict) and (snap.get("scope") != meta["scope"] or snap.get("scopeId") != meta["scopeId"]):
+        return True
+    return False
+
+
+def _snapshot_mismatch(item: Mapping[str, Any], parsed: Mapping[str, Any]) -> bool:
+    if (snap := item.get("snapshot")) is None:
+        return False
+    if not isinstance(snap, dict):
+        return True
+    expected = {k: (list(parsed[k]) if k in ("aliases", "sources") else parsed[k]) for k in CARD_FIELD_KEYS}
+    return dict(snap) != expected
+
+
+def _verify_single_member(
+    book: GlossaryBook, rec_id: str, meta: Mapping[str, Any],
+    md_raw: bytes | None, raw_state: bytes | None, require_scopes: bool,
+) -> None:
+    if raw_state is None:
+        book.add_issue("glossary.missing_state")
+        book.review.add(rec_id)
+        if md_raw is not None:
+            book.inspected[rec_id] = inspect_glossary_card(md_raw, expected_id=rec_id)
+        book.items[rec_id] = _synthetic_missing_state_item(
+            book, rec_id, str(meta["status"]), str(meta["scope"]), meta["scopeId"], md_raw, verified_scope=True,
+        )
+        book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=md_raw, state_bytes=None)
+        return
     try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-
-
-def _safe_inside_vault(root: Path, relative: str) -> Path:
-    cur = root
-    for part in Path(relative).parts:
-        cur = cur / part
-        _need((info := _lstat_opt(cur)) is None or not stat.S_ISLNK(info.st_mode))
-    return storage.inside_vault(root, relative)
-
-
-def _read_bytes_fast(path: Path, versions: storage.PreviousVersions) -> bytes:
-    if versions:
-        return storage.read_version(path, versions)
-    with open(path, "rb") as stream:
-        return stream.read()
-
-
-def _walk_dir(folder: Path, versions: storage.PreviousVersions, *, suffix: str, allow_control: bool = False) -> list[Path]:
-    disk_files: list[Path] = []
-    if (info := _lstat_opt(folder)) is not None:
-        _need(not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode))
-        seen: set[str] = set()
-        with os.scandir(folder) as stream:
-            for entry in stream:
-                _need(not entry.is_symlink() and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_nlink == 1)
-                name = entry.name
-                folded = name if (name.isascii() and name.islower()) else unicodedata.normalize("NFC", name).casefold()
-                _need(folded not in seen)
-                seen.add(folded)
-                if name in IGNORED_NAMES:
-                    continue
-                _need(not name.startswith(".") and name.endswith(suffix))
-                _need((allow_control and name == "control.json") or UUIDV4_LOWER_RE.fullmatch(name[:-len(suffix)]) is not None)
-                disk_files.append(folder / name)
-    return disk_files if not versions else list(storage.visible_paths(disk_files, versions, (folder,)))
-
-
-def has_glossary_presence(root: Path, versions: storage.PreviousVersions) -> bool:
-    """Return True iff Glossary cards dir, state dir, or pending versions inside them exist."""
-    return any(_lstat_opt(root / rel) is not None for rel in (GLOSSARY_CARDS_DIR, GLOSSARY_STATE_DIR)) or any(
-        is_glossary_rel_path(p.relative_to(root)) for p in versions if p.is_relative_to(root))
-
-
-def count_legacy_p5_files(root: Path) -> int:
-    """Count legacy P5 files without mutating disk or reading unrelated vault directories."""
-    count = 0
-    for rel, skip in (("Settings/Preferences", None), ("Settings/Workflows", "Context")):
-        if _lstat_opt(folder := root / rel) is not None and folder.is_dir() and not folder.is_symlink():
+        validate_state_item(item := parse_json_bytes(raw_state), rec_id)
+    except ValueError:
+        book.fatal = True
+        book.add_issue("glossary.damaged")
+        return
+    book.items[rec_id] = item
+    state_mismatch = _has_member_state_mismatch(item, meta)
+    if md_raw is None:
+        if state_mismatch:
+            book.add_issue("glossary.state_mismatch")
+        book.add_issue("glossary.missing_card")
+        book.review.add(rec_id)
+        book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=None, state_bytes=raw_state)
+        return
+    md_digest = glossary_digest(md_raw)
+    expected_md = item["reviewedDigest"] if "reviewedDigest" in item else (item["digest"] if item["status"] == "proposed" else item["approvedDigest"])
+    try:
+        parsed: dict[str, Any] | None = parse_glossary_card(md_raw, expected_id=rec_id)
+    except ValueError:
+        parsed = None
+    card_changed = parsed is None or md_digest != expected_md or md_digest != item["digest"] or parsed["scope"] != meta["scope"] or parsed["scopeId"] != meta["scopeId"]
+    if not card_changed and parsed is not None and _snapshot_mismatch(item, parsed):
+        state_mismatch = True
+    if state_mismatch:
+        book.add_issue("glossary.state_mismatch")
+        book.review.add(rec_id)
+    if card_changed:
+        book.add_issue("glossary.changed_card")
+        book.review.add(rec_id)
+    if state_mismatch or card_changed:
+        book.inspected[rec_id] = (
+            {"valid": True, "fields": sanitize_card_fields(parsed), "errors": []}
+            if parsed is not None else inspect_glossary_card(md_raw, expected_id=rec_id)
+        )
+    elif parsed is not None:
+        book.cards[rec_id] = parsed
+        if item.get("brokenScope"):
+            book.add_issue("glossary.invalid_scope")
+        elif require_scopes and book.scope_resolver is not None and item["status"] in ("active", "proposed"):
             try:
-                with os.scandir(folder) as stream:
-                    count += sum(1 for e in stream if e.name not in IGNORED_NAMES and not e.name.startswith(".") and e.name != skip)
-            except OSError:
-                pass
-    if _lstat_opt(gl_dir := root / GLOSSARY_CARDS_DIR) is not None and gl_dir.is_dir() and not gl_dir.is_symlink():
-        try:
-            with os.scandir(gl_dir) as stream:
-                for e in stream:
-                    if e.name not in IGNORED_NAMES and not e.name.startswith(".") and e.name.endswith(".md") and e.is_file(follow_symlinks=False):
-                        count += int(is_legacy_p5_glossary_card((gl_dir / e.name).read_bytes()))
-        except OSError:
-            pass
-    return count or int(_lstat_opt(root / "Settings/State/preferences/control.json") is not None)
+                need(book.scope_resolver({"mode": "scope", "scope": parsed["scope"], "scopeId": parsed["scopeId"]}).get("scopeFingerprint") == item["scopeFingerprint"], "invalid_scope")
+            except ValueError:
+                book.add_issue("glossary.invalid_scope")
+                book.scope_mismatches.add(rec_id)
+    book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=md_raw, state_bytes=raw_state)
 
 
 def _verify_members(book: GlossaryBook, cards_raw: dict[Path, bytes], states_raw: dict[Path, bytes], require_scopes: bool) -> None:
     expected_cards: set[Path] = set()
-    expected_states: set[Path] = {_safe_inside_vault(book.root, GLOSSARY_CONTROL_PATH)}
+    expected_states: set[Path] = {safe_inside_vault(book.root, GLOSSARY_CONTROL_PATH)}
     for rec_id, meta in book.control["members"].items():
         sp, cp = state_path(book.root, rec_id), card_path(book.root, rec_id)
         expected_states.add(sp)
         expected_cards.add(cp)
-        if (raw_state := states_raw.get(sp)) is None:
-            book.add_issue("glossary.missing_state")
-            book.review.add(rec_id)
-            if cp in cards_raw:
-                book.inspected[rec_id] = inspect_glossary_card(cards_raw[cp], expected_id=rec_id)
-            continue
-        try:
-            validate_state_item(item := parse_json_bytes(raw_state), rec_id)
-        except ValueError:
-            book.fatal = True
-            book.add_issue("glossary.damaged")
-            continue
-        book.items[rec_id] = item
-        if (md_raw := cards_raw.get(cp)) is None:
-            book.add_issue("glossary.missing_card")
-            book.review.add(rec_id)
-            book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=None, state_bytes=raw_state)
-            continue
-        md_digest = glossary_digest(md_raw)
-        expected_md = item["reviewedDigest"] if "reviewedDigest" in item else (item["digest"] if item["status"] == "proposed" else item["approvedDigest"])
-        try:
-            parsed: dict[str, Any] | None = parse_glossary_card(md_raw, expected_id=rec_id)
-        except ValueError:
-            parsed = None
-        if parsed is None or md_digest != expected_md or md_digest != item["digest"] or parsed["scope"] != meta["scope"] or parsed["scopeId"] != meta["scopeId"]:
-            book.add_issue("glossary.changed_card")
-            book.review.add(rec_id)
-            book.inspected[rec_id] = parsed if parsed is not None else inspect_glossary_card(md_raw, expected_id=rec_id)
-        else:
-            book.cards[rec_id] = parsed
-            if item.get("brokenScope"):
-                book.add_issue("glossary.invalid_scope")
-            elif require_scopes and book.scope_resolver is not None and item["status"] in ("active", "proposed"):
-                try:
-                    _need(book.scope_resolver({"mode": "scope", "scope": parsed["scope"], "scopeId": parsed["scopeId"]}).get("scopeFingerprint") == item["scopeFingerprint"], "invalid_scope")
-                except ValueError:
-                    book.add_issue("glossary.invalid_scope")
-                    book.scope_mismatches.add(rec_id)
-        book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=md_raw, state_bytes=raw_state)
+        _verify_single_member(book, rec_id, meta, cards_raw.get(cp), states_raw.get(sp), require_scopes)
     for stray_cp in sorted(cards_raw.keys() - expected_cards):
+        rec_id, md_raw = stray_cp.stem, cards_raw[stray_cp]
         book.add_issue("glossary.missing_state")
-        book.review.add(stray_cp.stem)
-        book.inspected[stray_cp.stem] = inspect_glossary_card(cards_raw[stray_cp], expected_id=stray_cp.stem)
+        book.review.add(rec_id)
+        book.inspected[rec_id] = inspect_glossary_card(md_raw, expected_id=rec_id)
+        insp_fields = book.inspected[rec_id]["fields"]
+        book.items[rec_id] = _synthetic_missing_state_item(
+            book, rec_id, "proposed", str(insp_fields["scope"]), insp_fields["scopeId"], md_raw, verified_scope=False,
+        )
+        book.revisions[rec_id] = book.compute_record_revision(rec_id, md_bytes=md_raw, state_bytes=None)
     if states_raw.keys() - expected_states:
         book.fatal = True
         book.add_issue("glossary.damaged")
+    for q in book.control["proposalsQueue"]:
+        pid, action, tid = str(q["proposalId"]), q["action"], q["targetTermId"]
+        if action == "save_term" and tid is None:
+            if (p_item := book.items.get(pid)) is None or p_item["status"] != "proposed":
+                book.add_issue("glossary.state_mismatch")
+                book.review.add(pid)
+                book.cards.pop(pid, None)
+        elif pid in book.items or not isinstance(tid, str) or tid not in book.items:
+            book.add_issue("glossary.state_mismatch")
+            book.review.add(pid)
+            book.cards.pop(pid, None)
     by_scope: dict[tuple[str, str | None], dict[str, list[tuple[str, str]]]] = {}
     for rid, item in book.items.items():
         if book.status(item) == "active" and (card := book.cards.get(rid)) is not None:
@@ -408,17 +362,17 @@ def _load_glossary_unlocked(root: Path, *, now: str | None = None, scope_resolve
         return book
     try:
         cards_raw: dict[Path, bytes] = {}
-        for p in _walk_dir(_safe_inside_vault(root, GLOSSARY_CARDS_DIR), versions, suffix=".md"):
-            if is_legacy_p5_glossary_card(raw_b := _read_bytes_fast(p, versions)):
+        for p in walk_glossary_dir(safe_inside_vault(root, GLOSSARY_CARDS_DIR), versions, suffix=".md"):
+            if is_legacy_p5_glossary_card(raw_b := read_bytes_fast(p, versions)):
                 book.legacy_p5_count += 1
             else:
                 book.raw[p] = cards_raw[p] = raw_b
-        states_raw = {p: _read_bytes_fast(p, versions) for p in _walk_dir(_safe_inside_vault(root, GLOSSARY_STATE_DIR), versions, suffix=".json", allow_control=True)}
+        states_raw = {p: read_bytes_fast(p, versions) for p in walk_glossary_dir(safe_inside_vault(root, GLOSSARY_STATE_DIR), versions, suffix=".json", allow_control=True)}
         book.raw.update(states_raw)
         if not cards_raw and not states_raw:
             return book
         book.initialized = True
-        if (ctrl_raw := states_raw.get(_safe_inside_vault(root, GLOSSARY_CONTROL_PATH))) is None:
+        if (ctrl_raw := states_raw.get(safe_inside_vault(root, GLOSSARY_CONTROL_PATH))) is None:
             book.fatal = True
             book.add_issue("glossary.damaged" if states_raw else "glossary.missing_state")
             return book

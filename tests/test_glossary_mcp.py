@@ -65,7 +65,7 @@ class GlossaryMCPTests(MCPServerFixture):
 
         def fake_preview(_root: Path, payload: dict[str, Any]) -> dict[str, Any]:
             seen.append(("preview", payload))
-            return {"status": "preview", "revision": rev, "conflicts": [], "change": payload["change"]}
+            return {"status": "preview", "revision": rev, "dataOnly": True, "conflicts": [], "change": payload["change"]}
 
         def fake_propose(_root: Path, payload: dict[str, Any], *, channel: str = "mcp") -> dict[str, Any]:
             seen.append(("propose", (payload, channel)))
@@ -85,9 +85,11 @@ class GlossaryMCPTests(MCPServerFixture):
             res_lookup = self.call(READ, {"action": "lookup", "terms": ["РГ"], "direction_id": "it", "include_proposed": True})
             self.assertTrue(res_lookup["dataOnly"])
 
-            self.call(READ, {"action": "search", "query": "Iso", "scope": "direction", "scope_id": "perf", "status": "active", "limit": 10, "offset": 0})
+            res_search = self.call(READ, {"action": "search", "query": "Iso", "scope": "direction", "scope_id": "perf", "status": "active", "limit": 10, "offset": 0})
+            self.assertTrue(res_search["dataOnly"])
             change = {"action": "save_term", "term": "Release Gate", "definition": "Контроль релиза", "scope": "vault"}
-            self.call(READ, {"action": "preview", "audience": "owner", "change": change})
+            res_preview = self.call(READ, {"action": "preview", "audience": "owner", "change": change})
+            self.assertTrue(res_preview["dataOnly"])
             self.call(WRITE, {"action": "propose", "audience": "owner", "revision": rev, "request_id": rid, "change": change})
             self.call(READ, {"action": "receipt", "request_id": rid})
 
@@ -119,6 +121,18 @@ class GlossaryMCPTests(MCPServerFixture):
             assert call_msg is not None
             self.assertEqual(call_msg["error"]["code"], -32601)
             self.assertEqual(self.call(tool_name, {}, expect_error=True), "Method not found")
+
+    def test_real_vault_read_and_propose_return_data_only(self) -> None:
+        rev0 = vault_api.glossary_owner_view(self.root)["revision"]
+        vault_api.glossary_owner_apply(self.root, {
+            "action": "save", "term": "Release Gate", "aliases": ["РГ"], "definition": "Контроль.", "scope": "vault",
+        }, rev0)
+        lu = self.call(READ, {"action": "lookup", "terms": ["РГ"]})
+        sr = self.call(READ, {"action": "search", "query": "Release", "status": "active"})
+        pv = self.call(READ, {"action": "preview", "audience": "owner", "change": {"action": "save_term", "term": "Canary", "definition": "Percent rollout.", "scope": "vault"}})
+        pr = self.call(WRITE, {"action": "propose", "audience": "owner", "revision": pv["revision"], "request_id": str(uuid.uuid4()), "change": pv["change"]})
+        for out in (lu, sr, pv, pr):
+            self.assertTrue(out["dataOnly"], out)
 
 
 if __name__ == "__main__":

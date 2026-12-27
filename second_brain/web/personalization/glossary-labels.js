@@ -46,6 +46,19 @@ export const glossaryReconcileModes = {
   archive: uiText("Отправить в архив"),
 };
 
+export const glossaryFieldLabels = {
+  term: uiText("Термин"),
+  scope: uiText("Область"),
+  aliases: uiText("Алиасы"),
+  definition: uiText("Значение"),
+  outputForm: uiText("В отчётах"),
+  sources: uiText("Источники"),
+};
+
+export function isQueueOnlyProposal(item) {
+  return Boolean(item && (item.action === "add_alias" || (item.action === "save_term" && item.targetTermId)));
+}
+
 export function scopeCode(scope, scopeId = null) {
   if (!scope || scope === "vault") return "vault";
   return scopeId ? `${scope}:${scopeId}` : scope;
@@ -116,7 +129,7 @@ export function buildGlossaryPayload(mode, formState = {}, item = null) {
     if (recMode === "rebind_scope") {
       const parsed = parseScopeCode(formState.scopeCode);
       out.scope = parsed.scope;
-      if (parsed.scopeId) out.scopeId = parsed.scopeId;
+      out.scopeId = parsed.scopeId;
     }
     return out;
   }
@@ -144,7 +157,7 @@ export function buildGlossaryPayload(mode, formState = {}, item = null) {
     sources: parseLineList(formState.sourcesText),
     scope: parsed.scope,
   };
-  if (parsed.scopeId) out.scopeId = parsed.scopeId;
+  if (mode === "edit" || mode === "accept" || parsed.scopeId) out.scopeId = parsed.scopeId;
   if (mode === "edit" && item?.id) out.id = item.id;
   if (mode === "accept") out.id = item?.id || item?.proposalId || "";
   return out;
@@ -159,8 +172,11 @@ export function formatGlossaryDateTime(utc) {
 
 export function glossaryCardPath(item) {
   if (item?.path) return item.path;
+  if (isQueueOnlyProposal(item)) {
+    return item?.targetTermId ? `Settings/Glossary/${item.targetTermId}.md` : null;
+  }
   const id = item?.id || item?.targetTermId || "";
-  return id ? `Settings/Glossary/${id}.md` : "";
+  return id ? `Settings/Glossary/${id}.md` : null;
 }
 
 export function emptyGlossaryMessage(status, hasFilters = false) {

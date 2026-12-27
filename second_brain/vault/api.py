@@ -7,7 +7,6 @@ from typing import Any, Callable, Mapping, Sequence
 
 from ..core import storage
 from ..core.storage import ConflictError as ConflictError
-from . import context_targets
 from .context_proposals import context_preview as context_preview
 from .context_proposals import context_propose as context_propose
 from .context_proposals import context_receipt as context_receipt
@@ -75,45 +74,11 @@ from .workspace import Workspace as Workspace
 
 
 def _glossary_resolver(vault_root: Path) -> Callable[[Mapping[str, Any]], Mapping[str, Any]]:
-    session = context_targets.TargetResolverSession(vault_root)
-
-    def _resolve(req: Mapping[str, Any]) -> Mapping[str, Any]:
-        if req.get("mode", "scope") == "context":
-            dir_id, proj_id = req.get("directionId"), req.get("projectId")
-            if proj_id is not None:
-                res = session.resolve({"kind": "project", "id": proj_id})
-                chain_dir = next((s["id"] for s in res["chain"] if s["kind"] == "direction"), None)
-                if dir_id is not None and dir_id != chain_dir:
-                    raise ValueError("invalid_scope")
-                return {"directionId": chain_dir, "projectId": proj_id}
-            if dir_id is not None:
-                session.resolve({"kind": "direction", "id": dir_id})
-            return {"directionId": dir_id, "projectId": None}
-        scope, scope_id = req.get("scope", "vault"), req.get("scopeId")
-        if scope == "vault":
-            if scope_id is not None:
-                raise ValueError("invalid_scope")
-            return {"scope": "vault", "scopeId": None, "directionId": None, "scopeFingerprint": personalization_api.scope_fingerprint("vault", None)}
-        if scope in ("direction", "project"):
-            res = session.resolve({"kind": scope, "id": scope_id})
-            chain_dir = next((s["id"] for s in res["chain"] if s["kind"] == "direction"), None)
-            return {"scope": scope, "scopeId": scope_id, "directionId": chain_dir, "scopeFingerprint": personalization_api.scope_fingerprint(scope, str(scope_id))}
-        raise ValueError("invalid_scope")
-
-    return _resolve
+    return personalization_api.make_vault_scope_resolver(vault_root)
 
 
 def _glossary_scope_metadata(vault_root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    directions: list[dict[str, Any]] = []
-    projects: list[dict[str, Any]] = []
-    for rec in storage.record_headers(vault_root, ("direction", "project"), skip_invalid=True):
-        if rec["type"] == "direction":
-            directions.append({"id": rec["id"], "title": rec["title"]})
-        else:
-            projects.append({"id": rec["id"], "title": rec["title"], "directionId": rec.get("direction")})
-    directions.sort(key=lambda d: (str(d["title"]).casefold(), str(d["id"])))
-    projects.sort(key=lambda p: (str(p["title"]).casefold(), str(p["id"])))
-    return directions, projects
+    return personalization_api.list_vault_scopes(vault_root)
 
 
 def glossary_lookup(
@@ -186,7 +151,11 @@ def glossary_owner_view(root: str | Path, filters: Mapping[str, Any] | None = No
 def glossary_owner_proposals(root: str | Path, filters: Mapping[str, Any] | None = None, *, now: str | None = None) -> dict[str, Any]:
     """Return paginated open glossary proposals for Inbox & owner review."""
     vault_root = Path(root).expanduser().resolve()
-    return personalization_api.glossary_owner_proposals(vault_root, filters, scope_resolver=_glossary_resolver(vault_root), now=now)
+    with storage.vault_lock(vault_root, write=False):
+        directions, projects = _glossary_scope_metadata(vault_root)
+    return personalization_api.glossary_owner_proposals(
+        vault_root, filters, directions=directions, projects=projects, scope_resolver=_glossary_resolver(vault_root), now=now,
+    )
 
 
 def glossary_owner_preview(root: str | Path, payload: Mapping[str, Any], revision: str | None = None, *, now: str | None = None) -> dict[str, Any]:
@@ -199,6 +168,27 @@ def glossary_owner_apply(root: str | Path, payload: Mapping[str, Any], revision:
     """Apply an owner glossary mutation atomically with revision check."""
     vault_root = Path(root).expanduser().resolve()
     return personalization_api.glossary_owner_apply(vault_root, payload, revision, channel=channel, scope_resolver=_glossary_resolver(vault_root), now=now)
+
+
+def glossary_migrate_v1_preview(root: str | Path) -> dict[str, Any]:
+    """Inspect legacy P5 glossary v1 cards and return a zero-write migration preview."""
+    vault_root = Path(root).expanduser().resolve()
+    return personalization_api.glossary_migrate_v1_preview(vault_root, scope_resolver=_glossary_resolver(vault_root))
+
+
+def glossary_migrate_v1_apply(root: str | Path, *, backup_dir: str | Path, now: str | None = None) -> dict[str, Any]:
+    """Atomically migrate P5 glossary v1 cards to v2 after writing a SHA-256 backup."""
+    vault_root = Path(root).expanduser().resolve()
+    return personalization_api.glossary_migrate_v1_apply(
+        vault_root, backup_dir=Path(backup_dir).expanduser().resolve(),
+        scope_resolver=_glossary_resolver(vault_root), now=now,
+    )
+
+
+def glossary_migrate_v1_rollback(root: str | Path, *, backup_dir: str | Path) -> dict[str, Any]:
+    """Verify backup manifest + SHA-256 checksums and restore exact pre-migration bytes."""
+    vault_root = Path(root).expanduser().resolve()
+    return personalization_api.glossary_migrate_v1_rollback(vault_root, backup_dir=Path(backup_dir).expanduser().resolve())
 
 
 __all__ = [
@@ -239,6 +229,9 @@ __all__ = [
     "find_references",
     "glossary_check",
     "glossary_lookup",
+    "glossary_migrate_v1_apply",
+    "glossary_migrate_v1_preview",
+    "glossary_migrate_v1_rollback",
     "glossary_owner_apply",
     "glossary_owner_preview",
     "glossary_owner_proposals",
