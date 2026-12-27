@@ -12,6 +12,7 @@ from typing import Any, Iterator, Mapping, Sequence
 from . import inbox_archive, inbox_core
 from .receipt_visibility import private_excerpts, require_public_quote
 from ..core import state_store, storage
+from ..core.types import IntakeStepError
 from ..people import api as people
 from ..people.visibility_api import protect_fact_excerpts
 from ..core.originals import original_line
@@ -20,9 +21,7 @@ from .inbox_core import (
     KINDS as KINDS,
     VISIBILITY as VISIBILITY,
     ARCHIVE_SUFFIX,
-    HEADING_RE,
     REMAINDER_MARKER,
-    SECTION_LABELS,
     TRANSCRIPT_HEADING_RE,
     bytes_digest,
     file_digest,
@@ -332,7 +331,12 @@ class Inbox:
                 protected.setdefault(fact["line"], []).append(_label(fact["text"]))
         for fact in facts:
             if fact["visibility"] == "shared":
-                require_public_quote(protected, fact["line"], fact["text"], lines[fact["line"] - 1])
+                try:
+                    require_public_quote(protected, fact["line"], fact["text"], lines[fact["line"] - 1])
+                except storage.ConflictError as error:
+                    raise inbox_core.StepConflictError(
+                        str(error), reason_code="source_restricted", mask_reason=True,
+                    ) from error
         old_queue = manual_remainder(previous, root=self.root, digest=digest)
         new_queue = old_queue
         if remaining == "finish":
@@ -357,8 +361,11 @@ class Inbox:
             person, edits = service.prepare_import(selected, source, facts, confirmed_ids=confirmed)
         except FileNotFoundError as error:
             if known_person:
-                raise storage.ConflictError("Карточка участника прежнего разбора удалена. Сверьте выбор человека.") from error
-            raise
+                raise inbox_core.StepConflictError(
+                    "Карточка участника прежнего разбора удалена. Сверьте выбор человека.",
+                    reason_code="invalid_target_link",
+                ) from error
+            raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
         private = [fact for fact in facts if fact["visibility"] == "personal"]
         if private:
             # A failed receipt must never make an already classified private quote public.

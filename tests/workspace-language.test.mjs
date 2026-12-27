@@ -14,6 +14,8 @@ const { formatMarkdown } = await import("../second_brain/web/shared/markdown-for
 const { reportRequestText } = await import("../second_brain/web/reports/reports.js");
 const { quantity } = await import("../second_brain/web/gantt/gantt-okr-values.js");
 const { kindPrefix } = await import("../second_brain/web/gantt/gantt-tree.js");
+const { batchViews } = await import("../second_brain/web/intake/batch.js");
+const { installDOM, makeUI } = await import("./helpers/dom-fake.mjs");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,10 +25,7 @@ const SECOND_BRAIN_DIR = path.join(REPO_ROOT, "second_brain");
 const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "web");
 const WEB_MESSAGES_PATH = path.join(REPO_ROOT, "second_brain", "web-messages.en.json");
 
-export const INDIRECT_SERVER_MESSAGE_ALLOWLIST = new Set([
-  // planning/gantt_brief_format.py: "Используйте каждый раздел один раз, в порядке " + " → ".join(SECTIONS) + "."
-  "Используйте каждый раздел один раз, в порядке Сделано → Дальше → Мешает → Риск → Срок → Решение.",
-]);
+export const INDIRECT_SERVER_MESSAGE_ALLOWLIST = new Set([]);
 
 export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
   // relation-map-source.js (relationCaptions -> uiText(value))
@@ -580,15 +579,12 @@ export async function findDeadServerMessages(secondBrainDir, messages, allowlist
     }
   }
 
-  const combinedSource = allSources.join("\n");
   const invalidAllowlistKeys = [];
   for (const key of allowlist) {
     if (!Object.hasOwn(messages, key)) {
       invalidAllowlistKeys.push({ key, reason: "missing_in_messages" });
     } else if (exactStrings.has(key)) {
       invalidAllowlistKeys.push({ key, reason: "already_direct_key" });
-    } else if (!combinedSource.includes("Используйте каждый раздел один раз, в порядке ")) {
-      invalidAllowlistKeys.push({ key, reason: "missing_source_pattern" });
     }
   }
 
@@ -631,8 +627,14 @@ test("English workspace formats measurements and dates while preserving recorded
   assert.equal(progressText(12.5), "12.5%");
   assert.equal(quantity(1.25, "литра"), "1.25 литра");
   assert.equal(progressText(0.0001), "<0.01%");
-  assert.deepEqual(scheduleState({ status: "закрыто" }, dayOf("2026-03-16")),
-    { kind: "closed", text: "Status in card · закрыто" });
+  assert.deepEqual(
+    scheduleState({
+      status: "закрыто",
+      terminalState: { kind: "closed", source: "status", text: "Статус в карточке · закрыто", rawStatus: "закрыто" },
+    }, dayOf("2026-03-16")),
+    { kind: "closed", text: "Status in card · закрыто" },
+  );
+  assert.deepEqual(scheduleState({ status: "В обсуждении" }, dayOf("2026-03-16")), { kind: "", text: "" });
   assert.equal(kindPrefix("KR", "Key result 12"), "");
   assert.equal(kindPrefix("KR", "Ключевой результат 12"), "");
   assert.equal(kindPrefix("Objective", "Objective 12"), "");
@@ -785,4 +787,94 @@ test("i18n guardrails reject synthetic unused enMessages keys and missing server
   } finally {
     await rm(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test("English localization renders technical triage, source_restricted, retryStopped, and structured responses", async () => {
+  const { doc, cleanup } = installDOM();
+  try {
+    const api = async endpoint => {
+      if (endpoint.startsWith("inbox/triage")) {
+        return {
+          items: [
+            {
+              id: "t1", path: "Inbox/a.md", line: 2, revision: "r1", status: "open",
+              triageKind: "technical", reasonCode: "source_restricted", retryable: false,
+              reason: "The source or excerpt is unavailable due to visibility restrictions.",
+            },
+            {
+              id: "t2", path: "Inbox/b.md", line: 5, revision: "r2", status: "open",
+              triageKind: "technical", reasonCode: "invalid_quote", retryable: false, retryStopped: true,
+              reason: "The quotation does not match the original line.",
+            },
+          ],
+          total: 2,
+          truncated: false,
+        };
+      }
+      if (endpoint.startsWith("inbox/rules")) {
+        return {
+          items: [{
+            direction: "d1", title: "IT", revision: "rev-1", instructions: "Rules",
+            project_fields: ["event"], direction_fields: [], person_visibilities: ["shared"],
+            allow_zero_without_data: false,
+          }],
+          total: 1,
+          truncated: false,
+        };
+      }
+      return {};
+    };
+    const view = doc.createElement("div");
+    doc.body.append(view);
+    await batchViews(makeUI(doc, { api })).page(view, "V", "triage", new URLSearchParams());
+    const text = view.textAll();
+    assert.match(text, /Technical check by AI/);
+    assert.match(text, /source_restricted/);
+    assert.match(text, /Automatic retry is not possible\. No owner clarification is needed\./);
+    assert.match(text, /Retries stopped after repeated failures\. Ask AI to review the step\./);
+    assert.equal(view.querySelector("form.batch-answer"), null);
+
+    view.replaceChildren();
+    await batchViews(makeUI(doc, { api })).page(view, "V", "rules", new URLSearchParams());
+    const rulesText = view.textAll();
+    assert.match(rulesText, /0% progress without data/);
+    assert.match(rulesText, /Not allowed/);
+    assert.match(rulesText, /Allow 0% progress without work data/);
+  } finally {
+    cleanup();
+  }
+
+  const pyResult = execFileSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import json",
+        "from second_brain.interfaces.web import web_language",
+        "triage = web_language.english_response('/api/inbox/triage', {'items': [" +
+        "{'id': 't1', 'triageKind': 'technical', 'reasonCode': 'source_restricted', 'retryable': False, 'reason': 'Источник или фрагмент недоступен по ограничениям видимости.'}," +
+        "{'id': 't2', 'reasonCode': 'invalid_quote', 'retryable': False, 'retryStopped': True, 'reason': 'Цитата не совпадает со строкой оригинала.'}," +
+        "{'id': 'q1', 'triageKind': 'owner_question', 'reasonCode': None, 'retryable': False, 'reason': 'Кто заказчик?'}" +
+        "]})",
+        "draft = web_language.english_response('/api/drafts/diff', {" +
+        "'warnings': [{'itemId': 'w1', 'kind': 'warning', 'status': 'open', 'title': '[скрыто]'}, {'itemId': 'w2', 'kind': 'warning', 'status': 'open', 'title': 'Источник требует сверки'}]," +
+        "'reviewItems': [" +
+        "{'itemId': 'r1', 'itemKind': 'technical', 'status': 'open', 'title': 'Техническая проверка: Цитата не совпадает со строкой оригинала.', 'details': {'triageKind': 'technical', 'reasonCode': 'invalid_quote', 'retryStopped': True}}," +
+        "{'itemId': 'r2', 'itemKind': 'warning', 'status': 'open', 'title': 'Кто заказчик?', 'details': {'triageKind': 'owner_question'}}" +
+        "]})",
+        "plan = web_language.english_response('/api/plan', {'items': [{'id': 'task-1', 'status': 'закрыто', 'statusGroup': 'done', 'terminalState': {'kind': 'closed', 'source': 'status', 'text': 'Статус в карточке · закрыто', 'rawStatus': 'закрыто'}}]})",
+        "print(json.dumps({'triage': triage, 'draft': draft, 'plan': plan}, ensure_ascii=False))",
+      ].join("; "),
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8" },
+  );
+  const parsed = JSON.parse(pyResult);
+  assert.equal(parsed.triage.items[0].reason, "The source or excerpt is unavailable due to visibility restrictions.");
+  assert.equal(parsed.triage.items[1].reason, "The quotation does not match the original line.");
+  assert.equal(parsed.triage.items[2].reason, "Кто заказчик?");
+  assert.equal(parsed.draft.warnings[0].title, "[redacted]");
+  assert.equal(parsed.draft.warnings[1].title, "Source requires review");
+  assert.equal(parsed.draft.reviewItems[0].title, "Technical check: The quotation does not match the original line.");
+  assert.equal(parsed.draft.reviewItems[1].title, "Кто заказчик?");
+  assert.equal(parsed.plan.items[0].terminalState.text, "Status in card · закрыто");
 });

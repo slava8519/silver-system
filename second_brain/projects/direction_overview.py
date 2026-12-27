@@ -17,7 +17,7 @@ from ..core.entry_dates import validate_due
 from ..planning.work_api import Planning
 from ..core.citations import line_ref
 from ..planning.work_api import schedule_history
-from ..work.api import task_is_inactive
+from ..work.api import task_is_inactive, task_terminal_state
 from ..project_records.api import (
     visible_originals,
     project_status_group as project_status_group,
@@ -59,8 +59,16 @@ def _dated(text: str, date: str | None = None) -> tuple[str | None, str]:
 
 
 def _card(record: Mapping[str, Any], path: Path, root: Path, kind: str | None = None) -> dict[str, Any]:
-    return {"id": record["id"], "type": kind or record["type"], "title": _short(record["title"], 100),
-            "path": path.relative_to(root).as_posix()}
+    card: dict[str, Any] = {
+        "id": record["id"], "type": kind or record["type"],
+        "title": _short(record["title"], 100), "path": path.relative_to(root).as_posix(),
+    }
+    if record["type"] == "project":
+        card["statusGroup"] = project_status_group(record.get("status"))
+    elif record["type"] in ("task", "milestone"):
+        card["statusGroup"] = project_status_group(record.get("status"))
+        card["terminalState"] = task_terminal_state(record)
+    return card
 
 
 def _location(card: Mapping[str, Any], record: Mapping[str, Any], number: int) -> dict[str, Any]:

@@ -125,14 +125,21 @@ test("direction shortcuts retain stable IDs, escape titles and expose the rest o
   assert.equal(main.querySelector(".area-more").href, "#new/direction");
 });
 
-test("overview orders ongoing projects first and excludes closed and cancelled work", t => {
+test("overview orders ongoing projects first, keeps unknown status visible, and excludes closed and cancelled work", t => {
   const {main} = workspace(t);
-  const records = ["завершён", "на паузе", "planned", "отменён", ""].map((status, i) =>
-    ({type: "project", title: "Проект " + i, status, id: "p" + i, direction: "d"}));
+  const records = [
+    {status: "завершён", statusGroup: "done"},
+    {status: "на паузе", statusGroup: "on_hold"},
+    {status: "planned", statusGroup: "planned"},
+    {status: "отменён", statusGroup: "cancelled"},
+    {status: ""},
+    {status: "Закрыт только первый этап"},
+  ].map((fields, i) => ({type: "project", title: "Проект " + i, id: "p" + i, direction: "d", ...fields}));
   main.append(projectShortcuts({records}, [{id: "d", title: "Дом"}]));
   const rows = main.querySelectorAll(".project-shortcut");
-  assert.deepEqual([...rows].map(a => a.href), ["#record/p4", "#record/p2", "#record/p1"]);
+  assert.deepEqual([...rows].map(a => a.href), ["#record/p4", "#record/p2", "#record/p1", "#record/p5"]);
   assert.equal(rows[0].querySelector("small").textContent, "Дом");
+  assert.equal(rows[3].querySelector("small").textContent, "Дом · Закрыт только первый этап");
 });
 
 test("catalog keeps its view and paths on Back, shows duplicate paths and resets a scoped filter", t => {

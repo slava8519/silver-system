@@ -66,24 +66,28 @@ class ReportedOnTests(MCPServerFixture):
     def test_explicit_and_inferred_message_dates_in_both_modes_and_promoted_project(self):
         for i, direction in enumerate(self.directions):
             self.direction = direction
-            options = dict(reported_basis=self.message_proof) if not i else {}
-            receipt = self.incoming(chunk=i == 1, date=self.event_day, date_basis=self.event_proof,
+            heading = self.header if i != 2 else "Сообщение 01.01.2027"
+            proof = self.message_proof if i != 2 else dict(expression="01.01.2027", source=1)
+            options = dict(reported_basis=self.message_proof) if i != 2 else {}
+            date_proof = self.event_proof if i != 2 else dict(expression="вчера", source=0, anchor="01.01.2027", anchor_source=1, relation="before")
+            receipt = self.incoming(heading=heading, chunk=i == 1, date=self.event_day, date_basis=date_proof,
                                     reported_on=self.message_day, **options)
             if i != 1:
-                self.assert_message(receipt["applied"][0])
+                self.assert_message(receipt["applied"][0], proof)
             for compact in (True, False):
                 event, = self.card(compact=compact)["events"]
-                self.assert_message(event)
-                self.assertEqual((event["date"], event["dateEvidence"]), (self.event_day, self.event_proof))
+                self.assert_message(event, proof)
+                self.assertEqual((event["date"], event["dateEvidence"]), (self.event_day, date_proof))
         result = self.call("record_lifecycle", dict(action="promote_to_project", id=self.direction,
                            title="Новый проект", summary=self.fact, revision=self.card()["revision"],
                            entry_ids=[event["entryId"]], dry_run=False))
         promoted, = self.card(result["project"]["id"])["events"]
-        self.assert_message(promoted)
+        self.assert_message(promoted, proof)
         self.assertEqual(promoted["date"], self.event_day)
 
     def test_message_only_is_not_a_date_for_the_event_or_its_summary(self):
-        result = self.incoming(reported_on=self.message_day, summary="Объём согласован.",
+        result = self.incoming(reported_on=self.message_day, reported_basis=self.message_proof,
+                               summary="Объём согласован.",
                                targets=[dict(self.target, summary="Проверяем объём.")])
         self.assertEqual(result["applied"][0]["dateReason"], "no_confirmed_date")
         for compact in (True, False):
@@ -119,7 +123,7 @@ class ReportedOnTests(MCPServerFixture):
         event, = card["events"]
         task, = view["latest"]
         fix = dict(kind="date", card_id=self.direction, entry_id=event["entryId"], reported_on=self.message_day,
-                   reason="В заголовке день сообщения.")
+                   reported_basis=self.message_proof, reason="В заголовке день сообщения.")
         link = dict(kind="fact", event_id=receipt["applied"][0]["eventId"], source_id=receipt["source"]["id"],
                     targets=[self.target], reason="Дополняем связанную запись.")
         args = dict(action="history_preview", actions=[fix, link])
@@ -147,7 +151,8 @@ class ReportedOnTests(MCPServerFixture):
         self.call("okr_manage", dict(action="context_project", id=kr["id"], project_id=project, present=True,
                                      revision=kr["revision"]))
         target = dict(kind="key_result", id=kr["id"], summary="Материалы согласованы. • Сделано: согласовали объём.")
-        receipt = self.incoming(project=project, reported_on=self.message_day, targets=[target])
+        receipt = self.incoming(project=project, reported_on=self.message_day,
+                                reported_basis=self.message_proof, targets=[target])
         self.assertEqual(receipt["sync"]["needsReview"], 0, receipt)
         args = dict(action="task_show", kind="key_result", id=kr["id"], compact=False)
         old, = self.call("plan_read", args)["latest"]
@@ -171,7 +176,7 @@ class ReportedOnTests(MCPServerFixture):
     def test_evidence_keeps_its_source_when_linked_card_has_another_source_first(self):
         self.incoming(fact="Подтверждена проверка.", heading="Встреча 02.01.27")
         other = self.card()["events"][0]["sources"][0]
-        receipt = self.incoming(reported_on=self.message_day)
+        receipt = self.incoming(reported_on=self.message_day, reported_basis=self.message_proof)
         primary = next(e["sources"][0] for e in self.card()["events"] if e.get("reportedOn"))
         refs = [{k: ref[k] for k in ("path", "line", "quote")} for ref in (other, primary)]
         self.call("task_manage", dict(action="gantt_edit", id=self.task, field="latest", text=self.fact,
@@ -204,7 +209,7 @@ class ReportedOnTests(MCPServerFixture):
             self.assertNotIn("reportedOn", card["brief"])
 
     def test_confirmation_does_not_replace_the_initial_message(self):
-        first = self.incoming(reported_on=self.message_day, targets=[self.target])
+        first = self.incoming(reported_on=self.message_day, reported_basis=self.message_proof, targets=[self.target])
         second = "02.01.27. Подтверждаю."
         item = self.call("inbox_manage", dict(action="capture_text", title="Подтверждение", text=second))
         confirm = dict(kind="context", line=1, quote=second, direction=self.direction,
@@ -221,7 +226,7 @@ class ReportedOnTests(MCPServerFixture):
             self.assertEqual(len(row["sources"]), 3)
 
     def test_desk_reports_keep_their_own_date_in_receipt_and_promotion(self):
-        result = self.incoming(kind="direction_desk", reported_on=self.message_day)
+        result = self.incoming(kind="direction_desk", reported_on=self.message_day, reported_basis=self.message_proof)
         rows = self.call("inbox_read", dict(action="history_sources", source_id=result["source"]["id"]))
         saved, = [r for r in rows["items"] if r["kind"] == "direction_desk"]
         self.assert_message(saved)
@@ -247,7 +252,7 @@ class ReportedOnTests(MCPServerFixture):
 
     def test_task_edit_keeps_both_proofs_when_sources_are_reordered(self):
         self.incoming(date=self.event_day, date_basis=self.event_proof, reported_on=self.message_day,
-                      targets=[self.target])
+                      reported_basis=self.message_proof, targets=[self.target])
         task = self.view()
         event, = task["latest"]
         refs = [{k: ref[k] for k in ("path", "line", "quote")} for ref in event["sources"]]

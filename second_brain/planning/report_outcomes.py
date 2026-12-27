@@ -4,18 +4,15 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-import re
 from typing import Any
 
 from ..core import storage
-from ..work.api import task_is_inactive
+from ..core.types import project_status_group, task_is_inactive
 from .gantt_outcomes import outcome_at
 
 Row = dict[str, Any]
 _FIELDS = ("mode", "due", "dueQuarter", "previousDue", "previousQuarter", "completed",
            "confirmedOnTime", "changedOn", "reason", "dueChangedOn", "dueReason")
-_ACTIVE = {"в работе", "в процессе", "начата", "начато", "выполняется", "in progress", "in_progress",
-           "in-progress", "ongoing", "started"}
 
 
 def report_outcomes(view: Row, as_of: str, plan_day: str) -> dict[str, Row]:
@@ -129,8 +126,9 @@ def _in_progress(task: Row, as_of: str, plan_day: str) -> bool:
     completed = task.get("completed")
     if task.get("kind") != "task" or (completed and completed <= as_of) or (not completed and task_is_inactive(task)):
         return False
-    status = re.sub(r"^[^\w]+", "", (task.get("status") or "").strip().casefold())
-    if as_of == plan_day and status in _ACTIVE:
+    raw_status = (task.get("status") or "").strip() if isinstance(task.get("status"), str) else ""
+    status_group = task.get("statusGroup") or (project_status_group(raw_status) if raw_status else None)
+    if as_of == plan_day and bool(raw_status) and status_group == "active":
         return True
     reading = task.get("readiness") or {}
     return bool(reading.get("date") and reading["date"] <= as_of

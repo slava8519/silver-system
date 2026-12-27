@@ -12,7 +12,7 @@ from .receipts import VISIBILITY
 from .types import Record
 
 
-_RULE_FIELDS = ("direction", "project_fields", "direction_fields", "person_visibilities")
+_RULE_FIELDS = ("direction", "project_fields", "direction_fields", "person_visibilities", "allow_zero_without_data")
 _PROJECT_PERMISSIONS = (*storage.STATE_FIELDS, "event", "summary")
 DEFAULT_PROJECT_FIELDS = ("event", "summary")
 _DIRECTION_PERMISSIONS = ("event", "summary", "desk", "next_step")
@@ -47,12 +47,12 @@ def validate_instructions(text: object) -> str:
     return text.strip()
 
 
-def parse_rule_parts(data: bytes) -> tuple[dict[str, str | list[str]], bytes, dict[str, int]]:
+def parse_rule_parts(data: bytes) -> tuple[dict[str, Any], bytes, dict[str, int]]:
     lines = data.splitlines(keepends=True)
     end = next((n for n in range(1, len(lines)) if lines[n].rstrip(b"\r\n") in (b"---", b"...")), None)
     if not lines or lines[0].rstrip(b"\r\n") != b"---" or end is None:
         raise ValueError("Проверьте YAML-шапку правила разбора.")
-    fields: dict[str, str | list[str]] = {}
+    fields: dict[str, Any] = {}
     numbers: dict[str, int] = {}
     for n, raw in enumerate(lines[1:end], 2):
         key, sep, value = raw.decode("utf-8").partition(":")
@@ -61,10 +61,21 @@ def parse_rule_parts(data: bytes) -> tuple[dict[str, str | list[str]], bytes, di
         if key in fields:
             raise ValueError("Повтор поля в правиле разбора.")
         numbers[key] = n
-        fields[key] = storage.parse_scalar(value) if key == "direction" else storage.parse_aliases(value)
-        # A flow list, including an explicit empty list, defines each permission set.
-        if key != "direction" and not value.lstrip().startswith("["):
-            raise ValueError("Запишите разрешения правила списком в квадратных скобках.")
+        if key == "direction":
+            fields[key] = storage.parse_scalar(value)
+        elif key == "allow_zero_without_data":
+            raw_val = storage.parse_scalar(value).casefold()
+            if raw_val == "true":
+                fields[key] = True
+            elif raw_val == "false":
+                fields[key] = False
+            else:
+                raise ValueError("Для allow_zero_without_data укажите true или false.")
+        else:
+            # A flow list, including an explicit empty list, defines each permission set.
+            if not value.lstrip().startswith("["):
+                raise ValueError("Запишите разрешения правила списком в квадратных скобках.")
+            fields[key] = storage.parse_aliases(value)
     if not {"direction", "person_visibilities"} <= fields.keys():
         raise ValueError("В правиле нужны direction и person_visibilities.")
     fields.setdefault("project_fields", list(DEFAULT_PROJECT_FIELDS))
@@ -72,6 +83,7 @@ def parse_rule_parts(data: bytes) -> tuple[dict[str, str | list[str]], bytes, di
     fields.setdefault("direction_fields", list(DEFAULT_DIRECTION_FIELDS))
     fields["direction_fields"] = direction_permissions(fields["direction_fields"])
     fields["person_visibilities"] = validate_permissions(fields["person_visibilities"], VISIBILITY)
+    fields.setdefault("allow_zero_without_data", False)
     fields["instructions"] = validate_instructions(b"".join(lines[end + 1:]).decode("utf-8"))
     return fields, b"".join(lines[:end + 1]), numbers
 
@@ -100,7 +112,7 @@ class IntakeRules:
         path = self.rule_path(direction)
         row: dict[str, Any] = {"direction": direction, "title": record["title"], "aliases": record["aliases"],
                "instructions": "", "project_fields": [], "direction_fields": [], "person_visibilities": [],
-               "revision": None, "path": None}
+               "allow_zero_without_data": False, "revision": None, "path": None}
         if path.exists():
             data = path.read_bytes()
             row["revision"] = bytes_digest(data)
@@ -123,22 +135,3 @@ class IntakeRules:
     def rules(self) -> list[dict[str, Any]]:
         rows = (self.rule(record) for record in storage.direction_headers(self.root))
         return sorted(rows, key=lambda row: (row["title"].casefold(), row["direction"]))
-
-_ZERO = re.compile(r"(?<![\w.,])(?:0(?:[.,]0+)?(?![.,]\d)|нол[ья]|нул[ья]|нулев\w*|zero)\b")
-_EMPTY = re.compile(r"пуст\w* (?:строк|пол|оценк)|без (?:фактов|сведений|свидетельств) о начале|"
-                    r"нет (?:фактов|сведений|свидетельств) о начале|no evidence of (?:a )?start|empty (?:row|field)")
-_ALLOW = re.compile(r"\b(?:допустимо|разрешено|можно|ставь|поставь|укажи|запиши|allowed|may set)\b")
-_DENY = re.compile(r"\b(?:не|нельзя|запре\w*|недопустимо|отмен\w*|никогда|never|not|forbidden)\b")
-
-
-def zero_estimate_permission(root: Path, direction: str) -> str | None:
-    """Return the rule revision only for an unambiguous opt-in. Never use text in a source as policy."""
-    routing = IntakeRules(root)
-    rule = routing.rule(routing.direction(direction))
-    if rule.get("error") or not rule.get("revision") or "event" not in rule["project_fields"]:
-        return None
-    instructions = " ".join(rule["instructions"].casefold().replace("ё", "е").split())
-    clauses = [s for s in re.split(r"[!?;\n]|\.(?!\d)", instructions) if _ZERO.search(s)]
-    if not clauses or any(_DENY.search(s) or not _ALLOW.search(s) or not _EMPTY.search(s) for s in clauses):
-        return None
-    return str(rule["revision"])

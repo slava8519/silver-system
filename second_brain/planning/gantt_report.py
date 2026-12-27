@@ -407,7 +407,7 @@ class GanttReport:
             frozen = closed_metadata(self.gantt.planning.find("plan", identifier)[2]) if view["status"] == "closed" else None
             if not self.legacy and view["objectives"] and (not frozen or "deliveryContext" in frozen):
                 today = (frozen.get("closedDay") or view["closedAt"][:10]) if frozen else date.today().isoformat()
-                day = as_of if as_of is not None else (today if frozen else plan_day(view["title"], today))
+                day = as_of if as_of is not None else (today if frozen else plan_day(view.get("period"), today))
                 months = quarter_months(day)
                 if frozen and day > today:
                     raise ValueError("Выберите дату не позднее закрытия плана.")

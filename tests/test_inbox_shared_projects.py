@@ -181,10 +181,11 @@ class SharedProjectTests(MCPServerFixture):
         connected = self.project("Домашняя мастерская", direction=self.home, linked=True)
         other_work = self.task(connected, "Проверить запах на ткани")
         target = self.target(connected, "Проба доступна для мастерской.")
+        no_id = {k: v for k, v in target.items() if k not in ("id", "revision")}
         for n, bad in enumerate((self.target(isolated, "Проба для комнаты."),
-                                 dict(target, project_quote="Комната отдыха"),
-                                 self.target(self.other, "Упоминания в источнике нет."),
-                                 dict(target, project_quote="мастерская"),
+                                 dict(no_id, project_quote="Комната отдыха"),
+                                 dict(no_id, project_quote="Поставка сырья"),
+                                 dict(no_id, project_quote="мастерская"),
                                  dict(target, project_quote=""))):
             with self.subTest(n=n):
                 request = self.request(bad, quote=f"{self.day}. Согласован образец {n}. Комната отдыха и Домашняя мастерская.")
@@ -192,6 +193,10 @@ class SharedProjectTests(MCPServerFixture):
                 failed = self.call("inbox_manage", request)
                 self.assertTrue(failed["triage"], failed)
                 self.assertEqual(self.snapshot(), before)
+        # Explicit project ID does NOT require project_quote in the source quote.
+        no_quote_target = {k: v for k, v in self.target(self.other, "Без упоминания имени.").items() if k != "project_quote"}
+        ok_explicit = self.call("inbox_manage", self.request(no_quote_target, quote=f"{self.day}. Общая поставка."))
+        self.assertFalse(ok_explicit["triage"], ok_explicit)
         blocked = Routing(self.root).set_rule(self.home, "Только чтение.", project_fields=[])
         task = self.target(other_work, "Можно пробовать на ткани.", task=True)
         request = self.request(task, target, quote=f"{self.day}. Домашняя мастерская получила утверждённый образец.")
@@ -206,7 +211,7 @@ class SharedProjectTests(MCPServerFixture):
         self.assertFalse(result["triage"], result)
         self.assertEqual(self.card(other_work)["latestTotal"], 1)
         self.assertFalse(read_updates(self.root, connected)["brief"])
-        self.assertEqual(self.period()["total"], 1)
+        self.assertEqual(self.period()["total"], 2)
         scoped = self.period(direction=self.home, compact=False)
         self.assertEqual(scoped["total"], 1)
         self.assertNotIn(self.a, str(scoped))
@@ -249,9 +254,17 @@ class SharedProjectTests(MCPServerFixture):
         self.call("record_write", dict(action="create", title="Другая партия", type="project",
                                        direction=self.home, aliases=["Подбор флакона"]))
         before = self.snapshot()
-        request = self.request(self.target(self.b, "Пробу получили."))
-        self.assertTrue(self.call("inbox_manage", request)["triage"])
+        by_quote = {k: v for k, v in self.target(self.b, "Пробу получили.").items() if k not in ("id", "revision")}
+        request = self.request(by_quote)
+        ambiguous = self.call("inbox_manage", request)
+        self.assertEqual(ambiguous["triage"][0]["reasonCode"], "ambiguous_target")
         self.assertEqual(self.snapshot(), before)
+        # Explicit ID resolves unambiguously without relying on project_quote.
+        explicit = self.call("inbox_manage", self.request(
+            self.target(self.b, "Пробу получили."),
+            quote=f"{self.day}. Весенняя композиция утверждена. Партия Б.",
+        ))
+        self.assertFalse(explicit["triage"], explicit)
 
     def test_unverified_fanout_from_direction_or_incomplete_second_report_is_atomic(self):
         tasks = [self.target(t, "Уточнить использование пробы.", task=True) for t in (self.work, self.next)]

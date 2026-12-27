@@ -1,35 +1,9 @@
-"""Pure windowing, alias-ranking, anchor resolution, and Batch action expansion for Inbox chunks."""
+"""Pure windowing, deterministic catalog ranking, exact quote checks, and Batch expansion for Inbox chunks."""
 
 from __future__ import annotations
 
 from pathlib import Path
-import re
 from typing import Any, Mapping, Sequence
-import unicodedata
-
-
-NON_WORD_RE = re.compile(r"[^\w]+", re.UNICODE)
-
-
-def soft_norm(text: str) -> str:
-    folded = unicodedata.normalize("NFKC", text or "").casefold().replace("ё", "е")
-    return NON_WORD_RE.sub(" ", folded).strip()
-
-
-def anchor_matches_line(anchor: str, line_text: str) -> bool:
-    norm_a = soft_norm(anchor)
-    if not norm_a:
-        return True
-    norm_l = soft_norm(line_text)
-    if not norm_l:
-        return False
-    if norm_a in norm_l:
-        return True
-    tokens = [tok for tok in norm_a.split() if len(tok) >= 2] or norm_a.split()
-    if not tokens:
-        return True
-    line_words = set(norm_l.split())
-    return all(tok in line_words or tok in norm_l for tok in tokens)
 
 
 def clip(text: str | None, limit: int) -> str | None:
@@ -39,20 +13,6 @@ def clip(text: str | None, limit: int) -> str | None:
     if len(clean) <= limit:
         return clean
     return clean[: limit - 1].rstrip(" ,;:-") + "…"
-
-
-def text_mentions(haystack_norm: str, names: Sequence[str]) -> bool:
-    for raw in names:
-        needle = soft_norm(raw)
-        if len(needle) >= 3 and needle in haystack_norm:
-            return True
-    return False
-
-
-def pick_quote(full_line: str, legacy_quote: str | None) -> str:
-    if isinstance(legacy_quote, str) and legacy_quote.strip() and legacy_quote in full_line:
-        return legacy_quote
-    return full_line.strip() or full_line
 
 
 def compute_window(
@@ -88,7 +48,6 @@ def compute_window(
             win_end = n
             break
     window_review = [n for n in remaining_lines if win_start <= n <= win_end]
-    chunk_norm = soft_norm(" ".join(str(row["text"]) for row in (*context_before, *window_lines)))
     remaining_after = [n for n in remaining_lines if not win_start <= n <= win_end]
     return {
         "win_start": win_start,
@@ -96,7 +55,6 @@ def compute_window(
         "window_review": window_review,
         "context_before": context_before,
         "window_lines": window_lines,
-        "chunk_norm": chunk_norm,
         "remaining_after": remaining_after,
     }
 
@@ -145,17 +103,14 @@ def build_direction_maps(
 
 def rank_projects(
     raw_projects: Sequence[tuple[Path, Mapping[str, Any]]],
-    chunk_norm: str,
     *,
     limit: int = 30,
 ) -> list[tuple[Path, Mapping[str, Any]]]:
-    ranked: list[tuple[bool, str, str, Path, Mapping[str, Any]]] = []
-    for p_path, p_rec in raw_projects:
-        names = [str(p_rec["title"]), *(p_rec.get("aliases") or ())]
-        mentioned = text_mentions(chunk_norm, names)
-        ranked.append((not mentioned, str(p_rec["title"]).casefold(), str(p_rec["id"]), p_path, p_rec))
-    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
-    return [(item[3], item[4]) for item in ranked[:limit]]
+    ranked = sorted(
+        raw_projects,
+        key=lambda item: (str(item[1]["title"]).casefold(), str(item[1]["id"])),
+    )
+    return list(ranked[:limit])
 
 
 def build_project_maps(
@@ -193,7 +148,6 @@ def build_project_maps(
 
 def build_people_maps(
     people_records: Sequence[Mapping[str, Any]],
-    chunk_norm: str,
     owner_id: str | None,
     team_member_ids: set[str],
     owner_ctx: Mapping[str, Any] | None,
@@ -204,10 +158,13 @@ def build_people_maps(
     ranked_people: list[tuple[bool, bool, str, str, Mapping[str, Any]]] = []
     for p_rec in people_records:
         pid = str(p_rec["id"])
-        names = [str(p_rec["title"]), *(p_rec.get("aliases") or ())]
-        mentioned = text_mentions(chunk_norm, names)
-        in_team = pid in team_member_ids
-        ranked_people.append((not mentioned, not in_team, str(p_rec["title"]).casefold(), pid, p_rec))
+        ranked_people.append((
+            pid != owner_id,
+            pid not in team_member_ids,
+            str(p_rec["title"]).casefold(),
+            pid,
+            p_rec,
+        ))
     ranked_people.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
 
     person_code_by_id: dict[str, str] = {}
@@ -326,49 +283,53 @@ def resolve_code(
     raise ValueError(f"Неизвестный код {kind_label}: {token}.")
 
 
-def resolve_line_and_quote(
+def exact_line_and_quote(
     action: Mapping[str, Any],
     lines: Sequence[str],
     win_start: int,
     win_end: int,
-) -> tuple[int, str, bool, str | None]:
-    """Resolve line/line_start..line_end + soft anchor to exact (line_num, verbatim_quote, adjusted, mismatch)."""
-    anchor = action.get("anchor")
-    legacy_quote = action.get("quote")
-    probe = (
-        anchor
-        if isinstance(anchor, str) and anchor.strip()
-        else (legacy_quote if isinstance(legacy_quote, str) and legacy_quote.strip() else None)
-    )
+) -> tuple[int, str, str | None]:
+    """Validate exact line bounds and verbatim quote presence without fuzzy rewriting or ±2 shifting."""
+    has_quote = "quote" in action and action["quote"] is not None
+    has_anchor = "anchor" in action and action["anchor"] is not None
+    raw_probe = action["quote"] if has_quote else (action["anchor"] if has_anchor else None)
+    if raw_probe is not None and (
+        not isinstance(raw_probe, str) or "\n" in raw_probe or "\r" in raw_probe or "\0" in raw_probe
+    ):
+        raise ValueError("Цитата должна быть одной строкой.")
+
     if "line_start" in action or "line_end" in action:
         ls, le = action.get("line_start"), action.get("line_end")
         if type(ls) is not int or type(le) is not int or ls > le or le - ls > 10:
             raise ValueError("Укажите корректный диапазон line_start..line_end (не более 10 строк).")
         if ls < win_start or le > win_end:
             raise ValueError(f"Диапазон {ls}–{le} выходит за пределы окна [{win_start}, {win_end}].")
-        if probe:
-            matches = [n for n in range(ls, le + 1) if anchor_matches_line(probe, lines[n - 1])]
-            if matches:
-                norm_p = soft_norm(probe)
-                exact = [n for n in matches if norm_p in soft_norm(lines[n - 1])]
-                chosen = exact[0] if exact else matches[0]
-                return chosen, pick_quote(lines[chosen - 1], legacy_quote), False, None
-            return ls, lines[ls - 1].strip() or lines[ls - 1], False, f"Якорь «{probe}» не подтверждён в строках {ls}–{le}."
+        if raw_probe is not None:
+            matches = (
+                [n for n in range(ls, le + 1) if raw_probe in lines[n - 1]]
+                if raw_probe.strip()
+                else []
+            )
+            if len(matches) == 1:
+                chosen = matches[0]
+                return chosen, (raw_probe if has_quote else (lines[chosen - 1].strip() or lines[chosen - 1])), None
+            if matches and not has_quote:
+                chosen = matches[0]
+                return chosen, (lines[chosen - 1].strip() or lines[chosen - 1]), None
+            return ls, raw_probe, f"Цитата «{raw_probe}» не найдена в строках {ls}–{le}."
         non_empty = [n for n in range(ls, le + 1) if lines[n - 1].strip()]
         chosen = non_empty[0] if non_empty else ls
-        return chosen, pick_quote(lines[chosen - 1], legacy_quote), False, None
+        return chosen, lines[chosen - 1].strip() or lines[chosen - 1], None
 
     line_num = action.get("line")
     if type(line_num) is not int or not win_start <= line_num <= win_end:
         raise ValueError(f"Номер строки {line_num!r} должен входить в окно [{win_start}, {win_end}].")
-    if not probe or anchor_matches_line(probe, lines[line_num - 1]):
-        return line_num, pick_quote(lines[line_num - 1], legacy_quote), False, None
-    lo, hi = max(win_start, line_num - 2), min(win_end, line_num + 2)
-    nearby = [n for n in range(lo, hi + 1) if n != line_num and anchor_matches_line(probe, lines[n - 1])]
-    if len(nearby) == 1:
-        chosen = nearby[0]
-        return chosen, pick_quote(lines[chosen - 1], legacy_quote), True, None
-    return line_num, lines[line_num - 1].strip() or lines[line_num - 1], False, f"Якорь «{probe}» не подтверждён текстом строки {line_num}."
+    if raw_probe is not None:
+        if raw_probe.strip() and raw_probe in lines[line_num - 1]:
+            resolved_quote = raw_probe if has_quote else (lines[line_num - 1].strip() or lines[line_num - 1])
+            return line_num, resolved_quote, None
+        return line_num, raw_probe, f"Цитата не совпадает со строкой {line_num}."
+    return line_num, lines[line_num - 1].strip() or lines[line_num - 1], None
 
 
 def _record_suggestion(
@@ -379,13 +340,10 @@ def _record_suggestion(
     dir_map: Mapping[str, Mapping[str, Any]],
     kr_map: Mapping[str, Mapping[str, Any]],
     resolved_suggestions: list[dict[str, Any]],
-    anchor_adjustments: list[dict[str, Any]],
     anchor_mismatches: list[dict[str, Any]],
 ) -> None:
     kind = item.get("kind")
-    line_num, quote, adjusted, mismatch = resolve_line_and_quote(item, lines, win_start, win_end)
-    if adjusted:
-        anchor_adjustments.append({"requested": item.get("line") or item.get("line_start"), "resolved": line_num, "kind": kind})
+    line_num, quote, mismatch = exact_line_and_quote(item, lines, win_start, win_end)
     if mismatch:
         anchor_mismatches.append({"line": line_num, "kind": kind, "reason": mismatch})
         return
@@ -455,8 +413,6 @@ def _expand_single_action(
     dir_map: Mapping[str, Mapping[str, Any]],
     proj_map: Mapping[str, Mapping[str, Any]],
     people_map: Mapping[str, Mapping[str, Any]],
-    anchor_adjustments: list[dict[str, Any]],
-    anchor_mismatches: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     kind = raw_action.get("kind")
     if "same_as" in raw_action and kind != "context":
@@ -469,24 +425,22 @@ def _expand_single_action(
     if kind == "context" and "lines" in raw_action:
         return _expand_context_lines(raw_action, lines, win_start, win_end)
 
-    line_num, quote, adjusted, mismatch = resolve_line_and_quote(raw_action, lines, win_start, win_end)
-    if adjusted:
-        anchor_adjustments.append({"requested": raw_action.get("line") or raw_action.get("line_start"), "resolved": line_num, "kind": kind})
-    if mismatch is not None and kind not in ("context", "triage"):
-        anchor_mismatches.append({"line": line_num, "kind": kind, "reason": mismatch})
-        return [{"kind": "triage", "line": line_num, "quote": quote, "reason": f"{mismatch} Требуется проверка владельца.",
-                 **{k: raw_action[k] for k in ("personal", "visibility") if k in raw_action}}]
+    line_num, quote, mismatch = exact_line_and_quote(raw_action, lines, win_start, win_end)
 
     if kind == "context" and "same_as" in raw_action:
-        if mismatch or raw_action.get("visibility", "shared") != "shared":
+        if raw_action.get("visibility", "shared") != "shared":
             raise ValueError("Нужна проверенная общая цитата второго оригинала.")
         _, direction = resolve_code(raw_action.get("direction"), dir_map, kind_label="направления (D)")
         return [{**raw_action, "line": line_num, "quote": quote, "direction": direction["id"],
                  "rule_revision": direction["rule_revision"]}]
     if kind == "context":
+        if mismatch is None and not lines[line_num - 1].strip():
+            return []
         return [{"kind": "context", "line": line_num, "quote": quote,
-                 **{k: raw_action[k] for k in ("skip", "personal", "visibility") if k in raw_action}}] if lines[line_num - 1].strip() else []
+                 **{k: raw_action[k] for k in ("skip", "personal", "visibility") if k in raw_action}}]
     if kind == "triage":
+        if mismatch is not None:
+            raise ValueError(mismatch)
         reason = raw_action.get("reason")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Для triage укажите причину (reason).")
@@ -589,7 +543,6 @@ def expand_chunk_plan(
 
     expanded_actions: list[dict[str, Any]] = []
     resolved_suggestions: list[dict[str, Any]] = []
-    anchor_adjustments: list[dict[str, Any]] = []
     anchor_mismatches: list[dict[str, Any]] = []
 
     for raw_action in actions:
@@ -599,12 +552,11 @@ def expand_chunk_plan(
         if kind in ("suggest_project", "suggest_okr_task"):
             _record_suggestion(
                 raw_action, lines, win_start, win_end, dir_map, kr_map,
-                resolved_suggestions, anchor_adjustments, anchor_mismatches,
+                resolved_suggestions, anchor_mismatches,
             )
             continue
         expanded_actions.extend(_expand_single_action(
             raw_action, lines, win_start, win_end, dir_map, proj_map, people_map,
-            anchor_adjustments, anchor_mismatches,
         ))
 
     for extra in (suggestions or []):
@@ -612,12 +564,11 @@ def expand_chunk_plan(
             raise ValueError("Каждый элемент suggestions должен быть объектом.")
         _record_suggestion(
             extra, lines, win_start, win_end, dir_map, kr_map,
-            resolved_suggestions, anchor_adjustments, anchor_mismatches,
+            resolved_suggestions, anchor_mismatches,
         )
 
     return {
         "expanded_actions": expanded_actions,
         "resolved_suggestions": resolved_suggestions,
-        "anchor_adjustments": anchor_adjustments,
         "anchor_mismatches": anchor_mismatches,
     }

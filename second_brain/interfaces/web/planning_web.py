@@ -78,6 +78,21 @@ _PLAN_OKR_WRITE_PATHS = frozenset({
 })
 
 
+def _pick_alias(data: Mapping[str, Any], camel: str, snake: str) -> Any:
+    if camel in data and snake in data and data[camel] != data[snake]:
+        raise ValueError("Недопустимое поле при изменении даты задачи.")
+    return data[camel] if camel in data else data.get(snake)
+
+
+def _normalize_edit_payload(data: Mapping[str, Any], *, drop: tuple[str, ...] = ()) -> dict[str, Any]:
+    aliases = {"dateBasis": "date_basis", "reportedOn": "reported_on", "reportedBasis": "reported_basis"}
+    edit = {k: v for k, v in data.items() if k not in drop and k not in aliases}
+    for camel, snake in aliases.items():
+        if camel in data or snake in data:
+            edit[snake] = _pick_alias(data, camel, snake)
+    return edit
+
+
 def _text_field(data: Mapping[str, Any], key: str) -> str:
     """Let domain validators handle a missing or malformed required text field."""
     value = data.get(key)
@@ -148,7 +163,9 @@ def write_plan_okr(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, 
         return KeyResults(root).assign_objective(data["id"], data["objectiveId"], data["revision"])
     required = {"title", "requestId"}
     optional: set[str] = set()
-    if path == "/api/plan/objective/create":
+    if path == "/api/plan/create":
+        optional.add("period")
+    elif path == "/api/plan/objective/create":
         required.update(("planId", "direction"))
     elif path == "/api/plan/okr/create":
         required.add("objectiveId")
@@ -156,7 +173,7 @@ def write_plan_okr(root: Path, path: str, data: Mapping[str, Any]) -> dict[str, 
     if not required <= data.keys() or data.keys() - required - optional or not data["requestId"]:
         raise ValueError("Проверьте поля формы и ключ запроса на создание.")
     if path == "/api/plan/create":
-        return Planning(root).create_plan(data["title"], request_id=data["requestId"])
+        return Planning(root).create_plan(data["title"], period=data.get("period"), request_id=data["requestId"])
     if path == "/api/plan/objective/create":
         return dict(KeyResults(root).create_objective(
             data["title"], plan_id=data["planId"], direction=data["direction"], request_id=data["requestId"]
@@ -488,9 +505,11 @@ def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str,
     identifier = _text_field(data, "id")
     if path == "/api/plan/row/edit":
         required = {"id", "planId", "kind", "revision", "field", "text"}
-        if not required <= data.keys() or data.keys() - required - {"date", "sources", "entryId"}:
+        allowed = {"date", "sources", "entryId", "entryKind", "dateBasis", "date_basis",
+                   "reportedOn", "reported_on", "reportedBasis", "reported_basis"}
+        if not required <= data.keys() or data.keys() - required - allowed:
             raise ValueError("Укажите строку, версию и текст ручной правки.")
-        edit = {key: value for key, value in data.items() if key not in ("kind", "planId")}
+        edit = _normalize_edit_payload(data, drop=("kind", "planId"))
         return GanttGroups(root).edit(data["planId"], data["kind"], identifier, {**edit, "actor": "manual"})
     if path in {"/api/plan/close/preview", "/api/plan/close/apply"}:
         preview = path.endswith("/preview")
@@ -527,19 +546,20 @@ def plan_task_write(root: Path, path: str, data: Mapping[str, Any]) -> dict[str,
     if path == "/api/plan/task/edit":
         if "actor" in data:
             raise ValueError("Правку в интерфейсе сохраняет владелец.")
-        return Gantt(root).edit({**data, "actor": "manual"})
+        return Gantt(root).edit({**_normalize_edit_payload(data), "actor": "manual"})
     if path in {"/api/plan/schedule/preview", "/api/plan/schedule/apply"}:
         if "value" not in data:
             raise ValueError("Передайте дату или null для снятия даты.")
-        if data.keys() - {"id", "field", "value", "reason", "sources", "revision"}:
+        if data.keys() - {"id", "field", "value", "reason", "sources", "revision", "dateBasis", "date_basis"}:
             raise ValueError("Недопустимое поле при изменении даты задачи.")
         schedule = Schedule(root)
         field, value = _text_field(data, "field"), data["value"]
         reason, sources = data.get("reason"), data.get("sources")
+        date_basis = _pick_alias(data, "dateBasis", "date_basis")
         if path.endswith("/preview"):
-            return schedule.preview(identifier, field, value, actor="manual", reason=reason, sources=sources)
+            return schedule.preview(identifier, field, value, actor="manual", reason=reason, sources=sources, date_basis=date_basis)
         return schedule.apply(identifier, field, value, _text_field(data, "revision"),
-                              actor="manual", reason=reason, sources=sources)
+                              actor="manual", reason=reason, sources=sources, date_basis=date_basis)
     if path in {"/api/plan/due/preview", "/api/plan/due/apply"}:
         if "due" not in data:
             raise ValueError("Укажите новый срок или передайте null, чтобы снять его.")

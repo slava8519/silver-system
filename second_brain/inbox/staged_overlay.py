@@ -233,25 +233,17 @@ def _validate_source_file(rel_path: str, overlay: Mapping[str, Any]) -> None:
 
 
 def _collect_draft_catalog(
-    stage: Path, live_root: Path, *, direction: str | None, include_krs: bool, chunk_norm: str,
+    stage: Path, live_root: Path, *, direction: str | None, include_krs: bool,
 ) -> dict[str, Any]:
     directions_data, raw_projects = inbox_chunk_session.collect_directions_and_projects(stage, direction)
     dir_code_by_id, session_dirs, prompt_dirs = inbox_chunk_plan.build_direction_maps(directions_data)
-    mentioned_proj_ids = {
-        str(p_rec["id"]) for _, p_rec in raw_projects
-        if inbox_chunk_plan.text_mentions(chunk_norm, [str(p_rec["title"]), *(p_rec.get("aliases") or ())])
-    }
     enriched_projects = inbox_chunk_session.enrich_selected_projects(
-        stage, inbox_chunk_plan.rank_projects(raw_projects, chunk_norm, limit=30),
+        stage, inbox_chunk_plan.rank_projects(raw_projects, limit=30),
     )
     proj_code_by_id, session_projects, prompt_projects = inbox_chunk_plan.build_project_maps(enriched_projects, dir_code_by_id)
     people_records, owner_id, team_member_ids, owner_ctx, unit_by_person = inbox_chunk_session.collect_people_context(live_root)
-    mentioned_person_ids = {
-        str(p_rec["id"]) for p_rec in people_records
-        if inbox_chunk_plan.text_mentions(chunk_norm, [str(p_rec["title"]), *(p_rec.get("aliases") or ())])
-    }
     session_people, prompt_people, compact_owner = inbox_chunk_plan.build_people_maps(
-        people_records, chunk_norm, owner_id, team_member_ids, owner_ctx, unit_by_person=unit_by_person, limit=30,
+        people_records, owner_id, team_member_ids, owner_ctx, unit_by_person=unit_by_person, limit=30,
     )
     session_krs: dict[str, dict[str, Any]] = {}
     prompt_krs: list[dict[str, Any]] | None = None
@@ -263,7 +255,6 @@ def _collect_draft_catalog(
         "session_projects": session_projects, "prompt_projects": prompt_projects,
         "session_people": session_people, "prompt_people": prompt_people,
         "compact_owner": compact_owner, "session_krs": session_krs, "prompt_krs": prompt_krs,
-        "mentioned_proj_ids": mentioned_proj_ids, "mentioned_person_ids": mentioned_person_ids,
     }
 
 
@@ -333,7 +324,7 @@ def prepare_draft_chunk(
         if reused and reused.get("response"):
             return dict(reused["response"])
 
-        cat = _collect_draft_catalog(view.stage, live_root, direction=direction, include_krs=include_krs, chunk_norm=window_data["chunk_norm"])
+        cat = _collect_draft_catalog(view.stage, live_root, direction=direction, include_krs=include_krs)
         chunk_id = "chk_" + secrets.token_hex(6)
         remaining_after, win_end = window_data["remaining_after"], int(window_data["win_end"])
         next_after = next((n for n in remaining_after if n > win_end), None)
@@ -357,11 +348,7 @@ def prepare_draft_chunk(
         }
         if max_chars is not None:
             if not omit_cat:
-                inbox_chunk_budget.shrink_catalog_for_budget(
-                    response, max_chars=max_chars,
-                    mentioned_proj_codes={c for c, v in session_projects.items() if str(v["id"]) in cat["mentioned_proj_ids"]},
-                    mentioned_person_codes={c for c, v in session_people.items() if str(v["id"]) in cat["mentioned_person_ids"]},
-                )
+                inbox_chunk_budget.shrink_catalog_for_budget(response, max_chars=max_chars)
                 emitted_p = {p["code"] for p in response.get("projects") or ()}
                 emitted_u = {u["code"] for u in response.get("people") or ()}
                 session_projects = {c: v for c, v in session_projects.items() if c in emitted_p}
@@ -379,6 +366,40 @@ def prepare_draft_chunk(
         }
         inbox_chunk_session.save_session(view.stage, session, sessions_root=sessions_root)
         return response
+
+
+def _review_item(t: Mapping[str, Any], *, is_private: bool, digest: str) -> dict[str, Any]:
+    is_technical = t.get("triageKind") == "technical" if "triageKind" in t else t.get("reasonCode") is not None
+    code = t.get("reasonCode")
+    masked = is_private or bool(t.get("redacted")) or code in ("source_restricted", "storage_error")
+    if is_technical:
+        title = (
+            "Техническая проверка в разборе входящего"
+            if masked
+            else f"Техническая проверка: {t.get('reason') or code}"
+        )
+        item_kind = "technical"
+    else:
+        title = (
+            "Вопрос владельцу в разборе входящего"
+            if masked
+            else str(t.get("reason") or "Вопрос владельцу")
+        )
+        item_kind = "warning"
+    details: dict[str, Any] = {
+        "blocking": False,
+        "triageId": t.get("id"),
+        "line": t.get("line"),
+        "sourceId": digest,
+        "triageKind": "technical" if is_technical else "owner_question",
+    }
+    if code is not None:
+        details["reasonCode"] = code
+    if "retryable" in t:
+        details["retryable"] = bool(t["retryable"])
+    if t.get("retryStopped"):
+        details["retryStopped"] = True
+    return {"item_kind": item_kind, "status": "open", "title": title, "details": details}
 
 
 def apply_draft_chunk(
@@ -463,10 +484,7 @@ def apply_draft_chunk(
         source_refs = [*list(prev_overlay.get("sourceRefs") or ()), *extra_refs]
         review_items = [
             *list(prev_overlay.get("reviewItems") or ()),
-            *[{"item_kind": "warning", "status": "open",
-               "title": "Вопрос владельцу в разборе входящего" if is_private else str(t.get("reason") or "Вопрос владельцу"),
-               "details": {"blocking": False, "triageId": t.get("id"), "line": t.get("line"), "sourceId": digest}}
-              for t in (batch_result.get("triage") or ())],
+            *[_review_item(t, is_private=is_private, digest=digest) for t in (batch_result.get("triage") or ())],
         ]
         new_gen = generation + 1
         staged_rel = f".second-brain/draft_work/{draft_id}/g{new_gen}"

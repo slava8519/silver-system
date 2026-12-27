@@ -399,7 +399,7 @@ def collect_unpackaged_direction_activity(
                 "text": ev["text"],
                 "path": ev["path"],
                 "line": ev["line"],
-                "closedFromDesk": str(ev["text"]).startswith("Закрыто со стола:"),
+                "closedFromDesk": ev.get("deskAction") == "closed",
                 "sources": resolve_sources(root, ev.get("sources")),
             }
             if ev.get("entryId"):

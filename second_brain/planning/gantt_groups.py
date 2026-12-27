@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote
 
 from ..core import brief, plan_transaction, state_store, storage
 from ..okr.api import KeyResults, manual_wording, visible_snapshot
-from ..work.api import CardEntry, GroupEntry, closed_metadata, frozen_rows, group_title, outline
+from ..work.api import CardEntry, ENTRY_KINDS, GroupEntry, closed_metadata, frozen_rows, group_title, outline
 from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
 
@@ -188,6 +188,11 @@ class GanttGroups:
         _arguments(kind, identifier, 5, 0)
         if not isinstance(data, dict) or data.get("field") not in ("brief", "latest") or data.get("actor") not in ("manual", "ai"):
             raise ValueError("Укажите поле brief или latest и автора manual или ai.")
+        if data.get("entryKind") is not None:
+            if data.get("field") != "latest":
+                raise ValueError("Тип события entryKind допустим только для поля latest.")
+            if not isinstance(data["entryKind"], str) or data["entryKind"] not in ENTRY_KINDS:
+                raise ValueError("Укажите тип события entryKind: update, outcome или maintenance.")
         if (data["actor"] == "ai" and data["field"] == "latest" and data.get("entryId") is None and "date" not in data):
             raise ValueError("Укажите подтверждённую дату события или явно передайте date=null для события без даты.")
         if isinstance(data.get("text"), str) and re.search(r"<!--\s*/?(?:plan-|okr-|task-id:|task-readiness:)", data["text"]):

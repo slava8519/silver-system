@@ -56,7 +56,9 @@ class Batch:
                     identifier = question_id(path.stem, "damaged", 0)
                     damaged = {
                         "id": identifier, "kind": "triage", "status": "damaged",
-                        "reason": str(error), "revision": path.stem, "path": receipt_path,
+                        "triageKind": "technical", "reasonCode": "storage_error", "retryable": False,
+                        "reason": "Ошибка доступа к хранилищу при чтении квитанции.",
+                        "revision": path.stem, "path": receipt_path,
                         "receipt_path": receipt_path, "source_path": source, "line": 0, "quote": "",
                     }
                     jobs, questions, remainder = {}, {identifier: damaged}, None

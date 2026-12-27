@@ -187,13 +187,16 @@ class DirectionOverviewTests(unittest.TestCase):
     def test_active_projects_outrank_closed_projects_in_direction_fallback_briefs(self):
         area, _ = self.create("direction", "Тестирование на проде")
         closed_a, _ = self.create("project", "А · ЕКЦ", "## Коротко\nПроект закрыт.", direction=area, status="done")
-        closed_b, _ = self.create("project", "Б · Интеграция", "## Коротко\nСдано в архив.", direction=area, status="✅ завершён")
-        active_c, _ = self.create("project", "Я · Стресс-тесты", "## Коротко\nИдёт прогон прода.", direction=area, status="active")
+        closed_b, _ = self.create("project", "Б · Интеграция", "## Коротко\nСдано в архив.", direction=area, status="завершён")
+        unknown_c, _ = self.create("project", "В · Этап 1", "## Коротко\nЗакрыт только первый этап.", direction=area, status="✅ завершён")
+        active_d, _ = self.create("project", "Я · Стресс-тесты", "## Коротко\nИдёт прогон прода.", direction=area, status="active")
 
         row = self.row(area)
-        self.assertEqual(row["briefs"][0]["record"]["id"], active_c)
-        self.assertEqual(row["briefs"][0]["text"], "Идёт прогон прода.")
-        self.assertEqual(row["briefs"][1]["record"]["id"], closed_a)
+        self.assertEqual(row["briefs"][0]["record"]["id"], unknown_c)
+        self.assertEqual(row["briefs"][1]["record"]["id"], active_d)
+        self.assertEqual(row["briefs"][1]["text"], "Идёт прогон прода.")
+        self.assertNotIn(closed_a, [item["record"]["id"] for item in row["briefs"]])
+        self.assertNotIn(closed_b, [item["record"]["id"] for item in row["briefs"]])
 
         only_closed, _ = self.create("direction", "Закрытое направление")
         done_only, _ = self.create("project", "Завершённый релиз", "## Коротко\nИтоги зафиксированы.",

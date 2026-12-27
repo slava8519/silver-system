@@ -61,11 +61,12 @@ def tool_inbox_manage() -> dict[str, Any]:
         "description": (
             "Capture text or files into Inbox (optionally running text/OCR extraction via ocr=true), "
             "extract text from images, PDF, XLSX, DOCX, PPTX, or Keynote (.key) in Inbox/, Sources/Originals/, or Sources/Attachments/ (action='extract_text'), inspect pending items/originals/triage/rules, "
-            "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases and line+anchor), "
-            "Apply one event with sources and explicit targets. For each additional project use kind=project, id, revision, "
-            "project_quote (unique title or alias quoted in the original), text and optional summary. "
+            "run compact windowed triage (action='prepare_chunk' -> action='apply_chunk' with D/P/U/K aliases, exact line, and verbatim quote). "
+            "Apply one event with sources, optional date_basis/reported_basis, and explicit targets. For each additional project use kind=project, id, revision, "
+            "text and optional summary (project_quote is optional when project id is known, and required only when resolving a name/alias without id). "
             "List affected tasks separately. Use context + same_as for corroboration. "
-            "Retry technical stops, resolve owner questions, save rules or archive. "
+            "Triage items carry triageKind ('technical' | 'owner_question'), closed reasonCode, retryable, and retryStopped. "
+            "Retry technical stops, resolve owner questions, save rules (with optional allow_zero_without_data) or archive. "
             "For history_apply pass the reviewed actions, preview revision and request_id. For history_undo use receipt revision."
         ),
         "inputSchema": {
@@ -150,6 +151,10 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "person_visibilities": {
                     "type": "array",
                     "items": {"type": "string", "enum": ["shared", "personal"]},
+                },
+                "allow_zero_without_data": {
+                    "type": "boolean",
+                    "description": "For save_rule: explicitly allow 0% readiness estimates when no work data is present.",
                 },
                 "apply": {"type": "boolean", "default": False},
                 "start": {"type": "integer", "minimum": 1},

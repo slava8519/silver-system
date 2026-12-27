@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..core.types import project_status_group as project_status_group
 from .cycle_snapshots import (
     CYCLE_SEAL as CYCLE_SEAL,
 )
@@ -43,6 +44,33 @@ from .cycle_snapshots import (
 )
 from .due_history import due_options as due_options
 from .due_history import read_due_history as read_due_history
+from .gantt_entries import (
+    CHANGE_MARKER as CHANGE_MARKER,
+    ENTRY_KINDS as ENTRY_KINDS,
+    GANTT_END as GANTT_END,
+    GANTT_OPEN as GANTT_OPEN,
+    HEADINGS as HEADINGS,
+    REFS_MARKER as REFS_MARKER,
+    STRUCTURAL_ROW as STRUCTURAL_ROW,
+    card_base_dir as card_base_dir,
+    changes_for as changes_for,
+    empty_brief as empty_brief,
+    footer_date as footer_date,
+    gantt_entries_state as gantt_entries_state,
+    initial_empty_brief as initial_empty_brief,
+    is_footer_line as is_footer_line,
+    journal_regions as journal_regions,
+    match_clean_brief_entry as match_clean_brief_entry,
+    match_clean_latest_entries as match_clean_latest_entries,
+    normalize_lines as normalize_lines,
+    parse_changes as parse_changes,
+    parse_gantt_comment_block as parse_gantt_comment_block,
+    parse_payload as parse_payload,
+    read_entries as read_entries,
+    scan_clean_gantt_block as scan_clean_gantt_block,
+    section_window as section_window,
+    text_digest as text_digest,
+)
 from .models import (
     CardEntry as CardEntry,
 )
@@ -99,6 +127,7 @@ from .plan_core import (
 )
 from .plan_core import (
     task_is_inactive as task_is_inactive,
+    task_terminal_state as task_terminal_state,
 )
 from .plan_core import (
     validate_due as validate_due,

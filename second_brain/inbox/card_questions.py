@@ -10,6 +10,7 @@ import re
 from typing import Any, Mapping, Sequence, TypedDict, cast
 
 from ..core import state_store, storage
+from ..core.types import ReasonCode, TriageKind
 from .question_sources import approval, execute, phrase, sources
 
 KIND = "card_question"
@@ -89,6 +90,9 @@ class _CardQuestionItemRequired(TypedDict):
 
 
 class CardQuestionItem(_CardQuestionItemRequired, total=False):
+    triageKind: TriageKind
+    retryable: bool
+    reasonCode: ReasonCode | None
     revision: str
     stale: bool
     reason: str
@@ -171,6 +175,9 @@ class CardQuestions:
             "kind": KIND,
             "id": row["id"],
             "status": row["status"],
+            "triageKind": "owner_question",
+            "retryable": False,
+            "reasonCode": None,
             "revision": hashlib.sha256(raw).hexdigest(),
             "sources": [],
         }
@@ -221,7 +228,11 @@ class CardQuestions:
                     row, raw = self._read(path.stem)
                 except (ValueError, OSError):
                     if not ready and not resolved:
-                        items.append({"kind": KIND, "id": path.stem, "status": "damaged", "sources": []})
+                        items.append({
+                            "kind": KIND, "id": path.stem, "status": "damaged",
+                            "triageKind": "owner_question", "retryable": False, "reasonCode": None,
+                            "sources": [],
+                        })
                     continue
                 if (row["status"] == "resolved") != resolved or (ready and row["status"] != "ready"):
                     continue

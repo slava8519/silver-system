@@ -76,17 +76,23 @@ class AuthorshipTest(unittest.TestCase):
                   "expected_revision": self.project["revision"], "clarification": "Подтверждаю, статус проекта готов."}
         stale = self.submit("Статус", text, {**action, "rule_revision": "a" * 64, "quote": "Статус проекта готов."})
         technical, = stale["triage"]
-        self.assertTrue(technical["retryable"])
-        repeated = self.batch.retry(technical["id"], [action])
-        self.assertEqual(repeated["applied"], [])
-        semantic, = repeated["triage"]
-        self.assertFalse(semantic.get("retryable"))
-        with self.assertRaises(storage.ConflictError):
-            self.batch.retry(semantic["id"], [action])
+        self.assertEqual((technical["triageKind"], technical["reasonCode"], technical["retryable"]),
+                         ("technical", "rule_conflict", True))
+        # rule_conflict retry MUST NOT alter quote (strict per-reasonCode allowlist).
+        with self.assertRaises(ValueError):
+            self.batch.retry(technical["id"], [action])
+        # Fixing only rule_revision succeeds without fabricating an owner confirmation.
+        repeated = self.batch.retry(technical["id"], [{**action, "quote": "Статус проекта готов."}])
+        self.assertEqual(len(repeated["applied"]), 1)
+        self.assertEqual(repeated["triage"], [])
+        # An explicit owner question with a forged technical reason remains owner_question and cannot be retried.
         case = self.submit("Вопрос", "Кто?", {"kind": "triage", "line": 1, "quote": "Кто?",
                                                "reason": technical["reason"]})
+        owner_q, = case["triage"]
+        self.assertEqual((owner_q["triageKind"], owner_q["reasonCode"], owner_q["retryable"]),
+                         ("owner_question", None, False))
         with self.assertRaises(storage.ConflictError):
-            self.batch.retry(case["triage"][0]["id"], [action])
+            self.batch.retry(owner_q["id"], [action])
 
     def test_bad_date_can_be_retried_without_claiming_a_date_or_an_owner_response(self):
         text = "Согласована витрина."

@@ -18,6 +18,10 @@ const personScopes = {shared: uiText("Для общего поиска"), person
 const titles = {triage: uiText("Вопросы и технические проверки"), rules: uiText("Правила направлений")};
 const pageSize = 10;
 
+function isTechnicalTriage(item) {
+  return item.triageKind === "technical" || (!item.triageKind && Boolean(item.reasonCode));
+}
+
 function describeRule(helpers, rule) {
   const {node, notice} = helpers;
   const summary = node("div", "batch-rule-text");
@@ -38,6 +42,12 @@ function describeRule(helpers, rule) {
     row.append(node("dt", "", label), node("dd", "", keys.map(key => names[key] || key).join(", ") || empty));
     values.append(row);
   }
+  const zeroRow = node("div");
+  zeroRow.append(
+    node("dt", "", uiText("Готовность 0% без данных")),
+    node("dd", "", rule.allow_zero_without_data ? uiText("Разрешено") : uiText("Запрещено")),
+  );
+  values.append(zeroRow);
   summary.append(node("p", "batch-instructions", rule.instructions), values);
   return summary;
 }
@@ -92,11 +102,21 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
     if (!dirEventCheck.checked) dirSummaryCheck.checked = false;
   });
   const scopes = checkboxGroup(node, uiText("Что можно сохранить о людях"), "person_visibilities", personScopes, rule.person_visibilities);
+  const allowZeroBox = node("fieldset", "batch-options");
+  allowZeroBox.append(node("legend", "", uiText("Оценка готовности")));
+  const allowZeroCheck = node("input");
+  allowZeroCheck.type = "checkbox";
+  allowZeroCheck.name = "allow_zero_without_data";
+  allowZeroCheck.value = "true";
+  allowZeroCheck.checked = Boolean(rule.allow_zero_without_data);
+  const allowZeroLabel = node("label");
+  allowZeroLabel.append(allowZeroCheck, uiText("Разрешать 0% готовности без данных о работе"));
+  allowZeroBox.append(allowZeroLabel);
   const save = node("button", "button button-primary", uiText("Сохранить правило"));
   save.type = "submit";
   const feedback = node("div", "editor-feedback");
   feedback.setAttribute("aria-live", "polite");
-  form.append(labelled(uiText("Как распознать и разобрать материал"), instructions), fields, dirFields, scopes, feedback, save);
+  form.append(labelled(uiText("Как распознать и разобрать материал"), instructions), fields, dirFields, scopes, allowZeroBox, feedback, save);
   details.append(toggle, form);
   card.append(details);
   if (saved) {
@@ -116,7 +136,8 @@ function ruleCard(helpers, rule, pageOffset, saved = false) {
     try {
       const result = await api("inbox/rule", {direction: rule.direction, instructions: instructions.value.trim(),
         project_fields: data.getAll("project_fields"), direction_fields: data.getAll("direction_fields"),
-        person_visibilities: data.getAll("person_visibilities"), expected_revision: revision});
+        person_visibilities: data.getAll("person_visibilities"), allow_zero_without_data: Boolean(allowZeroCheck.checked),
+        expected_revision: revision});
       const updated = ruleCard(helpers, result, pageOffset, true);
       card.replaceWith(updated);
       restoreFocus(updated.querySelector("summary"), {container: updated, afterFrame: true});
@@ -168,11 +189,17 @@ function triageCard(helpers, item) {
     card.append(node("p", "muted", uiText("Проверьте квитанцию разбора в Obsidian и обновите страницу.")), node("code", "record-path", item.receipt_path));
     return card;
   }
-  if (item.retryable && item.status === "open") {
+  if (isTechnicalTriage(item)) {
     card.append(node("strong", "", uiText("Техническая проверка ИИ")));
     if (item.reasonCode) card.append(node("code", "record-path", item.reasonCode));
-    card.append(node("p", "muted", item.applying ? uiText("Повтор записи начат.")
-      : uiText("Попросите ИИ сверить фрагмент и повторить запись. Уточнение владельца не требуется.")));
+    const message = item.applying
+      ? uiText("Повтор записи начат.")
+      : item.retryStopped
+        ? uiText("Повтор остановлен после повторяющихся сбоев. Попросите ИИ пересмотреть шаг.")
+        : item.retryable === false
+          ? uiText("Автоматический повтор невозможен. Уточнение владельца не требуется.")
+          : uiText("Попросите ИИ сверить фрагмент и повторить запись. Уточнение владельца не требуется.");
+    card.append(node("p", "muted", message));
     return card;
   }
   const answer = node("div", "batch-reply");
@@ -249,7 +276,7 @@ async function renderBatchPage(helpers, view, vault, mode, params) {
     completed.hidden = !resolvedTotal;
     view.append(completed);
   }
-  if (mode === "triage" && items.some(item => item.kind !== "card_question" && !item.retryable && item.status !== "damaged")) {
+  if (mode === "triage" && items.some(item => item.kind !== "card_question" && !isTechnicalTriage(item) && item.status !== "damaged")) {
     view.append(node("p", "batch-lede", uiText("Откройте исходную строку и добавьте недостающие сведения. Codex учтёт ваш ответ в следующий раз, когда вы попросите разобрать всё новое.")));
   }
   for (const item of items) {

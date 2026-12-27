@@ -109,8 +109,7 @@ export function taskDueText(row, day = todayDay()) {
   const end = terminalState(row);
   if (end?.kind === "cancelled" || (end && !dueMoved(row))) return "";
   const asOf = day == null ? null : isoDay(day);
-  const statusText = row.status?.trim?.().replace(/^[^\p{L}\p{N}]+/u, "") || "";
-  const active = /^(в работе|в процессе|начата|начато|выполняется|in[ _-]progress|ongoing|started)$/iu.test(statusText);
+  const active = Boolean(row.inProgress || (row.statusGroup === "active" && typeof row.status === "string" && row.status.trim()));
   const {label, status} = outcomeParts({...row, inProgress:active}, asOf, end ? null : row.readiness?.value);
   return [label, end ? "" : status, !end && row.forecast && row.forecast !== row.due
     ? uiText("Прогноз") + " " + dateLabel(row.forecast, asOf) : ""].filter(Boolean).join(" · ");

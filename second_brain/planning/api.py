@@ -29,6 +29,7 @@ from ..work.api import (
 from .cycles import Cycles as Cycles
 from .cycles import resolve_active_plan_id as resolve_active_plan_id
 from .dependencies import Dependencies as Dependencies
+from .dependencies import ManualForecastProtectedError as ManualForecastProtectedError
 from .dependencies import dependency_history as dependency_history
 from .dependencies import predecessor_section as predecessor_section
 from .dependencies import project_predecessors as project_predecessors
@@ -95,6 +96,7 @@ __all__ = [
     "GanttFeedback",
     "GanttGroups",
     "GanttReport",
+    "ManualForecastProtectedError",
     "redact_gantt_report",
     "report_integrity",
     "OffplanGantt",

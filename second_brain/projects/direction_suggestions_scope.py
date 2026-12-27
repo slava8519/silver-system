@@ -62,7 +62,6 @@ def topic_stems(text: str, *, exclude: AbstractSet[str] = frozenset()) -> set[st
 
 def clean_suggested_title(text: str, max_len: int = 84) -> str:
     cleaned = re.sub(r"^\d{4}-\d{2}-\d{2}\s*[—–·:-]\s*", "", (text or "").strip())
-    cleaned = re.sub(r"^Закрыто со стола:\s*", "", cleaned, flags=re.I)
     cleaned = cleaned.rstrip(".!?; ")
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len - 1].rstrip(" ,;:-") + "…"

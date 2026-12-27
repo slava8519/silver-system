@@ -41,11 +41,17 @@ class InboxActivityTests(unittest.TestCase):
                                      "# Транскрипция записи «Б» 12 ноября 2026 г.")):
             self.write(str(n) + ".md", heading.encode(), stamp=self.stamp)
         page = activity.inbox_activity(self.root)
-        self.assertEqual(page["items"][0]["kinds"], {"meeting": 2})
+        # Without explicit frontmatter kind, .md files default to 'other', yet meetingDate is still extracted.
+        self.assertEqual(page["items"][0]["kinds"], {"other": 2})
         self.assertEqual(page["latestMeeting"]["meetingDate"], "2026-11-12")
         latest = self.root / "Inbox/1.md"
         latest.write_bytes(latest.read_bytes().removeprefix(b"# "))
         self.assertEqual(activity.inbox_activity(self.root)["latestMeeting"]["meetingDate"], "2026-11-12")
+        # Explicit frontmatter kind: meeting classifies as 'meeting' while preserving meetingDate.
+        self.write("2.md", "---\nkind: meeting\n---\n# Без ключевых слов 15 ноября 2026 г.\n".encode(), stamp=self.stamp)
+        updated = activity.inbox_activity(self.root)
+        self.assertEqual(updated["items"][0]["kinds"], {"other": 2, "meeting": 1})
+        self.assertEqual(updated["latestMeeting"]["meetingDate"], "2026-11-15")
 
     def test_arrivals_in_one_second_preserve_order_and_exact_cutoff(self):
         first, _ = self.write("A.txt", b"first", stamp=self.stamp)
@@ -61,19 +67,19 @@ class InboxActivityTests(unittest.TestCase):
 
     def test_day_kind_examples_and_source_dates_are_independent(self):
         name = "Экспорт.md"
-        body = 'Транскрипция записи "Тесты за 3 марта 2026" 29 апреля 2026 г.\nДата новой задачи 1 декабря 2026 года.'
+        body = "---\nkind: meeting\n---\n" + 'Транскрипция записи 29 апреля 2026 г. "Тесты за 3 марта 2026"\nДата новой задачи 1 декабря 2026 года.'
         meeting, _ = self.write(name, body.encode(), stamp=self.stamp)
-        self.write("Рецепт жасмина.txt", b"recipe", stamp=self.stamp - timedelta(days=1))
-        self.write("Тред о встрече.md", b"thread", stamp=self.stamp)
+        self.write("Рецепт жасмина.txt", "---\nkind: recipe\n---\nrecipe".encode(), stamp=self.stamp - timedelta(days=1))
+        self.write("Тред о встрече.md", "---\nkind: thread\n---\nthread".encode(), stamp=self.stamp)
         self.write("Отчёт.pdf", b"report", stamp=self.stamp)
         self.write("скрин.png", b"image", stamp=self.stamp)
-        self.write("Идеи.txt", "30 апреля 2026 г.".encode())
+        self.write("Идеи.txt", "2 марта 2026 г.".encode())
         self.write("Запасной файл.pdf", b"attachment")
         self.write("Ещё копия.txt", body.encode())  # one capture under a different name
-        self.write("Расшифровка.txt", "Транскрипция записи 31 апреля 2026 г.".encode())
+        self.write("Расшифровка.txt", "---\nkind: meeting\n---\nТранскрипция записи 31 апреля 2026 г.".encode())
         page = activity.inbox_activity(self.root, limit=2)
         self.assertEqual(([i["day"] for i in page["items"]], page["truncated"]), (["2026-05-03", "2026-05-02"], True))
-        self.assertEqual(page["items"][0]["kinds"], {"meeting": 1, "thread": 1, "report": 1, "image": 1})
+        self.assertEqual(page["items"][0]["kinds"], {"meeting": 1, "thread": 1, "attachment": 1, "image": 1})
         latest = page["latestMeeting"]
         self.assertEqual([latest[k] for k in ("day", "meetingDate", "path", "dateBasis")],
                          ["2026-05-03", "2026-04-29", meeting.relative_to(self.root).as_posix(), "capture"])
@@ -82,6 +88,8 @@ class InboxActivityTests(unittest.TestCase):
         self.assertEqual((unknown["day"], unknown["kinds"]), (None, {"other": 1, "attachment": 1, "meeting": 1}))
         self.assertEqual(activity.inbox_activity(self.root, kind="thread", day="2026-05-03")["total"], 1)
         self.assertEqual(activity.inbox_activity(self.root, day="undated", limit=1)["total"], 3)
+        self.assertEqual(next(r["meetingDate"] for r in activity.inbox_activity(self.root, day="undated", materials=True)["items"]
+                              if r["title"] == "Идеи.txt"), "2026-03-02")
 
     def test_historical_receipt_after_move_carries_proven_folder_date_and_stable_original_link(self):
         target, digest = self.write("Протокол встречи.txt", b"Summary")
@@ -160,10 +168,10 @@ class InboxActivityTests(unittest.TestCase):
         self.assertEqual(activity.inbox_activity(self.root, day="undated")["total"], 1)
 
     def test_http_cli_and_capture_share_dates_paging_and_validation(self):
-        captured = Capture(self.root).save_file("Рецепт нарцисса.txt", b"new")
+        captured = Capture(self.root).save_file("Рецепт нарцисса.txt", b"---\nkind: recipe\n---\nnew")
         date_path = self.root / "Sources/Arrivals" / (captured["revision"] + ".md")
         before = date_path.read_bytes()
-        Capture(self.root).save_file("Повтор рецепта.txt", b"new")
+        Capture(self.root).save_file("Повтор рецепта.txt", b"---\nkind: recipe\n---\nnew")
         self.assertEqual(before, date_path.read_bytes())
         http = server(self.root, 0, mode="work")
         thread = Thread(target=http.serve_forever, kwargs={"poll_interval": .01})

@@ -19,8 +19,6 @@ from .gantt_core import read_entries
 
 GROUP_FIELDS = ("plan_id", "group_key")
 GROUP_FOLDER = "Plans/Groups"
-# Imported work journals also record regenerated summaries and administrative changes.
-_JOURNAL_MAINTENANCE = {"сводка", "влияние пересчитано", "нагрузка применена", "правки возвращены"}
 
 
 def _directory(plan_id: str) -> Path:
@@ -187,8 +185,7 @@ def _task_events(root: Path, row: dict[str, Any]) -> Iterator[dict[str, Any]]:
                           record=record, root=root)
     records: dict[Path, Any] = {}
     for event, _, _ in events:
-        operation, separator, _ = event["text"].partition(" · ")
-        if separator and operation.casefold() in _JOURNAL_MAINTENANCE:
+        if event.get("entryKind") == "maintenance":
             continue
         item = {**event, "taskId": row["id"], "taskTitle": row["title"], "taskPath": row["path"]}
         link = fact_id(root, "task", row["id"], event)

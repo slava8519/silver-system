@@ -10,16 +10,10 @@ from typing import Any, Callable, Mapping, Sequence
 
 from . import batch_models, inbox, inbox_archive, inbox_core, intake_history, linked_targets, receipt_visibility, routing
 from .batch_models import (
-    Action,
-    Journal,
-    RevisionChain,
-    format_batch_result,
-    load_input,
-    normalize_actions,
-    sha256_hex,
-    source_bytes,
+    Action, Journal, RevisionChain, format_batch_result, load_input, normalize_actions, sha256_hex, source_bytes,
 )
 from ..core import storage
+from ..core.types import IntakeStepError
 from ..people import api as people, visibility_api
 
 
@@ -60,7 +54,10 @@ def apply_person_step(
         candidates = people.People(root).candidates(choice.get("name", ""), limit=10)
         key = people.selected_id(choice, source["id"])
         if any(candidate["id"] != key for candidate in candidates) and not (owner_reviewed and choice.get("key")):
-            raise storage.ConflictError("Найдена карточка с похожим именем. Уточните личность.")
+            raise inbox_core.StepConflictError(
+                "Найдена карточка с похожим именем. Уточните личность.",
+                reason_code="ambiguous_target",
+            )
     result = inbox_svc.process_person(incoming, raw, source["id"], choice, [fact])
     return {"person": result["personId"], "path": result["person"]["path"]}
 
@@ -78,57 +75,44 @@ def execute_step(
     effects: list[tuple[Any, ...]],
 ) -> dict[str, Any]:
     kind = action["kind"]
+    if kind not in ("transcript", "triage") and raw is not None and not (
+        kind == "context" and action["line"] == 0 and action["quote"] == ""
+    ):
+        lines = inbox_core.decode_lines(source_bytes(raw))
+        line_num = action["line"]
+        if not 1 <= line_num <= len(lines):
+            raise IntakeStepError("Укажите существующую строку оригинала.", reason_code="invalid_quote")
+        if not people.is_single_line(action["quote"]) or action["quote"] not in lines[line_num - 1]:
+            raise IntakeStepError("Цитата не совпадает со строкой оригинала.", reason_code="invalid_quote")
     shared = linked_targets.needs_joint_write(root, action)
     if shared and kind == "context" and "same_as" in action:
         return intake_history.stage_shared_event(root, action, source, chained, effects)
     if kind == "transcript":
         return transcribe_attachment(root, source, action["text"])
-    if kind in inbox_core.PROJECT_ACTIONS:
-        initial = action.get("expected_revision")
-        project = action.get("project")
-        if not isinstance(initial, str) or not isinstance(project, str):
-            raise ValueError("Нужны ID проекта и прочитанная версия карточки.")
-        key = ("project", project, initial)
-        effective = {**action, "expected_revision": chained.get(key, initial)}
-        if kind == "project":
-            saved = routing_svc.apply_project_locked(
-                effective, source, clarification=question.get("clarification") if question else None,
-            )
+    if kind in (*inbox_core.PROJECT_ACTIONS, *inbox_core.DIRECTION_ACTIONS):
+        target_key = "project" if kind in inbox_core.PROJECT_ACTIONS else "direction"
+        initial, target_id = action.get("expected_revision"), action.get(target_key)
+        if not isinstance(target_id, str):
+            raise IntakeStepError(f"Нужны ID ({target_key}) и прочитанная версия карточки.", reason_code="invalid_target_link")
+        if not isinstance(initial, str):
+            raise IntakeStepError(f"Нужны ID ({target_key}) и прочитанная версия карточки.", reason_code="revision_conflict")
+        effective = {**action, "expected_revision": chained.get((target_key, target_id, initial), initial)}
+        if kind in ("project", "direction"):
+            fn = routing_svc.apply_project_locked if kind == "project" else routing_svc.apply_direction_locked
+            saved = fn(effective, source, clarification=question.get("clarification") if question else None)
             detail: dict[str, Any] = {"field": action["field"], "value": action["value"]}
         else:
-            saved = (
-                intake_history.stage_shared_event(root, effective, source, chained, effects) if shared
-                else routing_svc.apply_project_event_locked(effective, source)
-            )
-            detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
-            if shared:
-                detail["projection"] = saved["projection"]
-        return {
-            "project": project, "path": saved["path"], **detail, "revision": saved["revision"],
-            "chain_revision": saved["chain_revision"], "initial_revision": initial,
-        }
-    if kind in inbox_core.DIRECTION_ACTIONS:
-        initial = action.get("expected_revision")
-        direction = action.get("direction")
-        if not isinstance(initial, str) or not isinstance(direction, str):
-            raise ValueError("Нужны ID направления и прочитанная версия карточки.")
-        key = ("direction", direction, initial)
-        effective = {**action, "expected_revision": chained.get(key, initial)}
-        if kind == "direction":
-            saved = routing_svc.apply_direction_locked(
-                effective, source, clarification=question.get("clarification") if question else None,
-            )
-            detail = {"field": action["field"], "value": action["value"]}
-        else:
-            saved = (
-                intake_history.stage_shared_event(root, effective, source, chained, effects) if shared and kind == "direction_event"
-                else routing_svc.apply_direction_event_locked(effective, source)
-            )
+            if shared and kind in ("project_event", "direction_event"):
+                saved = intake_history.stage_shared_event(root, effective, source, chained, effects)
+            elif kind == "project_event":
+                saved = routing_svc.apply_project_event_locked(effective, source)
+            else:
+                saved = routing_svc.apply_direction_event_locked(effective, source)
             detail = {"eventId": saved["eventId"], "summaryStatus": saved["summaryStatus"], **saved.get("dateInfo", {})}
             if "projection" in saved:
                 detail["projection"] = saved["projection"]
         return {
-            "direction": direction, "path": saved["path"], **detail, "revision": saved["revision"],
+            target_key: target_id, "path": saved["path"], **detail, "revision": saved["revision"],
             "chain_revision": saved["chain_revision"], "initial_revision": initial,
         }
     if kind == "person":
@@ -148,13 +132,18 @@ def run_step(
 ) -> Action:
     base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
     try:
-        return {**base, **step_fn(action, source, incoming, raw, chained, owner_answer, effects)}
-    except (ValueError, FileNotFoundError) as error:
+        outcome = {**base, **step_fn(action, source, incoming, raw, chained, owner_answer, effects)}
+        if outcome["kind"] == "triage":
+            outcome.update(triageKind="owner_question", reasonCode=None, retryable=False)
+        return outcome
+    except InterruptedError:
+        raise
+    except (ValueError, FileNotFoundError, PermissionError, OSError) as error:
         effects.clear()
-        code = inbox_core.retry_code(action, str(error))
+        code, retryable, reason = batch_models.classify_step_error(error)
         return {
-            **base, "kind": "triage", "reason": str(error),
-            **({"reasonCode": code, "retryable": True} if code else {}),
+            **base, "kind": "triage", "triageKind": "technical",
+            "reasonCode": code, "retryable": retryable, "reason": reason,
         }
 
 
@@ -185,7 +174,12 @@ def finish_batch(
 
 def _step_label(root: Path, receipt: Path, result: Mapping[str, Any]) -> str:
     if result["kind"] == "triage":
-        heading = "Техническая проверка" if result.get("retryable") else "Вопрос владельцу"
+        is_technical = (
+            result.get("triageKind") == "technical"
+            if "triageKind" in result
+            else result.get("reasonCode") is not None
+        )
+        heading = "Техническая проверка" if is_technical else "Вопрос владельцу"
         return (
             f'- {heading} · строка {result["line"]} — {storage.markdown_label(result["quote"])}. '
             f'{storage.markdown_label(result["reason"])}'
@@ -276,6 +270,7 @@ def execute_apply(
                     plan["actions"], source_bytes(raw), question, digest,
                     available_remaining if window is not None else (set(remainder["lines"]) if remainder else None),
                     markdown=is_markdown, window=window, default_context=default_context,
+                    retry_reason=retry_reason,
                 )
             )
             if archive_original and not original.exists():
@@ -291,10 +286,16 @@ def execute_apply(
                     event["manualLines"] = remainder["lines"]
             label = f"## Пакетный разбор (строки {window[0]}–{window[1]})" if window is not None else "## Пакетный разбор"
             if retry_reason:
-                event.update(retry=retry_reason, actor="ai")
+                root_id, _ = inbox_core.triage_chain_info(jobs, name)
+                event.update(retry=retry_reason, actor="ai", retry_of=name)
+                if root_id:
+                    event["rootTriageId"] = root_id
                 label = f"## Технический повтор ИИ · строка {actions[0]['line']} · {retry_reason}"
             append_fn(receipt, digest, event, label)
             job = {**event, "steps": {}}
+        is_retry = bool(job.get("retry"))
+        parent_id = job.get("retry_of") or (name if is_retry else None)
+        root_triage_id, chain_entries = inbox_core.triage_chain_info(jobs, parent_id)
         chained: RevisionChain = {}
         pending: list[tuple[Mapping[str, Any], str]] = []
         for index, action in enumerate(job["actions"]):
@@ -304,13 +305,14 @@ def execute_apply(
                 pending.clear()
             result = job["steps"].get(index)
             if result is None:
-                owner_answer = None if job.get("retry") else questions.get(name)
+                owner_answer = None if is_retry else questions.get(name)
                 effects: list[tuple[Any, ...]] = []
                 result = run_step(step_fn, action, source, incoming, raw, chained, owner_answer, effects)
                 if result["kind"] == "triage":
-                    result.update(
-                        id=inbox_core.question_id(digest, name, index), path=job["path"],
-                        source_path=source["path"], revision=digest, status="open",
+                    batch_models.finalize_triage_result(
+                        result, action, digest=digest, job_name=name, index=index,
+                        job_path=job["path"], source_path=source["path"],
+                        is_retry=is_retry, root_triage_id=root_triage_id, chain_entries=chain_entries,
                     )
                 label = _step_label(root, receipt, result)
                 step = {"op": "step", "job": name, "index": index, "result": result}

@@ -55,40 +55,58 @@ class ScheduleTests(unittest.TestCase):
         self.put("completed", None, reason="Исправлена ошибочная отметка")
         self.assertEqual(self.planning.task(self.identifier)["due"], "2020-04-30")
 
-    def test_forecast_uses_only_the_claimed_target_not_the_deadline_or_reporting_date(self) -> None:
+    def test_forecast_uses_date_basis_and_literal_dates_independently_of_prose(self) -> None:
         lines = [
             "2020-04-15. Прогноз сдачи 25 апреля 2020, согласованный срок 2020-04-24.",
-            "Согласованный срок 2020-04-25.", "Сверка завершена 2020-04-25.",
-            "Прогноз 25 апреля 2021.", "Прогноз сдачи 2020-04-30.",
-            "Прогноз сдачи 2020-04-25 отменён.", "Письмо от 2020-04-25.",
+            "Прогноз 25 апреля 2021.",
+            "Прогноз сдачи 2020-04-25 отменён.",
+            "Письмо от 2020-04-25.",
         ]
         note = storage.create(self.root, "note", "Ожидаемая дата", "\n".join(lines))
         first = storage.read_record(note)["body_start"]
         refs = [dict(path=note.relative_to(self.root).as_posix(), line=first + i) for i in range(len(lines))]
         target = "2020-04-25"
-        for day, sources in [
-            ("2020-04-15", [refs[0]]), ("2020-04-30", [refs[0]]), ("2020-04-24", [refs[0]]),
-            (target, [refs[1]]), (target, [refs[2]]), (target, [dict(refs[3], quote="Прогноз 25 апреля")]),
-            (target, [refs[0], refs[4]]), (target, [refs[5]]), (target, [refs[6]]),
+        for day, sources, basis in [
+            ("2020-04-30", [refs[0]], None),
+            (target, [dict(refs[1], quote="Прогноз 25 апреля")], None),
+            (target, [refs[0]], {"expression": "2020-04-24", "source": 0}),
+            ("2020-04-24", [refs[0]], {"expression": "25 апреля 2020", "source": 0}),
+            (target, [refs[0]], {"expression": "25 апреля 2020", "source": 0, "span": [0, 10]}),
         ]:
-            with self.subTest(day=day, sources=sources), self.assertRaises(ValueError):
-                self.put("forecast", day, actor="ai", sources=sources)
+            with self.subTest(day=day, sources=sources, basis=basis), self.assertRaises(ValueError):
+                self.put("forecast", day, actor="ai", sources=sources, date_basis=basis)
         self.assertEqual(self.schedule.history(self.identifier), [])
-        result = self.put("forecast", target, actor="ai", sources=[refs[0]])
+        result = self.put("forecast", target, actor="ai", sources=[refs[0]],
+                          date_basis={"expression": "25 апреля 2020", "source": 0})
         self.assertEqual((result["due"], result["forecast"], result["completed"]), ("2020-04-24", target, None))
+        neutral = self.put("forecast", target, actor="ai", sources=[refs[2]])
+        self.assertEqual(neutral["forecast"], target)
         calculated = self.put("forecast", "2020-04-26", actor="ai", reason="На контроль нужен ещё один день.")
         self.assertEqual(calculated["change"]["sources"], [])
 
-    def test_short_quote_cannot_hide_a_remainder_or_retraction(self) -> None:
-        phrase = "2020-04-25. Проверка завершена."
-        for rest in ("Осталось ещё три.", "Готовы 3 из 4.", "Уточнение: это ошибка.", "Приёмка отозвана."):
-            with self.subTest(rest=rest):
-                path = storage.create(self.root, "note", rest, phrase + " " + rest)
+    def test_clipped_dates_and_missing_citations_cannot_confirm_completion(self) -> None:
+        cases = (
+            ("120.04.2025. Проверка завершена.", "20.04.2025", "2025-04-20",
+             {"expression": "20.04.2025", "source": 0}),
+            ("Код 12025-04-20. Проверка завершена.", "2025-04-20", "2025-04-20",
+             {"expression": "2025-04-20", "source": 0}),
+            ("Версия 2020-04-25. Проверка завершена.", "Версия 2020-04-25", "2020-04-25",
+             {"expression": "2020-04-25", "source": 0}),
+            ("2020-04-25. Проверка завершена.", "Проверка завершена.", "2020-04-25", None),
+        )
+        for full, quote, day, basis in cases:
+            with self.subTest(full=full):
+                path = storage.create(self.root, "note", quote, full)
                 source = dict(path=path.relative_to(self.root).as_posix(), line=storage.read_record(path)["body_start"],
-                              quote=phrase)
+                              quote=quote)
                 with self.assertRaises(ValueError):
-                    self.put("completed", "2020-04-25", actor="ai", sources=[source])
+                    self.put("completed", day, actor="ai", sources=[source], date_basis=basis)
         self.assertEqual(self.schedule.history(self.identifier), [])
+        ok_path = storage.create(self.root, "note", "С остатком", "2020-04-25. Проверка завершена. Осталось ещё три.")
+        ok_src = dict(path=ok_path.relative_to(self.root).as_posix(), line=storage.read_record(ok_path)["body_start"],
+                      quote="2020-04-25. Проверка завершена.")
+        saved = self.put("completed", "2020-04-25", actor="ai", sources=[ok_src])
+        self.assertEqual(saved["completed"], "2020-04-25")
 
     def test_completion_requires_a_result_and_can_be_earlier_than_planned(self):
         gantt = Gantt(self.root)
@@ -112,19 +130,20 @@ class ScheduleTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.schedule.preview(self.identifier, field, None, actor="manual")
 
-    def test_clear_completed_needs_a_withdrawal_in_its_statement(self):
+    def test_clear_completed_requires_verified_source_or_owner_confirmation(self):
         self.put("completed", "2020-04-26", actor="ai", reason="Владелец подтвердил", owner_confirmed=True)
-        good = "Факт завершения задачи отозван."
+        good = "Возможно, факт завершения задачи отозван?"
         note = storage.create(self.root, "note", "Сверка завершения",
-                              "На встрече обсуждали календарь отпусков.\nВозможно, факт завершения задачи отозван?\n" + good)
+                              "На встрече обсуждали календарь отпусков.\n" + good)
         first = storage.read_record(note)["body_start"]
         before = self.path.read_bytes()
         ref = {"path": note.relative_to(self.root).as_posix(), "line": first}
-        for source in (ref, {**ref, "line": first+1, "quote": "факт завершения задачи отозван"}):
-            with self.assertRaisesRegex(ValueError, "отмене завершения"):
-                self.schedule.preview(self.identifier, "completed", None, actor="ai", sources=[source])
+        for opts in ({"actor": "ai"}, {"actor": "ai", "reason": "Без источника"},
+                     {"actor": "ai", "sources": [{**ref, "quote": "несуществующая цитата"}]}):
+            with self.assertRaises(ValueError):
+                self.schedule.preview(self.identifier, "completed", None, **opts)
         self.assertEqual(self.path.read_bytes(), before)
-        options = {"actor": "ai", "sources": [{**ref, "line": first+2}]}
+        options = {"actor": "ai", "sources": [{**ref, "line": first + 1}]}
         result = self.put("completed", None, **options)
         self.assertIsNone(result["completed"])
         self.assertEqual(result["change"]["sources"][0]["quote"], good)
@@ -200,52 +219,50 @@ class ScheduleTests(unittest.TestCase):
         source = {"path": note.relative_to(self.root).as_posix(), "line": storage.read_record(note)["body_start"]}
         header = note.read_text().removesuffix(line)
         before = self.path.read_bytes()
-        for text, quote, day in ((line, line, "2020-01-01"), (line, "21 апреля", "2019-04-21"),
-                                 (line, "Работа завершена", "2020-04-21"),
-                                 ("Срок 2020-04-20 или 2020-04-21.", None, "2020-04-20"),
-                                 ("Завершено 4 марта.", None, "2020-03-05")):
+        for text, quote, day, basis in (
+            (line, line, "2020-01-01", None), (line, "21 апреля", "2019-04-21", None),
+            (line, "Работа завершена", "2020-04-21", None),
+            ("Срок 2020-04-20 или 2020-04-21.", None, "2020-04-20", {"expression": "2020-04-21", "source": 0}),
+            ("Завершено 4 марта.", None, "2020-03-05", None),
+        ):
             note.write_text(header + text)
-            with self.subTest(text=text, quote=quote, day=day), self.assertRaisesRegex(ValueError, "датой завершения"):
-                self.put("completed", day, actor="ai", sources=[{**source, "quote": quote or text}])
+            with self.subTest(text=text, quote=quote, day=day), self.assertRaises(ValueError):
+                self.put("completed", day, actor="ai", sources=[{**source, "quote": quote or text}], date_basis=basis)
             self.assertEqual(self.path.read_bytes(), before)
+        note.write_text(header + "Завершено 4 марта 2020.")
         self.assertEqual(self.put("completed", "2020-03-04", actor="ai", sources=[source])["completed"], "2020-03-04")
 
-    def test_completion_needs_an_affirmative_result_in_its_dated_statement(self):
+    def test_completion_accepts_any_phrasing_with_valid_date_and_rejects_bad_date_basis(self):
         source_file = storage.create(self.root, "note", "Протокол приёмки", "Результаты")
         header = source_file.read_bytes()
         before = self.path.read_bytes()
         day = "2020-04-21"
-        for text, excerpt in (
-            ("2020-04-21 проверка не завершена, результат не принят.", None),
-            ("Проверка ещё не завершена 2020-04-21.", "завершена 2020-04-21"),
-            ("2020-04-21 — согласованный срок проверки.", None),
-            ("Проверка будет завершена 2020-04-21.", None),
-            ("Принят ли результат 2020-04-21?", None),
-            ("Срок — 2020-04-21; проверка завершена 2020-04-22.", None),
-            ("Срок проверки 2020-04-21. Результат принят позднее.", None),
-            ("Срок сдачи утверждён 2020-04-21.", None),
-            ("2020-04-21 готовится протокол.", "2020-04-21 готов"),
-            ("Проверка 2020-04-21 почти завершена.", None),
-            ("2020-04-21 проверка пройдена. Ещё одна проверка пройдена 2020-04-22.", None),
+        future = (date.today() + timedelta(days=1)).isoformat()
+        for text, excerpt, target_day, basis in (
+            ("2020-04-22 — итог.", None, day, None),
+            ("Проверка 21 апреля без года.", None, day, None),
+            ("Срок — 2020-04-21; завершено 2020-04-22.", None, day, {"expression": "2020-04-22", "source": 0}),
+            ("Проверка 2020-04-21 или 2020-04-21.", None, day, {"expression": "2020-04-21", "source": 0, "span": [0, 8]}),
+            (f"{future} завершено.", None, future, None),
         ):
             source_file.write_bytes(header + b"\n" + text.encode())
             ref = {"path": source_file.relative_to(self.root).as_posix(), "line": len(source_file.read_text().splitlines()),
                    "quote": excerpt or text}
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "подтверждённым результатом"):
-                self.put("completed", day, actor="ai", sources=[ref])
+            with self.subTest(text=text, target_day=target_day), self.assertRaises(ValueError):
+                self.put("completed", target_day, actor="ai", sources=[ref], date_basis=basis)
             self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.schedule.history(self.identifier), [])
         for text in (
-            "2020-04-21 проверка завершена, результат принят.",
+            "2020-04-21 проверка не завершена, результат не принят.",
             "2020-04-21. Проверка пройдена без замечаний. Когда будет следующая проверка?",
-            "Стенд установлен 2020-04-21. Следующий срок 2020-04-22.",
-            "Срок — 2020-04-20. Образцы сравнили 2020-04-21.",
-            "Дорожный набор забрали 2020-04-21; 2020-04-22 планируется поездка.",
+            "Срок — 2020-04-21; проверка завершена 2020-04-22.",
         ):
             source_file.write_bytes(header + b"\n" + text.encode())
+            ref = {"path": source_file.relative_to(self.root).as_posix(),
+                   "line": len(source_file.read_text().splitlines()), "quote": text}
             with self.subTest(text=text):
-                accepted = self.schedule.preview(self.identifier, "completed", day, actor="ai",
-                                                 sources=[{**ref, "quote": text}])
+                accepted = self.schedule.preview(self.identifier, "completed", day, actor="ai", sources=[ref],
+                                                 date_basis={"expression": day, "source": 0})
                 self.assertEqual(accepted["after"], day)
 
     def test_replay_after_later_change_and_conflicts(self):

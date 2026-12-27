@@ -16,6 +16,34 @@ from .html_en import translate_html as translate_html
 
 LANGUAGES = ("ru", "en")
 _SLOT = re.compile(r"(\{\d+\})")
+_REASON_CODE_EN: dict[str, str] = {
+    "revision_conflict": "The card changed. Reload it and check the update.",
+    "rule_conflict": "Area rules changed or disallow this update.",
+    "invalid_quote": "The quotation does not match the original line.",
+    "unconfirmed_date": "Confirm the event date against the source quotation.",
+    "invalid_target_link": "Check the target card link or ID.",
+    "invalid_value": "Check the action field value.",
+    "source_restricted": "The source or excerpt is unavailable due to visibility restrictions.",
+    "ambiguous_target": "Target resolution is ambiguous. Specify an explicit ID.",
+    "storage_error": "Storage access error while executing this step.",
+    "archive_failed": "Could not archive the processed item.",
+}
+_SYSTEM_OWNER_TRIAGE_REASONS = frozenset({
+    "Для этой строки не указано подтверждённое действие.",
+    "Как разобрать это вложение? Нужны текст или уточнение.",
+    "Какую видимость назначить этому факту?",
+    "Для одного поля предложены разные значения. Какое решение действует?",
+    "Для одного фрагмента предложены разные записи события. Какую сохранить?",
+    "Для одного поля направления предложены разные значения. Какое решение действует?",
+    "Для одного фрагмента предложены разные записи события направления. Какую сохранить?",
+    "Для одного фрагмента предложены разные пункты «На столе». Какой сохранить?",
+})
+_SYSTEM_WARNING_TITLES = frozenset({
+    "Источник требует сверки",
+    "Предупреждение",
+    "Вопрос владельцу в разборе входящего",
+    "Вопрос владельцу",
+})
 
 
 class _HeaderLookup(Protocol):
@@ -132,6 +160,153 @@ def _translate_ops_response(path: str, data: Mapping[str, Any], result: dict[str
         result["items"] = translated_runs
 
 
+def _is_technical_triage(item: Mapping[str, Any], details: Mapping[str, Any] | None = None) -> bool:
+    src = details if details is not None else item
+    if "triageKind" in src:
+        return src.get("triageKind") == "technical"
+    if item.get("itemKind") == "technical" or item.get("kind") == "technical":
+        return True
+    return src.get("reasonCode") is not None
+
+
+def _technical_diagnostic(
+    raw: Any,
+    reason_code: Any,
+    *,
+    retry_stopped: bool = False,
+    default: str = "Technical check required.",
+) -> str:
+    if isinstance(raw, str) and raw:
+        translated = english_message(raw)
+        if not re.search("[А-Яа-яЁё]", translated):
+            return translated
+    if isinstance(reason_code, str) and reason_code in _REASON_CODE_EN:
+        return _REASON_CODE_EN[reason_code]
+    if retry_stopped:
+        return "Retries stopped after repeated failures. Ask AI to review the step."
+    return default
+
+
+def _translate_triage_item(item: Any) -> Any:
+    if not isinstance(item, Mapping):
+        return item
+    out = dict(item)
+    if _is_technical_triage(out):
+        if out.get("redacted") and out.get("reason") == "[…]":
+            return out
+        out["reason"] = _technical_diagnostic(
+            out.get("reason"),
+            out.get("reasonCode"),
+            retry_stopped=bool(out.get("retryStopped")),
+        )
+        return out
+    reason = out.get("reason")
+    if isinstance(reason, str) and reason in _SYSTEM_OWNER_TRIAGE_REASONS:
+        out["reason"] = english_message(reason)
+    return out
+
+
+def _translate_review_item(item: Any) -> Any:
+    if not isinstance(item, Mapping):
+        return item
+    out = dict(item)
+    if out.get("redacted") or out.get("title") == "[скрыто]":
+        out["title"] = "[redacted]"
+        return out
+    details = out.get("details") if isinstance(out.get("details"), Mapping) else {}
+    if _is_technical_triage(out, details):
+        reason_code = details.get("reasonCode") if "reasonCode" in details else out.get("reasonCode")
+        retry_stopped = bool(details.get("retryStopped") or out.get("retryStopped"))
+        title = out.get("title")
+        if isinstance(title, str) and title.startswith("Техническая проверка: "):
+            inner = _technical_diagnostic(
+                title.removeprefix("Техническая проверка: "),
+                reason_code,
+                retry_stopped=retry_stopped,
+            )
+            out["title"] = f"Technical check: {inner}"
+        else:
+            out["title"] = _technical_diagnostic(
+                title,
+                reason_code,
+                retry_stopped=retry_stopped,
+                default="Technical check in Inbox triage",
+            )
+    else:
+        title = out.get("title")
+        if isinstance(title, str) and (title in _SYSTEM_WARNING_TITLES or title in _SYSTEM_OWNER_TRIAGE_REASONS):
+            out["title"] = english_message(title)
+    if isinstance(out.get("message"), str):
+        out["message"] = english_message(out["message"])
+    return out
+
+
+def _translate_terminal_state(ts: Any) -> Any:
+    if not isinstance(ts, Mapping):
+        return ts
+    out = dict(ts)
+    source = out.get("source")
+    kind = out.get("kind")
+    if source == "resolution":
+        if kind == "cancelled":
+            out["text"] = "Cancelled (excluded from OKR calculation)"
+        elif kind == "finished":
+            out["text"] = "Accepted by stakeholder (100% in OKR)"
+    elif source == "completed":
+        out["text"] = "Completed"
+    elif source == "status":
+        raw = out.get("rawStatus")
+        if isinstance(raw, str) and raw.strip():
+            out["text"] = f"Status in card · {raw.strip()}"
+        elif isinstance(out.get("text"), str):
+            out["text"] = english_message(out["text"])
+    elif isinstance(out.get("text"), str):
+        out["text"] = english_message(out["text"])
+    return out
+
+
+def _translate_row_terminal_state(row: Any) -> Any:
+    if isinstance(row, Mapping) and row.get("terminalState") is not None:
+        return {**row, "terminalState": _translate_terminal_state(row["terminalState"])}
+    return row
+
+
+def _translate_plan_response(path: str, data: Mapping[str, Any], result: dict[str, Any]) -> None:
+    if path == "/api/plan/task" and data.get("terminalState") is not None:
+        result["terminalState"] = _translate_terminal_state(data["terminalState"])
+    for key in ("items", "tasks", "standalone"):
+        if isinstance(data.get(key), list):
+            result[key] = [_translate_row_terminal_state(row) for row in data[key]]
+    if path == "/api/plan/offplan-gantt" and isinstance(data.get("projects"), list):
+        projects_out = []
+        for proj in data["projects"]:
+            if isinstance(proj, Mapping) and isinstance(proj.get("tasks"), list):
+                projects_out.append({
+                    **proj,
+                    "tasks": [_translate_row_terminal_state(task) for task in proj["tasks"]],
+                })
+            else:
+                projects_out.append(proj)
+        result["projects"] = projects_out
+    if path in ("/api/plan", "/api/plan/okr-board") and isinstance(data.get("objectives"), list):
+        objectives_out = []
+        for goal in data["objectives"]:
+            if not isinstance(goal, Mapping) or not isinstance(goal.get("results"), list):
+                objectives_out.append(goal)
+                continue
+            results_out = []
+            for kr in goal["results"]:
+                if isinstance(kr, Mapping) and isinstance(kr.get("tasks"), list):
+                    results_out.append({
+                        **kr,
+                        "tasks": [_translate_row_terminal_state(task) for task in kr["tasks"]],
+                    })
+                else:
+                    results_out.append(kr)
+            objectives_out.append({**goal, "results": results_out})
+        result["objectives"] = objectives_out
+
+
 def _translate_draft_item(item: Any) -> Any:
     if not isinstance(item, dict):
         return item
@@ -160,23 +335,9 @@ def _translate_draft_response(data: Mapping[str, Any], result: dict[str, Any]) -
         if isinstance(data.get(key), list):
             result[key] = [_warning(c) for c in data[key]]
     if isinstance(data.get("warnings"), list):
-        result["warnings"] = [
-            {**w, "title": english_message(w["title"])}
-            if isinstance(w, dict) and w.get("title") in (
-                "Источник требует сверки", "Предупреждение",
-                "Вопрос владельцу в разборе входящего", "Вопрос владельцу",
-            ) else w
-            for w in result["warnings"]
-        ]
+        result["warnings"] = [_translate_review_item(w) for w in data["warnings"]]
     if isinstance(data.get("reviewItems"), list):
-        result["reviewItems"] = [
-            {**r, "title": "[redacted]" if r.get("title") == "[скрыто]" else english_message(r["title"])}
-            if isinstance(r, dict) and r.get("title") in (
-                "[скрыто]", "Источник требует сверки", "Предупреждение",
-                "Вопрос владельцу в разборе входящего", "Вопрос владельцу",
-            ) else r
-            for r in data["reviewItems"]
-        ]
+        result["reviewItems"] = [_translate_review_item(r) for r in data["reviewItems"]]
     if data.get("intent") == "[скрыто]":
         result["intent"] = "[redacted]"
     elif isinstance(data.get("intent"), str):
@@ -248,6 +409,12 @@ def english_response(path: str, data: Mapping[str, Any]) -> dict[str, Any]:
         result["weeklyReviewError"] = english_message(data["weeklyReviewError"])
     if path == "/api/plan/scenario/preview" and "rows" in data:
         result["rows"] = [{**row, "reason": english_message(row["reason"])} for row in data["rows"]]
+    if path == "/api/plan" or path.startswith("/api/plan/"):
+        _translate_plan_response(path, data, result)
+    if path == "/api/inbox/triage" and isinstance(data.get("items"), list):
+        result["items"] = [_translate_triage_item(item) for item in data["items"]]
+    if path == "/api/inbox/resolve":
+        result = _translate_triage_item(result)
     if path == "/api/ops" or path.startswith("/api/ops/"):
         _translate_ops_response(path, data, result)
     if path == "/api/drafts" or path.startswith("/api/drafts/"):

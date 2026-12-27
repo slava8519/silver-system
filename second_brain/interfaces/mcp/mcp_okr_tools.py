@@ -235,15 +235,6 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
     denominator = args.get("denominator")
     if value is None and numerator is None and denominator is None:
         raise ValueError("Missing required parameter 'value' or 'numerator'/'denominator'.")
-    if isinstance(value, str):
-        value = {
-            "true": True,
-            "да": True,
-            "yes": True,
-            "false": False,
-            "нет": False,
-            "no": False,
-        }.get(value.casefold(), value)
     source = require_dict(args.get("source"), "source")
     if not source:
         raise ValueError("Parameter 'source' is required.")
@@ -257,6 +248,7 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
         revision=require_str(args, "revision"),
         numerator=numerator,
         denominator=denominator,
+        literal_span=args.get("literal_span"),
     )
     return observed
 
@@ -394,6 +386,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             revision=require_str(args, "revision"),
             numerator=numerator,
             denominator=denominator,
+            literal_span=args.get("literal_span"),
         )
         return measured
     if action == "progress":

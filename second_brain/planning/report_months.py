@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
-import re
 from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
@@ -22,9 +21,6 @@ from .report_outcomes import attach_task_dates, report_outcomes, report_transfer
 
 Row = dict[str, Any]
 Candidate = tuple[int, str, str, list[Row]]
-_PREFIX = re.compile(r"^(?:(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})[.:· —-]+|"
-                     r"(?:\d+(?:\.[a-zа-яё]?\d+)+|заметка|note)\s*·\s*)+", re.I)
-_OUTCOME = re.compile(r"^(?:сделано|результат|выполнено|завершено|done|result|completed)\s*[:·—]\s*", re.I)
 
 
 def quarter_months(as_of: str) -> list[str]:
@@ -33,11 +29,6 @@ def quarter_months(as_of: str) -> list[str]:
         raise ValueError("Укажите дату отчёта в формате ГГГГ-ММ-ДД.")
     start = ((day.month - 1) // 3) * 3 + 1
     return [f"{day.year:04d}-{month:02d}" for month in range(start, start + 3)]
-
-
-def _outcome_label(text: str) -> str:
-    stripped = _PREFIX.sub("", " ".join(text.split()))
-    return _PREFIX.sub("", _OUTCOME.sub("", stripped)) if _OUTCOME.match(stripped) else ""
 
 
 def _default_day(view: Row, journals: dict[str, list[Row]], end: str, tasks: set[str]) -> str:
@@ -58,7 +49,7 @@ def _default_day(view: Row, journals: dict[str, list[Row]], end: str, tasks: set
     owners = tasks | {kr["id"] for goal in view["objectives"] if not goal.get("exclusion")
                       for kr in goal["results"] if not kr.get("exclusion")}
     dates.extend(row["date"] for identifier, entries in journals.items() if identifier in owners for row in entries
-                 if storage.iso_date(row.get("date")) and row["date"] <= end and _outcome_label(row["text"]))
+                 if storage.iso_date(row.get("date")) and row["date"] <= end and row.get("entryKind") == "outcome")
     quarter = quarter_months(end)
     if not dates or any(day[:7] in quarter for day in dates):
         return end
@@ -132,7 +123,7 @@ def _journal(root: Path, record: Mapping[str, Any], path: Path, lines: list[str]
     rows: list[Row] = row_fields(record, root=root, all_entries=True, with_lines=True)["latest"]
     cache: dict[Path, Any] = {}
     for row in rows:
-        if row.get("sources") and _outcome_label(row["text"]):
+        if row.get("sources") and row.get("entryKind") == "outcome":
             try:
                 row["sources"] = [dict(resolve_observation_source(root, ref, records=cache))
                                   for ref in row["sources"]]
@@ -205,9 +196,9 @@ def freeze_report_events(root: Path, view: Row, structure: Row) -> dict[str, lis
     saved: dict[str, list[Row]] = {}
     for identifier, events in journals.items():
         for event in events:
-            if not event.get("date") or event.get("deleted") or not _outcome_label(event["text"]):
+            if not event.get("date") or event.get("deleted") or event.get("entryKind") != "outcome":
                 continue
-            keys = ("date", "reportedOn", "text", "cardSource", "sources")
+            keys = ("date", "reportedOn", "entryKind", "text", "cardSource", "sources")
             saved.setdefault(identifier, []).append({k: event[k] for k in keys if k in event})
     return saved
 
@@ -218,10 +209,10 @@ def _events(rows: Iterable[Row], as_of: str, month: str, *, priority: int) -> It
         if (not day or day > as_of or day[:7] != month or row.get("deleted")
                 or (row.get("reportedOn") or day) > as_of):
             continue
-        # A dated journal entry may be a request, a risk or a forecast. Only an
-        # explicit outcome label qualifies for automatic use as a result.
-        text = _outcome_label(row["text"])
-        if not text or len(text) > 360 or any(token in text for token in ("[[", "://", "<!--", "?")):
+        if row.get("entryKind") != "outcome":
+            continue
+        text = (row.get("text") or "").strip()
+        if not text or len(text) > 360 or any(token in text for token in ("[[", "://", "<!--")):
             continue
         refs = [_source(ref) for ref in row.get("sources", ()) if not ref.get("unavailable")]
         if not row.get("sources") and row.get("cardSource"):
@@ -283,7 +274,7 @@ def _checkpoints(view: Row, metrics: list[Row], tasks: dict[str, Row], as_of: st
             if key is None:
                 continue
             day = task[key]
-            text = _PREFIX.sub("", metric["title"])
+            text = metric["title"]
             if target is not None:
                 op = metric.get("operator") or ""
                 symbol = {">=": "≥", "<=": "≤"}.get(op, op)
@@ -365,7 +356,6 @@ def project_quarter(gantt: Gantt, plan_id: str, as_of: str | None, *, view: Row 
     projected = {key: task_due_at(available[key], day, known_day=readiness_day) for key in tasks | points if key in available}
     en = storage.vault_language(gantt.root) == "en"
     for task in projected.values():
-        task["title"] = _PREFIX.sub("", task["title"])
         if task.get("due"):
             task.update(task_schedule(task, day, readiness_day, en, changes=available[task["id"]].get("dueChanges")))
     checkpoints = _checkpoints(view, visible, projected, fact_day, outcomes)

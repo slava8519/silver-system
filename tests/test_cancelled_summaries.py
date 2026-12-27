@@ -34,10 +34,11 @@ class CancelledSummaryTests(unittest.TestCase):
             task = self.work.create_task(str(i), direction=self.dirs[i % 3], due=day)
             path, _, record, header = self.work.find("task", task["id"])
             path.write_bytes(storage.patch_header(header, record, {"status": status}) + record["body"].encode())
-        self.assertEqual(overview_attention(self.root)["overdueCount"], 2)
+        self.assertEqual(overview_attention(self.root)["overdueCount"], 3)
         chart = OffplanGantt(self.root)
         active = chart.view(include_standalone=True)
-        self.assertCountEqual([row["status"] for row in active["items"]], statuses[-2:])
+        self.assertCountEqual([row["status"] for row in active["items"]],
+                              ("✅ завершён", "не завершено", "Готово к проверке"))
         all_rows = chart.view(include_standalone=True, include_completed=True)["items"]
         self.assertEqual(len(all_rows), len(statuses))
         self.assertTrue(all(row["completed"] is None for row in all_rows))

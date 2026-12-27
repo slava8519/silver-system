@@ -10,6 +10,7 @@ from typing import Any, Mapping, Sequence, Union
 
 from . import inbox, inbox_core
 from ..core import storage
+from ..core.types import IntakeStepError, RETRYABLE_REASON_CODES, ReasonCode
 from ..people import api as people
 
 
@@ -144,6 +145,7 @@ def normalize_actions(
     markdown: bool = True,
     window: tuple[int, int] | None = None,
     default_context: bool = False,
+    retry_reason: str | None = None,
 ) -> list[Action]:
     try:
         lines = inbox_core.decode_lines(raw)
@@ -168,10 +170,14 @@ def normalize_actions(
         if not isinstance(action, dict) or action.get("kind") not in (*inbox_core.DECISION_FIELDS, "triage", "context"):
             raise ValueError("Укажите вид действия: person, project, project_event, direction, direction_event, direction_desk, triage или context.")
         number, quote = action.get("line"), action.get("quote", "")
-        if (type(number) is not int or not 1 <= number <= len(lines) or not people.is_single_line(quote)
-                or quote not in lines[number - 1]):
+        if (type(number) is not int or not 1 <= number <= len(lines) or not isinstance(quote, str)
+                or "\0" in quote or quote.splitlines() not in ([], [quote])):
             raise ValueError("Проверьте номер строки и дословную цитату в каждом действии.")
-        if question and (number != question["line"] or quote not in question["quote"]):
+        if action["kind"] == "triage" and (not people.is_single_line(quote) or quote not in lines[number - 1]):
+            raise ValueError("Проверьте номер строки и дословную цитату в каждом действии.")
+        if question and retry_reason not in ("invalid_quote", "unconfirmed_date") and (
+            number != question["line"] or quote not in question["quote"]
+        ):
             raise ValueError("Уточнение относится только к исходному отложенному фрагменту.")
         if window is not None:
             win_start, win_end = window
@@ -420,4 +426,51 @@ def verify_inbox_undo_guards(root: Path | str, op: Mapping[str, Any]) -> dict[st
         except (OSError, ValueError):
             conflicts.append({"code": "original_unreadable", "relPath": orel, "message": f"Не удалось прочесть оригинал: {orel}"})
     return {"conflicts": conflicts, "preservedOriginals": sorted(preserved), "originalPreserved": bool(preserved) and not conflicts}
+
+
+def classify_step_error(error: BaseException) -> tuple[ReasonCode, bool, str]:
+    if isinstance(error, (IntakeStepError, inbox_core.StepConflictError)):
+        code = error.reason_code
+        masked = getattr(error, "mask_reason", False) or code in ("source_restricted", "storage_error")
+    elif isinstance(error, storage.ConflictError):
+        code, masked = "revision_conflict", False
+    elif isinstance(error, (FileNotFoundError, PermissionError, OSError)):
+        code, masked = "storage_error", True
+    else:
+        code, masked = "invalid_value", False
+    retryable = code in RETRYABLE_REASON_CODES
+    if code == "source_restricted":
+        reason = "Источник или фрагмент недоступен по ограничениям видимости."
+    elif code == "storage_error" or masked:
+        reason = "Ошибка доступа к хранилищу при выполнении шага."
+    else:
+        reason = str(error) or code
+    return code, retryable, reason
+
+
+def finalize_triage_result(
+    result: Action,
+    action: Mapping[str, Any],
+    *,
+    digest: str,
+    job_name: str,
+    index: int,
+    job_path: str,
+    source_path: str,
+    is_retry: bool,
+    root_triage_id: str | None,
+    chain_entries: Sequence[tuple[str | None, str]],
+) -> None:
+    tid = inbox_core.question_id(digest, job_name, index)
+    result.update(id=tid, path=job_path, source_path=source_path, revision=digest, status="open")
+    if result.get("triageKind") == "technical":
+        fp = inbox_core.action_fingerprint([action])
+        result["rootTriageId"] = root_triage_id or tid
+        result["actionFingerprint"] = fp
+        if is_retry and isinstance(result.get("reasonCode"), str):
+            if inbox_core.consecutive_failure_count(chain_entries, result["reasonCode"], fp) >= 2:
+                result["retryStopped"] = True
+                result["retryable"] = False
+    else:
+        result.update(triageKind="owner_question", reasonCode=None, retryable=False)
 

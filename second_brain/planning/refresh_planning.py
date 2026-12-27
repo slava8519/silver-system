@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import evidence, storage
-from ..okr.api import KeyResults, check_readiness_fact, read_readings
+from ..okr.api import KeyResults, read_readings
 from .cycles import CYCLE_SEAL
 from .gantt import Gantt
 from .gantt_core import changes_for, row_fields, source_keys
@@ -27,7 +27,6 @@ def _dated_facts(
     for day, reading in effective.items():
         source = reading["source"]
         if reading["kind"] == "fact" and source and evidence.dated_quote(day, [source]):
-            check_readiness_fact(reading["value"], day, source["quote"], count=reading.get("count"))
             facts.append((day, source["quote"], [source]))
 
     dates = schedule_history(record, relative, root=root)

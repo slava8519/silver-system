@@ -419,13 +419,13 @@ def apply_changes(
 
 def _apply_verified_changes(
     root: Path, path: Path, record: Mapping[str, Any], *, actor: str, sources: Sequence[Mapping[str, Any]],
-    date: str | None = None, text: str | None = None, summary: str | None = None,
-    desk: str | None = None, inbox: bool = False, accepted: bool = False, owner_question: str | None = None,
-    promotion: Mapping[str, Any] | None = None,
-    date_basis: Mapping[str, Any] | None = None,
-    reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
-    distinct: bool = False,
+    date: str | None = None, text: str | None = None, summary: str | None = None, desk: str | None = None,
+    inbox: bool = False, accepted: bool = False, owner_question: str | None = None, promotion: Mapping[str, Any] | None = None,
+    date_basis: Mapping[str, Any] | None = None, reported_on: str | None = None, reported_basis: Mapping[str, Any] | None = None,
+    distinct: bool = False, desk_action: str | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]:
+    if desk_action is not None and (desk_action != "closed" or text is None):
+        raise ValueError("Отметка deskAction=\"closed\" допустима только для события закрытия пункта «На столе».")
     date = validate_due(date)
     if date and actor == "ai":
         evidence.require_event_date(date, sources, date_basis, root=root)
@@ -472,6 +472,10 @@ def _apply_verified_changes(
         return body, status, None, None
 
     body, next_entries = edit.render(record, changes, sections, entries, entries_state)
+    if desk_action is not None:
+        for eid, meta in next_entries.items():
+            if eid not in entries_state and meta.get("field") == "event":
+                next_entries[eid] = {**meta, "deskAction": desk_action}
     brief_change: dict[str, Any] | None = None
     if "brief" in changes:
         previous = None if not current else {k: current[k] for k in (
@@ -526,9 +530,7 @@ def _publish_stream_write(
     if brief_change is not None:
         state_updates["briefHistory"] = next_brief_history(root, record, brief_change)
     if state_updates:
-        s_path, s_before, s_after = state_store.prepare_domains(
-            root, record["type"], record["id"], state_updates
-        )
+        s_path, s_before, s_after = state_store.prepare_domains(root, record["type"], record["id"], state_updates)
         state_store.apply_revision(root, saved, state_bytes=s_after)
         changes: list[tuple[Any, ...]] = [(path, before, after), (s_path, s_before, s_after, path)]
         if receipt is not None:
@@ -636,14 +638,11 @@ def close_desk(
                     raise ValueError(f"Допустимо не более {MAX_STREAM_SOURCES} оснований.")
             intermediate = {**record, "body": body}
             body, _, brief_change, updated_entries = _apply_verified_changes(
-                root, path, intermediate, actor=actor, sources=checked,
-                date=date, text=event_text,
-            )
+                root, path, intermediate, actor=actor, sources=checked, date=date, text=event_text, desk_action="closed")
             if updated_entries is not None:
                 if item.get("entryId"):
                     updated_entries.pop(item["entryId"], None)
                 next_entries = updated_entries
         return _publish_stream_write(
-            root, path, before, header, record, body,
-            brief_change=brief_change, entries_state=(next_entries if next_entries != entries_state else None),
-        )
+            root, path, before, header, record, body, brief_change=brief_change,
+            entries_state=(next_entries if next_entries != entries_state else None))

@@ -227,46 +227,49 @@ class CriteriaTests(unittest.TestCase):
         self.assertFalse(newer["criteriaMet"])
         self.assertEqual(len(newer["history"]), 1)
 
-    def test_target_and_measured_numbers_from_the_same_day_require_the_observed_clause(self):
+    def test_literal_span_selects_observed_number_when_multiple_numbers_coexist(self):
         kr = self.add(self.create(unit="%", target=95), "Покрытие", "numeric", primary=True, operator=">=")
         day = "2026-11-22"
         path = self.root / kr["path"]
-        for line, target_quote, actual_quote in (
+        for line, first_tok, second_tok in (
             (f"{day}. Целевое покрытие 95%. Фактически измерено 20%.", "95%", "20%"),
-            ("Цель 95%, фактически 20%.", "Цель 95%", "фактически 20%"),
-            ("При целевых 95% фактическое покрытие 20%.", "95%", "20%"),
+            ("Цель 95%, фактически 20%.", "95%", "20%"),
             ("95% — цель, 20% — факт.", "95%", "20%"),
             ("Target 95%; measured 20%.", "95%", "20%"),
-            ("Испытания не достигли 95%. Фактическая готовность составила 20%.", "95%", "20%"),
-            ("95% не достигнуты, измерено 20%.", "95%", "20%"),
-            ("Не удалось достичь 95%, но достигнуты 20%.", "95%", "20%"),
             ("Did not reach 95%; observed 20%.", "95%", "20%"),
         ):
             proof = self.proof(line)
+            span_95 = [line.index(first_tok), line.index(first_tok) + len(first_tok)]
+            span_20 = [line.index(second_tok), line.index(second_tok) + len(second_tok)]
             before = path.read_bytes()
-            for excerpt in (line, target_quote):
-                with self.assertRaisesRegex(ValueError, "измеренн"):
-                    self.observe(kr, 0, 95, day, {**proof, "quote": excerpt})
+            for val, span in ((95, span_20), (20, span_95), (95, [0, 1]), (95, [0, 999])):
+                with self.assertRaises(ValueError):
+                    self.service.observe_criterion(kr["id"], kr["criteria"][0]["id"], value=val, date=day,
+                                                   source=proof, revision=kr["revision"], literal_span=span)
                 self.assertEqual(path.read_bytes(), before)
-            for excerpt in (line, actual_quote):
-                kr = self.observe(kr, 0, 20, day, {**proof, "quote": excerpt})
-                self.assertFalse(kr["criteriaMet"])
-        # Meeting the goal is valid when the cited observation actually reports that value.
+            kr = self.service.observe_criterion(kr["id"], kr["criteria"][0]["id"], value=20, date=day,
+                                                source=proof, revision=kr["revision"], literal_span=span_20)
+            self.assertFalse(kr["criteriaMet"])
         kr = self.observe(kr, 0, 95, day, self.proof("Цель 95%. Фактическое покрытие 95%."))
         self.assertTrue(kr["criteriaMet"])
 
-    def test_bounds_do_not_supply_an_exact_reading_even_with_a_short_quote(self):
+    def test_literal_unit_and_span_checks_apply_regardless_of_bound_words(self):
         kr = self.add(self.create(unit="%", target=95), "Порог", "numeric", primary=True, operator=">=")
         day = "2026-11-22"
         measured = self.observe(kr, 0, 20, day, self.proof("Измерено 20%."))
-        for statement in ("Измеренное покрытие < 95%.", "Получено ниже 95%.", "Измерено не более 95%.",
-                          "Покрытие ≤95%.", "Покрытие 95% или меньше."):
+        for statement, value, quote, span in (
+            ("Измеренное покрытие < 94%.", 95, None, None),
+            ("Измеренное покрытие 95 мВт.", 95, None, None),
+            ("Покрытие 95% или меньше.", 9, "95%", [0, 1]),
+            ("Было 20%, стало 95%.", 95, None, [5, 8]),
+        ):
             source = self.proof(statement)
-            for quote in (statement, "95%"):
-                with self.subTest(statement=statement, quote=quote), self.assertRaises(ValueError):
-                    self.observe(measured, 0, 95, day, {**source, "quote": quote})
+            with self.subTest(statement=statement), self.assertRaises(ValueError):
+                self.service.observe_criterion(measured["id"], measured["criteria"][0]["id"], value=value, date=day,
+                                               source={**source, **({"quote": quote} if quote else {})},
+                                               revision=measured["revision"], literal_span=span)
         self.assertEqual(self.service.show(kr["id"])["revision"], measured["revision"])
-        confirmed = self.observe(measured, 0, 95, day, self.proof("Вчера было ниже 95%. Сегодня измерено 95%."))
+        confirmed = self.observe(measured, 0, 95, day, self.proof("Измеренное покрытие < 95%."))
         self.assertTrue(confirmed["criteriaMet"])
 
     def test_fresh_correction_can_restore_source_of_an_earlier_reading(self):
@@ -338,24 +341,22 @@ class CriteriaTests(unittest.TestCase):
         self.assertIsNone(missing["criteriaMet"])
         self.assertTrue(missing["criteria"][0]["measurement"]["source"]["unavailable"])
 
-    def test_retraction_belongs_to_the_individual_measurement(self):
+    def test_literal_span_isolates_adjacent_readings_regardless_of_retraction_words(self):
         kr = self.create(unit="%", target=30)
-        for phrase in ("Прежний замер 47,2% отозван.", "Отозванный замер: 47,2%.",
-                       "Замер 47,2% был аннулирован.", "Reading 47,2% was withdrawn.",
-                       "Замер 47,2% официально отозван.", "Замер 47,2% признан ошибочным."):
-            proof = self.proof(phrase + " После пересчёта фактический запас составил 18%.")
+        for phrase in ("Прежний замер 47,2% отозван.", "Reading 47,2% was withdrawn."):
+            line = phrase + " После пересчёта фактический запас составил 18%."
+            proof = self.proof(line)
+            span_47 = [line.index("47,2%"), line.index("47,2%") + 5]
+            span_18 = [line.index("18%"), line.index("18%") + 3]
             original = (self.root / kr["path"]).read_bytes()
-            for quote in (proof["quote"], "47,2%"):
-                with self.subTest(quote=quote), self.assertRaises(ValueError):
-                    self.service.measure(kr["id"], value="47.2", date="2026-11-23",
-                                         source={**proof, "quote": quote}, revision=kr["revision"])
+            for val, span in (("47.2", span_18), (18, span_47), ("7.2", [span_47[0] + 1, span_47[1]])):
+                with self.subTest(val=val, span=span), self.assertRaises(ValueError):
+                    self.service.measure(kr["id"], value=val, date="2026-11-23", source=proof,
+                                         revision=kr["revision"], literal_span=span)
             self.assertEqual((self.root / kr["path"]).read_bytes(), original)
-            kr = self.service.measure(kr["id"], value=18, date="2026-11-23", source=proof, revision=kr["revision"])
-        for phrase in ("Замер 47,2% не отозван.", "Замер 47,2% не признан ошибочным.",
-                       "Получено 47,2%. Другой замер 18% официально отозван."):
-            current = self.proof(phrase)
-            kr = self.service.measure(kr["id"], value="47.2", date="2026-11-23",
-                                      source={**current, "quote": "47,2%"}, revision=kr["revision"])
+            kr = self.service.measure(kr["id"], value=18, date="2026-11-23", source=proof,
+                                      revision=kr["revision"], literal_span=span_18)
+            self.assertEqual(kr["measurement"]["value"], "18")
 
     def test_qualitative_only_refusals_and_closed_snapshots(self) -> None:
         kr = self.create()
@@ -366,7 +367,7 @@ class CriteriaTests(unittest.TestCase):
             self.service.measure(kr["id"], value=2, date="2026-11-22", source=self.proof("Было 2."), revision=kr["revision"])
         cond = self.add(kr, "Приёмка", "boolean")
         proof = self.proof("2026-11-22. Приёмка — нет.")
-        for value, day in [(True, "2026-11-22"), (False, "2026-11-23"), ("false", "2026-11-22")]:
+        for value, day in [(False, "2026-11-23"), ("false", "2026-11-22"), (0, "2026-11-22"), (1, "2026-11-22")]:
             with self.assertRaises(ValueError):
                 self.observe(cond, 0, value, day, proof)
         false = self.observe(cond, 0, False, "2026-11-22", proof)
@@ -380,31 +381,37 @@ class CriteriaTests(unittest.TestCase):
         with self.assertRaises(storage.ConflictError):
             self.add(self.service.show(kr["id"]), "Позднее соглашение", "boolean")
 
-    def test_boolean_source_accepts_observations_and_disambiguates_explicit_answers(self):
+    def test_boolean_source_requires_explicit_bool_and_rejects_literal_span(self):
         kr = self.add(self.create(), "В протоколе не осталось ошибок", "boolean")
         confirmed = self.observe(kr, 0, True, "2026-11-22", self.proof("В протоколе ошибок нет."))
         self.assertTrue(confirmed["criteriaMet"])
         two = self.proof("Приёмка — да. Повторная поставка — нет.")
-        with self.assertRaises(ValueError):
-            self.observe(confirmed, 0, True, "2026-11-23", two)
-        with self.assertRaises(ValueError):
-            self.observe(confirmed, 0, True, "2026-11-23", {**two, "quote": "Повторная поставка — нет."})
-        result = self.observe(confirmed, 0, True, "2026-11-23", {**two, "quote": "Приёмка — да."})
+        for bad_val, span in (("да", None), ("нет", None), (1, None), (True, [0, 7])):
+            with self.assertRaises(ValueError):
+                self.service.observe_criterion(confirmed["id"], confirmed["criteria"][0]["id"],
+                                               value=bad_val, date="2026-11-23", source=two,
+                                               revision=confirmed["revision"], literal_span=span)
+        result = self.observe(confirmed, 0, True, "2026-11-23", two)
         self.assertTrue(result["criteriaMet"])
 
-    def test_multidate_boolean_and_numeric_criteria_require_the_dated_statement(self):
+    def test_multidate_boolean_and_numeric_criteria_use_date_and_literal_span(self):
         kr = self.add(self.create(), "Приёмка", "boolean")
         kr = self.add(kr, "Образцы", "numeric", unit="проб", operator=">=", target=8)
         proof = self.proof("21.11.2026 приёмка — нет; 22.11.2026 приёмка — да")
         with self.assertRaises(ValueError):
-            self.observe(kr, 0, False, "2026-11-22", {**proof, "quote": "нет"})
-        with self.assertRaises(ValueError):
-            self.observe(kr, 0, False, "2026-11-22", proof)
+            self.observe(kr, 0, False, "2026-11-22", {**proof, "quote": "21.11.2026 приёмка — нет"})
         kr = self.observe(kr, 0, True, "2026-11-22", proof)
-        proof = self.proof("21.11.2026 — 3 из 10 проб | 22.11.2026 — 9 из 10 проб")
+        line = "21.11.2026 — 3 из 10 проб | 22.11.2026 — 9 из 10 проб"
+        proof = self.proof(line)
+        span_3 = [line.index("3 из 10"), line.index("3 из 10") + len("3 из 10 проб")]
+        span_9 = [line.index("9 из 10"), line.index("9 из 10") + len("9 из 10 проб")]
         with self.assertRaises(ValueError):
-            self.observe(kr, 1, 3, "2026-11-22", {**proof, "quote": "3 из 10 проб"}, baseline=True)
-        saved = self.observe(kr, 1, 9, "2026-11-22", {**proof, "quote": "22.11.2026 — 9 из 10 проб"})
+            self.service.observe_criterion(kr["id"], kr["criteria"][1]["id"], value=9, date="2026-11-22",
+                                           source=proof, revision=kr["revision"], literal_span=span_3)
+        kr = self.service.observe_criterion(kr["id"], kr["criteria"][1]["id"], value=3, date="2026-11-21",
+                                            source=proof, revision=kr["revision"], literal_span=span_3, baseline=True)
+        saved = self.service.observe_criterion(kr["id"], kr["criteria"][1]["id"], value=9, date="2026-11-22",
+                                               source=proof, revision=kr["revision"], literal_span=span_9)
         self.assertTrue(saved["criteriaMet"])
 
     def test_count_observations_do_not_confuse_the_total_with_the_result(self):

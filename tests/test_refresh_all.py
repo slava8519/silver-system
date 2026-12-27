@@ -63,7 +63,7 @@ class RefreshAllTests(unittest.TestCase):
         projects = []
         for area in directions:
             path = storage.create(self.root, "project", "Проба " + area["title"],
-                                  body="Решили провести сверку.\n", direction=area["id"])
+                                  body="Решили провести сверку.\n", direction=area["id"], status="Активен")
             projects.append(storage.read_record(path)["id"])
         task = Planning(self.root).create_task("Сверить один экземпляр")
         statement = "2026-11-26. Экземпляр сверили с оригиналом."
@@ -90,7 +90,7 @@ class RefreshAllTests(unittest.TestCase):
         self.assertEqual(first["issues"]["items"], [])
         # Person observed-edit history is written to Settings/State/people/ without dirtying People/*.md.
         self.assertEqual(first["changedCards"], len(changed) + first["personHistoryAdded"])
-        self.assertGreaterEqual(first["eventsAdded"], 3)
+        self.assertEqual(first["eventsAdded"], 0)
         self.assertGreaterEqual(first["summariesUpdated"], 3)
         self.assertEqual(first["cards"]["direction"], 3)
         self.assertEqual(first["cards"]["task"], 12)
@@ -101,9 +101,9 @@ class RefreshAllTests(unittest.TestCase):
         self.assertEqual({path.parts[0] for path in changed}, {"Projects", "Tasks"})
         for project in projects:
             state = project_updates.read_updates(self.root, project)
-            self.assertEqual(state["total"], 1)
-            self.assertTrue(state["events"][0]["sources"][0]["available"])
-            self.assertEqual(state["brief"]["text"], state["events"][0]["text"])
+            self.assertEqual(state["total"], 0)
+            self.assertEqual(state["brief"]["text"], "Статус — Активен")
+            self.assertTrue(state["brief"]["sources"][0]["available"])
             self.assertTrue(search.search(self.root, "сверку", record_id=project))
         again = self.cli()
         self.assertEqual([again[name] for name in ("changedCards", "eventsAdded", "summariesUpdated", "personHistoryAdded")],

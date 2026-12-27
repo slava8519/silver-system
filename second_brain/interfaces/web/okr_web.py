@@ -110,14 +110,17 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
     if action in ("measure", "observe"):
         fields = {"date", "source", "revision"} | ({"value"} if "value" in data else {"numerator", "denominator"})
         required = fields | {"id"}
+        if "literalSpan" in data and "literal_span" in data and data["literalSpan"] != data["literal_span"]:
+            raise ValueError("Проверьте поля операции и версию карточки.")
+        span = data["literalSpan"] if "literalSpan" in data else data.get("literal_span")
         if action == "observe":
-            _fields(data, required | {"criterionId"}, ("baseline",))
+            _fields(data, required | {"criterionId"}, ("baseline", "literalSpan", "literal_span"))
             return kr.observe_criterion(
                 data["id"], data["criterionId"], baseline=data.get("baseline", False),
-                **{k: data[k] for k in fields},
+                literal_span=span, **{k: data[k] for k in fields},
             )
-        _fields(data, required)
-        return kr.measure(data["id"], **{k: data[k] for k in fields})
+        _fields(data, required, ("literalSpan", "literal_span"))
+        return kr.measure(data["id"], literal_span=span, **{k: data[k] for k in fields})
     if action == "weight":
         _fields(data, common | {"weight"}, ("taskId",))
         return Progress(root).set_weight(
@@ -128,7 +131,10 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
         if not {"resultId", "expectedPlanId"} <= data.keys():
             raise core.ConflictError("Форма устарела. Перечитайте текущую карточку перед изменением готовности.")
         required |= {"resultId", "expectedPlanId"}
-    _fields(data, required, ("reason", "source", "ownerConfirmed", "count"))
+    if "workEventId" in data and "work_event_id" in data and data["workEventId"] != data["work_event_id"]:
+        raise ValueError("Проверьте поля операции и версию карточки.")
+    work_event_id = data["workEventId"] if "workEventId" in data else data.get("work_event_id")
+    _fields(data, required, ("reason", "source", "sources", "workEventId", "work_event_id", "ownerConfirmed", "count"))
     with core.write_lock(root):
         if not gantt_view:
             from ...planning.api import membership
@@ -145,6 +151,7 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
         return Progress(root).set_readiness(
             data["id"], value=data["value"], date=data["date"], kind=data["kind"],
             revision=data["revision"], actor="manual", reason=data.get("reason"),
-            source=data.get("source"), owner_confirmed=data.get("ownerConfirmed", False),
+            source=data.get("source"), sources=data.get("sources"), work_event_id=work_event_id,
+            owner_confirmed=data.get("ownerConfirmed", False),
             count=data.get("count"), from_gantt=gantt_view,
         )

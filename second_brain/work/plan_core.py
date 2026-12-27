@@ -8,31 +8,17 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import unquote
 
 from ..core import link_sections, state_store, storage
-from ..core.types import TASK_SCALARS as TASK_SCALARS
+from ..core.types import (
+    TASK_SCALARS as TASK_SCALARS,
+    task_is_inactive as task_is_inactive,
+    task_terminal_state as task_terminal_state,
+)
 from ..core.entry_dates import validate_due as validate_due
 
 FOLDERS = {"task": "Tasks", "plan": "Plans"}
 MEMBER_RE = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
 MEMBERS_BEGIN, MEMBERS_END = "<!-- plan-members -->", "<!-- /plan-members -->"
 MEMBER_HEADINGS = ("## Задачи", "## Связанные работы")
-
-# Keep exact free-form labels in sync with terminalState in gantt-axis.js.
-_TERMINAL_LABELS = frozenset({
-    "done", "completed", "complete", "finished", "closed", "canceled", "cancelled",
-    "готово", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена",
-    "закрыто", "закрыт", "закрыта", "отмена", "отменено", "отменен", "отменена",
-})
-
-
-def task_is_inactive(record: Mapping[str, Any]) -> bool:
-    """Filter active views without inferring completion, readiness or a date."""
-    resolution = record.get("resolutionStatus") or record.get("resolution")
-    if isinstance(resolution, Mapping):
-        resolution = resolution.get("status")
-    if record.get("completed") or resolution in ("cancelled", "accepted_by_stakeholder"):
-        return True
-    status = str(record.get("status") or "").strip().casefold().replace("ё", "е")
-    return re.sub(r"^[\W_]+", "", status) in _TERMINAL_LABELS
 
 
 def current_field(record: Mapping[str, Any], header: bytes, field: str) -> str | None:

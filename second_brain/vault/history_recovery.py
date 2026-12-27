@@ -79,7 +79,9 @@ def _execute(root: Path, action: Row) -> Row:
                                    required(action, "card_id"), required(action, "entry_id"), reason=reason)
     if kind in ("fact", "context"):
         return recover_fact(root, action)
-    raise ValueError("Укажите date, clarification, promotion, copy, route, fact, context, fragment или split.")
+    if kind == "triage":
+        return store.recover_triage(root, action)
+    raise ValueError("Укажите date, clarification, promotion, copy, route, fact, context, fragment, split или triage.")
 
 
 def _citations(root: Path, stage: Path, names: set[str]) -> Row:
@@ -184,3 +186,25 @@ def history_operation(root: str | Path, data: Row) -> Row:
         page = brief.page(result["items"], limit, offset)
     return {**result, **page, "offset": offset,
             "nextOffset": offset + len(page["items"]) if page["truncated"] else None}
+
+
+def history_preview(root: str | Path, actions: list[Row], *, limit: int = 10, offset: int = 0) -> Row:
+    """Preview a batch of history recovery actions without mutating the vault."""
+    return history_operation(root, {"action": "history_preview", "actions": actions, "limit": limit, "offset": offset})
+
+
+def history_apply(
+    root: str | Path, request_id: str, revision: str, actions: list[Row], *, limit: int = 10, offset: int = 0,
+) -> Row:
+    """Apply a previewed batch of history recovery actions atomically."""
+    return history_operation(root, {
+        "action": "history_apply", "request_id": request_id, "revision": revision,
+        "actions": actions, "limit": limit, "offset": offset,
+    })
+
+
+def history_undo(root: str | Path, request_id: str, revision: str, *, limit: int = 10, offset: int = 0) -> Row:
+    """Reverse a published history recovery receipt using stored rollback images."""
+    return history_operation(root, {
+        "action": "history_undo", "request_id": request_id, "revision": revision, "limit": limit, "offset": offset,
+    })

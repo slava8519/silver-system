@@ -217,13 +217,23 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(empty["status"], "noBase")
         self.assertIsNone(empty["measurement"]["value"])
         self.assertIsNone(empty["met"])
-        for text, n, d in (("2026-03-03. Факт 1 из 10", 2, 10), ("Цель 2 из 10", 2, 10),
-                           ("2026-02-28. Факт 2 из 10", 2, 10), ("Факт 2 из 10", 10, 2),
-                           ("Факт 2 из 10", 2, 0), ("Факт 2 из 10", 2, None)):
-            with self.subTest(text=text, n=n, d=d), self.assertRaises(ValueError):
+        for text, n, d, extra in (
+            ("2026-03-03. Факт 1 из 10", 2, 10, {}),
+            ("2026-03-03. Факт 2 из 100", 2, 10, {}),
+            ("2026-03-03. Факт 2 из 10 и 5 из 10", 5, 10, {"literal_span": [17, 24]}),
+            ("2026-02-28. Факт 2 из 10", 2, 10, {}),
+            ("Факт 2 из 10", 10, 2, {}),
+            ("Факт 2 из 10", 2, 0, {}),
+            ("Факт 2 из 10", 2, None, {}),
+        ):
+            with self.subTest(text=text, n=n, d=d, extra=extra), self.assertRaises(ValueError):
                 self.service.observe_criterion(row["id"], cid, date="2026-03-03", numerator=n, denominator=d,
-                                               revision=row["revision"], source=self.proof(text))
+                                               revision=row["revision"], source=self.proof(text), **extra)
         self.assertEqual(self.service.show(row["id"])["revision"], row["revision"])
+        goal_wording = self.service.observe_criterion(row["id"], cid, date="2026-03-03", numerator=2, denominator=10,
+                                                      revision=row["revision"], source=self.proof("Цель 2 из 10"))
+        self.assertEqual(goal_wording["criteria"][0]["history"][-1]["value"], "20")
+        self.assertEqual(self.chart.view(self.plan, as_of="2026-03-15")["metrics"][0]["measurement"]["value"], "20")
 
     def test_unit_revision_retains_old_values_and_source_through_primary_and_secondary_paths(self) -> None:
         row = self.result("Парфюмерия", unit="г", target=2)

@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import Any, BinaryIO, Iterable, Iterator, Mapping, Sequence
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import stat
 
 from ..core import storage
+from ..core.types import REASON_CODES, RETRYABLE_REASON_CODES, TRIAGE_KINDS, ReasonCode
 from ..core.receipts import (
     BATCH_MARKER as BATCH_MARKER, VISIBILITY as VISIBILITY, journal_rows as journal_rows,
     load_receipt_state as load_receipt_state, receipt_path as receipt_path, receipt_bytes as receipt_bytes,
@@ -26,14 +28,6 @@ from ..people import api as people
 
 
 REMAINDER_MARKER = "<!-- inbox-remaining: "
-HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
-SECTION_LABELS = {
-    "", "встреча", "встреча команды", "протокол", "протокол встречи", "повестка",
-    "участники", "итоги", "решения", "договорённости", "следующие шаги",
-    "контекст", "заметки", "вопросы", "расшифровка", "стенограмма",
-    "meeting", "meeting notes", "minutes", "agenda", "attendees", "decisions",
-    "action items", "next steps", "notes", "transcript",
-}
 TRANSCRIPT_HEADING_RE = re.compile(
     r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
 KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
@@ -50,9 +44,8 @@ DECISION_FIELDS = {
 PROJECT_ACTIONS = ("project", "project_event")
 DIRECTION_ACTIONS = ("direction", "direction_event", "direction_desk")
 
-# Only failures of a verified write attempt can enter this lane. A user-supplied
-# triage reason, even if it quotes a diagnostic verbatim, is never a retry token.
-_TECHNICAL_FAILURES = {
+# Read-only fallback map for historical uncoded receipts only. Never used for new steps.
+_LEGACY_TECHNICAL_FAILURES = {
     "Проект изменился. Перечитайте карточку и сверьте решение.": "revision_conflict",
     "Карточка изменилась. Перечитайте её перед записью.": "revision_conflict",
     "Карточка изменилась. Перечитайте прежнее событие.": "revision_conflict",
@@ -63,21 +56,129 @@ _TECHNICAL_FAILURES = {
     "Цитата события не совпадает со строкой оригинала.": "invalid_quote",
 }
 
+_RETRY_EDITABLE_FIELDS: dict[str, frozenset[str]] = {
+    "revision_conflict": frozenset({"expected_revision", "rule_revision"}),
+    "rule_conflict": frozenset({"expected_revision", "rule_revision"}),
+    "invalid_quote": frozenset({
+        "line", "quote", "date", "date_basis", "reported_on", "reported_basis",
+        "sources", "expected_revision", "rule_revision",
+    }),
+    "unconfirmed_date": frozenset({
+        "line", "quote", "date", "date_basis", "reported_on", "reported_basis",
+        "sources", "expected_revision", "rule_revision",
+    }),
+    "invalid_target_link": frozenset({"targets", "project", "expected_revision", "rule_revision"}),
+    "invalid_value": frozenset({"value", "field", "text", "summary", "expected_revision", "rule_revision"}),
+}
 
-def retry_code(action: dict[str, Any], reason: str) -> str | None:
-    if action.get("kind") not in (*PROJECT_ACTIONS, *DIRECTION_ACTIONS) and not (
-            action.get("kind") == "context" and "same_as" in action):
+_FINGERPRINT_KEYS = (
+    "kind", "line", "quote", "direction", "project", "field", "value",
+    "text", "summary", "date", "date_basis", "reported_on", "reported_basis",
+    "targets", "sources", "fact_key", "same_as", "expected_revision", "rule_revision",
+    "person", "fact_kind", "visibility", "personal", "skip",
+)
+
+
+class StepConflictError(storage.ConflictError):
+    """Structured Inbox step conflict carrying a closed ReasonCode."""
+
+    def __init__(self, message: str, *, reason_code: ReasonCode, mask_reason: bool = False) -> None:
+        if reason_code not in REASON_CODES:
+            raise ValueError(f"Unsupported reason_code: {reason_code!r}")
+        super().__init__(message)
+        self.reason_code: ReasonCode = reason_code
+        self.mask_reason: bool = mask_reason
+
+
+def retry_code(action: Mapping[str, Any], reason: str) -> str | None:
+    """Legacy read-only classifier for pre-spec receipts lacking stored reasonCode."""
+    if action.get("kind") == "triage":
         return None
     if reason.startswith("Проверьте основание даты события. "):
         return "unconfirmed_date"
-    return _TECHNICAL_FAILURES.get(reason)
+    return _LEGACY_TECHNICAL_FAILURES.get(reason)
 
 
-def _destinations(action: dict[str, Any]) -> list[tuple[Any, ...]]:
+def _destinations(action: Mapping[str, Any]) -> list[tuple[Any, ...]]:
     targets = action.get("targets", [])
     if not isinstance(targets, list) or not all(isinstance(t, dict) for t in targets):
         raise ValueError("Для targets укажите список объектов.")
     return [(t.get("kind"), t.get("id"), t.get("plan_id")) for t in targets]
+
+
+def _targets_without_revision(targets: object) -> list[dict[str, Any]] | None:
+    if targets is None:
+        return None
+    if not isinstance(targets, list) or not all(isinstance(t, dict) for t in targets):
+        raise ValueError("Для targets укажите список объектов.")
+    return [{k: v for k, v in t.items() if k != "revision"} for t in targets]
+
+
+def action_fingerprint(actions: Sequence[Mapping[str, Any]]) -> str:
+    """Compute canonical SHA-256 fingerprint of normalized retry actions."""
+    normalized: list[dict[str, Any]] = []
+    for action in actions:
+        item: dict[str, Any] = {}
+        for key in _FINGERPRINT_KEYS:
+            if key not in action or action[key] is None:
+                continue
+            val = action[key]
+            if key in ("targets", "sources") and val == []:
+                continue
+            item[key] = val
+        normalized.append(item)
+    payload = json.dumps(normalized, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def triage_chain_info(
+    jobs: Mapping[str, Mapping[str, Any]], parent_triage_id: str | None,
+) -> tuple[str | None, list[tuple[str | None, str]]]:
+    """Walk retry_of -> begin -> step backwards to resolve rootTriageId and prior failures."""
+    if not parent_triage_id:
+        return None, []
+    by_id: dict[str, tuple[str, Mapping[str, Any], int, Mapping[str, Any]]] = {}
+    for j_name, job in jobs.items():
+        for idx, step in job.get("steps", {}).items():
+            if step.get("kind") == "triage" and isinstance(step.get("id"), str):
+                by_id[step["id"]] = (j_name, job, idx, step)
+    chain: list[tuple[str | None, str]] = []
+    visited: set[str] = set()
+    cur_id: str | None = parent_triage_id
+    root_id: str | None = None
+    while cur_id and cur_id in by_id and cur_id not in visited:
+        visited.add(cur_id)
+        j_name, job, idx, step = by_id[cur_id]
+        if root_id is None and isinstance(step.get("rootTriageId"), str):
+            root_id = step["rootTriageId"]
+        code = step.get("reasonCode")
+        if code is None and "triageKind" not in step and job["actions"][idx].get("kind") != "triage":
+            code = retry_code(job["actions"][idx], step["reason"])
+        fp = step.get("actionFingerprint")
+        if not isinstance(fp, str):
+            fp = action_fingerprint([job["actions"][idx]])
+        chain.append((code if isinstance(code, str) else None, fp))
+        parent = job.get("retry_of") or (j_name if (job.get("retry") or j_name in by_id) else None)
+        if not isinstance(parent, str):
+            if root_id is None:
+                root_id = cur_id
+            break
+        cur_id = parent
+    chain.reverse()
+    return (root_id or parent_triage_id), chain
+
+
+def consecutive_failure_count(
+    chain_entries: Sequence[tuple[str | None, str]], reason_code: str, fingerprint: str,
+) -> int:
+    """Count consecutive identical (reasonCode, fingerprint) failures ending with current attempt."""
+    count = 1
+    for prev_code, prev_fp in reversed(chain_entries):
+        if prev_code == reason_code and prev_fp == fingerprint:
+            count += 1
+        else:
+            break
+    return count
 
 
 def retry_target(
@@ -89,16 +190,59 @@ def retry_target(
             if result.get("id") != question["id"] or result["kind"] != "triage":
                 continue
             previous = job["actions"][index]
-            code = retry_code(previous, result["reason"])
-            if not code or question["status"] != "open" or not job["done"]:
+            if "triageKind" in result:
+                if result["triageKind"] != "technical":
+                    code = None
+                else:
+                    raw_code = result.get("reasonCode")
+                    code = (
+                        raw_code
+                        if isinstance(raw_code, str)
+                        and raw_code in RETRYABLE_REASON_CODES
+                        and not result.get("retryStopped")
+                        and result.get("retryable", True) is True
+                        else None
+                    )
+            elif "reasonCode" in result:
+                raw_code = result["reasonCode"]
+                code = (
+                    raw_code
+                    if isinstance(raw_code, str)
+                    and raw_code in RETRYABLE_REASON_CODES
+                    and not result.get("retryStopped")
+                    and result.get("retryable", True) is True
+                    else None
+                )
+            else:
+                raw_code = retry_code(previous, result["reason"]) if previous.get("kind") != "triage" else None
+                code = (
+                    raw_code
+                    if isinstance(raw_code, str)
+                    and raw_code in RETRYABLE_REASON_CODES
+                    and not result.get("retryStopped")
+                    and result.get("retryable", True) is True
+                    else None
+                )
+            editable = _RETRY_EDITABLE_FIELDS.get(code) if code else None
+            if not code or editable is None or question["status"] != "open" or not job["done"]:
                 raise storage.ConflictError("Для этого фрагмента нужен ответ владельца или завершение разбора.")
-            if len(actions) != 1 or not isinstance(actions[0], dict) or any(
-                previous.get(key) != actions[0].get(key)
-                for key in ("kind", "line", "direction", "project", "field", "value", "fact_key", "same_as")
-            ):
+            if len(actions) != 1 or not isinstance(actions[0], dict):
                 raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
-            if _destinations(previous) != _destinations(actions[0]):
+            candidate = actions[0]
+            if ("same_as" in previous) != ("same_as" in candidate) or previous.get("same_as") != candidate.get("same_as"):
+                raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
+            if code != "invalid_target_link" and _destinations(previous) != _destinations(candidate):
                 raise ValueError("Технический повтор не меняет адресатов записи.")
+            for key in (set(previous) | set(candidate)) - editable:
+                if key == "targets":
+                    if not previous.get("targets") and not candidate.get("targets"):
+                        continue
+                    if code in ("revision_conflict", "rule_conflict"):
+                        if _targets_without_revision(previous.get("targets")) != _targets_without_revision(candidate.get("targets")):
+                            raise ValueError("Технический повтор не меняет адресатов записи.")
+                        continue
+                if previous.get(key) != candidate.get(key) or (key in previous) != (key in candidate):
+                    raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
             return code
     raise storage.ConflictError("Не найден исходный шаг технического повтора.")
 
@@ -119,32 +263,23 @@ def file_digest(path: Path, destination: BinaryIO | None = None) -> tuple[str, i
 
 
 def frontmatter_formatting(lines: Sequence[str]) -> set[int]:
-    """Identify formatting in a leading properties block, preserving original line numbers."""
+    """Identify YAML frontmatter fence lines (--- / ...) without filtering property words."""
     if not lines or lines[0].rstrip() != "---":
         return set()
-    formatting = {1}
-    has_property = skip_value = False
+    has_property = False
     for number, line in enumerate(lines[1:], 2):
         if line.rstrip() in ("---", "..."):
-            return formatting | {number} if has_property else set()
+            return {1, number} if has_property else set()
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if line[0].isspace() or line.startswith("- "):
             if not has_property:
                 return set()
-            if skip_value:
-                formatting.add(number)
             continue
         field = re.fullmatch(r"([^:#]+):(?:[ \t]+(.*)|$)", line)
         if not field:
             return set()
         has_property = True
-        key = field[1].strip(" \"'").casefold()
-        value = (field[2] or "").strip(" \"'").casefold()
-        skip_value = key in ("cssclasses", "cssclass")
-        document_kind = key == "type" and value in ("meeting", "minutes", "note", "встреча", "протокол", "заметка")
-        if skip_value or document_kind:
-            formatting.add(number)
     return set()
 
 
@@ -154,11 +289,6 @@ def review_lines(lines: Sequence[str], *, markdown: bool = True) -> set[int]:
     for number, line in enumerate(lines, 1):
         if number in formatting or not line.strip() or TRANSCRIPT_HEADING_RE.fullmatch(line):
             continue
-        heading = HEADING_RE.match(line)
-        if heading:
-            label = re.sub(r"(?:^|\s)#+\s*$", "", line[heading.end():]).strip().rstrip(":").casefold()
-            if label in SECTION_LABELS:
-                continue
         result.add(number)
     return result
 
@@ -298,9 +428,44 @@ def _replay_step(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, A
                 or not people.is_single_line(result["reason"])):
             raise ValueError()
         question = {**result, "status": "open"}
-        code = retry_code(job["actions"][index], result["reason"])
-        if code:
-            question.update(reasonCode=code, retryable=True)
+        if "triageKind" in result:
+            if result["triageKind"] not in TRIAGE_KINDS:
+                raise ValueError()
+            if result["triageKind"] == "owner_question":
+                if result.get("reasonCode") is not None:
+                    raise ValueError()
+                question["retryable"] = False
+            else:
+                code = result.get("reasonCode")
+                if not isinstance(code, str) or code not in REASON_CODES:
+                    raise ValueError()
+                if question.get("retryStopped"):
+                    question["retryable"] = False
+                elif "retryable" not in question:
+                    question["retryable"] = code in RETRYABLE_REASON_CODES
+        elif "reasonCode" in result:
+            code = result["reasonCode"]
+            if code is None:
+                question["triageKind"] = "owner_question"
+                question["retryable"] = False
+            else:
+                if not isinstance(code, str) or code not in REASON_CODES:
+                    raise ValueError()
+                question["triageKind"] = "technical"
+                if question.get("retryStopped"):
+                    question["retryable"] = False
+                elif "retryable" not in question:
+                    question["retryable"] = code in RETRYABLE_REASON_CODES
+        else:
+            code = (
+                retry_code(job["actions"][index], result["reason"])
+                if job["actions"][index]["kind"] != "triage"
+                else None
+            )
+            if code:
+                question.update(reasonCode=code, retryable=True, triageKind="technical")
+            else:
+                question.update(triageKind="owner_question", retryable=False)
         questions[result["id"]] = question
     if result["kind"] in PROJECT_ACTIONS and not all(isinstance(result[k], str) for k in
             ("project", "initial_revision", "chain_revision", "path", "revision")):

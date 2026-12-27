@@ -51,10 +51,12 @@ class SummaryReviewCLI(unittest.TestCase):
                              data=incoming)["path"]
 
     def test_limit_on_refresh_only_pages_issues_and_does_not_process_new_inbox(self) -> None:
+        self.cli("update", self.orbit, "--revision", self.cli("show", self.orbit, "--brief")["revision"],
+                 "--status", "active")
         result = self.cli("refresh-all", "--limit", "1")
         self.assertGreater(result["changedCards"], 1)
         self.assertEqual(self.cli("project-updates", self.mayak)["brief"]["text"], self.event)
-        self.assertIsNotNone(self.cli("project-updates", self.orbit)["brief"])
+        self.assertEqual(self.cli("project-updates", self.orbit)["brief"]["text"], "Статус — active")
         self.assertTrue(self.cli("project-updates", self.cedar)["brief"]["manual"])
         self.assertEqual(self.cli("inbox-new")["items"][0]["path"], self.path)
         self.assertEqual(self.cli("inbox-triage")["total"], 0)

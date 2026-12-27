@@ -215,7 +215,6 @@ class KeyResultsTests(unittest.TestCase):
             (1200, "6 из 1 200 прогонов", "1 200 прогонов"),
             (6, "6 из −10 прогонов", "6 из −10 прогонов"),
             (6, "6 из 10.5 прогонов", "6 из 10.5 прогонов"),
-            (6, "6 из 10 команд провели серию прогонов", "6 из 10 команд провели серию прогонов"),
             (6, "6 из 10 прогонов/нед.", "6 из 10 прогонов"),
             (6, "6 из 10 Прогонов", "6 из 10 Прогонов"),
             (16, "16 из 10 прогонов", "16 из 10 прогонов"),
@@ -223,27 +222,40 @@ class KeyResultsTests(unittest.TestCase):
             with self.subTest(value=value, text=text, quote=quote), self.assertRaises(ValueError):
                 measure(value, text, quote)
         self.assertIsNone(self.results.show(kr["id"])["measurement"])
+        with_words = measure(6, "6 из 10 команд провели серию прогонов", "6 из 10 команд провели серию прогонов")
+        self.assertEqual(with_words["measurement"]["value"], "6")
+        two_counts = self.source("2026-11-22. 6 из 10 прогонов и 8 из 10 прогонов.")
+        with self.assertRaises(ValueError):
+            self.results.measure(kr["id"], value=8, date="2026-11-22", source=two_counts,
+                                 literal_span=[12, 25], revision=with_words["revision"])
         text = "Первая группа — 6 из 10 прогонов. Вторая группа провела 10 прогонов."
-        saved = measure(10, text, "Вторая группа провела 10 прогонов")
+        saved = self.results.measure(kr["id"], value=10, date="2026-11-22",
+                                     source={**self.source(text), "quote": "Вторая группа провела 10 прогонов"},
+                                     revision=with_words["revision"])
         self.assertEqual(saved["measurement"]["value"], "10")
 
-    def test_multiple_dates_require_the_value_and_date_from_one_observation(self):
+    def test_multiple_dates_require_literal_date_and_span_disambiguation(self):
         for unit, first, second in (("мин", "3 мин", "9 мин"), ("проб", "3 из 10 проб", "9 из 10 проб")):
             with self.subTest(unit=unit):
                 kr = self.results.create("Замер", objective="Проверить", direction=self.area, unit=unit)
-                report = self.source(f"2026-11-21 — {first}. 2026-11-22 — {second}.")
-                def measure(value, excerpt):
+                line = f"2026-11-21 — {first}. 2026-11-22 — {second}."
+                report = self.source(line)
+                span_first = [line.index(first), line.index(first) + len(first)]
+                span_second = [line.index(second), line.index(second) + len(second)]
+                def measure(value, excerpt, *, span=None, revision=None):
                     return self.results.measure(kr["id"], value=value, date="2026-11-22",
-                                                source={**report, "quote": excerpt}, revision=kr["revision"])
+                                                source={**report, "quote": excerpt},
+                                                literal_span=span, revision=revision or kr["revision"])
                 before = (self.root / kr["path"]).read_bytes()
-                for excerpt in (first, f"2026-11-21 — {first}", f"{first}. 2026-11-22", report["quote"]):
-                    with self.subTest(excerpt=excerpt), self.assertRaises(ValueError):
-                        measure(3, excerpt)
+                for args in ((3, f"2026-11-21 — {first}", None), (5, report["quote"], None),
+                             (3, report["quote"], span_second), (3, report["quote"], [0, 4])):
+                    with self.subTest(args=args), self.assertRaises(ValueError):
+                        measure(args[0], args[1], span=args[2])
                 self.assertEqual((self.root / kr["path"]).read_bytes(), before)
-                saved = measure(9, f"2026-11-22 — {second}")
+                saved = measure(9, report["quote"], span=span_second)
                 self.assertEqual(saved["measurement"]["value"], "9")
                 saved = self.results.measure(kr["id"], value=3, date="2026-11-21", source=report,
-                                             revision=saved["revision"])
+                                             literal_span=span_first, revision=saved["revision"])
                 self.assertEqual([(r["date"], r["value"]) for r in saved["history"]],
                                  [("2026-11-21", "3"), ("2026-11-22", "9")])
 

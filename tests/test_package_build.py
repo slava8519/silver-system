@@ -122,12 +122,31 @@ class PackageBuildTests(unittest.TestCase):
             inbox = (skills / "brain-intake/SKILL.md").read_text()
             queue = (skills / "brain-intake/references/queue.md").read_text()
             plan = skills / "brain-plan/references"
-            for word in ("inbox-new", "kind=card_question", "gantt-feedback", "glossary lookup"):
+            estimates = (plan / "readiness-estimates.md").read_text()
+            plans_ref = (plan / "plans.md").read_text()
+            schedule_ref = (plan / "schedule.md").read_text()
+            projects_ref = (skills / "brain-record/references/projects.md").read_text()
+            vault_skill = (skills / "brain-vault/SKILL.md").read_text()
+            overview_skill = (skills / "brain-overview/SKILL.md").read_text()
+            for word in ("inbox-new", "kind=card_question", "gantt-feedback", "glossary lookup",
+                         "triageKind", "source_restricted", "allow_zero_without_data"):
                 self.assertIn(word, inbox)
-            for word in ("inbox-triage --ask", "inbox-triage --resolved", "inbox-apply", "review", "stale"):
+            for word in ("inbox-triage --ask", "inbox-triage --resolved", "inbox-apply", "review", "stale",
+                         "triageKind", "reasonCode", "retryStopped", "allow_zero_without_data"):
                 self.assertIn(word, queue)
+            self.assertNotIn("мягкий `anchor`", queue)
+            self.assertNotIn("anchorAdjustments", queue)
             self.assertIn("protectedTotal", (plan / "dependencies.md").read_text())
-            self.assertIn("--owner-confirmed", (plan / "schedule.md").read_text())
+            self.assertIn("--owner-confirmed", schedule_ref)
+            self.assertIn("date_basis", schedule_ref)
+            for word in ("workEventId", "allow_zero_without_data", "literal_span"):
+                self.assertIn(word, estimates)
+            for word in ("statusGroup", "entryKind", "period"):
+                self.assertIn(word, plans_ref)
+            self.assertIn("deskAction", projects_ref)
+            self.assertNotIn("Закрыто со стола:", projects_ref)
+            self.assertIn("owner_question", vault_skill)
+            self.assertIn("meetingDate", overview_skill)
 
     def test_distributed_skills_zip_matches_current_sources(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

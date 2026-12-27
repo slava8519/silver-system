@@ -79,7 +79,10 @@ def intake_or_people_route(
 ) -> tuple[int, Any, str, str | None] | None:
     if path == "/api/inbox":
         unresolved = [row for row in Batch(root).triage() if row["status"] in {"open", "damaged", "stale"}]
-        technical = sum(bool(row.get("retryable")) for row in unresolved)
+        technical = sum(
+            (row.get("triageKind") == "technical" if "triageKind" in row else row.get("reasonCode") is not None)
+            for row in unresolved
+        )
         return (
             200,
             {

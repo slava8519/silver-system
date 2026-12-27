@@ -58,10 +58,11 @@ class DeliveryReportTests(unittest.TestCase):
         return self.report.brief(self.pid, self.day, draft["revision"], list(changes), actor=actor)
 
     def test_explicit_quarter_titles_pin_the_correct_year(self):
-        self.assertEqual(plan_day("I квартал 2027", "2026-12-29"), "2027-01-01")
-        self.assertEqual(plan_day("OKR III квартал 2024", "2026-12-29"), "2024-09-30")
-        self.assertEqual(plan_day("Q2 2032", "2032-05-04"), "2032-05-04")
-        self.assertEqual(plan_day("Разобрать Q2 2024", "2026-12-29"), "2026-12-29")
+        self.assertEqual(plan_day("2027-Q1", "2026-12-29"), "2027-01-01")
+        self.assertEqual(plan_day({"period": "2024-Q3", "title": "Любой заголовок"}, "2026-12-29"), "2024-09-30")
+        self.assertEqual(plan_day("2032-Q2", "2032-05-04"), "2032-05-04")
+        for title_or_plan in ("I квартал 2027", "OKR III квартал 2024", "Разобрать Q2 2024", {"title": "I квартал 2027"}):
+            self.assertEqual(plan_day(title_or_plan, "2026-12-29"), "2026-12-29")
 
     def test_calendar_filter_cannot_move_a_delivery_or_reuse_a_future_reading(self):
         self.pid = self.plan.create_plan("Q1 2026")["id"]
@@ -162,7 +163,7 @@ class DeliveryReportTests(unittest.TestCase):
     def test_issue_needs_all_evidence_and_reassessment_after_a_customer_decision(self):
         draft = self.fixture()
         for key, value in (("external", False), ("unresolved", False), ("confirmed", False),
-                           ("resultId", self.goal["second"]), ("action", ""), ("blocked", "Риск задержки"),
+                           ("resultId", self.goal["second"]), ("action", ""), ("blocked", ""),
                            ("sources", [])):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.write(draft, {**self.issue, key: value})

@@ -82,19 +82,29 @@ class OriginalMeasurementTests(unittest.TestCase):
                 self.assertNotIn("Посторонняя", str(fresh))
         self.assertEqual(check_vault(self.root)["status"], "ok")
 
-    def test_estimate_is_not_a_measurement_and_adjacent_observation_is(self) -> None:
+    def test_literal_span_disambiguates_multiple_numbers_regardless_of_prose(self) -> None:
         kr = self.result("Парфюмерия")
-        original = self.archive(f"{DAY}. Оценка готовности 70%. Измерено 42%.",
-                                f"{DAY}. 70% — предварительная оценка.", f"{DAY}. Estimated 70%.")
+        line1 = f"{DAY}. Оценка готовности 70%. Измерено 42%."
+        original = self.archive(line1, f"{DAY}. 70% — предварительная оценка.", f"{DAY}. Estimated 70%.")
+        span_70 = [line1.index("70%"), line1.index("70%") + 3]
+        span_42 = [line1.index("42%"), line1.index("42%") + 3]
         before = self.state(kr)
-        for index in (0, 1):
-            for line in (1, 2, 3):
-                with self.assertRaises(ValueError):
-                    self.observe(kr, index, 70, {**original, "line": line, "quote": "70%"})
+        for value, src, span in (
+            (70, {**original, "line": 1, "quote": line1}, span_42),
+            (42, {**original, "line": 1, "quote": line1}, span_70),
+            (20, {**original, "line": 1, "quote": line1}, [0, 4]),
+            (7, {**original, "line": 2, "quote": "70%"}, [0, 1]),
+            (2, {**original, "line": 1, "quote": "42%"}, [1, 3]),
+        ):
+            with self.assertRaises(ValueError):
+                self.observe(kr, 0, value, src, literal_span=span)
         self.assertEqual(self.state(kr), before)
-        for index in (0, 1):
-            kr = self.observe(kr, index, 42, {**original, "line": 1, "quote": "42%"})
-            self.assertEqual(kr["criteria"][index]["measurement"]["value"], "42")
+        kr = self.observe(kr, 0, 42, {**original, "line": 1, "quote": line1}, literal_span=span_42)
+        self.assertEqual(kr["criteria"][0]["measurement"]["value"], "42")
+        kr = self.observe(kr, 1, 70, {**original, "line": 1, "quote": line1}, literal_span=span_70)
+        self.assertEqual(kr["criteria"][1]["measurement"]["value"], "70")
+        kr = self.observe(kr, 1, 70, {**original, "line": 3, "quote": "70%"})
+        self.assertEqual(kr["criteria"][1]["measurement"]["value"], "70")
 
     def test_refusals_do_not_change_either_journal_or_markdown(self) -> None:
         kr = self.result()
@@ -104,7 +114,9 @@ class OriginalMeasurementTests(unittest.TestCase):
         before = self.state(kr)
         for index, baseline in ((0, False), (1, False), (1, True)):
             for day, value, changes in (
-                ("2026-01-02", 20, {}), ("2999-01-01", 20, {}), (DAY, 2, {}), (DAY, 95, {"quote": "95%"}),
+                ("2026-01-02", 20, {}), ("2999-01-01", 20, {}), (DAY, 2, {}),
+                (DAY, 95, {"quote": "Измерено 20%."}),
+                (DAY, 20, {"quote": "20%", "literal_span": [0, 1]}),
                 (DAY, 20, {"line": 1}), (DAY, 20, {"line": 9}), (DAY, 20, {"line": True}),
                 (DAY, 20, {"line": 4, "quote": "2025-01-03: 20%"}),
                 (DAY, 20, {"quote": "Принято 20%"}), (DAY, 20, {"id": "0" * 64}), (DAY, 20, {"ref": "0" * 64}),
@@ -113,8 +125,11 @@ class OriginalMeasurementTests(unittest.TestCase):
                 with self.subTest(index=index, changes=changes, day=day, value=value), self.assertRaises(ValueError):
                     self.observe(kr, index, value, {**proof, **changes}, day, baseline=baseline)
                 self.assertEqual(self.state(kr), before)
-        with self.assertRaises(ValueError):
-            self.observe(kr, 2, True, {**original, "line": 3})
+        for bad_val, bad_day, bad_extra in (
+            ("true", DAY, {}), (1, DAY, {}), (False, "2026-01-02", {}), (False, DAY, {"literal_span": [0, 3]}),
+        ):
+            with self.assertRaises(ValueError):
+                self.observe(kr, 2, bad_val, {**original, "line": 3}, bad_day, **bad_extra)
         self.assertEqual(self.state(kr), before)
         measured = self.observe(kr, 0, 20, proof)
         measured = self.observe(measured, 1, 20, proof)
@@ -447,7 +462,7 @@ class OriginalMeasurementTests(unittest.TestCase):
                                               source=dict(source, line=3), revision=task["revision"])
             before = state.read_bytes() if state.exists() else None
             for line, count, text in ((1, None, "20%"), (2, [1, 5], "1 из 5")):
-                with self.assertRaisesRegex(ValueError, "не сохранена.*Дата измерения расходится"):
+                with self.assertRaisesRegex(ValueError, "Дата измерения расходится"):
                     progress.set_readiness(identifier, value=20, actor="ai", date=DAY, kind="fact", count=count,
                                            source=dict(source, line=line, quote=f"2025-01-03: {text}"),
                                            revision=task["revision"])

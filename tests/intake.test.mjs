@@ -217,14 +217,23 @@ test("technical Inbox retries show reason codes without soliciting owner answers
   const {doc, cleanup} = installDOM();
   try {
     const api = async () => ({
-      items: [{path:"Inbox/m.md", line:2, status:"open", revision:"r1", reason:"Карточка изменилась.",
-        retryable:true, reasonCode:"revision_conflict"}], total:1
+      items: [
+        {path:"Inbox/m.md", line:2, status:"open", revision:"r1", reason:"Карточка изменилась.",
+          triageKind:"technical", retryable:true, reasonCode:"revision_conflict"},
+        {path:"Inbox/p.md", line:4, status:"open", revision:"r2", reason:"Источник недоступен.",
+          triageKind:"technical", retryable:false, reasonCode:"source_restricted"},
+        {path:"Inbox/s.md", line:6, status:"open", revision:"r3", reason:"Повтор остановлен.",
+          triageKind:"technical", retryable:false, retryStopped:true, reasonCode:"invalid_quote"},
+      ], total:3
     });
     const view = doc.createElement("div");
     doc.body.append(view);
     await batchViews(makeUI(doc, {api})).page(view, "V", "triage", new URLSearchParams());
     assert.ok(view.textAll().includes("Техническая проверка ИИ"));
     assert.ok(view.textAll().includes("revision_conflict"));
+    assert.ok(view.textAll().includes("source_restricted"));
+    assert.ok(view.textAll().includes("Автоматический повтор невозможен"));
+    assert.ok(view.textAll().includes("Повтор остановлен после повторяющихся сбоев"));
     assert.equal(view.querySelector("form.batch-answer"), null);
     assert.ok(!view.textAll().includes("добавьте недостающие сведения"));
   } finally { cleanup(); }
@@ -313,6 +322,7 @@ test("batchViews handles rules coupled checkboxes, FormData submit, 409 conflict
       project_fields: ["status", "event", "summary"],
       direction_fields: ["event", "summary"],
       person_visibilities: ["shared"],
+      allow_zero_without_data: false,
       expected_revision: "rev-1",
     });
     assert.deepEqual(rulePosts[1].payload, {
@@ -321,6 +331,7 @@ test("batchViews handles rules coupled checkboxes, FormData submit, 409 conflict
       project_fields: ["status", "event", "summary"],
       direction_fields: ["event", "summary"],
       person_visibilities: ["shared"],
+      allow_zero_without_data: false,
       expected_revision: "rev-2",
     });
 

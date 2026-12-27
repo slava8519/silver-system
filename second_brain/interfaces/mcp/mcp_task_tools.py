@@ -16,6 +16,7 @@ from ...planning.api import (
     Dependencies,
     Gantt,
     GanttGroups,
+    ManualForecastProtectedError,
     Planning,
     Schedule,
     date_entries,
@@ -278,6 +279,9 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
         if args.get("source"):
             raise ValueError("Для изменения даты передайте список sources.")
         svc = Schedule(root)
+        date_basis = args.get("date_basis")
+        if date_basis is not None and not isinstance(date_basis, dict):
+            raise ValueError("Parameter 'date_basis' must be an object.")
         evidence: ScheduleEvidence = {
             "actor": optional_str(args, "actor") or "ai",
             "reason": optional_str(args, "reason"),
@@ -285,9 +289,9 @@ def task_schedule(root: Path, args: dict[str, Any], *, limit: int, offset: int) 
             "owner_confirmed": optional_bool(args, "owner_confirmed", False),
         }
         sched_result: dict[str, Any] = (
-            svc.apply(task_id, field, args["value"], revision, **evidence)
+            svc.apply(task_id, field, args["value"], revision, date_basis=date_basis, **evidence)
             if revision is not None
-            else svc.preview(task_id, field, args["value"], **evidence)
+            else svc.preview(task_id, field, args["value"], date_basis=date_basis, **evidence)
         )
         return sched_result
     raise ValueError("Schedule field must be 'start', 'baseline', 'due', 'forecast', or 'completed'.")
@@ -341,6 +345,9 @@ def task_readiness(
     if "value" not in args:
         readiness_out: dict[str, Any] = svc.readiness(task_id, limit=limit, offset=offset)
         return readiness_out
+    sources = args.get("sources")
+    if sources is not None and (not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources)):
+        raise ValueError("Parameter 'sources' must be an array of objects.")
     updated: dict[str, Any] = svc.set_readiness(
         task_id,
         value=args["value"],
@@ -350,6 +357,8 @@ def task_readiness(
         actor=optional_str(args, "actor") or "ai",
         reason=optional_str(args, "reason"),
         source=args.get("source"),
+        sources=sources,
+        work_event_id=optional_str(args, "work_event_id"),
         owner_confirmed=optional_bool(args, "owner_confirmed", False),
         count=args.get("count"),
     )
@@ -375,6 +384,18 @@ def task_gantt_edit(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         data["entryId"] = args["entry_id"]
     if "sources" in args and args["sources"] is not None:
         data["sources"] = args["sources"]
+    if "entry_kind" in args and args["entry_kind"] is not None:
+        data["entryKind"] = require_str(args, "entry_kind")
+    if "date_basis" in args and args["date_basis"] is not None:
+        if not isinstance(args["date_basis"], dict):
+            raise ValueError("Parameter 'date_basis' must be an object.")
+        data["date_basis"] = args["date_basis"]
+    if "reported_on" in args:
+        data["reported_on"] = args["reported_on"]
+    if "reported_basis" in args and args["reported_basis"] is not None:
+        if not isinstance(args["reported_basis"], dict):
+            raise ValueError("Parameter 'reported_basis' must be an object.")
+        data["reported_basis"] = args["reported_basis"]
     accepted = optional_str(args, "accepted_manual_revision")
     if kind == "task":
         edited_task: dict[str, Any] = Gantt(root).edit(data, accepted_manual_revision=accepted)
@@ -472,7 +493,7 @@ def tool_task_manage(root: Path, args: dict[str, Any], *, default_compact: bool 
                 else svc.preview(task_id, forecast, actor="ai")
             )
         except ValueError as err:
-            if "ручной прогноз" in str(err):
+            if isinstance(err, ManualForecastProtectedError) or getattr(err, "code", None) == "manual_forecast_protected":
                 raise ValueError(
                     f"{err} Use task_manage(action='schedule', owner_confirmed=True, reason=...) "
                     "per task or edit manually in the Gantt editor."

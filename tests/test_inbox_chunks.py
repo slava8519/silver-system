@@ -118,28 +118,26 @@ class InboxChunksStage4Tests(unittest.TestCase):
         u_irina = next(u["code"] for u in w1["people"] if u["name"] == "Ирина Соколова")
         k_auto = next(k["code"] for k in w1["keyResults"] if "Автотесты биллинга" in k["title"])
 
-        # Apply Window 1 using short aliases, soft anchors (no «», ё/е tolerant, ±1 line shift!),
-        # line_start..line_end range, multi-line context, and non-invasive project/KR suggestions!
+        # Apply Window 1 using short aliases, exact verbatim quotes/lines,
+        # line_start..line_end range, multi-line context, and non-invasive project/KR suggestions.
         res1 = self._mcp("inbox_manage", {
             "action": "apply_chunk",
             "chunk_id": w1["chunkId"],
             "default_context": True,
             "actions": [
                 {"kind": "context", "lines": [1, 2]},
-                # Soft anchor strips quotes & case ("биллинг q4 перенесли стенд")
                 {
                     "kind": "project_event",
                     "target": p_bill,
                     "line": 3,
-                    "anchor": "биллинг q4 перенесли стенд",
+                    "anchor": "перенесли стенд на новый кластер",
                     "date": "2026-10-12",
                     "text": "Перенесли стенд Биллинга на новый кластер без простоя.",
                 },
-                # Off-by-1 line shift (says line 5, but anchor is uniquely on line 4!) -> auto-adjusted!
                 {
                     "kind": "direction_desk",
                     "target": d_it,
-                    "line": 5,
+                    "line": 4,
                     "anchor": "пилота нового движка k6",
                     "date": "2026-10-12",
                     "text": "Запустить пилот движка k6 для мобильных тестов.",
@@ -188,8 +186,7 @@ class InboxChunksStage4Tests(unittest.TestCase):
         self.assertFalse(res1["fileComplete"])
         self.assertGreater(res1["remainingLines"], 0)
         self.assertEqual(res1["check"]["status"], "ok")
-        # Off-by-1 line shift was caught and auto-corrected to line 4
-        self.assertEqual(res1["anchorAdjustments"], [{"requested": 5, "resolved": 4, "kind": "direction_desk"}])
+        self.assertNotIn("anchorAdjustments", res1)
         # Suggestions resolved to real IDs without creating any project or task silently
         self.assertEqual(len(res1["suggestions"]), 2)
         s_proj = next(s for s in res1["suggestions"] if s["kind"] == "suggest_project")
@@ -336,25 +333,31 @@ class InboxChunksStage4Tests(unittest.TestCase):
         })
         self.assertEqual(res["appliedCount"], 1)
         self.assertEqual(res["triageCount"], 1)
-        self.assertEqual(len(res["anchorMismatches"]), 1)
+        self.assertNotIn("anchorMismatches", res)
         # Hallucinated item was NOT written to IT direction!
         self.assertEqual(project_updates.read_updates(self.root, self.dir_it)["deskTotal"], 0)
-        # File stays in Inbox/ because an open triage question exists
+        # File stays in Inbox/ because an open technical triage item exists
         self.assertTrue(inbox_file.exists())
 
-        # Owner resolves triage question as context and applies -> file archives cleanly
+        # Mismatch emits a retryable technical invalid_quote triage, NOT an owner question; retry fixes it cleanly.
         q = res["triage"][0]
-        resolved = self._mcp("inbox_manage", {
-            "action": "resolve", "id": q["id"], "clarification": "Пропустить строку как контекст",
+        self.assertEqual((q["triageKind"], q["reasonCode"], q["retryable"]), ("technical", "invalid_quote", True))
+        retried = self._mcp("inbox_manage", {
+            "action": "retry",
+            "id": q["id"],
+            "actions": [{
+                "kind": "direction_desk",
+                "direction": self.dir_it,
+                "rule_revision": routing.Routing(self.root).rule(storage.read_record(self.dir_it_path))["revision"],
+                "expected_revision": project_updates.read_updates(self.root, self.dir_it)["revision"],
+                "line": 2,
+                "quote": "2026-10-15 — ИТ-проекты: требуется проверка резервных копий.",
+                "date": "2026-10-15",
+                "text": "Выдуманная задача.",
+            }],
         })
-        self._mcp("inbox_manage", {
-            "action": "apply",
-            "path": q["path"],
-            "revision": q["revision"],
-            "triage_id": q["id"],
-            "clarification_revision": resolved["clarification_revision"],
-            "actions": [{"kind": "context", "line": q["line"], "quote": q["quote"]}],
-        })
+        self.assertEqual(retried["triage"], [])
+        self.assertEqual(project_updates.read_updates(self.root, self.dir_it)["deskTotal"], 1)
         self.assertFalse(inbox_file.exists())
         self.assertEqual(vault_check.check_vault(self.root)["issues"]["total"], 0)
 

@@ -188,9 +188,10 @@ test("Overdue calendar dates, a future slip, and terminal work have different me
   assert.equal(scheduleState({baseline:"2026-11-26"},review).kind,"");
   assert.equal(scheduleState({forecast:"2026-11-26"},null).kind,"");
   assert.equal(scheduleState({...skipped,completed:"2026-11-24"},review).kind,"completion");
-  assert.equal(scheduleState({...skipped,status:"✅ завершён"},review).kind,"finished");
-  assert.equal(scheduleState({...postponed,status:"Отменено"},review).kind,"cancelled");
-  assert.equal(scheduleState({...skipped,status:"closed"},review).kind,"closed");
+  assert.equal(scheduleState({...skipped,status:"done",terminalState:{kind:"finished",source:"status",rawStatus:"done"}},review).kind,"finished");
+  assert.equal(scheduleState({...postponed,status:"Отменено",terminalState:{kind:"cancelled",source:"status",rawStatus:"Отменено"}},review).kind,"cancelled");
+  assert.equal(scheduleState({...skipped,status:"closed",terminalState:{kind:"closed",source:"status",rawStatus:"closed"}},review).kind,"closed");
+  assert.equal(scheduleState({...skipped,status:"✅ завершён"},review).kind,"overdue");
   assert.equal(scheduleState({...skipped,status:"не завершено"},review).kind,"overdue");
 });
 
@@ -200,9 +201,9 @@ test("cancelled work and other terminal statuses cannot become overdue or the ne
     [{resolution: {status: "cancelled"}}, "cancelled"],
     [{resolutionStatus: "cancelled"}, "cancelled"],
     [{resolutionStatus: "accepted_by_stakeholder"}, "finished"],
-    [{status: "Закрыта"}, "closed"],
-    [{status: "Готово"}, "finished"],
-    [{status: "done"}, "finished"],
+    [{status: "Закрыта", terminalState: {kind: "closed", source: "status", rawStatus: "Закрыта"}}, "closed"],
+    [{status: "Готово", terminalState: {kind: "finished", source: "status", rawStatus: "Готово"}}, "finished"],
+    [{status: "done", terminalState: {kind: "finished", source: "status", rawStatus: "done"}}, "finished"],
     [{completed: "2026-03-12"}, "completion"],
   ]) {
     assert.equal(scheduleState({...status, due: "2026-03-15"}, review).kind, kind);
@@ -210,6 +211,7 @@ test("cancelled work and other terminal statuses cannot become overdue or the ne
   }
   assert.equal(upcomingDeadline({due: "2026-03-16", readiness: {value: "100"}}, review), true);
   assert.equal(upcomingDeadline({due: "2026-03-16", status: "Готово к проверке"}, review), true);
+  assert.equal(upcomingDeadline({due: "2026-03-16", status: "завершено вручную в комментарии"}, review), true);
   assert.equal(upcomingDeadline({due: "2026-03-15"}, review), false);
   assert.equal(upcomingDeadline({due: "bad"}, dayOf("1969-12-01")), false);
 });

@@ -143,9 +143,10 @@ class WeightedProgress(unittest.TestCase):
             self.planning.add_task(self.plan, task["id"])
         note = storage.create(self.root, "note", "Без замеров", body="2026-11-23. Розлив и сбор готовы на 0%.")
         source = {"path": str(note.relative_to(self.root)), "line": storage.read_record(note)["body_start"]}
-        for task, kind in ((first, "estimate"), (second, "fact")):
-            self.service.set_readiness(task["id"], value=0, date="2026-11-23", kind=kind, actor="ai",
-                                       source=source, revision=task["revision"])
+        with self.assertRaises(storage.ConflictError):
+            self.service.set_readiness(first["id"], value=0, date="2026-11-23", kind="estimate", actor="ai", source=source, revision=first["revision"])
+        self.service.set_readiness(first["id"], value=0, date="2026-11-23", kind="estimate", actor="ai", owner_confirmed=True, reason="Ноль", source=source, revision=first["revision"])
+        self.service.set_readiness(second["id"], value=0, date="2026-11-23", kind="fact", actor="ai", source=source, revision=second["revision"])
         gantt = Gantt(self.root)
         for read in (lambda: gantt.view(self.plan), lambda: ProjectGantt(self.root).view(project["id"])):
             with patch.object(storage, "read_record", wraps=storage.read_record) as reader:
@@ -559,18 +560,21 @@ class WeightedProgress(unittest.TestCase):
     def test_task_fact_selects_the_dated_percentage_or_count_before_writing(self):
         for first, second, use_count in (("30%", "90%", False), ("3 из 10", "9 из 10", True)):
             task = self.task("Проверка " + first)
-            original = self.archived(f"2026-11-21 — {first}. 2026-11-22 — {second}.")
-            for day, fraction, wrong in (("2026-11-21", 3, 9), ("2026-11-22", 9, 3)):
-                args = dict(kind="fact", date=day, actor="ai", revision=self.planning.task(task["id"])["revision"],
-                            source={**original, "line": 1})
-                with self.subTest(day=day, use_count=use_count):
+            line = f"2026-11-21 — {first}. 2026-11-22 — {second}."
+            original = self.archived(line)
+            spans = {"2026-11-21": [line.index(first), line.index(first) + len(first)],
+                     "2026-11-22": [line.index(second), line.index(second) + len(second)]}
+            for day, fraction, wrong, other in (("2026-11-21", 3, 9, "2026-11-22"), ("2026-11-22", 9, 3, "2026-11-21")):
+                rev = self.planning.task(task["id"])["revision"]
+                bad_quote = {**original, "line": 1, "quote": f"{other} — {second if day == '2026-11-21' else first}"}
+                full_ref = {**original, "line": 1, "literal_span": spans[day]}
+                args = dict(kind="fact", date=day, actor="ai", revision=rev)
+                for src, val in ((bad_quote, fraction), ({**original, "line": 1, "literal_span": spans[other]}, fraction), (full_ref, wrong)):
                     with self.assertRaises(ValueError):
-                        self.service.set_readiness(task["id"], **args, value=wrong * 10,
-                                                   count=[wrong, 10] if use_count else None)
-                    self.assertEqual(self.planning.task(task["id"])["revision"], args["revision"])
-                    row = self.service.set_readiness(task["id"], **args, value=fraction * 10,
-                                                     count=[fraction, 10] if use_count else None)
-                    self.assertEqual(row["readiness"]["value"], str(fraction * 10))
+                        self.service.set_readiness(task["id"], **args, source=src, value=val * 10, count=[val, 10] if use_count else None)
+                self.assertEqual(self.planning.task(task["id"])["revision"], rev)
+                row = self.service.set_readiness(task["id"], **args, source=full_ref, value=fraction * 10, count=[fraction, 10] if use_count else None)
+                self.assertEqual(row["readiness"]["value"], str(fraction * 10))
 
     def test_archived_fact_checks_full_line_revision_path_and_unchanged_card(self):
         task = self.task("Проверка")

@@ -10,7 +10,7 @@ from copy import deepcopy
 from datetime import date, datetime, timezone
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from ..core import plan_transaction, state_store, storage
 from ..okr import api as okr
@@ -210,7 +210,7 @@ def transfer_result(
     root: Path, plan_id: str, result_id: str, *, target_plan_id: str, target_objective_id: str,
     revision: str, target_revision: str, reason: str, sources: list[Row], actor: str = "ai",
     customer_decision: bool = False, due: str | None = None, due_month: str | None = None,
-    due_quarter: str | None = None, token: str | None = None,
+    due_quarter: str | None = None, date_basis: Mapping[str, Any] | None = None, token: str | None = None,
 ) -> Row:
     """Preview and bind one explicit scope decision to both live plans, all cards and the cited decision."""
     for value in (plan_id, result_id, target_plan_id, target_objective_id, reason):
@@ -227,7 +227,8 @@ def transfer_result(
         source = active_board(service, plan_id)
         target = active_board(service, target_plan_id)
         request = payload_hash([plan_id, result_id, target_plan_id, target_objective_id, revision, target_revision,
-                                reason, refs, actor, customer_decision, due, due_month, due_quarter])
+                                reason, refs, actor, customer_decision, due, due_month, due_quarter,
+                                *([dict(date_basis)] if isinstance(date_basis, Mapping) else [date_basis] if date_basis is not None else [])])
         records = okr.transfer_events(root, plan_id)
         if revision != source["plan"]["revision"] or target_revision != target["plan"]["revision"]:
             if (token and any(r["token"] == token and r["request"] == request for r in records)
@@ -249,6 +250,7 @@ def transfer_result(
             "start": before.get("start"), "changedOn": date.today().isoformat(),
             **({"dueMonth": due_month} if due_month is not None else {}),
             **({"customerApproved": True} if customer_decision else {}),
+            **({"date_basis": date_basis} if date_basis is not None else {}),
         }, before)
         move = _preview(root, source, target, result_id, target_objective_id, event)
         move["token"] = payload_hash([request, move, board_version(source), board_version(target)])

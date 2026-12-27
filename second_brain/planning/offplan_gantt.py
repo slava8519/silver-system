@@ -268,7 +268,11 @@ def _standalone_results(
             "progress": {k: card["progress"][k] for k in ("value", "hasEstimates")},
         }
         context = [
-            {k: task.get(k) for k in ("id", "title", "start", "due", "forecast", "completed")}
+            {
+                k: task.get(k)
+                for k in ("id", "title", "start", "due", "forecast", "completed", "statusGroup", "terminalState")
+                if k in task
+            }
             for task in members if task["id"] not in item_ids
         ]
         if context:

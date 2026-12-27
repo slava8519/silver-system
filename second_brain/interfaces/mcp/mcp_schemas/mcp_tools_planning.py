@@ -176,6 +176,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "dry_run": {"type": "boolean", "default": False, "description": "Preview set_scope, set_parent, remove_task or close_with_cascade. For closing a plan use close_preview."},
                 "cascade_revision": {"type": "string", "description": "Optional cascadeRevision from dry_run=true preview when applying close_with_cascade."},
                 "title": {"type": "string"},
+                "period": {"type": "string", "description": "Optional explicit plan period YYYY-Q[1-4] for action='create'."},
                 "present": {"type": "boolean"},
                 "pending": {"type": "boolean", "default": False},
                 "include_standalone": {"type": "boolean", "default": False},
@@ -203,8 +204,8 @@ def tool_task_manage() -> dict[str, Any]:
         "name": "task_manage",
         "description": (
             "Create tasks, schedule dates, link dependencies, preview forecasts, update readiness and edit Gantt rows. "
-            "After a manual percentage, use readiness with actor=ai, kind=estimate, reason, event date and "
-            "the exact primary original source of a new work event on this task. No owner_confirmed. "
+            "After a manual percentage, use readiness with actor=ai, kind=estimate, reason, event date, optional work_event_id, "
+            "and sources (or source) of a work event on this task. No owner_confirmed. "
             "create requires title and writes immediately. For add_to_plan supply plan_id, task_id and revision "
             "from the TARGET plan, after checking existing membership. Stop on conflict. "
             "For dependency read id alone first, then include its revision and predecessor to add a link "
@@ -271,6 +272,18 @@ def tool_task_manage() -> dict[str, Any]:
                 "reason": {"type": "string"},
                 "source": {"type": "object"},
                 "sources": {"type": "array", "items": {"type": "object"}},
+                "work_event_id": {"type": "string", "description": "Explicit Gantt work event ID selector for readiness."},
+                "date_basis": {
+                    "type": "object",
+                    "description": "Explicit date basis {expression, anchor, source, relation?, span?} for schedule or gantt_edit.",
+                },
+                "reported_on": {"type": ["string", "null"], "description": "Explicit message date YYYY-MM-DD for gantt_edit latest entries."},
+                "reported_basis": {"type": "object", "description": "Explicit date basis for reported_on in gantt_edit."},
+                "entry_kind": {
+                    "type": "string",
+                    "enum": ["update", "outcome", "maintenance"],
+                    "description": "Structured kind for gantt_edit latest entries.",
+                },
                 "owner_confirmed": {"type": "boolean", "default": False},
                 "count": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
                 "entry_id": {"type": "string"},
@@ -368,13 +381,20 @@ def tool_okr_manage() -> dict[str, Any]:
                 "mode": {"type": "string", "enum": ["once", "every"]},
                 "ratio": {"type": "boolean"},
                 "target": {},
-                "value": {},
+                "value": {"description": "Numeric value or strict JSON boolean (true/false) for boolean criteria."},
                 "numerator": {},
                 "denominator": {},
                 "weight": {},
                 "baseline": {"type": ["boolean", "object"]},
                 "date": {"type": "string"},
                 "source": {"type": "object"},
+                "literal_span": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Exact [start, end] codepoint span inside source.quote for measure or criterion_measure.",
+                },
                 "revision": {"type": "string"},
                 "request_id": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},

@@ -11,9 +11,19 @@ from typing import Any, Mapping
 import uuid
 
 from ..core import evidence, state_store, storage
+from ..core.types import validate_literal_span
 from .metric_periods import PERIOD_FIELDS, options, observation_fields
-from .okr_core import (ratio_measurement, check_observation_date, check_quote, dated_observation, measured_date,
-                       parse_number, require_line, verify_observation_source)
+from .okr_core import (
+    check_observation_date,
+    check_quote,
+    dated_observation,
+    measured_date,
+    parse_number,
+    ratio_observation,
+    require_line,
+    validate_ratio_values,
+    verify_observation_source,
+)
 
 Criteria = dict[str, dict[str, Any]]
 SourceLines = list[tuple[int, Any]]
@@ -32,7 +42,6 @@ _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
 _PREFIX = " <!-- okr-criterion: "
 _OPERATORS = ("<=", ">=", "=")
 _SYMBOLS = {"<=": "≤", ">=": "≥", "=": "="}
-_YES_NO = re.compile(r'(?:^|[.;:!=—–]|\s-)\s*[«"]?(да|нет|yes|no|true|false)(?=\s*(?:$|[.,;!»"]))', re.I)
 
 
 def criterion_id(identifier: str, request_id: str) -> str:
@@ -49,57 +58,53 @@ def _value(criterion: Mapping[str, Any], value: object) -> str | bool:
     if criterion["kind"] == "numeric":
         return parse_number(value)
     if type(value) is not bool:
-        raise ValueError("Для качественного критерия передайте подтверждённое да или нет.")
+        raise ValueError("Для качественного критерия передайте логическое значение (true или false).")
     return value
 
 
-def _validate_observation(
-    criterion: Mapping[str, Any], value: str | bool, date: str, quote: str, line: str | None = None,
-) -> None:
-    if criterion["kind"] == "numeric":
-        if not isinstance(value, str):
-            raise ValueError
-        check_quote(value, criterion["unit"], date, quote, full_line=line, allow_counts=True)
-        return
-    def answers(text: str) -> set[bool]:
-        return {word.casefold() in ("да", "yes", "true") for word in _YES_NO.findall(text)}
-    # An entire multi-date line selected in the browser is also the saved quotation.
-    if line is None and len(answers(quote)) > 1:
-        line = quote
-    if line is None:
-        line = quote
-        check_observation_date(date, line)
-    else:
-        line, quote, _ = dated_observation(date, line, quote)
-    # The owner classifies the cited statement. Where the statement explicitly
-    # records a yes/no answer, reject a contradictory submitted choice.
-    full, excerpt = answers(line), answers(quote)
-    bare = quote.strip().casefold() in ("да", "нет", "yes", "no", "true", "false")
-    if ((full and value not in full) or (excerpt and value not in excerpt)
-            or (bare and value not in full)):
-        raise ValueError("Ответ да/нет расходится с указанной строкой источника.")
-    if len(full) > 1 and len(excerpt) != 1:
-        raise ValueError("Выберите точную цитату с ответом для этого критерия.")
-
-
 def check_observation(
-    root: Path, criterion: dict[str, Any], value: object, date: object, source: object, *,
-    numerator: object = None, denominator: object = None, baseline: bool = False,
+    root: Path,
+    criterion: dict[str, Any],
+    value: object,
+    date: object,
+    source: object,
+    *,
+    numerator: object = None,
+    denominator: object = None,
+    baseline: bool = False,
+    literal_span: object = None,
 ) -> dict[str, Any]:
     day = measured_date(date, observed=True)
     checked, line = verify_observation_source(root, source)
+    if literal_span is not None:
+        start, end = validate_literal_span(checked["quote"], literal_span)
+        if checked.get("literal_span") is not None and checked["literal_span"] != [start, end]:
+            raise ValueError("Укажите единый участок literal_span без расхождений.")
+        checked = {**checked, "literal_span": [start, end]}
+    effective_span = checked.get("literal_span")
     details = observation_fields(criterion, day)
     if "period" in details:
         details["recordedAt"] = datetime.now(timezone.utc).isoformat()
     if criterion.get("ratio") and not baseline:
         if value is not None:
             raise ValueError("Доля вычисляется из числителя и знаменателя. Не передавайте готовый процент.")
-        pair = ratio_measurement(numerator, denominator, day, checked["quote"], full_line=line)
+        pair = ratio_observation(
+            numerator, denominator, day, checked["quote"], full_line=line, literal_span=effective_span,
+        )
         return {**details, **pair, "date": day, "source": checked}
     if numerator is not None or denominator is not None:
         raise ValueError("Счёт числителя и знаменателя применим только к фактическому замеру доли.")
     actual = _value(criterion, value)
-    _validate_observation(criterion, actual, day, checked["quote"], line)
+    if criterion["kind"] == "numeric":
+        assert isinstance(actual, str)
+        check_quote(
+            actual, criterion["unit"], day, checked["quote"],
+            full_line=line, allow_counts=True, literal_span=effective_span,
+        )
+    else:
+        if effective_span is not None:
+            raise ValueError("Для качественного критерия literal_span не используется.")
+        dated_observation(day, line, checked["quote"])
     return {**details, "value": actual, "date": day, "source": checked}
 
 
@@ -251,14 +256,25 @@ def replay_event(
         if any(event.get(k) != expected for k, expected in details.items()
                if not (k == "unit" and k not in event and not event.get("period"))):
             raise ValueError
+        span = event.get("literal_span")
+        if span is None:
+            span = source.get("literal_span")
+        elif source.get("literal_span") is not None and list(validate_literal_span(source["quote"], span)) != source["literal_span"]:
+            raise ValueError
         if criterion.get("ratio") and action == "measure":
-            pair = ratio_measurement(event["numerator"], event["denominator"], date, source["quote"])
-            if event["value"] != pair["value"]:
-                raise ValueError
-            details.update(pair)
+            check_observation_date(date, source["quote"])
+            value = validate_ratio_values(event["numerator"], event["denominator"], event["value"])
+            if span is not None:
+                ratio_observation(event["numerator"], event["denominator"], date, source["quote"], literal_span=span)
+            details.update(value=value, numerator=int(str(event["numerator"])), denominator=int(str(event["denominator"])))
         else:
             value = _value(criterion, event["value"])
-            _validate_observation(criterion, value, date, source["quote"])
+            check_observation_date(date, source["quote"])
+            if criterion["kind"] == "numeric":
+                assert isinstance(value, str)
+                check_quote(value, criterion["unit"], date, source["quote"], allow_counts=True, literal_span=span)
+            elif span is not None:
+                raise ValueError
             details["value"] = value
         ledger = criterion["baselineHistory" if action == "baseline" else "history"]
         ledger.append({**details, "date": date, "source": source})

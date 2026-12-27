@@ -155,11 +155,11 @@ class PlannedDates(unittest.TestCase):
         ref = {"path": note.relative_to(self.root).as_posix(), "line": first}
         for field in ("start", "baseline"):
             args = dict(action="schedule", id=self.item, field=field)
-            for value in ("2027-01-21", "2027-02-03"):
-                self.error(**args, value=value, sources=[ref])
+            self.error(**args, value="2027-01-25", sources=[ref])
+            self.error(**args, value="2027-01-21", sources=[ref], date_basis={"expression": "2027-02-03", "source": 0})
             planned = dict(ref, line=first + 1)
-            value, wrong = ("2027-01-21", "2027-02-02") if field == "start" else ("2027-02-02", "2027-01-21")
-            self.error(**args, value=wrong, sources=[planned])
+            value, missing = ("2027-01-21", "2027-02-03") if field == "start" else ("2027-02-02", "2027-01-20")
+            self.error(**args, value=missing, sources=[planned])
             self.error(**args, value=value, source=planned)
             self.assertTrue(self.call("task_manage", **args, value=value, sources=[planned])["changed"])
 

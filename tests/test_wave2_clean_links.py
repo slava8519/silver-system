@@ -1,4 +1,4 @@
-"""Wave 2 tests: 3-stage entry_matcher (§9.2.В) and pure-CommonMark Group B link sections."""
+"""Wave 2 tests: 2-pass entry_matcher (§3.1) and pure-CommonMark Group B link sections."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from second_brain.people.api import Teams
 
 
 class EntryMatcherTests(unittest.TestCase):
-    def test_pass1_exact_pass2_unique_key_pass3_jaccard_and_new_or_deleted(self):
+    def test_pass1_exact_pass2_unique_key_and_ambiguous_prose_unmerged(self):
         e1_text = "Перевели расчёты на новый сервис."
         e2_text = "Проверили первый прототип флакона."
         e3_text = "Согласовали бюджет закупки флаконов и крышек с поставщиком."
@@ -88,12 +88,12 @@ class EntryMatcherTests(unittest.TestCase):
             },
             {
                 "field": "last", "date": "2026-12-03",
-                "text": "Настроили стенд нагрузочного тестирования и обновили графики метрик.",  # Jaccard -> Pass 3
+                "text": "Настроили стенд нагрузочного тестирования и обновили графики метрик.",  # ambiguous links -> unmerged
                 "footerLinks": ["Sources/meeting.md"],
             },
             {
                 "field": "last", "date": "2026-12-03",
-                "text": "Согласовали бюджет закупки флаконов и крышек с основным поставщиком.",  # Jaccard -> Pass 3
+                "text": "Согласовали бюджет закупки флаконов и крышек с основным поставщиком.",  # ambiguous links -> unmerged
                 "footerLinks": ["Sources/meeting.md"],
             },
             {
@@ -103,16 +103,21 @@ class EntryMatcherTests(unittest.TestCase):
             },
         ]
 
-        matches, disappeared = entry_matcher.match_visible_entries(visible, state_entries)
+        matches, disappeared, diagnostics = entry_matcher.match_visible_entries_with_diagnostics(visible, state_entries)
         by_idx = {idx: (sto["id"] if sto else None, manual) for idx, sto, manual in matches}
         self.assertEqual(by_idx[0], ("e1", False))
         self.assertEqual(by_idx[1], ("e2", True))
-        self.assertEqual(by_idx[2], ("e4", True))
-        self.assertEqual(by_idx[3], ("e3", True))
+        self.assertEqual(by_idx[2], (None, False))
+        self.assertEqual(by_idx[3], (None, False))
         self.assertEqual(by_idx[4], (None, False))
-        self.assertEqual([e["id"] for e in disappeared], ["e5"])
+        self.assertEqual([e["id"] for e in disappeared], ["e3", "e4", "e5"])
+        self.assertEqual(len(diagnostics), 1)
+        self.assertEqual(diagnostics[0]["code"], "ambiguous_entry_match")
+        self.assertEqual(diagnostics[0]["visibleIndices"], [2, 3])
+        self.assertFalse(hasattr(entry_matcher, "jaccard"))
+        self.assertFalse(hasattr(entry_matcher, "stems_of"))
 
-    def test_pass3_does_not_match_below_threshold(self):
+    def test_ambiguous_shared_links_without_id_stay_separate_with_diagnostic(self):
         state_entries = [
             {
                 "id": "a", "field": "last", "date": "2026-12-03",
@@ -134,9 +139,10 @@ class EntryMatcherTests(unittest.TestCase):
                 "footerLinks": ["Sources/s.md"],
             },
         ]
-        matches, disappeared = entry_matcher.match_visible_entries(visible, state_entries)
+        matches, disappeared, diagnostics = entry_matcher.match_visible_entries_with_diagnostics(visible, state_entries)
         self.assertEqual(matches, [(0, None, False)])
         self.assertEqual(len(disappeared), 2)
+        self.assertEqual(diagnostics[0]["code"], "ambiguous_entry_match")
 
 
 class CleanCommonMarkLinksTests(unittest.TestCase):

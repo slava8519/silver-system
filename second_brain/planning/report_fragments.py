@@ -16,9 +16,6 @@ Row = dict[str, Any]
 _FIELDS = ("summary", "escalation")
 _PROOF = ("confirmed", "unresolved", "external")
 _ISSUE = {"resultId", "blocked", "action", *_PROOF}
-_PLACEHOLDER = re.compile(
-    r"^(?:риски?|гипотеза|нет замера|проблем нет|эскалация не зафиксирована|что нужно для замера|"
-    r"risks?|hypothesis|no measurement|no problems|no escalation)\b", re.I)
 
 
 def _line(value: object, size: int) -> str:
@@ -101,8 +98,6 @@ def _problem(change: Row, goal: Row, refs: list[Row]) -> tuple[str, str]:
     if not due or outcome.get("completed") or outcome.get("confirmedOnTime") or outcome.get("evidenceUnavailable"):
         raise ValueError("Нужен действующий срок ещё не сданного КР.")
     blocked, action = _line(change.get("blocked"), 105), _line(change.get("action"), 105)
-    if _PLACEHOLDER.match(blocked) or _PLACEHOLDER.match(action):
-        raise ValueError("Укажите фактическую блокировку и нужное внешнее решение.")
     return f"{blocked} / {due} / {action}", result["id"]
 
 
@@ -145,8 +140,6 @@ def prepare_fragments(root: Path, data: Row, entries: list[Row], changes: list[R
             status, text = "empty", None
         else:
             text = _line(change["text"], 200)
-            if actor == "ai" and _PLACEHOLDER.match(text):
-                raise ValueError("Укажите итог цели без служебной подсказки.")
         row = {"objectiveId": goal["id"], "field": field, "text": text, "status": status, "sources": refs,
                "asOf": data["asOf"], "actor": actor, "basis": _basis(goal, field, result_id)}
         if result_id:

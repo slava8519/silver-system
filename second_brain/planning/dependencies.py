@@ -26,6 +26,12 @@ _CHANGE = " <!-- brain-dependency-change: "
 _HEADINGS = ("## Предшественники", "## Зависимости")
 
 
+class ManualForecastProtectedError(ValueError):
+    """Raised when an automated forecast scenario touches a manual forecast."""
+
+    code: str = "manual_forecast_protected"
+
+
 def _infer_root_and_path(record: Mapping[str, Any], root: Path | None = None) -> tuple[Path | None, Path | None]:
     cpath = Path(record["_path"]) if isinstance(record, dict) and record.get("_path") else None
     if root is not None:
@@ -155,7 +161,9 @@ def _legacy_dependency_history(record: Mapping[str, Any], path: str) -> list[dic
                 raise ValueError
             change = _validate_change(json.loads(line.rsplit(_CHANGE, 1)[1][:-4]))
         except (KeyError, TypeError, ValueError) as error:
-            raise storage.ConflictError(f"Проверьте запись истории связей в {path}, строка {number}.") from error
+            conflict = storage.ConflictError(f"Проверьте запись истории связей в {path}, строка {number}.")
+            setattr(conflict, "line", number)
+            raise conflict from error
         entries.append({**change, "path": path, "line": number})
     return entries
 
@@ -539,7 +547,9 @@ class Dependencies:
             if proposal["revision"] != revision:
                 raise storage.ConflictError("Работы, связи или планы изменились. Повторите расчёт сценария.")
             if proposal["protectedTotal"]:
-                raise ValueError("Сценарий затрагивает ручной прогноз. Нужна отдельная правка по решению владельца.")
+                raise ManualForecastProtectedError(
+                    "Сценарий затрагивает ручной прогноз. Нужна отдельная правка по решению владельца."
+                )
             changes: list[FileChange] = []
             stamp = datetime.now(timezone.utc).isoformat()
             for row in proposal["rows"]:

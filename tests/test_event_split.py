@@ -51,6 +51,8 @@ class EventSplitTests(MCPServerFixture):
         unique = f"Материал {self.serial}"
         item = self.call("inbox_manage", dict(action="capture_text", title=unique,
                                               text=f"{self.header}\n{full}\n{self.extra}\n{unique}"))
+        if fields.get("reported_on") == "2027-01-01" and "reported_basis" not in fields:
+            fields["reported_basis"] = dict(expression="01.01.27", source=1)
         action = dict(kind="direction_event", line=2, quote=excerpt or full, direction=self.direction,
                       rule_revision=None, expected_revision=self.card()["revision"], text=text or self.summary, **fields)
         if self.origin != self.direction:
@@ -120,7 +122,8 @@ class EventSplitTests(MCPServerFixture):
 
     def test_reuse_verified_entry_from_another_material_without_copying_or_redating(self) -> None:
         original = "Согласовали объём 31.12.26."
-        source = self.incoming(quote=original, text="Объём согласован.", date=self.day)
+        source = self.incoming(quote=original, text="Объём согласован.", date=self.day,
+                               date_basis=dict(expression="31.12.26", source=0))
         existing, = self.events().values()
         self.incoming(reported_on="2027-01-01", sources=[dict(line=1, quote=self.header)])
         split = self.split()
@@ -181,7 +184,8 @@ class EventSplitTests(MCPServerFixture):
         self.incoming(date=self.day, date_basis=self.basis, sources=[dict(line=1, quote=self.header)])
         split = self.split()
         first, second = split["parts"]
-        second.update(line=3, quote=self.extra, text="Провели проверку.", date="2026-12-30")
+        second.update(line=3, quote=self.extra, text="Провели проверку.", date="2026-12-30",
+                      date_basis=dict(expression="30.12.26", source=0))
         invalid = dict(fact_key="scope", quote=self.first, text=first["text"])
         self.assertFalse(self.preview(dict(split, parts=[invalid, second]))["applicable"])
         self.apply("with-context", split)
@@ -331,12 +335,14 @@ class EventSplitTests(MCPServerFixture):
         self.incoming(date=self.day, date_basis=self.basis, sources=[dict(line=1, quote=self.header)],
                       reported_on="2027-01-01")
         split = self.split()
-        split["parts"][1].update(line=3, quote=self.extra, text="Проверили стенд.", date="2026-12-30")
+        split["parts"][1].update(line=3, quote=self.extra, text="Проверили стенд.", date="2026-12-30",
+                                 date_basis=dict(expression="30.12.26", source=0))
         self.apply("split-before-archive", split)
         initial = self.events()
         for i in range(1, 6):
             text = f"Проверка 0{i}.02.27."
-            self.incoming(quote=text, text=text, date=f"2027-02-0{i}")
+            self.incoming(quote=text, text=text, date=f"2027-02-0{i}",
+                          date_basis=dict(expression=f"0{i}.02.27", source=0))
         params = dict(action="archive_history", id=self.origin, as_of="2027-04-15")
         plan = self.call("project_updates", params)
         result = self.call("project_updates", dict(params, apply=plan["revision"]))

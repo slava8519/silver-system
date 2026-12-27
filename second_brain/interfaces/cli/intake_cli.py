@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from argparse import ArgumentParser, Namespace, _SubParsersAction
+from argparse import ArgumentParser, BooleanOptionalAction, Namespace, _SubParsersAction
 from typing import Any
 
 import json
@@ -109,6 +109,12 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     resolve.add_argument("--owner-confirmed", action="store_true", help="передать дословный ответ владельца по карточкам")
     resolve.add_argument("--revision", help="revision вопроса по карточкам или clarification_revision ответа по материалу")
     rule = commands.add_parser("inbox-rule", help="сохранить правило направления из JSON на stdin")
+    rule.add_argument(
+        "--allow-zero-without-data",
+        action=BooleanOptionalAction,
+        default=None,
+        help="разрешить нулевую готовность без данных о работе",
+    )
     for parser in (capture_text, capture_file, inbox, archive, preview, original, process, people, person, correct, evidence,
                    pending, rules, triage, apply, resolve, rule, history, retry):
         parser.set_defaults(intake=True)
@@ -241,6 +247,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             if not isinstance(data, dict):
                 raise ValueError("Ожидался объект JSON на stdin.")
             if args.command == "inbox-rule":
+                if args.allow_zero_without_data is not None:
+                    data["allow_zero_without_data"] = args.allow_zero_without_data
                 return Routing(root).save_rule(data)
             if args.command == "inbox-triage":
                 return CardQuestions(root).ask(data)

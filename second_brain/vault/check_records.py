@@ -6,7 +6,6 @@ from collections import defaultdict
 from io import BytesIO
 import os
 from pathlib import Path
-import re
 from typing import Any, Iterator, Mapping, cast
 
 from ..core import storage
@@ -157,6 +156,15 @@ def _header_problem(data: bytes) -> tuple[int, str]:
     return 1, "Проверьте формат полей карточки и кодировку UTF-8."
 
 
+def _error_line(error: BaseException, record: Mapping[str, Any], data: bytes) -> int:
+    raw_line = getattr(error, "line", None)
+    if raw_line is None and error.__cause__ is not None:
+        raw_line = getattr(error.__cause__, "line", None)
+    if type(raw_line) is int and raw_line >= 1:
+        return raw_line
+    return min(record["body_start"], len(data.splitlines()))
+
+
 def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = None) -> int:
     """Inspect every declared card; retain only identities and link coordinates between files."""
     identities: defaultdict[str, list[tuple[Path, int, str]]] = defaultdict(list)
@@ -268,9 +276,8 @@ def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = 
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
             if kind == "plan" and planning.CYCLE_SEAL in record["field_lines"]:
                 plan_seal_issues.add(identifier)
-            # The parser can embed private text in its error; publish only a known coordinate.
-            coordinate = re.search(r"строк(?:а|е) (\d+)\.", str(error))
-            line = int(coordinate[1]) if coordinate else min(record["body_start"], len(data.splitlines()))
+            # The parser can embed private text in its error; publish only a structured line coordinate.
+            line = _error_line(error, record, data)
             state_sync.emit_finding(
                 report, "error", "record.structure", path, line,
                 "Проверьте служебные разделы и разметку в теле карточки.",

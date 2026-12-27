@@ -13,7 +13,7 @@ from second_brain.core import state_store, storage
 from second_brain.interfaces.cli import plan_tree
 from second_brain.interfaces.web.planning_web import plan_data
 from second_brain.okr.api import Progress
-from second_brain.planning.api import Cycles, Gantt, Planning, delivery_context, set_outcome, set_scope
+from second_brain.planning.api import Cycles, Deadlines, Gantt, Planning, delivery_context, set_outcome, set_scope
 from second_brain.vault.api import check_vault
 
 
@@ -95,9 +95,17 @@ class DeliveryCommitments(unittest.TestCase):
         self.assertEqual((row["due"], row["actor"], row["proposedMonth"]), ("2030-03-20", "manual", "2030-04"))
         with self.assertRaises(storage.ConflictError):
             set_outcome(self.root, self.plan, owner, revision=saved["revision"], due_month="2030-04", **args)
+        for invalid in (
+            {"customerDecision": True, "sources": [], "reason": "Перенос"},
+            {"customerDecision": "yes", "sources": [src], "reason": "Перенос"},
+            {"customerDecision": True, "sources": [{**src, "quote": "Несуществующая цитата"}], "reason": "Перенос"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.web("outcome", id=self.plan, ownerKey=owner, mode="metric", revision=saved["revision"],
+                         dueMonth="2030-04", **invalid)
         with self.assertRaises(ValueError):
-            self.web("outcome", id=self.plan, ownerKey=owner, mode="metric", revision=saved["revision"],
-                     dueMonth="2030-04", customerDecision=True, reason="Перенос", sources=[src])
+            set_outcome(self.root, self.plan, owner, revision=saved["revision"], mode="metric",
+                        actor="ai", due_month="2030-04", customer_decision=True, reason="", sources=[src])
         for bad in ("2030-00", "2030-02-31", "2030-13", "", "0000-02"):
             with self.assertRaises(ValueError):
                 self.web("outcome", id=self.plan, ownerKey=owner, mode="metric", revision=saved["revision"],
@@ -223,18 +231,25 @@ class DeliveryCommitments(unittest.TestCase):
         first = self.web("due/preview", id=task, due="2030-03-10")
         self.web("due/apply", id=task, due="2030-03-10", revision=first["revision"])
         reason = "Договорённость о сдвиге сборки"
-        for text in ("Заказчик предложил перенос на 2030-04-04.",
-                     "Заказчик не согласовал перенос на 2030-04-04.",
-                     "Срок перенесён на 2030-04-04.",
-                     "Команда перенесла срок заказчика на 2030-04-04."):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                self.web("due/preview", id=task, due="2030-04-04", reason=reason,
-                         customerDecision=True, sources=[self.source(text)])
+        for invalid in (
+            {"sources": [], "reason": reason},
+            {"sources": [self.source("Перенос на 2030-04-04.")], "reason": ""},
+            {"sources": [self.source("Перенос на 2030-04-04.")], "reason": reason, "correction": True},
+            {"sources": [{**self.source("Перенос на 2030-04-04."), "quote": "Неверная цитата"}], "reason": reason},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.web("due/preview", id=task, due="2030-04-04", customerDecision=True, **invalid)
         source = self.source("Заказчик согласовал перенос срока сборки на 2030-04-04.")
+        with self.assertRaises(ValueError):
+            self.web("due/preview", id=task, due="2030-04-04", reason=reason,
+                     customerDecision=False, sources=[source])
         args = ["task-due", task, "--customer-decision", "--reason", reason,
                 "--source", source["path"], "--line", str(source["line"])]
         with self.assertRaises(ValueError):
-            cli(*args, "--date", "2030-04-05")
+            Deadlines(self.root).preview(
+                task, "2030-04-05", customer_decision=True, reason=reason, sources=[source],
+                date_basis={"expression": "2030-04-04", "source": 0},
+            )
         args.extend(["--date", "2030-04-04"])
         with self.assertRaises(ValueError):
             cli(*args, "--correction")

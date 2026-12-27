@@ -8,7 +8,7 @@ import re
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from ..core import plan_transaction, state_store, storage
-from ..core.evidence import verify_sources
+from ..core.evidence import require_event_date, verify_sources
 from ..okr.api import observation_reference, protect_evidence_text
 from ..people.visibility_api import require_shared_sources
 from ..work.api import FileChange, TASK_SCALARS, current_field, validate_due
@@ -38,7 +38,7 @@ def owner_basis(change: Mapping[str, Any]) -> bool:
 
 def _request(
     field: str, value: str | None, actor: str, reason: str | None, sources: list[dict[str, Any]] | None,
-    owner_confirmed: bool,
+    owner_confirmed: bool, date_basis: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(field, str) or field not in (*PLAN_DATES, "forecast", "completed"):
         raise ValueError("Выберите начало, базовую дату плана, прогноз или факт завершения.")
@@ -53,13 +53,19 @@ def _request(
         sources = []
     if not isinstance(sources, list) or len(sources) > 8 or any(not isinstance(s, dict) for s in sources):
         raise ValueError("Основания указываются списком ссылок на строки.")
+    if date_basis is not None:
+        if not isinstance(date_basis, Mapping):
+            raise ValueError("Проверьте состав основания даты события.")
+        if value is None:
+            raise ValueError("Укажите подтверждённую дату вместе с основанием.")
     if field == "completed":
         if value and value > date.today().isoformat():
             raise ValueError("Факт завершения нельзя датировать будущим днём.")
         if not sources and not (reason and (actor == "manual" or owner_confirmed)):
             raise ValueError("Для факта завершения нужен источник или пояснение с подтверждением владельца.")
     return {"field": field, "after": value, "actor": actor, "reason": reason, "sources": sources,
-            "ownerConfirmed": owner_confirmed}
+            "ownerConfirmed": owner_confirmed,
+            **({"dateEvidence": dict(date_basis)} if date_basis is not None else {})}
 
 
 def validate_start(record: Mapping[str, Any], value: object) -> str | None:
@@ -111,16 +117,13 @@ class Schedule:
         *, entries: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         before = current_field(record, header, request["field"])
-        check_completion = request["field"] == "completed" and not owner_basis(request)
-        cited_forecast = request["field"] == "forecast" and request["sources"] and request["actor"] == "ai"
-        cited_plan = (request["field"] in PLAN_DATES and request["after"] and request["after"] != before
-                      and request["actor"] == "ai" and not owner_basis(request) and request["sources"])
-        sources = verify_sources(self.root, request["sources"], allow_originals=True,
-                                 forecast_date=request["after"] if cited_forecast else None,
-                                 planned_date=(request["field"], request["after"]) if cited_plan else None,
-                                 completion_date=request["after"] if check_completion else None,
-                                 clear_completion=check_completion and before is not None and request["after"] is None)
+        sources = verify_sources(self.root, request["sources"], allow_originals=True)
         require_shared_sources(self.root, sources)
+        basis = request.get("dateEvidence")
+        if basis is not None:
+            require_event_date(request["after"], sources, basis, root=self.root)
+        elif request["after"] and request["actor"] == "ai" and not owner_basis(request) and sources:
+            require_event_date(request["after"], sources, None, root=self.root)
         verified = {**request, "sources": sources}
         if request["field"] in PLAN_DATES:
             _check_plan_date(self.root, record, before, verified)
@@ -138,8 +141,9 @@ class Schedule:
     def preview(
         self, task_id: str, field: str, value: str | None, *, actor: str, reason: str | None = None,
         sources: list[dict[str, Any]] | None = None, owner_confirmed: bool = False,
+        date_basis: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        request = _request(field, value, actor, reason, sources, owner_confirmed)
+        request = _request(field, value, actor, reason, sources, owner_confirmed, date_basis=date_basis)
         with storage.vault_lock(self.root, write=False):
             path, _, record, header = self.planning.find("task", task_id)
             return self._preview(self._context(record, path), record, header, request)
@@ -147,11 +151,12 @@ class Schedule:
     def apply(
         self, task_id: str, field: str, value: str | None, revision: str, *, actor: str,
         reason: str | None = None, sources: list[dict[str, Any]] | None = None, owner_confirmed: bool = False,
+        date_basis: Mapping[str, Any] | None = None,
         receipt: Callable[[str], tuple[Path, bytes | None, bytes]] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")
-        request = _request(field, value, actor, reason, sources, owner_confirmed)
+        request = _request(field, value, actor, reason, sources, owner_confirmed, date_basis=date_basis)
         with storage.write_lock(self.root):
             path, data, record, header = self.planning.find("task", task_id)
             context = self._context(record, path)

@@ -11,153 +11,40 @@ from ..people.visibility_api import require_shared_sources
 from ..core import entry_matcher, state_store, storage
 from ..core.event_calendar import remap_event_basis
 from ..core.evidence import SourceIdentity, require_event_date, source_identity, verify_sources
-from .gantt_entries import (
-    card_base_dir,
+from ..core.markdown_sections import fenced_lines
+from ..work.api import (
+    CHANGE_MARKER as CHANGE_MARKER,
+    ENTRY_KINDS as ENTRY_KINDS,
+    GANTT_END as GANTT_END,
+    GANTT_OPEN as GANTT_OPEN,
+    HEADINGS as HEADINGS,
+    REFS_MARKER as REFS_MARKER,
+    STRUCTURAL_ROW as STRUCTURAL_ROW,
+    card_base_dir as card_base_dir,
+    changes_for as changes_for,
     empty_brief as empty_brief,
-    gantt_entries_state,
-    match_clean_brief_entry,
-    match_clean_latest_entries,
+    gantt_entries_state as gantt_entries_state,
+    initial_empty_brief as initial_empty_brief,
+    journal_regions as journal_regions,
+    match_clean_brief_entry as match_clean_brief_entry,
+    match_clean_latest_entries as match_clean_latest_entries,
     normalize_lines as normalize_lines,
-    parse_gantt_comment_block,
+    parse_changes as parse_changes,
+    parse_gantt_comment_block as parse_gantt_comment_block,
     parse_payload as parse_payload,
-    scan_clean_gantt_block,
+    read_entries as read_entries,
+    scan_clean_gantt_block as scan_clean_gantt_block,
+    section_window as section_window,
     text_digest as text_digest,
+    validate_due as validate_due,
 )
-from ..core.markdown_sections import fenced_lines, has_marker
-from ..work.api import validate_due
 
 
-HEADINGS: dict[str, str] = {"brief": "Коротко", "latest": "Последнее"}
-GANTT_OPEN, GANTT_END = "<!-- brain-gantt: ", "<!-- /brain-gantt -->"
-REFS_MARKER = "<!-- brain-gantt-references -->"
-CHANGE_MARKER = "<!-- brain-gantt-change: "
 MAX_LATEST, MAX_HISTORY = 12, 5
-STRUCTURAL_ROW = re.compile(r"( <!-- (?:brain-plan-parent|okr-edge-weight|task-readiness): )\{.*\} -->\s*$")
 
 
 def source_keys(sources: Sequence[Mapping[str, Any]]) -> set[SourceIdentity]:
     return {source_identity(s) for s in sources}
-
-
-def section_window(lines: Sequence[str], field: str, code: set[int], base: int) -> tuple[int, int] | None:
-    title = "## " + HEADINGS[field]
-    starts = [n for n, line in enumerate(lines) if n not in code and line.rstrip() == title]
-    if len(starts) > 1:
-        raise storage.ConflictError(f"Повтор раздела «{HEADINGS[field]}», строка {base + starts[1]}.")
-    if not starts:
-        return None
-    begin = starts[0] + 1
-    end = next((n for n in range(begin, len(lines)) if n not in code and re.match(r"^#{1,2}\s", lines[n])), len(lines))
-    return begin, end
-
-
-def initial_empty_brief(
-    entry: Mapping[str, Any],
-    lines: Sequence[str],
-    code: set[int],
-    *,
-    record: Mapping[str, Any] | None = None,
-    root: Path | str | None = None,
-) -> bool:
-    """Recognize only the exact empty first save written by earlier editors."""
-    if entry["author"] != "manual" or entry["text"] or entry["sources"] or not entry["updated"]:
-        return False
-    expected = {
-        "field": "brief", "actor": "manual", "updated": entry["updated"], "entryId": None,
-        "before": "", "after": "", "beforeAuthor": None, "beforeManual": False,
-        "beforeSources": [], "sources": [], "beforeDate": None, "date": None,
-    }
-    return [c for c in changes_for(record, lines, code, root=root) if c.get("field") == "brief"] == [expected]
-
-
-def journal_regions(lines: Sequence[str]) -> tuple[set[int], int]:
-    protected, append_at = fenced_lines(lines)
-    # Older writers could append a structural row inside the final journal
-    # section. It still belongs to the plan or KR, even before its next edit.
-    for i, line in enumerate(lines):
-        found = STRUCTURAL_ROW.search(line) if line.startswith("- ") else None
-        if found and has_marker(line, found[1]):
-            protected.add(i)
-    return protected, append_at
-
-
-def read_entries(
-    lines: Sequence[str],
-    field: str,
-    *,
-    code: set[int] | None = None,
-    base: int = 1,
-    bounds: tuple[int, int] | None = None,
-    record: Mapping[str, Any] | None = None,
-    root: Path | str | None = None,
-) -> list[tuple[dict[str, Any], int, int]]:
-    """Read managed text (legacy comments OR pure CommonMark + Settings/State/) and owner prose."""
-    if code is None:
-        code, _ = journal_regions(lines)
-    if bounds is None:
-        bounds = section_window(lines, field, code, base)
-    if bounds is None:
-        return []
-    pos, end = bounds
-    entries: list[tuple[dict[str, Any], int, int]] = []
-    clean_items: list[tuple[int, str, str, str]] = []
-    claimed_ids: set[str] = set()
-    native: list[dict[str, Any]] = []
-    saved_ids: set[str] = set()
-    while pos < end:
-        if pos in code or not lines[pos].strip():
-            pos += 1
-            continue
-        begin = pos
-        line = lines[pos].rstrip("\r\n")
-        if line.startswith(GANTT_OPEN):
-            entry, pos = parse_gantt_comment_block(
-                lines, field, pos, end, code, base,
-                headings=HEADINGS, gantt_open=GANTT_OPEN, refs_marker=REFS_MARKER, gantt_end=GANTT_END,
-                is_initial_empty_fn=lambda e: initial_empty_brief(e, lines, code, record=record, root=root),
-            )
-            if field == "brief":
-                claimed_ids.add("brief")
-            elif field == "latest":
-                if entry["id"] in saved_ids:
-                    raise storage.ConflictError("В разделе «Последнее» повторяется ID записи.")
-                saved_ids.add(entry["id"])
-                claimed_ids.add(entry["id"])
-            entries.append((entry, begin, pos))
-        else:
-            entry, text, footer, raw_for_digest, pos = scan_clean_gantt_block(
-                lines, field, begin, end, code, base,
-                gantt_open=GANTT_OPEN, refs_marker=REFS_MARKER, gantt_end=GANTT_END,
-            )
-            clean_items.append((len(entries), text, footer, raw_for_digest))
-            entries.append((entry, begin, pos))
-    if field == "brief" and len(entries) > 1:
-        raise storage.ConflictError("Проверьте отдельные фрагменты в разделе «Коротко».")
-
-    # Match clean CommonMark items against Settings/State/<kind>/<id>.json["ganttEntries"] (§9.2.В).
-    if clean_items:
-        gantt_state = gantt_entries_state(root, record)
-        unclaimed = {
-            eid: meta for eid, meta in gantt_state.items()
-            if eid not in claimed_ids and isinstance(meta, dict) and meta.get("field") == field and not meta.get("deleted")
-        }
-        base_dir = card_base_dir(root, record)
-        if field == "brief":
-            match_clean_brief_entry(entries, clean_items[0], unclaimed)
-        else:
-            native = match_clean_latest_entries(entries, clean_items, unclaimed, base_dir, saved_ids)
-
-    if native:
-        for change in changes_for(record, lines, code, root=root):
-            if change.get("field") == "latest" and isinstance(change.get("entryId"), str):
-                saved_ids.add(change["entryId"])
-        number = 1
-        for entry in native:
-            while f"markdown-{number}" in saved_ids:
-                number += 1
-            entry["id"] = f"markdown-{number}"
-            number += 1
-    return entries
 
 
 def _clean_block_and_meta(
@@ -194,45 +81,6 @@ def render_block(entry: Mapping[str, Any], root: Path, task_path: Path, newline:
     field = "latest" if "id" in entry else "brief"
     rendered, _ = _clean_block_and_meta(entry, field, root, task_path, newline)
     return rendered
-
-
-def parse_changes(
-    lines: Sequence[str],
-    code: set[int] | None = None,
-    base: int = 1,
-    *,
-    with_lines: bool = False,
-) -> list[dict[str, Any]]:
-    if code is None:
-        code, _ = fenced_lines(lines)
-    changes: list[dict[str, Any]] = []
-    for n, line in enumerate(lines):
-        if n not in code and line.startswith(CHANGE_MARKER):
-            change = parse_payload(line.strip(), CHANGE_MARKER, base + n)
-            if with_lines:
-                change["line"] = base + n
-            changes.append(change)
-    return changes
-
-
-def changes_for(
-    record: Mapping[str, Any] | None,
-    lines: Sequence[str],
-    code: set[int] | None = None,
-    base: int = 1,
-    *,
-    root: Path | str | None = None,
-    with_lines: bool = False,
-) -> list[dict[str, Any]]:
-    if root is not None and record is not None:
-        root_path = Path(root)
-        present, raw = state_store.get_domain(root_path, record["type"], record["id"], "ganttHistory")
-        if present:
-            location = state_store.relative_path(root_path, record["type"], record["id"])
-            if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
-                raise storage.ConflictError(f"Повреждена служебная история Ганта в файле состояния {location}.")
-            return [dict(item) for item in raw]
-    return parse_changes(lines, code, base, with_lines=with_lines)
 
 
 def prepare_history(
@@ -287,7 +135,7 @@ def row_fields(
         for change in reversed(changes):
             identifier = change.get("entryId")
             if change.get("field") == "latest" and identifier and identifier not in known:
-                latest.append({**deleted_brief(), "id": identifier, "date": None})
+                latest.append({**deleted_brief(), "id": identifier, "date": None, "entryKind": "update"})
                 known.add(identifier)
     else:
         latest = latest[:MAX_LATEST]
@@ -449,6 +297,12 @@ def write_entry(
     distinct: bool = False,
 ) -> dict[str, Any] | None:
     field, actor, entry_id = data["field"], data["actor"], data.get("entryId")
+    raw_entry_kind = data.get("entryKind")
+    if raw_entry_kind is not None:
+        if field != "latest":
+            raise ValueError("Тип события entryKind допустим только для поля latest.")
+        if not isinstance(raw_entry_kind, str) or raw_entry_kind not in ENTRY_KINDS:
+            raise ValueError("Укажите тип события entryKind: update, outcome или maintenance.")
     text = _entry_text(data.get("text"), field, actor)
     code, append_at = journal_regions(lines)
     bounds = section_window(lines, field, code, 1)
@@ -465,19 +319,35 @@ def write_entry(
     if field == "latest":
         is_managed_old = old is not None and (lines[old[1]].startswith(GANTT_OPEN) or (entry_id in gantt_state))
         existing_id = entry_id if (old is None or is_managed_old) else None
-        entry.update(id=existing_id or str(uuid.uuid4()), date=validate_due(data.get("date", previous.get("date"))))
+        entry_kind = (
+            raw_entry_kind
+            if raw_entry_kind is not None
+            else (
+                previous["entryKind"]
+                if (old or entry_id is not None) and previous.get("entryKind") in ENTRY_KINDS
+                else "update"
+            )
+        )
+        entry.update(
+            id=existing_id or str(uuid.uuid4()),
+            date=validate_due(data.get("date", previous.get("date"))),
+            entryKind=entry_kind,
+        )
         _message_date(entry, data, previous)
 
         if actor == "ai" and data.get("date_basis") is not None:
             if not entry["date"]:
                 raise ValueError("Укажите подтверждённую дату вместе с основанием.")
-            entry["dateEvidence"] = data["date_basis"]
+            entry["dateEvidence"] = (
+                dict(data["date_basis"]) if isinstance(data["date_basis"], Mapping) else data["date_basis"]
+            )
         elif actor == "ai" and previous.get("dateEvidence") and entry["date"] == previous.get("date"):
             entry["dateEvidence"] = remap_event_basis(previous["dateEvidence"], previous["sources"], sources)
 
     def same_as(candidate: Mapping[str, Any]) -> bool:
         return (candidate["text"] == text and candidate["author"] == actor
                 and (not entry.get("reportedOn") or candidate.get("reportedOn") == entry["reportedOn"])
+                and (field != "latest" or candidate.get("entryKind", "update") == entry.get("entryKind", "update"))
                 and candidate.get("date") == entry.get("date") and source_keys(candidate["sources"]) == source_keys(sources))
 
     candidates = [previous] if old or entry_id is not None else [e for e, _, _ in entries]
@@ -507,6 +377,10 @@ def write_entry(
         "beforeDate": previous.get("date"),
         "date": entry.get("date"),
     }
+    if field == "latest":
+        change_out["entryKind"] = entry["entryKind"]
+        if previous.get("entryKind") in ENTRY_KINDS and previous["entryKind"] != entry["entryKind"]:
+            change_out["beforeEntryKind"] = previous["entryKind"]
     for key in ("reportedOn", "reportedEvidence"):
         if key in previous:
             change_out["before" + key[0].upper() + key[1:]] = previous[key]

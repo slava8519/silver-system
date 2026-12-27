@@ -271,6 +271,7 @@ def _build_stored_fact_payload(
             f_links = [fact_base["sourcePath"]]
         stored_payload.append({
             "_fid": fid,
+            "factId": fid,
             "_fact": fact_base,
             "_versions": validated_versions,
             "field": f"{fact_base['visibility']}:{fact_base['kind']}",
@@ -290,8 +291,8 @@ def _match_and_build_clean_facts(
     legacy_facts: Mapping[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     matches, remaining_stored = entry_matcher.match_visible_entries(visible_blocks, stored_payload)
-    # Fail-closed privacy: if the owner manually moved a shared fact into ## Личные наблюдения in Obsidian,
-    # recognize it as visibility="personal" so its source line is also scrubbed from the search index.
+    # Fail-closed privacy: only exact textDigest or unambiguous 1-to-1 (field, line/footerLinks)
+    # may downgrade a moved shared fact to visibility="personal"; personal -> shared is forbidden.
     unmatched_personal_indices = [
         v_idx for v_idx, sto, _ in matches
         if sto is None and visible_blocks[v_idx]["visibility"] == "personal"
@@ -311,6 +312,8 @@ def _match_and_build_clean_facts(
     facts = dict(legacy_facts)
     for v_idx, sto, _ in matches:
         vis = visible_blocks[v_idx]
+        if sto is not None and vis["visibility"] == "shared" and sto["_fact"]["visibility"] == "personal":
+            continue
         effective_sto = sto if sto is not None else downgraded.get(v_idx)
         if effective_sto is None:
             continue

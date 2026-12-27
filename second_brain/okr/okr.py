@@ -18,41 +18,17 @@ from ..work import api as plan_core
 from . import readiness_api
 from ..work.api import closed_metadata
 from .okr_core import (
-    AFTER_COUNT_OF,
-    BOUND_AFTER,
-    BOUND_BEFORE,
-    CLAUSE_BREAK,
-    COUNT_INTEGER,
-    COUNT_MODIFIER,
     KR_FIELDS,
-    GROUPED_INTEGER,
     KR_KINDS,
-    KR_LABELS,
     OBJECTIVE_KINDS,
-    QUANTITY_PATTERN,
-    RETRACTED_PATTERN,
-    RETRACTED_AFTER,
-    RETRACTED_BEFORE,
-    ROLE_PATTERN,
-    TARGET_PATTERN,
-    TRAILING_TARGET,
-    UNATTAINED_PATTERN,
-    UNGROUP_TRANS,
-    ACTUAL_PATTERN,
-    check_observation_date,
-    check_quote,
     check_revision,
-    count_in_quote,
-    dated_observation,
-    request_identity,
-    is_reported_quantity,
     latest_observation,
-    read_ledger,
-    measured_date,
     measurement_to_state,
-    parse_number,
     observation_replayed,
     parse_key_result,
+    parse_number,
+    read_ledger,
+    request_identity,
     require_line,
     valid_revision,
 )
@@ -298,10 +274,11 @@ class KeyResults:
     def observe_criterion(
         self, identifier: str, criterion_id: str, *, value: object = None, date: str, source: object,
         revision: str, baseline: bool = False, numerator: object = None, denominator: object = None,
+        literal_span: object = None,
     ) -> dict[str, Any]:
         return okr_criteria.observe_criterion(
             self, identifier, criterion_id, value=value, date=date, source=source, revision=revision,
-            baseline=baseline, numerator=numerator, denominator=denominator,
+            baseline=baseline, numerator=numerator, denominator=denominator, literal_span=literal_span,
         )
 
     def set_criterion_target(
@@ -528,7 +505,7 @@ class KeyResults:
 
     def measure(
         self, identifier: str, *, value: object = None, date: str, source: object, revision: str,
-        numerator: object = None, denominator: object = None,
+        numerator: object = None, denominator: object = None, literal_span: object = None,
     ) -> dict[str, Any]:
         valid_revision(revision)
         with storage.write_lock(self.root):
@@ -538,13 +515,10 @@ class KeyResults:
                 raise ValueError("У этого результата нет основной числовой метрики. Выберите критерий.")
             criteria, _ = okr_criteria.read_criteria(record, root=self.root)
             primary = next((c for c in criteria.values() if c["primary"]), {"kind": "numeric", "unit": record["unit"]})
-            observation = okr_criteria.check_observation(self.root, primary, value, date, source,
-                                                         numerator=numerator, denominator=denominator)
-            # Replay must also verify the saved excerpt without the surrounding source.
-            if not primary.get("ratio"):
-                check_quote(observation["value"], record["unit"], date, observation["source"]["quote"], allow_counts=True)
-            else:
-                okr_core.ratio_measurement(numerator, denominator, date, observation["source"]["quote"])
+            observation = okr_criteria.check_observation(
+                self.root, primary, value, date, source,
+                numerator=numerator, denominator=denominator, literal_span=literal_span,
+            )
             rows, _ = read_ledger(record, root=self.root)
             if observation_replayed((past for _, past in rows), observation,
                                      fresh_revision=revision == record["revision"]):

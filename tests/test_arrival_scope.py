@@ -12,13 +12,11 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
-
 from second_brain.core import state_store, storage
 from second_brain.inbox.api import BATCH_MARKER, Batch, inbox_activity, record_arrival
 from second_brain.interfaces.web.webserver import server
 from second_brain.mcp_server import SecondBrainMCPServer
 from second_brain.people.api import format_marker
-
 if __package__:
     from .cli_test_helpers import run_cli, run_cli_json
     from .vault_test_helpers import create_card
@@ -42,28 +40,32 @@ class ScopedArrivalsTests(unittest.TestCase):
     def card(self, kind, title, direction=None):
         return create_card(self.root, kind, title, direction=direction)
 
-    def action(self, target, quote):
+    def action(self, target, quote, *, line: int = 2):
         path = storage.find_record(self.root, target)
         card = state_store.apply_revision(self.root, storage.read_record(path))
-        fields = {"line": 2, "quote": quote, "rule_revision": None, "expected_revision": card["revision"]}
+        fields = {"line": line, "quote": quote, "rule_revision": None, "expected_revision": card["revision"]}
         if card["type"] == "direction":
             return {**fields, "kind": "direction_event", "direction": target}
         return {**fields, "kind": "project_event", "project": target, "direction": card["direction"]}
 
     def material(self, name: str, *targets: str, event: int = 6, stamp: str | None = "2026-05-08T10:00:00+03:00",
-                 extra: str = "", window: list[int] | None = None, header: str | None = None) -> str:
+                 extra: str = "", window: list[int] | None = None, header: str | None = None,
+                 kind: str | None = None) -> str:
         if header is None:
             header = f"Транскрипция записи «{name}» {event} мая 2026 г." if event else "Рецепт"
         quote = f"Согласован вариант {name}."
-        body = f"{header}\n{quote}{extra}".encode()
+        prefix = f"---\nkind: {kind}\n---\n" if kind else ""
+        offset = 3 if kind else 0
+        body = f"{prefix}{header}\n{quote}{extra}".encode()
         digest = hashlib.sha256(body).hexdigest()
         path = "Inbox/" + name + ".md"
         (self.root / path).write_bytes(body)
         record_arrival(self.root, path, digest, received_at=datetime.fromisoformat(stamp or "2026-05-01T00:00:00+00:00"))
-        actions = [{"kind": "context", "quote": header, "line": 1}]
-        actions.extend(self.action(t, quote) for t in targets)
+        actions = [{"kind": "context", "quote": f"kind: {kind}", "line": 2}] if kind else []
+        actions.append({"kind": "context", "quote": header, "line": 1 + offset})
+        actions.extend(self.action(t, quote, line=2 + offset) for t in targets)
         if not targets:
-            actions.append({"kind": "context", "quote": quote, "line": 2})
+            actions.append({"kind": "context", "quote": quote, "line": 2 + offset})
         result = self.batch.apply({"path": path, "revision": digest, "actions": actions, "window": window})
         self.assertEqual(len(result["applied"]), len(targets), result)
         if not stamp:
@@ -104,12 +106,12 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertEqual(set(inbox_activity(self.root, day="2026-05-08")), {"items", "total", "truncated"})
 
     def test_maxima_use_instants_and_include_undated_meetings_before_paging(self):
-        left = self.material("Запад", self.beacon, event=4, stamp="2026-05-08T23:15:00-04:00")
-        right = self.material("Восток", self.beacon, event=5, stamp="2026-05-09T06:15:00+03:00")
-        earlier = self.material("Утро", self.beacon, event=7, stamp="2026-05-09T10:00:00+09:00")
-        undated = self.material("Без поступления", self.beacon, event=7, stamp=None)
-        recipe = self.material("Рецепт", self.beacon, event=None, stamp="2026-05-10T09:00:00+00:00")
-        self.material("Вне проекта", self.other, event=14, stamp="2026-05-15T10:00:00+00:00")
+        left = self.material("Запад", self.beacon, event=4, stamp="2026-05-08T23:15:00-04:00", kind="meeting")
+        right = self.material("Восток", self.beacon, event=5, stamp="2026-05-09T06:15:00+03:00", kind="meeting")
+        earlier = self.material("Утро", self.beacon, event=7, stamp="2026-05-09T10:00:00+09:00", kind="meeting")
+        undated = self.material("Без поступления", self.beacon, event=7, stamp=None, kind="meeting")
+        recipe = self.material("Рецепт", self.beacon, event=None, stamp="2026-05-10T09:00:00+00:00", kind="recipe")
+        self.material("Вне проекта", self.other, event=14, stamp="2026-05-15T10:00:00+00:00", kind="meeting")
         scope = {"project_id": self.beacon, "kind": "meeting"}
         for query in ({}, {"day": "undated"}, {"day": "2026-05-08"}, {"offset": 1}, {"offset": 100}):
             page = inbox_activity(self.root, limit=1, **scope, **query)
@@ -186,8 +188,8 @@ class ScopedArrivalsTests(unittest.TestCase):
             self.assertEqual((scope["matched"], scope["unknownCount"], scope["staleCount"]), (count, 1, 1))
 
     def test_loss_before_kind_filter_cannot_be_hidden_by_a_changed_heading_or_active_copy(self):
-        valid = self.material("Исходник", self.beacon)
-        digest = self.material("Без подсказки о виде", self.beacon, event=15)
+        valid = self.material("Исходник", self.beacon, kind="meeting")
+        digest = self.material("Без подсказки о виде", self.beacon, event=15, kind="meeting")
         original = self.root / "Sources/Originals" / (digest + ".md")
         copy = self.root / "Inbox/Рецепт.md"
         copy.write_bytes(original.read_bytes())
@@ -198,7 +200,7 @@ class ScopedArrivalsTests(unittest.TestCase):
                     duplicate.write_bytes(original.read_bytes())
                 elif fault == "changed":
                     duplicate.unlink()
-                    original.write_text("Рецепт")
+                    original.write_text("---\nkind: recipe\n---\nРецепт")
                 elif fault == "missing":
                     original.unlink()
                 else:
@@ -286,11 +288,11 @@ class ScopedArrivalsTests(unittest.TestCase):
 
     def test_materials_distinguish_receipt_event_and_historical_availability(self) -> None:
         # Receipt times tie across different local calendar days. Neither is latest by meeting date.
-        west = self.material("Календарь", self.beacon, event=6, stamp="2026-05-08T23:15:00-04:00")
-        east = self.material("Показания", self.beacon, event=5, stamp="2026-05-09T06:15:00+03:00")
-        prior = self.material("Наблюдения", self.beacon, event=7, stamp="2026-05-09T10:00:00+09:00")
-        undated = self.material("Другое наблюдение", self.beacon, event=7, stamp=None)
-        other = self.material("Личная запись", self.home, event=8, stamp="2026-05-10T00:00:00+03:00")
+        west = self.material("Календарь", self.beacon, event=6, stamp="2026-05-08T23:15:00-04:00", kind="meeting")
+        east = self.material("Показания", self.beacon, event=5, stamp="2026-05-09T06:15:00+03:00", kind="meeting")
+        prior = self.material("Наблюдения", self.beacon, event=7, stamp="2026-05-09T10:00:00+09:00", kind="meeting")
+        undated = self.material("Другое наблюдение", self.beacon, event=7, stamp=None, kind="meeting")
+        other = self.material("Личная запись", self.home, event=8, stamp="2026-05-10T00:00:00+03:00", kind="meeting")
         query = {"materials": True, "as_of": "2026-05-09T03:14:59Z", "project_id": self.beacon}
         page = inbox_activity(self.root, **query)
         self.assertEqual((page["total"], page["undatedCount"], page["coverage"]["dayCount"]), (4, 1, 2))
@@ -307,7 +309,7 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertEqual(page["vaultArchive"]["withoutEitherRecord"], 0)
         for row in page["items"]:
             self.assertTrue(row["sourceAvailable"])
-            self.assertEqual((row["meetingDateLine"], row["scopeLine"]), (1, 2))
+            self.assertEqual((row["meetingDateLine"], row["scopeLine"]), (4, 5))
             self.assertEqual(row["originalPath"], "Sources/Originals/" + row["sourceId"] + ".md")
             if row["sourceId"] != undated:
                 self.assertEqual(row["dateSource"], "Sources/Arrivals/" + row["sourceId"] + ".md")
@@ -345,17 +347,17 @@ class ScopedArrivalsTests(unittest.TestCase):
     def test_materials_follow_ids_across_three_directions_and_expose_queue_paths(self) -> None:
         targets = [(self.it, self.beacon), (self.home, self.home), (self.perfume, self.perfume)]
         for idx, (_, target) in enumerate(targets):
-            self.material(f"Обзор {idx}", target, event=idx + 1)
+            self.material(f"Обзор {idx}", target, event=idx + 1, kind="meeting")
         for idx, (direction, _) in enumerate(targets):
             day = 10 + (idx + 1) % len(targets)
-            latest = self.material(f"Обзор {idx}", targets[idx][1], event=day)
+            latest = self.material(f"Обзор {idx}", targets[idx][1], event=day, kind="meeting")
             page = inbox_activity(self.root, materials=True, direction=direction)
             self.assertTrue(page["scope"]["complete"])
             self.assertEqual(page["coverage"]["count"], 2)
             self.assertEqual(page["latestMeeting"]["meetingDate"], f"2026-05-{day}")
             self.assertEqual(page["latestMeeting"]["sourceId"], latest)
         path = "Inbox/Письмо.txt"
-        raw = b"thread"
+        raw = b"---\nkind: thread\n---\nthread"
         (self.root / path).write_bytes(raw)
         digest = hashlib.sha256(raw).hexdigest()
         record_arrival(self.root, path, digest, received_at=datetime.fromisoformat("2026-05-15T12:15:55+03:00"),
@@ -425,16 +427,16 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertEqual(inbox_activity(self.root, materials=True, limit=1)["nextOffset"], 1)
 
     def test_intersecting_ranges_refine_by_local_day_without_changing_population(self) -> None:
-        west = self.material("К западному берегу", self.beacon, event=5, stamp="2026-05-08T23:15:00-04:00")
-        east = self.material("С востока", self.beacon, self.other, event=6, stamp="2026-05-09T06:15:00+03:00")
+        west = self.material("К западному берегу", self.beacon, event=5, stamp="2026-05-08T23:15:00-04:00", kind="meeting")
+        east = self.material("С востока", self.beacon, self.other, event=6, stamp="2026-05-09T06:15:00+03:00", kind="meeting")
         (self.root / "Inbox/повтор.md").write_bytes((self.root / "Sources/Originals" / (east + ".md")).read_bytes())
-        self.material("Запоздалая запись", self.beacon, event=4)
-        self.material("Сосед", self.other, event=18)
-        self.material("Заметки", self.beacon, header="Переписка")
-        self.material("Нет дня", self.beacon, event=5, stamp=None)
-        self.material("Нет события", self.beacon, header="Встреча", stamp="2026-05-09T18:00:00+03:00")
-        self.material("Без обеих дат", self.beacon, header="Транскрипция записи", stamp=None)
-        self.material("Вне интервала", self.beacon, event=7, stamp=None)
+        self.material("Запоздалая запись", self.beacon, event=4, kind="meeting")
+        self.material("Сосед", self.other, event=18, kind="meeting")
+        self.material("Заметки", self.beacon, header="Переписка", kind="thread")
+        self.material("Нет дня", self.beacon, event=5, stamp=None, kind="meeting")
+        self.material("Нет события", self.beacon, header="Встреча", stamp="2026-05-09T18:00:00+03:00", kind="meeting")
+        self.material("Без обеих дат", self.beacon, header="Транскрипция записи", stamp=None, kind="meeting")
+        self.material("Вне интервала", self.beacon, event=7, stamp=None, kind="meeting")
         scope = {"direction": self.it, "project_id": self.beacon}
         query = {"kind": "meeting", **scope, "received_from": "2026-05-08", "received_to": "2026-05-09",
                  "meeting_from": "2026-05-05", "meeting_to": "2026-05-06"}
@@ -462,24 +464,24 @@ class ScopedArrivalsTests(unittest.TestCase):
     def test_resume_uses_source_before_filters_and_never_assumes_full_day(self) -> None:
         query = {"materials": True, "project_id": self.beacon, "kind": "meeting", "resume": True}
         self.material("Соседний проект", self.other, header="Транскрипция записи 2 января 2027 г.",
-                      stamp="2027-01-03T11:30:00+03:00")
+                      stamp="2027-01-03T11:30:00+03:00", kind="meeting")
         empty = inbox_activity(self.root, **query)
         for key in ("ifComplete", "ifUnverified", "dayComplete", "sourceId", "meetingDateLine"):
             self.assertIsNone(empty["resume"][key])
         one = self.material("Первый", self.beacon, header="Транскрипция записи 31 мая 2026 г.",
-                            stamp="2026-06-02T10:00:00+03:00")
+                            stamp="2026-06-02T10:00:00+03:00", kind="meeting")
         single = inbox_activity(self.root, **query)
         self.assertTrue(single["scope"]["complete"])
         self.assertFalse(single["truncated"])
         self.assertEqual(single["resume"]["ifComplete"], "2026-06-01")
         self.assertIsNone(single["resume"]["dayComplete"])
         december = {self.material(f"Декабрь {i}", self.beacon, header="Транскрипция записи 31 декабря 2026 г.",
-                                  stamp="2027-01-03T11:30:00+03:00") for i in range(2)}
+                                  stamp="2027-01-03T11:30:00+03:00", kind="meeting") for i in range(2)}
         page = inbox_activity(self.root, received_to="2026-01-01", **query)
         self.assertEqual((page["items"], page["total"], page["latestMeetingsTotal"]), ([], 0, 2))
         self.assertIn(page["resume"]["sourceId"], december)
         self.assertEqual(page["resume"]["sourceId"], page["latestMeeting"]["sourceId"])
-        self.assertEqual(page["resume"]["meetingDateLine"], 1)
+        self.assertEqual(page["resume"]["meetingDateLine"], 4)
         self.assertEqual(page["resume"]["ifUnverified"], "2026-12-31")
         self.assertEqual(page["resume"]["ifComplete"], "2027-01-01")
         self.assertTrue(page["resume"]["checkDuplicates"])
@@ -494,15 +496,15 @@ class ScopedArrivalsTests(unittest.TestCase):
         self.assertIsNone(inbox_activity(self.root, **query)["resume"]["ifUnverified"])
 
     def test_global_resume_warns_when_kind_filter_hides_a_lost_source(self) -> None:
-        first = self.material("Альфа", self.beacon, event=2)
-        latest = self.material("Бета", self.beacon, event=6)
+        first = self.material("Альфа", self.beacon, event=2, kind="meeting")
+        latest = self.material("Бета", self.beacon, event=6, kind="meeting")
         original = self.root / "Sources/Originals" / (first + ".md")
         query = {"materials": True, "kind": "meeting"}
         self.assertNotIn("earlierGapsPossible", inbox_activity(self.root, resume=True, **query)["resume"])
         for fault in ("changed", "missing"):
             with self.subTest(fault=fault):
                 if fault == "changed":
-                    original.write_text("Рецепт")
+                    original.write_text("---\nkind: recipe\n---\nРецепт")
                 else:
                     original.unlink()
                 page = inbox_activity(self.root, resume=True, **query)
@@ -512,7 +514,7 @@ class ScopedArrivalsTests(unittest.TestCase):
                 self.assertEqual(page["coverage"], inbox_activity(self.root, **query)["coverage"])
 
     def test_global_views_keep_classification_gaps_separate_from_missing_dates(self) -> None:
-        ids = [self.material(title, self.beacon) for title in ("Альфа", "Бета", "Гамма")]
+        ids = [self.material(title, self.beacon, kind="meeting") for title in ("Альфа", "Бета", "Гамма")]
         query = {"materials": True, "kind": "meeting"}
         full = inbox_activity(self.root, arrival_view="table", **query)
         self.assertNotIn("unclassifiedCount", full["coverage"])
@@ -525,7 +527,7 @@ class ScopedArrivalsTests(unittest.TestCase):
             self.assertEqual([row["sourceId"] for row in page["items"]], ids[2:])
 
     def test_selection_reaches_all_ties_under_utf8_budget(self) -> None:
-        ids = {self.material(f"Оценка возможностей {n}", self.beacon) for n in range(18)}
+        ids = {self.material(f"Оценка возможностей {n}", self.beacon, kind="meeting") for n in range(18)}
         filters = {"meeting_from": "2026-05-06", "kind": "meeting", "received_to": "2026-05-08",
                    "direction": self.it, "project_id": self.beacon}
         for limit in (1, 4, 100):
@@ -561,7 +563,7 @@ class ScopedArrivalsTests(unittest.TestCase):
                     inbox_activity(self.root, **{"materials": True, "kind": "meeting", **args})
 
     def test_materials_http_cli_and_mcp_cutoff_validation(self) -> None:
-        self.material("Осмотр", self.home)
+        self.material("Осмотр", self.home, kind="meeting")
         query = {"materials": True, "direction": self.home, "as_of": "2026-05-04T10:00:00+03:00"}
         expected = inbox_activity(self.root, **query)
         result = run_cli_json(self.root, "overview", "--arrivals", "--materials", "--direction", self.home,
@@ -621,8 +623,8 @@ class ScopedArrivalsTests(unittest.TestCase):
             self.assertTrue(mcp.call_tool("vault_overview", {"mode": "arrivals", **ranges, option: None})["isError"])
             self.assertEqual(get({**params, option: ""})[0], 400)
 
-        self.material("Напрямую", self.home, stamp=None)
-        self.material("Вне направления", self.other, event=15)
+        self.material("Напрямую", self.home, stamp=None, kind="meeting")
+        self.material("Вне направления", self.other, event=15, kind="meeting")
         for view in ("boundary", "table"):
             query = dict(materials=True, direction=self.home, kind="meeting", arrival_view=view)
             flags = ["--arrivals", "--materials", "--direction", self.home, "--kind", "meeting", "--arrival-view", view]
@@ -631,17 +633,15 @@ class ScopedArrivalsTests(unittest.TestCase):
                 flags.extend(["--received-from", query["received_from"]])
             expected = inbox_activity(self.root, **query)
             self.assertEqual(expected["scope"]["matched"], 2)
-            self.assertEqual(expected["items"][0]["scopeLine"], 2)
+            self.assertEqual(expected["items"][0]["scopeLine"], 5)
             self.assertEqual(run_cli_json(self.root, "overview", *flags), expected)
             for lang in ("ru", "en"):
                 client = SecondBrainMCPServer(self.root, lang=lang)
                 self.addCleanup(client.close)
                 params = {**query, "materials": "true", "lang": lang}
                 self.assertEqual(get(params), (200, expected))
-                result = client.call_tool("vault_overview", {"mode": "arrivals", **query})
-                self.assertEqual(result["structuredContent"], expected)
+                self.assertEqual(client.call_tool("vault_overview", {"mode": "arrivals", **query})["structuredContent"], expected)
                 status, error = get({**params, "materials": "false"})
-                self.assertEqual(status, 400)
-                self.assertEqual(error["error"].isascii(), lang == "en")
+                self.assertEqual((status, error["error"].isascii()), (400, lang == "en"))
             for wrong in ({"mode": "brief", "arrival_view": view}, {"mode": "arrivals", **query, "arrival_view": None}):
                 self.assertTrue(mcp.call_tool("vault_overview", wrong)["isError"])

@@ -515,18 +515,19 @@ class GanttInterfaces(unittest.TestCase):
         valid += "г" * (700 - len(valid))
         edit = {**identity, "revision": original["revision"], "field": "brief", "text": valid, "sources": [source]}
         for invalid, reason in [
-            ("Итог без раздела", "раздел"), ("А" * 161 + " • Срок: пятница", "160"),
-            ("Итог • Дальше: " + "ж" * 241, "240"), (valid + "д", "700"),
-            ("Итог • Срок: пятница • Сделано: сверка", "порядке"),
-            ("Итог • Дальше: сверить • Дальше: принять", "один раз"),
-            ("Итог • Вероятность: высокая", "раздел"),
+            ("", "2400"),
+            ("   ", "2400"),
+            (valid + "д", "700"),
+            ("Итог <!-- plan-members -->", "служебные метки"),
         ]:
             with self.subTest(reason=reason, sample=invalid[:25]):
                 self.assertIn(reason, self.cli("gantt-edit", data={**edit, "text": invalid}, success=False))
         for refs in ([], [{**source, "quote": "Отсутствующая цитата"}]):
             self.cli("gantt-edit", data={**edit, "sources": refs}, success=False)
         self.assertEqual(self.cli(*args)["revision"], original["revision"])
-        accepted = self.cli("gantt-edit", data=edit)
+        freeform = self.cli("gantt-edit", data={**edit, "text": "Итог без раздела • Вероятность: высокая"})
+        self.assertEqual(self.cli(*args)["brief"]["text"], "Итог без раздела • Вероятность: высокая")
+        accepted = self.cli("gantt-edit", data={**edit, "revision": freeform["revision"]})
         self.assertEqual(self.cli(*args)["brief"]["text"], valid)
         event = {**edit, "revision": accepted["revision"], "field": "latest", "text": "Записан результат сверки."}
         for payload in (event, {**event, "date": "2026-11-27"}, {**event, "date": "2026-11-26", "sources": []}):
@@ -555,7 +556,8 @@ class GanttInterfaces(unittest.TestCase):
                                          "date": "2026-11-26", "sources": [source], "text": task["title"] + " — готово."})
         task_detail = Gantt(self.root).detail(parent["id"])
         technical = {"id": parent["id"], "revision": task_detail["revision"], "field": "latest",
-                     "date": "2026-11-26", "text": "влияние пересчитано · обновлена таблица", "sources": [source]}
+                     "entryKind": "maintenance", "date": "2026-11-26",
+                     "text": "влияние пересчитано · обновлена таблица", "sources": [source]}
         self.cli("gantt-edit", data=technical)
         self.assertEqual(Gantt(self.root).detail(parent["id"])["latestTotal"], 2)
         address = {"kind": "objective", "id": goal["id"], "planId": plan}

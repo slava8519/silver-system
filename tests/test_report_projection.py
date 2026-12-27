@@ -92,14 +92,14 @@ class ReportProjectionTests(unittest.TestCase):
         groups = GanttGroups(self.root)
         key = self.plan, "key_result", self.result
         kr = groups.edit(*key, {"actor": "manual", "revision": groups.detail(*key)["revision"], "field": "latest",
-                                "text": "Result: signed off", "date": "2024-11-02"})
+                                "entryKind": "outcome", "text": "Result: signed off", "date": "2024-11-02"})
         chart = Gantt(self.root)
         task = self.task["id"]
-        for text in ("Completed: calibrated", "Run checks"):
+        for text, entry_kind in (("Completed: calibrated", "outcome"), ("Run checks", "update")):
             chart.edit({"id": task, "actor": "manual", "revision": chart.detail(task)["revision"],
-                        "field": "latest", "text": text, "date": "2024-11-03"})
+                        "field": "latest", "entryKind": entry_kind, "text": text, "date": "2024-11-03"})
         before = self.row()["cells"][1]["done"]
-        self.assertEqual(before["text"], "signed off\ncalibrated")
+        self.assertEqual(before["text"], "Result: signed off\nCompleted: calibrated")
         self.assertEqual({ref["id"] for ref in before["sources"]}, {task, self.result})
         self.close()
         (self.root / kr["path"]).unlink()

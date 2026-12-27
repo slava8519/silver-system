@@ -253,12 +253,17 @@ def _check_receipt(root: Path, receipt: Path, original: Path | None, report: Sou
                 else:
                     report.add("receipt_destination", receipt, number, "В применённом действии отсутствует ID адресата.")
         elif event["op"] == "begin":
-            if not jobs[event["job"]]["done"]:
+            job = jobs[event["job"]]
+            if not job["done"]:
                 report.add("receipt_unfinished", receipt, number,
                            "Пакетный разбор прерван. Продолжите обработку входящих, чтобы завершить его.")
             if original and event["source_path"] != original.relative_to(root).as_posix():
                 report.add("receipt_source_path", receipt, number, "Путь оригинала в разборе расходится с архивом.")
-            for action in event["actions"]:
+            steps = job["steps"]
+            for idx, action in enumerate(event["actions"]):
+                step = steps.get(str(idx), steps.get(idx))
+                if step and step.get("kind") == "triage" and action["kind"] != "triage":
+                    continue
                 line, quote = action["line"], action["quote"]
                 if line == 0 and quote == "" and action["kind"] in ("triage", "context", "transcript"):
                     continue  # Unreadable materials and binary attachments carry no source line.

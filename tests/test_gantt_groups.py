@@ -43,10 +43,14 @@ class GanttGroupTests(unittest.TestCase):
         saved = self.edit(kind, identifier, text, actor="ai", sources=[self.source])
         self.assertEqual(self.service.detail(self.period, kind, identifier)["brief"]["text"], text)
         self.assertIn(text, (self.root / saved["path"]).read_text())
-        for invalid in ("Ready. • Next: review • Done: confirmed", "Ready. • Done: checked • Outcome: checked",
-                        "Outcome: ready. • Outcome: ready", "Ready. • Blocker: dependency • Blockers: availability",
-                        "Ready. • Next: check • Дальше: review"):
-            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+        for freeform in ("Ready. • Next: review • Done: confirmed", "Ready. • Done: checked • Outcome: checked",
+                         "Outcome: ready. • Outcome: ready", "Ready. • Blocker: dependency • Blockers: availability",
+                         "Ready. • Next: check • Дальше: review", "Risks cleared without section labels."):
+            with self.subTest(freeform=freeform):
+                saved = self.edit(kind, identifier, freeform, actor="ai", sources=[self.source])
+                self.assertEqual(self.service.detail(self.period, kind, identifier)["brief"]["text"], freeform)
+        for invalid in ("", "   ", "x" * 701, "Ready <!-- plan-members -->"):
+            with self.subTest(invalid=invalid[:25]), self.assertRaises(ValueError):
                 self.edit(kind, identifier, invalid, actor="ai", sources=[self.source])
         self.assertEqual(self.service.detail(self.period, kind, identifier)["revision"], saved["revision"])
 
@@ -252,9 +256,10 @@ class GanttGroupTests(unittest.TestCase):
         kind, identifier = "objective", self.goal["id"]
         ai_brief = "Перенос согласован. • Дальше: сверить сроки."
         self.edit(kind, identifier, ai_brief, actor="ai", sources=[self.source])
+        self.edit(kind, identifier, "Текст без полей", actor="ai", sources=[self.source])
         before = self.service.detail(self.period, kind, identifier)["revision"]
         with self.assertRaises(ValueError):
-            self.edit(kind, identifier, "Текст без полей", actor="ai", sources=[self.source])
+            self.edit(kind, identifier, "<!-- plan-members -->", actor="ai", sources=[self.source])
         self.assertEqual(before, self.service.detail(self.period, kind, identifier)["revision"])
         event_one = self.edit(kind, identifier, "Вручную раз", field="latest")["latest"][0]
         self.edit(kind, identifier, "Вручную два", field="latest")

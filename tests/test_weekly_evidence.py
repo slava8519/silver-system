@@ -149,7 +149,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
     def test_completion_uses_actual_date_not_date_author_wrote_the_record(self):
         schedule = Schedule(self.root)
         options = {'actor': 'ai', 'sources': [{'path': 'Notes/Свидетельство.md', 'line': self.line}]}
-        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта.'))
+        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта 2020 года.'))
         proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **options)
         with patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
@@ -160,7 +160,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
         self.assertEqual((snapshot['dates']['completed'], event['date']), ('2020-03-04', '2020-03-04'))
         row, proof = event['sources']
         self.assertEqual(row, snapshot['sources'][0])
-        self.assertEqual((proof['line'], proof['quote']), (self.line, 'Работа завершена 4 марта.'))
+        self.assertEqual((proof['line'], proof['quote']), (self.line, 'Работа завершена 4 марта 2020 года.'))
         later = self.review(start='2020-03-05', end='2020-03-08')
         self.assertEqual([fact['kind'] for fact in later['facts']], ['snapshot'])
 
@@ -181,7 +181,7 @@ class WeeklyEvidenceTests(unittest.TestCase):
 
     def test_archived_task_does_not_confirm_an_event_from_the_snapshot_alone(self):
         schedule = Schedule(self.root)
-        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта.'))
+        self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20', 'Работа завершена 4 марта 2020 года.'))
         args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
         with patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
@@ -203,15 +203,20 @@ class WeeklyEvidenceTests(unittest.TestCase):
     def test_legacy_date_only_check_does_not_generate_a_new_confirmation(self):
         schedule = Schedule(self.root)
         self.note.write_text(self.note.read_text().replace('Проверка назначена. 2026-11-20',
-                                                          'Проверка не завершена 4 марта.'))
+                                                          'Проверка не завершена 4 марта 2020 года.'))
         args = dict(actor='ai', sources=[{'path': 'Notes/Свидетельство.md', 'line': self.line}])
-        with patch('second_brain.core.evidence._completion_date_in_quote', return_value=True), patch('second_brain.planning.schedule.datetime') as clock:
+        with patch('second_brain.planning.schedule.datetime') as clock:
             clock.now.return_value = datetime.fromisoformat('2020-03-08T12:00:00+00:00')
             proposal = schedule.preview(self.task['id'], 'completed', '2020-03-04', **args)
             schedule.apply(self.task['id'], 'completed', '2020-03-04', proposal['revision'], **args)
         self.close('2020-03-08T18:00:00.100000+00:00')
         plan = self.root / self.plan['path']
         sealed = plan.read_bytes()
+        # With valid citation, negation phrasing is not re-rejected on read.
+        valid = self.review(start='2020-03-02', end='2020-03-08')
+        self.assertEqual([item['kind'] for item in valid['facts']], ['snapshot', 'event'])
+        # Tampering with the cited line invalidates confirmation without altering the sealed plan.
+        self.note.write_text(self.note.read_text().replace('4 марта 2020 года.', '4 марта.'))
         result = self.review(start='2020-03-02', end='2020-03-08')
         self.assertEqual([item['kind'] for item in result['facts']], ['snapshot'])
         self.assertEqual(result['facts'][0]['dates']['completed'], '2020-03-04')

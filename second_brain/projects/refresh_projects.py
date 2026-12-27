@@ -5,31 +5,16 @@ from __future__ import annotations
 from collections import defaultdict
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
-from typing import Any, Iterator, Mapping, Sequence, TypedDict
-from urllib.parse import unquote, urlsplit
+from typing import Any, Mapping, Sequence, TypedDict
 
-from ..core import archive_reader, evidence, state_store, storage
+from ..core import evidence, state_store, storage
 from . import project_updates as updates
 from ..inbox.api import Batch, Routing, receipt_routes
-from ..core.markdown_sections import fenced_lines, prose_lines, section_fingerprint, section_index
+from ..core.markdown_sections import prose_lines
 
 
-_DECISION = re.compile(r"^(?:[-*] )?(?:(\d{4}-\d{2}-\d{2})[. ·:—-]+)?"
-                       r"(?:Решили\b|Согласовали\b|Утвердили\b|(?P<label>Решение\s*[:—]))(?!\s+(?:бы|ли)\b)", re.I)
-_PASSIVE = re.compile(r"^(?:[-*] )?(?:(\d{4}-\d{2}-\d{2})[. ·:—-]+)?"
-                      r"(?:(?:для|к|по|на|в) (?:[\w-]+ ){1,6}|"
-                      r"(?:порядок|сроки?|дата|формат|критерии|условия|решение) (?:[\w-]+ ){0,5})"
-                      r"(?:согласован[аоы]?|утвержд[её]н[аоы]?|принят[аоы]?)\b", re.I)
-_UNCERTAIN = re.compile(r"\b(?:не|ни|ли|бы|если|может|мог\w*|буд\w*|якобы|возможно|вероятно|"
-                        r"пример\w*|предполож\w*|чернов\w*|ожида\w*)\b", re.I)
-_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:\s+|$)(.*)$")
-_LINK = re.compile(r"(?<!!)\[([^\]\n]+)\]\((?:<([^>\n]+)>|([^()\s]+))\)")
-_WIKI = re.compile(r"(?<!!)\[\[([^|#\[\]\n]+)(?:\|([^\[\]\n]+))?\]\]")
-_TENTATIVE = re.compile(r"\b(?:предлож|пример|вариант|образец|образц|шаблон|гипотез|иде[яию]|вопрос|"
-                        r"чернов|предполож|обсужд|возможн|кандидат|proposa|example|draft|template)", re.I)
 _LABELS = {"status": "Статус", "next_step": "Следующий шаг", "due": "Срок"}
 _STATE = "<!-- brain-project-refresh: "
 _LEGACY_MARK = re.compile(rb"(?:^|  )# project-refresh-(event|brief) ([a-f0-9]{64})(?=\s|$)")
@@ -154,107 +139,6 @@ def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list
     return grouped
 
 
-def _decisions(record: Mapping[str, Any], path: Path, root: Path) -> Iterator[dict[str, Any]]:
-    managed = set()
-    archive_plan = None
-    if record["type"] == "project":
-        archive_plan = archive_reader.latest_plan(record, root=root)
-        _, rows, hidden = updates.parse_layout(record, strict=True, root=root)
-        managed.update(hidden)
-        for row, _, _ in rows:
-            managed.update(range(row["line"], row["end"] + 1))
-    lines = record["body"].splitlines()
-    sections = section_index(lines, start=0) if record["type"] == "project" else None
-    tentative_level = None
-    for i, text in prose_lines(lines):
-        heading = _HEADING.match(text)
-        if heading:
-            level = len(heading[1])
-            if tentative_level and level <= tentative_level:
-                tentative_level = None
-            if not tentative_level and _TENTATIVE.search(heading[2]):
-                tentative_level = level
-            continue
-        line = record["body_start"] + i
-        plain = _LINK.sub(lambda m: m[1], text)
-        plain = _WIKI.sub(lambda m: m[2] or Path(m[1]).name.removesuffix(".md"), plain)
-        match = _DECISION.match(plain)
-        if match and match["label"] and _UNCERTAIN.search(plain):
-            continue
-        if not match and not _UNCERTAIN.search(plain):
-            match = _PASSIVE.match(plain)
-        if tentative_level or not match or line in managed or "?" in plain or len(text) > 600 or "`" in text:
-            continue
-        quote = text.strip()
-        if quote not in lines[i]:
-            continue  # An event needs a contiguous quotation in the original Markdown.
-        source = {"id": record["id"], "path": path.relative_to(root).as_posix(),
-                  "line": line, "quote": quote, "ref": _hash(lines[i])}
-        if sections is not None:
-            # Earlier writes in this pass can move this line below a different heading.
-            source["section"] = section_fingerprint(sections, i + 1)
-        if archive_plan:
-            source["archivePlan"] = archive_plan
-        # Keep an independent line in this same file uniquely attributable after a move.
-        yield {"source": source, "text": f"«{plain.strip()}»", "date": match[1]}
-
-
-def _linked_notes(
-    root: Path, projects: Mapping[str, list[tuple[Path, str | None, str]]], note_paths: Sequence[Path],
-    issues: list[dict[str, str]],
-) -> defaultdict[str, list[dict[str, Any]]]:
-    by_path = {p: key for key, copies in projects.items() for p, _, _ in copies}
-    project_stems = {p.stem.casefold() for p in by_path}
-    filenames = None
-    grouped: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
-    for path in note_paths:
-        try:
-            record = storage.read_record(path)
-            if record["type"] != "note":
-                continue
-            for item in _decisions(record, path, root):
-                source = item["source"]
-                targets: set[str | None] = set()
-                for link in _LINK.finditer(source["quote"]):
-                    url = urlsplit(link[2] or link[3])
-                    relative = Path(unquote(url.path))
-                    if url.scheme or url.netloc or relative.is_absolute() or not url.path:
-                        continue
-                    target = (path.parent / relative).resolve()
-                    if target in by_path:
-                        targets.add(by_path[target])
-                    elif "Projects" in relative.parts:
-                        targets.add(None)
-                for link in _WIKI.finditer(source["quote"]):
-                    name = link[1].strip().removesuffix(".md")
-                    if "/" in name:
-                        target = (root / (name + ".md")).resolve()
-                        if target in by_path or name.startswith("Projects/"):
-                            targets.add(by_path.get(target))
-                    elif name.casefold() in project_stems:
-                        if filenames is None:
-                            # A bare Obsidian link can also name a note, plan or attachment.
-                            filenames = defaultdict(list)
-                            for folder, dirs, files in os.walk(root):
-                                dirs[:] = [d for d in dirs if not d.startswith(".") and not (Path(folder) / d).is_symlink()]
-                                for file in files:
-                                    if not file.startswith("."):
-                                        filenames[Path(file).stem.casefold()].append(Path(folder) / file)
-                        matches = filenames[name.casefold()]
-                        targets.add(by_path.get(matches[0]) if len(matches) == 1 else None)
-                key = next(iter(targets), None)
-                if len(targets) == 1 and key is not None:
-                    item["stableKey"] = [record["id"], item["text"], item["date"]]
-                    grouped[key].append(item)
-                elif targets:
-                    issues.append({"path": source["path"], "reason": f"Сверьте адресата решения в строке {source['line']}."})
-        except storage.UnmanagedMarkdown:
-            continue
-        except (OSError, ValueError) as error:
-            issues.append({"path": path.relative_to(root).as_posix(), "reason": str(error)})
-    return grouped
-
-
 def _field_summary(
     record: Mapping[str, Any], path: Path, root: Path, raw: bytes,
 ) -> tuple[str, list[dict[str, Any]]]:
@@ -299,7 +183,7 @@ def _receipt_candidates(
 
 def _apply_card(
     root: Path, path: Path, expected_revision: str, permissions: set[str], receipt_rows: list[dict[str, Any]],
-    notes: list[dict[str, Any]], counts: RefreshCounts,
+    counts: RefreshCounts,
 ) -> None:
     before = path.read_bytes()
     record, header = storage.parse_record(path, before)
@@ -310,8 +194,6 @@ def _apply_card(
     present_applied, raw_applied = state_store.get_domain(root, "project", record["id"], "appliedInboxEvents")
     applied_inbox = raw_applied if present_applied and isinstance(raw_applied, dict) else {}
     reviewed, candidates = _receipt_candidates(receipt_rows, record.get("direction"))
-    candidates.extend(_decisions(record, path, root))
-    candidates.extend(notes)
 
     state, migrate_state = _refresh_state(root, header, record)
     card_changed = False
@@ -449,7 +331,6 @@ def refresh_projects(root: Path | str) -> RefreshCounts:
     receipts = _receipts(root, counts["issues"])
     routing = Routing(root)
     projects: defaultdict[str, list[tuple[Path, str | None, str]]] = defaultdict(list)
-    note_paths = []
     for path in storage.iter_markdown_paths(root):
         try:
             record, _ = storage.parse_record(path, storage.read_header(path))
@@ -458,13 +339,10 @@ def refresh_projects(root: Path | str) -> RefreshCounts:
                 state_store.apply_revision(root, record)
                 counts["examined"] += 1
                 projects[record["id"]].append((path, record.get("direction"), record["revision"]))
-            elif record["type"] == "note":
-                note_paths.append(path)
         except storage.UnmanagedMarkdown:
             continue
         except (OSError, ValueError) as error:
             counts["issues"].append({"path": path.relative_to(root).as_posix(), "reason": str(error)})
-    notes = _linked_notes(root, projects, note_paths, counts["issues"])
     for key, copies in projects.items():
         if len(copies) > 1:
             counts["issues"].extend({"path": p.relative_to(root).as_posix(), "reason": "ID проекта повторяется."}
@@ -479,7 +357,7 @@ def refresh_projects(root: Path | str) -> RefreshCounts:
                     raise ValueError(rule["error"])
                 permissions = set(rule["project_fields"])
             if "event" in permissions:
-                _apply_card(root, path, revision, permissions, receipts[key], notes[key], counts)
+                _apply_card(root, path, revision, permissions, receipts[key], counts)
         except (OSError, ValueError) as error:
             counts["issues"].append({"path": path.relative_to(root).as_posix(), "reason": str(error)})
     return counts

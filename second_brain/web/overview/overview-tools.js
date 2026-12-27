@@ -38,9 +38,10 @@ export function firstSteps() {
 }
 
 export function projectShortcuts(data, directions) {
+  const groupOf = r => r.statusGroup || projectStatusGroup(r.status);
   const projects = data.records.filter(r => r.type === "project")
-    .filter(r => !["done","cancelled"].includes(projectStatusGroup(r.status)))
-    .sort((a,b) => projectStatusSortRank(a.status) - projectStatusSortRank(b.status));
+    .filter(r => !["done","cancelled"].includes(groupOf(r)))
+    .sort((a,b) => projectStatusSortRank(groupOf(a)) - projectStatusSortRank(groupOf(b)));
   const panel = node("section", "work-panel overview-projects");
   const title = node("h2", "work-heading", uiText("Проекты"));
   title.prepend(icon("folder", 20));

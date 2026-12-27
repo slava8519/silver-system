@@ -103,20 +103,20 @@ class GanttReportTests(unittest.TestCase):
         self.reschedule("2024-11-15", "2025-01-11", reason="Согласовали с командой | январь")
         previous = self.cells(self.view("2024-11-10"))[1]
         self.assertNotIn("moves", previous)
-        self.assertEqual(previous["plan"]["text"], "Запуск сервиса")
+        self.assertEqual(previous["plan"]["text"], "1.2.3 · Запуск сервиса")
         self.assertEqual(previous["plan"]["sources"][0]["field"], "title")
         draft = self.view()
         original = self.cells(draft)[1]
         self.assertEqual(original["plan"]["text"], manual["text"])
         self.assertFalse(original["done"]["text"])
         transfer, = original["moves"]
-        self.assertEqual(transfer, {"taskId": self.task["id"], "title": "Запуск сервиса",
+        self.assertEqual(transfer, {"taskId": self.task["id"], "title": "1.2.3 · Запуск сервиса",
                                     "previousDue": "2024-11-26", "due": "2025-01-11",
                                     "changedOn": "2024-11-15", "reason": "Согласовали с командой | январь"})
         self.assertEqual(self.cells(self.view("2024-12-01"))[1]["moves"], [transfer])
         january = self.cells(self.view("2025-01-03"))[0]
         self.assertNotIn("moves", january)
-        self.assertEqual(january["plan"]["text"], "Запуск сервиса · Срок 11.01.2025")
+        self.assertEqual(january["plan"]["text"], "1.2.3 · Запуск сервиса · Срок 11.01.2025")
         saved = self.report.save(self.plan, AS_OF, draft["revision"])
         text = (self.root / saved["snapshots"][0]["path"]).read_text()
         self.assertEqual(text.count("26.11.2024 → 11.01.2025"), 1)
@@ -134,12 +134,12 @@ class GanttReportTests(unittest.TestCase):
         self.reschedule("2024-11-05", "2024-11-28", correction=True)
         before = self.cells(self.view("2024-11-10"))[1]
         self.assertNotIn("moves", before)
-        self.assertEqual(before["plan"]["text"], "Запуск сервиса")
+        self.assertEqual(before["plan"]["text"], "1.2.3 · Запуск сервиса")
         progress = Progress(self.root)
         progress.set_readiness(self.task["id"], value=30, kind="fact", actor="manual", date="2024-11-12",
                                reason="Проверено", revision=self.work.task(self.task["id"])["revision"])
         self.assertEqual(self.cells(self.view("2024-11-12"))[1]["plan"]["text"],
-                         "Запуск сервиса · В работе · Срок 28.11.2024")
+                         "1.2.3 · Запуск сервиса · В работе · Срок 28.11.2024")
         self.reschedule("2024-11-13", "2024-11-30", reason="Уточнили окно")
         self.reschedule("2024-11-16", "2024-12-20", reason="Новая дата")
         same_month = self.cells(self.view("2024-11-14"))[1]
@@ -289,7 +289,7 @@ class GanttReportTests(unittest.TestCase):
         self.change_date(self.task, "forecast", "2024-12-21")
         page = self.cli("--as-of", "2024-12-17", "--result", self.result)
         work, = self.cells(page)[2]["ongoing"]
-        self.assertEqual((work["taskId"], work["title"]), (self.task["id"], "Запуск сервиса"))
+        self.assertEqual((work["taskId"], work["title"]), (self.task["id"], "1.2.3 · Запуск сервиса"))
         self.assertEqual((work["due"], work["forecast"]), ("2024-11-26", "2024-12-21"))
 
     def test_compact_cli_keeps_transfers_outcomes_and_moves(self):
@@ -451,15 +451,15 @@ class GanttReportTests(unittest.TestCase):
         groups = GanttGroups(self.root)
         key = self.plan, "key_result", self.result
         group = groups.detail(*key)
-        for text, day in (("27.10.2024. Заметка · Результат · Принят протокол", "2024-10-27"),
-                          ("1.2.д1 · План следующего этапа", "2024-10-28"),
-                          ("Тест отменили", "2024-10-29"), ("Поручил собрать данные", "2024-10-30"),
-                          ("Сделано: Получен акт", "2024-11-21")):
+        entries = (("Принят протокол", "2024-10-27", "outcome"), ("1.2.д1 · План следующего этапа", "2024-10-28", "update"),
+                   ("Сделано: Тест отменили", "2024-10-29", "update"), ("Поручил собрать данные", "2024-10-30", "update"),
+                   ("Получен акт?", "2024-11-21", "outcome"))
+        for text, day, entry_kind in entries:
             group = groups.edit(*key, {"actor": "manual", "revision": group["revision"], "field": "latest",
-                                       "text": text, "date": day})
+                                       "text": text, "date": day, "entryKind": entry_kind})
         task = Gantt(self.root)
         task.edit({"id": self.task["id"], "actor": "manual", "revision": task.detail(self.task["id"])["revision"],
-                   "field": "latest", "text": "Выполнено · Принят протокол", "date": "2024-10-27"})
+                   "field": "latest", "text": "Принят протокол", "date": "2024-10-27", "entryKind": "outcome"})
         data = self.view()
         self.assertEqual(data["months"], ["2024-10", "2024-11", "2024-12"])
         first, current, last = self.cells(data)
@@ -467,11 +467,11 @@ class GanttReportTests(unittest.TestCase):
         self.assertEqual(first["done"]["sources"][0]["id"], self.result)
         self.assertIsNone(first["plan"])
         self.assertEqual(current["done"]["text"], "")
-        self.assertEqual(current["plan"]["text"], "Запуск сервиса")
+        self.assertEqual(current["plan"]["text"], "1.2.3 · Запуск сервиса")
         self.assertIn("kind=task", current["plan"]["sources"][0]["href"])
         self.assertIsNone(last["done"])
         later = self.cells(self.view("2024-11-21"))[1]
-        self.assertEqual(later["done"]["text"], "Запуск сервиса\nПолучен акт")
+        self.assertEqual(later["done"]["text"], "1.2.3 · Запуск сервиса\nПолучен акт?")
         self.assertEqual(later["done"]["sources"][0]["field"], "completed")
         self.assertFalse(later["plan"]["text"])
         with self.assertRaises(ValueError):
@@ -505,9 +505,9 @@ class GanttReportTests(unittest.TestCase):
         groups = GanttGroups(self.root)
         key = self.plan, "key_result", self.result
         groups.edit(*key, {"actor": "ai", "revision": groups.detail(*key)["revision"], "field": "latest",
-                           "text": "Результат · Подписан акт", "date": "2024-11-09", "sources": [source]})
+                           "entryKind": "outcome", "text": "Результат · Подписан акт", "date": "2024-11-09", "sources": [source]})
         before = self.view()
-        self.assertEqual(self.cells(before)[1]["done"]["text"], "Подписан акт")
+        self.assertEqual(self.cells(before)[1]["done"]["text"], "Результат · Подписан акт")
         edited = self.edit(before, {**self.cell, "field": "plan", "text": "Запуск"})
         self.assertEqual(self.cells(edited)[1]["plan"]["sources"], self.cells(before)[1]["plan"]["sources"])
         (self.root / source["path"]).unlink()

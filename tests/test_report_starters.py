@@ -105,8 +105,8 @@ class ReportStarterTests(unittest.TestCase):
 
     def test_project_status_series_preserves_each_cutoff_when_forecast_and_format_change(self):
         notes = self.note("ИТ-проекты", "Сверка прогноза",
-                          "13 ноября 2026 года запуск ожидали 24 ноября, в согласованный срок.",
-                          "20 ноября 2026 года прогноз запуска перенесли на 26 ноября. Согласованный срок — 24 ноября.")
+                          "13 ноября 2026 года запуск ожидали 24 ноября 2026 года, в согласованный срок.",
+                          "20 ноября 2026 года прогноз запуска перенесли на 26 ноября 2026 года. Согласованный срок — 24 ноября 2026 года.")
         direction = storage.read_record(self.root / notes[0][0])["direction"]
         project = self.cli("create", "project", "Кабинет заказов", "--direction", direction)
         task = self.cli("task-create", "Запустить кабинет", "--project", project["id"], "--due", "2026-11-24")

@@ -22,7 +22,10 @@ from .context_skills import context_resolve as context_resolve
 from .context_skills import context_verify as context_verify
 from .context_targets import ContextScopeError as ContextScopeError
 from .context_targets import context_target_chain as context_target_chain
+from .history_recovery import history_apply as history_apply
 from .history_recovery import history_operation as history_operation
+from .history_recovery import history_preview as history_preview
+from .history_recovery import history_undo as history_undo
 from .attention import overview_attention as overview_attention
 from .draft_tx import apply_inbox_draft_chunk as apply_inbox_draft_chunk
 from .draft_tx import create_draft as create_draft
@@ -199,7 +202,10 @@ __all__ = [
     "OpLogVisibilityError",
     "VaultVisibilityPolicy",
     "Workspace",
+    "history_apply",
     "history_operation",
+    "history_preview",
+    "history_undo",
     "apply_inbox_draft_chunk",
     "archive_record",
     "check_after_intake",

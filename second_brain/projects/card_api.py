@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from ..core import state_store, storage
-from ..core.types import Record
+from ..core.types import Record, project_status_group
 from ..project_records.api import redact_card
 from . import project_updates
 
@@ -27,6 +27,8 @@ class CardReader:
         result: dict[str, object] = {"id": record["id"], "type": record["type"], "path": relative}
         fields = {name: field for name, field in FIELDS.items() if name != "projectStart" or record["type"] == "project"}
         result.update({name: record.get(field) for name, field in fields.items()})
+        if record["type"] == "project":
+            result["statusGroup"] = project_status_group(record.get("status"))
         result["fieldSources"] = {
             name: {"path": relative, "line": record["field_lines"][field]}
             for name, field in fields.items() if result[name] is not None and field in record["field_lines"]

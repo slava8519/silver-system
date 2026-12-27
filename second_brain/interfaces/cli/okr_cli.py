@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import json
 from pathlib import Path
 from argparse import BooleanOptionalAction, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
@@ -136,13 +137,14 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     resolution_options(resolve)
     for parser in (measure, observe):
         number = parser.add_mutually_exclusive_group(required=True)
-        number.add_argument("--value", help="число или да/нет для качественного критерия")
+        number.add_argument("--value", help="число или true/false для качественного критерия")
         number.add_argument("--numerator", help="числитель доли из строки источника")
         parser.add_argument("--denominator", help="знаменатель доли за тот же период")
         parser.add_argument("--date", required=True, metavar="YYYY-MM-DD", help="дата наблюдения")
         parser.add_argument("--source", required=True, metavar="ПУТЬ", help="заметка или проект с подтверждением")
         parser.add_argument("--line", required=True, type=int, metavar="N", help="строка подтверждения")
         parser.add_argument("--quote", help="точная выдержка из строки")
+        parser.add_argument("--literal-span", help="JSON-пара индексов [start, end] внутри цитаты")
     for parser in (measure, link, unlink, context, assign, condition, threshold, observe):
         parser.add_argument("--revision", required=True, help="прочитанная ревизия ключевого результата")
     for parser in (objective, board, create, rename, initiative, listing, show, link, unlink, context, measure, assign,
@@ -225,6 +227,18 @@ def assessment_summary(record: dict[str, Any]) -> dict[str, Any]:
     return {"criteriaMet": record.get("criteriaMet"), "criteriaTotal": len(record.get("criteria", []))}
 
 
+def _parse_literal_span(raw: str | None) -> list[int] | None:
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError as error:
+        raise ValueError("Для --literal-span передайте JSON-массив [start, end].") from error
+    if not isinstance(parsed, list):
+        raise ValueError("Для --literal-span передайте JSON-массив [start, end].")
+    return parsed
+
+
 def _target_options(args: Namespace) -> dict[str, Any]:
     if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
         raise ValueError("Для основания укажите --source и --line вместе.")
@@ -265,14 +279,14 @@ def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
                                                 revision=args.revision, unit=args.unit, period=args.period,
                                                 mode=args.mode, ratio=args.ratio, **_target_options(args))
         else:
-            value = {"true": True, "да": True, "yes": True, "false": False, "нет": False, "no": False}.get(
-                (args.value or "").casefold(), args.value)
+            value = {"true": True, "false": False}.get(args.value, args.value) if isinstance(args.value, str) else args.value
             source = {"path": args.source, "line": args.line}
             if args.quote is not None:
                 source["quote"] = args.quote
             card = service.observe_criterion(args.id, selected, value=value, date=args.date, source=source,
                                              baseline=args.baseline, revision=args.revision, numerator=args.numerator,
-                                             denominator=args.denominator)
+                                             denominator=args.denominator,
+                                             literal_span=_parse_literal_span(args.literal_span))
     item = next(c for c in card["criteria"] if c["id"] == selected)
     return {"id": card["id"], "revision": card["revision"], "path": card["path"],
             "criterion": criterion_summary(item), **assessment_summary(card)}
@@ -375,7 +389,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         if args.quote is not None:
             source["quote"] = args.quote
         record = service.measure(args.id, value=args.value, date=args.date, source=source, revision=args.revision,
-                                 numerator=args.numerator, denominator=args.denominator)
+                                 numerator=args.numerator, denominator=args.denominator,
+                                 literal_span=_parse_literal_span(args.literal_span))
     result = {"id": record["id"], "path": record["path"], "revision": record["revision"],
               "planId": record["planId"], "objectiveId": record["objectiveId"],
               "tasksTotal": len(record["tasks"]), "projectsTotal": len(record["contextProjects"]),

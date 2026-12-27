@@ -8,13 +8,14 @@ from tempfile import TemporaryDirectory
 from typing import Any, Iterator
 
 from ..core import linked_facts, storage
+from ..core.types import IntakeStepError
 from .inbox import Inbox
 from .linked_targets import TARGET_FIELDS
 from .routing import Routing
 from .receipt_authors import clarification_authors
 from .receipt_routes import receipt_routes
 from .event_sources import event_sources, fragment_log, quotes_overlap, verify_event_visibility
-from .inbox_core import read_journal
+from .inbox_core import StepConflictError, read_journal
 from ..project_records.api import load_entries_state, load_stream_card, verify_source
 from .recovery_store import Row, digest, encode, intake_snapshot as snapshot, intake_rows, staged_visibility
 
@@ -52,14 +53,23 @@ def intake_fact_id(source: str, action: Row) -> str:
 def validated_targets(action: Row) -> list[Row]:
     targets = action.get("targets", [])
     if not isinstance(targets, list) or len(targets) > 50:
-        raise ValueError("Укажите до 50 адресатов факта.")
+        raise IntakeStepError("Укажите до 50 адресатов факта.", reason_code="invalid_target_link")
     for target in targets:
         if not isinstance(target, dict) or target.keys() - TARGET_FIELDS:
-            raise ValueError("Для адресата допустимы id, kind, text, summary, plan_id, revision, project_quote.")
-        for field in target:
-            required(target, field)
-        required(target, "id")
-        required(target, "kind")
+            raise IntakeStepError(
+                "Для адресата допустимы id, kind, text, summary, plan_id, revision, project_quote.",
+                reason_code="invalid_target_link",
+            )
+        try:
+            for field in target:
+                required(target, field)
+            required(target, "kind")
+            if target["kind"] == "project" and "id" not in target and "project_quote" in target:
+                required(target, "project_quote")
+            else:
+                required(target, "id")
+        except ValueError as error:
+            raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
     return [dict(t) for t in targets]
 
 
@@ -155,9 +165,12 @@ def project_fact(root: Path, fact: Row) -> Row:
 def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
     """Bind the saved decision to its live identity. Never re-run an old write."""
     origin = action.get("project") or action["direction"]
-    _, _, card, _ = load_stream_card(root, origin)
+    try:
+        _, _, card, _ = load_stream_card(root, origin)
+    except FileNotFoundError as error:
+        raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
     if card.get("direction", card["id"]) != action["direction"] and card["id"] != action["direction"]:
-        raise storage.ConflictError("Область карточки изменилась.")
+        raise StepConflictError("Область карточки изменилась.", reason_code="invalid_target_link")
     text = action.get("text") or action["quote"]
     field = "desk" if action["kind"] == "direction_desk" else "event"
     entries = load_entries_state(root, card)
@@ -171,12 +184,22 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
                and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
                        for r in e["sources"])]
     if len(matches) != 1:
-        raise storage.ConflictError("Нет однозначной действующей записи. Сверьте архив, перенос и ручные правки.")
+        code = "ambiguous_target" if len(matches) > 1 else "revision_conflict"
+        raise StepConflictError(
+            "Нет однозначной действующей записи. Сверьте архив, перенос и ручные правки.",
+            reason_code=code,
+        )
     entry_id, entry = matches[0]
     if entry.get("splitParts"):
-        raise storage.ConflictError("Событие разделено. Укажите отдельный факт вместо исходной записи.")
+        raise StepConflictError(
+            "Событие разделено. Укажите отдельный факт вместо исходной записи.",
+            reason_code="revision_conflict",
+        )
     refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
-    verify_event_visibility(root, refs)
+    try:
+        verify_event_visibility(root, refs)
+    except storage.ConflictError as error:
+        raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
     return {"fact_id": fact_id, "text": text, "date": entry.get("date"),
             "date_basis": entry.get("dateEvidence"), "sources": refs, "targets": validated_targets(options),
             "reported_on": entry.get("reportedOn"), "reported_basis": entry.get("reportedEvidence"),
@@ -206,32 +229,43 @@ def _current_destination(root: Path, source: str, event: str, recorded: Row) -> 
 def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | None = None) -> Row:
     reference = options["same_as"]
     if options.get("reported_on") is not None or options.get("reported_basis") is not None:
-        raise ValueError("Для даты отдельного сообщения нужна собственная запись без same_as.")
+        raise IntakeStepError(
+            "Для даты отдельного сообщения нужна собственная запись без same_as.",
+            reason_code="unconfirmed_date",
+        )
     if not isinstance(reference, dict) or set(reference) != {"source_id", "event_id"}:
-        raise ValueError("Для same_as укажите source_id и event_id предыдущего решения.")
-    prior, event = required(reference, "source_id"), required(reference, "event_id")
-    direction = required(options, "direction")
-    if prior == source or options.get("visibility", "shared") != "shared":
-        raise ValueError("Требуется общая цитата отдельного оригинала.")
-    jobs = journal(root, prior)
+        raise IntakeStepError("Для same_as укажите source_id и event_id предыдущего решения.", reason_code="invalid_target_link")
+    try:
+        prior, event = required(reference, "source_id"), required(reference, "event_id")
+        direction = required(options, "direction")
+    except ValueError as error:
+        raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
+    if options.get("visibility", "shared") != "shared":
+        raise StepConflictError("Требуется общая цитата отдельного оригинала.", reason_code="source_restricted", mask_reason=True)
+    if prior == source:
+        raise IntakeStepError("Требуется общая цитата отдельного оригинала.", reason_code="invalid_target_link")
+    try:
+        jobs = journal(root, prior)
+    except FileNotFoundError as error:
+        raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
     saved = [(name, a) for name, job in jobs.items()
              for a, s in completed_steps({name: job}) if s["kind"] in EVENTS and s["eventId"] == event]
     if len(saved) != 1:
-        raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+        raise StepConflictError("Не найдено однозначное событие этого направления.", reason_code="invalid_target_link")
     job_name, recorded = saved[0]
     original = _current_destination(root, prior, event, recorded)
     if original["direction"] != direction:
-        raise storage.ConflictError("Не найдено однозначное событие этого направления.")
+        raise StepConflictError("Не найдено однозначное событие этого направления.", reason_code="invalid_target_link")
     desk = original["kind"] == "direction_desk"
     if desk and original.get("project"):
-        raise storage.ConflictError("Проверьте назначение перенесённого пункта «На столе».")
+        raise StepConflictError("Проверьте назначение перенесённого пункта «На столе».", reason_code="invalid_target_link")
     fact = _saved_fact(root, prior, original, options)
     if desk:
         # A newly opened question can have the same wording and citation as a closed one.
         path = _history_path(root, prior, job_name)
         history = _read_history(path, jobs[job_name])["items"] if path.is_file() else []
         if [row.get("entryId") for row in history if row.get("eventId") == event] != [fact["origin_entry_id"]]:
-            raise storage.ConflictError("Сверьте ID открытого пункта «На столе» с исходной квитанцией.")
+            raise StepConflictError("Сверьте ID открытого пункта «На столе» с исходной квитанцией.", reason_code="revision_conflict")
     origin = fact["origin_id"]
     kind = "project" if original.get("project") else "direction"
     initial = required(options, "expected_revision")
@@ -242,28 +276,33 @@ def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | 
         ref["id"] == source and ref["line"] == options["line"] and ref["quote"] == options["quote"]
         for ref in fact["sources"]
     ):
-        raise storage.ConflictError("Карточка изменилась. Перечитайте прежнее событие.")
+        raise StepConflictError("Карточка изменилась. Перечитайте прежнее событие.", reason_code="revision_conflict")
     routing = Routing(root)
     rule = routing.rule(routing.direction(direction))
     permission = "desk" if desk else "event"
     if ("rule_revision" not in options or options["rule_revision"] != rule["revision"]
             or permission not in rule[kind + "_fields"]):
-        raise storage.ConflictError("Сверьте правило направления для нового подтверждения.")
-    refs, _ = event_sources(root, {"id": source}, options)
+        raise StepConflictError("Сверьте правило направления для нового подтверждения.", reason_code="rule_conflict")
+    try:
+        refs, _ = event_sources(root, {"id": source}, options)
+    except storage.ConflictError as error:
+        raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
+    except ValueError as error:
+        raise IntakeStepError(str(error), reason_code="invalid_quote") from error
     if options.get("date") and options["date"] != fact["date"]:
-        raise storage.ConflictError("Даты не совпадают. Сначала уточните дату прежней записи.")
+        raise StepConflictError("Даты не совпадают. Сначала уточните дату прежней записи.", reason_code="unconfirmed_date")
     # Verify the original entry before allowing attribution to any other card.
     project_fact(root, {**fact, "targets": []})
     entry = fact["origin_entry_id"]
     # A redundant address can only confirm the previously verified destination.
     explicit = [t for t in fact["targets"] if t["id"] == origin]
     if explicit and explicit != [{"kind": kind, "id": origin, "revision": initial}]:
-        raise ValueError("Исходная карточка добавляется автоматически. Уберите её из targets.")
+        raise IntakeStepError("Исходная карточка добавляется автоматически. Уберите её из targets.", reason_code="invalid_target_link")
     fact["targets"] = [t for t in fact["targets"] if t["id"] != origin]
     if desk:
         # A desk item is an open question. Keep its exact ID as the only destination.
         if fact["targets"]:
-            raise ValueError("Для подтверждения пункта «На столе» оставьте только исходное направление.")
+            raise IntakeStepError("Для подтверждения пункта «На столе» оставьте только исходное направление.", reason_code="invalid_target_link")
     else:
         fact.pop("origin_id")
         fact.pop("origin_entry_id")
@@ -285,7 +324,7 @@ def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | 
 
 def remember_projections(chain: _RevisionChain, action: Row, result: Row) -> None:
     """Only carry forward changes acknowledged by the journal of this batch."""
-    versions = {(t["kind"], t["id"]): t.get("revision") for t in action.get("targets", [])}
+    versions = {(t["kind"], t["id"]): t.get("revision") for t in action.get("targets", []) if t.get("id")}
     for item in result["projection"]["items"]:
         if item["history"] != "added" and not item.get("sources_added") and item["summary"] != "updated":
             continue
@@ -302,7 +341,7 @@ def stage_shared_event(root: Path, action: Row, source: Row, chain: _RevisionCha
     """Rehearse the originating decision and every consequence together under Batch's lock."""
     targets = validated_targets(action)
     for target in targets:
-        if "revision" in target:
+        if "id" in target and "revision" in target:
             key = (target["kind"], target["id"], target["revision"])
             target["revision"] = chain.get(key, target["revision"])
     action = {**action, "targets": targets}
@@ -321,7 +360,19 @@ def stage_shared_event(root: Path, action: Row, source: Row, chain: _RevisionCha
                 projection = project_step(stage, source["id"], action, saved)
             for item in projection["items"]:
                 if item["history"] not in ("added", "existing", "linked") or item["summary"] == "needs_review":
-                    raise storage.ConflictError(item.get("reason") or "Проверьте доступ и состояние всех адресатов события.")
+                    reason = item.get("reason") or "Проверьте доступ и состояние всех адресатов события."
+                    matching = next(
+                        (t for t in targets if t.get("kind") == item.get("kind") and t.get("id") == item.get("id")
+                         and (t.get("kind") != "group" or t.get("plan_id") == item.get("plan_id"))),
+                        None,
+                    )
+                    if matching and matching.get("revision") and matching["revision"] != item.get("revision"):
+                        raise StepConflictError(reason, reason_code="revision_conflict")
+                    if matching and matching.get("kind") == "project" and "revision" not in item:
+                        raise IntakeStepError(reason, reason_code="invalid_target_link")
+                    if item.get("history") == "needs_review" and "revision" not in item:
+                        raise IntakeStepError(reason, reason_code="invalid_target_link")
+                    raise StepConflictError(reason, reason_code="revision_conflict")
             if saved:
                 origin = action.get("project") or action["direction"]
                 revision = next(i["revision"] for i in projection["items"] if i["id"] == origin)

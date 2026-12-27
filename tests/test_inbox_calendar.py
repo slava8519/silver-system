@@ -64,21 +64,30 @@ class InboxCalendarTests(MCPServerFixture):
             (self.header, self.fact, self.day, self.basis),
             ("Встреча 01.01.27", "В пятницу приняли решение.", "2026-12-25",
              dict(self.basis, expression="в пятницу")),
-            ("Встреча 31.12.26", "Выбран образец.", self.day, None),
+            ("Встреча 31.12.26", "Выбран образец.", self.day, dict(expression="31.12.26", source=1)),
         )):
             self.direction = self.directions[i]
             options = {"date_basis": basis} if basis else {}
             result = self.incoming(heading, fact, chunk=i == 1, date=day, sources=[dict(line=1, quote=heading)], **options)
-            if i != 1:
-                self.assertEqual(result["applied"][0]["dateBasis"], "derived")
-            expected = basis or dict(expression="31.12.26", source=1)
+            self.assertEqual(result["applied"][0]["dateBasis"], "derived")
+            expected = basis
             for compact in (True, False):
                 event, = self.card(compact)["events"]
                 self.assertEqual((event["date"], event["dateEvidence"]), (day, expected))
+        # A 4-digit year date in an additional source works without explicit date_basis.
+        four_digit = self.incoming("Встреча 31.12.2026", "Подтверждён выпуск.", date=self.day,
+                                   sources=[dict(line=1, quote="Встреча 31.12.2026")])
+        self.assertEqual(four_digit["applied"][0]["dateBasis"], "additional")
         rows = self.call("report_read", dict(action="period_events", start="2026-12-25", end=self.day))
         self.assertEqual(sum("dateEvidence" in r for g in rows["groups"] for r in g["events"]), 3)
 
     def test_bad_source_indices_wrong_date_and_clipped_fragments_are_not_dates(self):
+        # Natural-language negation "Не" is no longer blocked when literal date_basis is given,
+        # while software-version prefixes ("Версия ...") remain excluded.
+        negated = self.incoming("Не 31.12.26", self.fact, date=self.day,
+                                sources=[dict(line=1, quote="31.12.26")],
+                                date_basis=dict(expression="31.12.26", source=1))
+        self.assertEqual(len(negated["applied"]), 1)
         for heading, fact, basis, day in (
             (self.header, self.fact, dict(self.basis, source=False), self.day),
             (self.header, self.fact, dict(self.basis, anchor_source=3), self.day),
@@ -86,18 +95,17 @@ class InboxCalendarTests(MCPServerFixture):
             (self.header, self.fact, self.basis, "2026-12-30"),
             (self.header, self.fact, dict(self.basis, extra="нет"), self.day),
             (self.header, self.fact, dict(expression="вчера", source=0), self.day),
-            ("Версия 31.12.26", self.fact, None, self.day),
-            ("Не 31.12.26", self.fact, None, self.day),
-            ("31.12.2600", self.fact, None, self.day),
+            ("Версия 31.12.26", self.fact, dict(expression="31.12.26", source=1), self.day),
+            ("31.12.2600", self.fact, dict(expression="31.12.26", source=1), self.day),
             ("31.12.26 и 30.12.26", self.fact, None, self.day),
             ("31.12", self.fact, dict(expression="31.12", source=1), self.day),
             (self.header, "Позавчера проверили", self.basis, self.day),
         ):
-            quote = "31.12.26" if heading.startswith(("Версия", "Не", "31.12.2600")) else heading
+            quote = "31.12.26" if heading.startswith(("Версия", "31.12.2600")) else heading
             result = self.incoming(heading, fact, date=day, sources=[dict(line=1, quote=quote)], date_basis=basis)
             self.assertFalse(result["applied"], (heading, result))
             self.assertTrue(result["triage"][0]["retryable"])
-        self.assertEqual(self.card()["total"], 0)
+        self.assertEqual(self.card()["total"], 1)
 
     def test_recover_date_in_place_on_already_linked_task_and_undo(self):
         original = self.incoming(targets=[dict(kind="task", id=self.task)])

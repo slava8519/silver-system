@@ -15,7 +15,7 @@ from ..people.visibility_api import private_fact_lines
 from ..core import project_layout, state_store, storage
 from ..planning import api as planning
 from ..planning.api import closed_metadata
-from ..project_records.api import is_closed_project_status, visible_originals
+from ..project_records.api import visible_originals
 from ..okr import api as okr_api
 from ..people import api as people_api
 
@@ -267,8 +267,7 @@ def collect_directions_and_projects(
         if rec["type"] == "direction":
             raw_directions.append((rec_path, rec))
         elif rec["type"] == "project":
-            if not is_closed_project_status(rec.get("status")):
-                raw_projects.append((rec_path, rec))
+            raw_projects.append((rec_path, rec))
     if direction and not raw_directions:
         raise ValueError("Указанное направление не найдено.")
 

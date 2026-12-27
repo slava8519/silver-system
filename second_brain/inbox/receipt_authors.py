@@ -65,7 +65,12 @@ def _answers(root: Path, source_id: str, raw: bytes) -> list[dict[str, Any]]:
         identifier = event["id"]
         revision = inbox_core.bytes_digest(original)
         action, step = questions[identifier]
-        code = inbox_core.retry_code(action, step["reason"])
+        if "triageKind" in step:
+            code = step.get("reasonCode") if step["triageKind"] == "technical" else None
+        elif "reasonCode" in step:
+            code = step["reasonCode"]
+        else:
+            code = inbox_core.retry_code(action, step["reason"]) if action.get("kind") != "triage" else None
         review = jobs.get(identifier, {})
         done = bool(review.get("done"))
         # A legacy answer used to confirm a structured field, a new owner

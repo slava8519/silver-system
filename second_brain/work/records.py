@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from pathlib import Path
+import re
 from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping, overload
+import uuid
 
 from ..catalog import api as search_index
 from ..core import plan_transaction, state_store, storage
-from ..core.types import Record
+from ..core.types import (
+    PLAN_PERIOD_FIELD,
+    PLAN_SCALARS,
+    Record,
+    project_status_group,
+    task_terminal_state,
+)
 from . import plan_core, plan_tree_core
 from .cycle_snapshots import CYCLE_SEAL, closed_metadata, frozen_rows
 from .due_history import due_fields
@@ -23,6 +30,17 @@ from .plan_core import (
     membership,
     validate_due,
 )
+
+
+_PERIOD_RE = re.compile(r"(?!0000)(\d{4})-Q([1-4])")
+
+
+def validate_period(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _PERIOD_RE.fullmatch(value):
+        raise ValueError("Укажите период плана в формате ГГГГ-Q1..Q4, например 2027-Q1.")
+    return value
 
 
 class PlanCards:
@@ -62,7 +80,7 @@ class PlanCards:
     ) -> Iterator[CardEntry]:
         pending = plan_transaction.previous_versions(self.root)
         seen = set()
-        fields = TASK_SCALARS if kind == "task" else (CYCLE_SEAL,)
+        fields = TASK_SCALARS if kind == "task" else PLAN_SCALARS
         paths: Iterable[Path] | None = None
         if identifiers is not None and not pending and on_error is None and not include_duplicates:
             paths = search_index.catalogue_paths(self.root, kind, FOLDERS[kind], identifiers)
@@ -143,6 +161,8 @@ class PlanCards:
                 "direction": record.get("direction") or (directions.get(project) if project else None),
                 **({"status": record["status"], "statusLine": record["field_lines"]["status"]}
                    if record.get("status") else {}),
+                "statusGroup": project_status_group(record.get("status")),
+                "terminalState": task_terminal_state(record),
                 "start": record.get("start"), "startLine": record["field_lines"].get("start"),
                 **({"baseline": record["baseline"], "baselineLine": record["field_lines"]["baseline"]}
                    if record.get("baseline") else {}),
@@ -165,9 +185,16 @@ class PlanCards:
 
     def plan_summary(self, path: Path, record: Mapping[str, Any], closed: Mapping[str, Any] | None) -> dict[str, Any]:
         result = self.summary(path, record)
+        period_raw = (
+            closed.get(PLAN_PERIOD_FIELD)
+            if closed is not None and PLAN_PERIOD_FIELD in closed
+            else record.get(PLAN_PERIOD_FIELD)
+        )
+        period = validate_period(period_raw)
+        extra = {PLAN_PERIOD_FIELD: period} if period is not None else {}
         if closed is None:
-            return {**result, "status": "active", "closedAt": None}
-        return {**result, "title": closed["title"], "status": "closed", "closedAt": closed["closedAt"],
+            return {**result, "status": "active", "closedAt": None, **extra}
+        return {**result, "title": closed["title"], "status": "closed", "closedAt": closed["closedAt"], **extra,
                 **({"archiveDates": closed["archiveDates"]} if "archiveDates" in closed else {})}
 
     def card_paths(self) -> Iterator[Path]:
@@ -267,6 +294,7 @@ class PlanStore(PlanCards):
                     res = self.readiness.current_resolution(self.root, record, kind="task", sources=sources)
                     if res is not None:
                         task["resolution"] = res
+                        task["terminalState"] = task_terminal_state(task)
                 items.append(task)
             else:
                 items.append({"id": identifier, "type": "task", "kind": None, "missing": True, "title": None, "path": None,
@@ -297,8 +325,9 @@ class PlanStore(PlanCards):
             values["task_kind"] = kind
         return self._create("task", title, values, request_id)
 
-    def create_plan(self, title: str, *, request_id: str | None = None) -> dict[str, Any]:
-        return self._create("plan", title, {}, request_id)
+    def create_plan(self, title: str, *, period: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+        options = {PLAN_PERIOD_FIELD: validate_period(period)} if period is not None else {}
+        return self._create("plan", title, options, request_id)
 
     def prepare_create(
         self, kind: str, title: str, options: Mapping[str, str | None], request_id: str | None,
@@ -345,7 +374,7 @@ class PlanStore(PlanCards):
                 body += "\n" + storage.markdown_link(parent["title"], target, folder) + "\n"
         folder.mkdir(exist_ok=True)
         path, data = storage.prepare_record_bytes(self.root, fields, body, kinds=FOLDERS)
-        record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=TASK_SCALARS if kind == "task" else (CYCLE_SEAL,))
+        record, _ = storage.parse_record(path, data, kinds=(kind,), optional_scalars=TASK_SCALARS if kind == "task" else PLAN_SCALARS)
         state_store.apply_revision(self.root, record)
         return identifier, path, data, record
 

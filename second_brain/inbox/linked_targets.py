@@ -9,6 +9,7 @@ from typing import Any, Iterator
 from ..core import evidence, link_sections, storage
 from ..core.markdown_sections import prose_lines
 from ..core.text_utils import normalize, require_line
+from ..core.types import IntakeStepError, ReasonCode
 from ..okr.api import KeyResults, has_project_context
 from ..planning.api import Planning, board_tasks, membership, outline
 
@@ -25,9 +26,9 @@ def _key(target: dict[str, Any]) -> tuple[str, str, str]:
     return target["kind"], target["id"], target.get("plan_id", "") if target["kind"] == "group" else ""
 
 
-def _check(condition: bool) -> None:
+def _check(condition: bool, reason_code: ReasonCode = "invalid_target_link") -> None:
     if not condition:
-        raise ValueError("Связь с направлением, проектом или указанной работой не подтверждена.")
+        raise IntakeStepError("Связь с направлением, проектом или указанной работой не подтверждена.", reason_code=reason_code)
 
 
 def _contexts(result: dict[str, Any]) -> set[str]:
@@ -52,14 +53,18 @@ def needs_joint_write(root: Path, action: dict[str, Any]) -> bool:
     """Include incomplete routes, so a missing project cannot leave one side updated."""
     targets = action.get("targets", [])
     if not isinstance(targets, list):
-        raise ValueError("Для targets укажите список объектов.")
+        raise IntakeStepError("Для targets укажите список объектов.", reason_code="invalid_target_link")
     cards = [t for t in targets if isinstance(t, dict) and t.get("kind") in ("project", "task")]
     if action["kind"] == "direction_event" and action.get("project"):
-        raise ValueError("Для события проекта укажите project_event.")
+        raise IntakeStepError("Для события проекта укажите project_event.", reason_code="invalid_target_link")
     if action["kind"] == "project_event" and len(cards) == 1 and cards[0]["kind"] == "task":
-        task = require_line(cards[0].get("id"), "ID работы")
-        if Planning(root).task(task).get("project") != action.get("project"):
-            raise ValueError("Укажите проект затронутой работы и его основание в targets.")
+        try:
+            task = require_line(cards[0].get("id"), "ID работы")
+            task_rec = Planning(root).task(task)
+        except (ValueError, FileNotFoundError) as error:
+            raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
+        if task_rec.get("project") != action.get("project"):
+            raise IntakeStepError("Укажите проект затронутой работы и его основание в targets.", reason_code="invalid_target_link")
     return ("fact_key" in action and action["kind"] in ("project_event", "direction_event")
             or any("project_quote" in t for t in cards)
             or action["kind"] == "project_event" and any(
@@ -81,6 +86,8 @@ class LinkedTargets:
         self.tasks: set[str] = set()
         self.parents: set[str] = set()
         self.requested: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._fact_sources: list[dict[str, Any]] = list(fact.get("sources") or ())
+        self._quote_resolved_projects: set[str] = set()
         if self.origin:
             kind = "direction" if self.origin == self.direction else "project"
             if kind == "project":
@@ -93,11 +100,11 @@ class LinkedTargets:
             self.source_project = fact.get("corroborating_project_id")
         targets = fact.get("targets", [])
         if not isinstance(targets, list):
-            raise ValueError("Укажите список адресатов факта.")
+            raise IntakeStepError("Укажите список адресатов факта.", reason_code="invalid_target_link")
         for raw in targets:
             self._include(raw)
         if not self.requested:
-            raise ValueError("Укажите хотя бы одного адресата факта.")
+            raise IntakeStepError("Укажите хотя бы одного адресата факта.", reason_code="invalid_target_link")
         self.project = self.source_project
         self.shared: dict[str, str] = {}
         self.task_ids = {row["id"] for row in self.requested.values() if row["kind"] == "task"}
@@ -108,44 +115,86 @@ class LinkedTargets:
             parents = {r["project"] for _, _, r, _ in self.okr.planning.entries("task", self.task_ids)
                        if r.get("project")}
             if len(addressed | parents) > 1 and not parents <= addressed:
-                raise ValueError("Укажите каждый затронутый проект и его основание отдельно от работ.")
+                raise IntakeStepError("Укажите каждый затронутый проект и его основание отдельно от работ.", reason_code="invalid_target_link")
         if extra and (self.project or len(extra) > 1 or any("project_quote" in t for t in extra)):
             self._confirm_projects(fact, extra)
         elif not self.project and fact.get("same_as") and len(projects) == 1:
             self.project = projects[0]["id"]
 
-    def _confirm_projects(self, fact: dict[str, Any], targets: list[dict[str, Any]]) -> None:
-        # A name must occur in reviewed public evidence, never just in a proposed summary.
+    def _project_cards_and_names(self) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]]]:
         cards = {r["id"]: r for r in storage.record_headers(self.root, ("project",))}
         names: dict[str, set[str]] = {}
         for key, card in cards.items():
             for label in (card["title"], *card["aliases"]):
                 names.setdefault(normalize(label), set()).add(key)
+        return cards, names
+
+    def _resolve_project_by_quote(self, name: str) -> str:
+        _, names = self._project_cards_and_names()
+        matched = names.get(normalize(name), set())
+        if len(matched) > 1:
+            raise IntakeStepError(
+                "Название проекта неоднозначно. Укажите явный ID проекта.",
+                reason_code="ambiguous_target",
+            )
+        if len(matched) != 1:
+            raise IntakeStepError(
+                "Для проекта без ID укажите однозначное название или алиас в project_quote.",
+                reason_code="invalid_target_link",
+            )
+        token = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
+        if not any(evidence.is_original_path(ref["path"]) and token.search(ref["quote"])
+                   for ref in self._fact_sources):
+            raise IntakeStepError(
+                "Название проекта не найдено в проверенных общих цитатах оригинала.",
+                reason_code="invalid_target_link",
+            )
+        return next(iter(matched))
+
+    def _confirm_projects(self, fact: dict[str, Any], targets: list[dict[str, Any]]) -> None:
+        cards, _ = self._project_cards_and_names()
         for target in targets:
-            key, name = target["id"], target.get("project_quote")
-            if not name or names.get(normalize(name)) != {key} or target.get("ambiguous") or not target.get("revision"):
-                raise ValueError("Для каждого проекта нужны его ревизия и однозначное название или алиас в project_quote.")
-            token = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
-            if not any(evidence.is_original_path(ref["path"]) and token.search(ref["quote"])
-                       for ref in fact["sources"]):
-                raise ValueError("Название проекта не найдено в проверенных общих цитатах оригинала.")
+            key = target["id"]
+            if target.get("ambiguous"):
+                raise IntakeStepError("Разные варианты записи для одной карточки.", reason_code="ambiguous_target")
+            if key not in cards or not target.get("revision"):
+                raise IntakeStepError("Для каждого проекта нужны его ID и ревизия.", reason_code="invalid_target_link")
             direction = require_line(cards[key].get("direction"), "направление проекта")
             if direction != self.direction:
                 if not self.source_project or not _linked_to(self.root, key, self.source_project):
-                    raise ValueError("В проекте другого направления нужна действующая ссылка на исходный проект.")
+                    raise IntakeStepError(
+                        "В проекте другого направления нужна действующая ссылка на исходный проект.",
+                        reason_code="invalid_target_link",
+                    )
                 if any(not evidence.is_original_path(s["path"]) for s in fact["sources"]):
-                    raise ValueError("Между направлениями используются только общие цитаты оригиналов.")
+                    raise IntakeStepError(
+                        "Между направлениями используются только общие цитаты оригиналов.",
+                        reason_code="invalid_target_link",
+                    )
             self.shared[key] = direction
 
     def _include(self, raw: dict[str, Any]) -> None:
         if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
-            raise ValueError("Допустимы только карточки работ, КР, целей, групп, планов, проектов и направлений.")
+            raise IntakeStepError(
+                "Допустимы только карточки работ, КР, целей, групп, планов, проектов и направлений.",
+                reason_code="invalid_target_link",
+            )
         if set(raw) - TARGET_FIELDS or "project_quote" in raw and raw["kind"] != "project":
-            raise ValueError("Недопустимые поля адресата факта.")
-        target = {key: require_line(value, key) for key, value in raw.items() if value is not None}
-        target["id"] = require_line(raw.get("id"), "ID адресата")
-        if target["kind"] == "group":
-            target["plan_id"] = require_line(raw.get("plan_id"), "план группы")
+            raise IntakeStepError("Недопустимые поля адресата факта.", reason_code="invalid_target_link")
+        try:
+            target = {key: require_line(value, key) for key, value in raw.items() if value is not None}
+            if target["kind"] == "project" and "id" not in target and "project_quote" in target:
+                resolved_id = self._resolve_project_by_quote(target["project_quote"])
+                target["id"] = resolved_id
+                self._quote_resolved_projects.add(resolved_id)
+            else:
+                target["id"] = require_line(raw.get("id"), "ID адресата")
+            if target["kind"] == "group":
+                target["plan_id"] = require_line(raw.get("plan_id"), "план группы")
+        except IntakeStepError:
+            raise
+        except ValueError as error:
+            raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
         previous = self.requested.setdefault(_key(target), {})
         plans = set(previous.get("plans", ()))
         if target["kind"] == "task" and target.get("plan_id"):
@@ -176,7 +225,7 @@ class LinkedTargets:
         """Validate one explicit card. Return work whose journal is visible on the row."""
         kind, identifier, plan = target["kind"], target["id"], target.get("plan_id")
         if target.get("ambiguous"):
-            raise ValueError("Разные варианты записи для одной карточки.")
+            raise IntakeStepError("Разные варианты записи для одной карточки.", reason_code="ambiguous_target")
         if kind in STREAMS:
             headers = list(storage.record_headers(self.root, (kind,), {identifier}))
             _check(len(headers) == 1)
@@ -193,21 +242,31 @@ class LinkedTargets:
                     _check(identifier in self.parents)
             return set()
         if kind == "task":
-            task = self.okr.planning.task(identifier)
+            try:
+                task = self.okr.planning.task(identifier)
+            except (ValueError, FileNotFoundError) as error:
+                raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
             if task.get("project") in self.shared:
                 self._shared_target(target, task["project"], task.get("direction"))
             else:
                 _check(task.get("direction") == self.direction)
                 _check(self.project is None or task.get("project") == self.project)
             for pid in target.get("plans", ()):
-                _check(any(row["id"] == identifier for row in board_tasks(self.board(pid), "plan", pid)))
+                try:
+                    board = self.board(pid)
+                except (ValueError, FileNotFoundError) as error:
+                    raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
+                _check(any(row["id"] == identifier for row in board_tasks(board, "plan", pid)))
             if task.get("project"):
                 target["project"] = task["project"]
             return set()
 
         projects: set[str] = set()
         if kind in ("key_result", "objective"):
-            card = self.okr.show(identifier) if kind == "key_result" else dict(self.okr.objective(identifier))
+            try:
+                card = self.okr.show(identifier) if kind == "key_result" else dict(self.okr.objective(identifier))
+            except (ValueError, FileNotFoundError) as error:
+                raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
             _check(not card.get("missingObjective"))
             _check(plan is None or card["planId"] == plan)
             plan = target["plan_id"] = card["planId"]
@@ -222,7 +281,10 @@ class LinkedTargets:
         elif kind == "plan":
             _check(plan is None or plan == identifier)
             plan = target["plan_id"] = identifier
-        board = self.board(require_line(plan, "ID плана"))
+        try:
+            board = self.board(require_line(plan, "ID плана"))
+        except (ValueError, FileNotFoundError) as error:
+            raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
         if board["historical"]:
             target["closed"] = True
             return set()

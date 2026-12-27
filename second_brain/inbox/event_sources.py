@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..core import evidence, state_store, storage
-from ..core.event_calendar import short_date_basis
 from ..core.entry_dates import validate_due
 from ..project_records.api import verify_source
 from ..people.visibility_api import require_shared_sources
@@ -301,8 +300,6 @@ def confirmed_date_basis(
     root: Path, day: str, refs: Sequence[Mapping[str, Any]], basis: Any,
 ) -> dict[str, Any] | None:
     try:
-        if basis is None and not evidence.dated_quote(day, refs):
-            basis = short_date_basis(day, refs)
         evidence.require_event_date(day, refs, basis, root=root)
     except ValueError as exc:
         if basis is not None:
@@ -324,10 +321,8 @@ def confirmed_message_basis(
             basis = next(({"expression": refs[i]["quote"][a:b], "source": i}
                           for i in sorted(same) for (a, b), d in evidence.date_spans(refs[i]["quote"]).items()
                           if d == day), None)
-            if basis is None:
-                # Mask unrelated quotes without changing their positions in the citation list.
-                basis = short_date_basis(day, [r if i in same else {"quote": ""} for i, r in enumerate(refs)])
-        if (not isinstance(basis, dict) or set(basis) != {"expression", "source"}
+        if (not isinstance(basis, dict) or not {"expression", "source"} <= basis.keys()
+                or basis.keys() - {"expression", "source", "span"}
                 or type(basis["source"]) is not int or basis["source"] not in same):
             raise ValueError("Укажите дату с годом из того же материала, что и сообщение.")
         evidence.require_event_date(day, refs, basis, root=root)

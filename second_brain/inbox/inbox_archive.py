@@ -149,7 +149,7 @@ def finish_review(
                     _move(root, incoming, digest, _target(root, incoming, digest), original, live_incoming=live_incoming)
         except (ValueError, OSError) as error:
             # The review is already committed. Keep its receipt available for a retry.
-            return {"check": checked, "archiveIssue": {"path": path, "reason": str(error)}}
+            return {"check": checked, "archiveIssue": {"path": path, "reason": str(error), "reasonCode": "archive_failed"}}
         return {"check": checked}
 
 
@@ -173,5 +173,5 @@ def archive_inbox(root: Path | str, *, apply: bool = False, limit: int = 10) -> 
                 dest = target if keep_copy else original
                 files.append({"path": relative, "archivePath": dest.relative_to(resolved).as_posix()})
             except (OSError, ValueError) as error:
-                errors.append({"path": relative, "reason": str(error)})
+                errors.append({"path": relative, "reason": str(error), "reasonCode": "archive_failed"})
     return {"archived": moved, "files": brief.page(files, limit, 0), "issues": brief.page(errors, limit, 0)}

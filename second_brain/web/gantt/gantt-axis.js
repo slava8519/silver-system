@@ -39,26 +39,25 @@ export function progressText(value) {
   return text + "%";
 }
 
-/** @param {string[]} values @param {string} group @returns {[string, string][]} */
-function statusEntries(values, group) {
-  return values.map(value => [value, group]);
-}
-
-const terminalStatuses = new Map([
-  ...statusEntries(["done", "completed", "complete", "finished", "готово", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена"], "finished"),
-  ...statusEntries(["closed", "закрыто", "закрыт", "закрыта"], "closed"),
-  ...statusEntries(["canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"], "cancelled")
-]);
-
 export function terminalState(row) {
+  const ts = row.terminalState;
+  if (ts && typeof ts === "object") {
+    if (ts.source === "resolution") {
+      if (ts.kind === "cancelled") return {kind: "cancelled", text: uiText("Отменено (вне расчёта ОКР)")};
+      if (ts.kind === "finished") return {kind: "finished", text: uiText("Принято заказчиком (100% в ОКР)")};
+    }
+    if (ts.source === "completed") return {kind: "completion", text: uiText("Завершено")};
+    if (ts.source === "status") {
+      const raw = typeof ts.rawStatus === "string" ? ts.rawStatus : (typeof row.status === "string" ? row.status.trim() : "");
+      return {kind: ts.kind, text: raw ? uiText("Статус в карточке · ") + raw : (ts.text || "")};
+    }
+    return {kind: ts.kind, text: ts.text || ""};
+  }
   const resolution = row.resolution?.status ?? row.resolutionStatus;
-  if (resolution === "cancelled") return {kind:"cancelled", text:uiText("Отменено (вне расчёта ОКР)")};
-  if (dayOf(row.completed) !== null) return {kind:"completion", text:uiText("Завершено")};
-  if (resolution === "accepted_by_stakeholder") return {kind:"finished", text:uiText("Принято заказчиком (100% в ОКР)")};
-  const raw = typeof row.status === "string" ? row.status.trim() : "";
-  const status = raw.toLowerCase().replaceAll("ё", "е").replace(/^[^\p{L}\p{N}]+/u, "").trim();
-  const terminal = terminalStatuses.get(status);
-  return terminal ? {kind:terminal, text:uiText("Статус в карточке · ") + raw} : null;
+  if (resolution === "cancelled") return {kind: "cancelled", text: uiText("Отменено (вне расчёта ОКР)")};
+  if (dayOf(row.completed) !== null) return {kind: "completion", text: uiText("Завершено")};
+  if (resolution === "accepted_by_stakeholder") return {kind: "finished", text: uiText("Принято заказчиком (100% в ОКР)")};
+  return null;
 }
 
 export function upcomingDeadline(row, asOf) {

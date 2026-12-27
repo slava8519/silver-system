@@ -30,8 +30,6 @@ def reuse_catalog(
     fresh_krs: Mapping[str, Mapping[str, Any]],
     prompt_projects_by_id: Mapping[str, Mapping[str, Any]],
     prompt_people_by_id: Mapping[str, Mapping[str, Any]],
-    mentioned_project_ids: set[str],
-    mentioned_person_ids: set[str],
 ) -> tuple[
     dict[str, dict[str, Any]],
     dict[str, dict[str, Any]],
@@ -39,7 +37,7 @@ def reuse_catalog(
     dict[str, dict[str, Any]],
     dict[str, list[dict[str, Any]]],
 ]:
-    """Preserve prior D/P/U/K codes while refreshing live revisions and appending newly mentioned deltas."""
+    """Preserve prior D/P/U/K codes while refreshing live revisions and appending newly added items."""
     fresh_dir_by_id = {str(v["id"]): v for v in fresh_dirs.values()}
     fresh_proj_by_id = {str(v["id"]): v for v in fresh_projects.values()}
     fresh_person_by_id = {str(v["id"]): v for v in fresh_people.values()}
@@ -66,10 +64,8 @@ def reuse_catalog(
 
     delta_projects: list[dict[str, Any]] = []
     next_p = _next_code_num(session_projects, "P")
-    for pid in sorted(mentioned_project_ids - seen_proj_ids):
-        live = fresh_proj_by_id.get(pid)
-        if live is None:
-            continue
+    for pid in sorted(set(fresh_proj_by_id) - seen_proj_ids):
+        live = fresh_proj_by_id[pid]
         code = f"P{next_p}"
         next_p += 1
         d_id = live.get("direction")
@@ -90,10 +86,8 @@ def reuse_catalog(
 
     delta_people: list[dict[str, Any]] = []
     next_u = _next_code_num(session_people, "U")
-    for uid in sorted(mentioned_person_ids - seen_person_ids):
-        live = fresh_person_by_id.get(uid)
-        if live is None:
-            continue
+    for uid in sorted(set(fresh_person_by_id) - seen_person_ids):
+        live = fresh_person_by_id[uid]
         code = f"U{next_u}"
         next_u += 1
         session_people[code] = dict(live)
@@ -122,8 +116,6 @@ def shrink_catalog_for_budget(
     response: dict[str, Any],
     *,
     max_chars: int,
-    mentioned_proj_codes: set[str],
-    mentioned_person_codes: set[str],
 ) -> None:
     """Trim verbose catalog fields in-place when full Window-1 catalog exceeds 55% of max_chars."""
     target = int(max_chars * 0.55)
@@ -153,7 +145,7 @@ def shrink_catalog_for_budget(
     if cat_size() <= target:
         return
 
-    # Pass 2: drop non-essential prose briefs and keep mentioned/team people + bounded KRs
+    # Pass 2: drop non-essential prose briefs and keep owner/team people + deterministic bounded slices
     for d in response.get("directions") or ():
         d.pop("brief", None)
         if "ruleSummary" in d:
@@ -163,7 +155,7 @@ def shrink_catalog_for_budget(
     if "people" in response and len(response["people"]) > 12:
         kept_u = [
             u for u in response["people"]
-            if u["code"] in mentioned_person_codes or u.get("isOwner") or u.get("inOwnerTeam")
+            if u.get("isOwner") or u.get("inOwnerTeam")
         ]
         if len(kept_u) < 12:
             seen_c = {u["code"] for u in kept_u}
@@ -173,21 +165,13 @@ def shrink_catalog_for_budget(
                     seen_c.add(u["code"])
                     if len(kept_u) >= 12:
                         break
+        kept_u = kept_u[:12]
         if len(kept_u) < len(response["people"]):
             response["peopleTotal"] = len(response["people"])
             response["people"] = kept_u
     if "projects" in response and len(response["projects"]) > 12:
-        kept_p = [p for p in response["projects"] if p["code"] in mentioned_proj_codes]
-        seen_p = {p["code"] for p in kept_p}
-        for p in response["projects"]:
-            if len(kept_p) >= 12:
-                break
-            if p["code"] not in seen_p:
-                kept_p.append(p)
-                seen_p.add(p["code"])
-        if len(kept_p) < len(response["projects"]):
-            response["projectsTotal"] = len(response["projects"])
-            response["projects"] = kept_p
+        response["projectsTotal"] = len(response["projects"])
+        response["projects"] = response["projects"][:12]
     if "keyResults" in response and len(response["keyResults"]) > 10:
         response["keyResultsTotal"] = len(response["keyResults"])
         response["keyResults"] = response["keyResults"][:10]

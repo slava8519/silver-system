@@ -35,39 +35,55 @@ class RefreshProjectsTests(unittest.TestCase):
 
     def test_refresh_follows_project_and_evidence_note_into_other_card_folders(self):
         key, original = self.card("Перенесённый проект", "Решили провести замер.")
-        moved = original.rename(self.root / "Notes" / original.name)
         note = storage.create(self.root, "note", "Протокол", "Решили обсудить [[Notes/Перенесённый проект]] на встрече.")
+        # Plain prose in project or linked notes does not auto-extract decisions.
+        self.assertEqual((self.run_refresh()["eventsAdded"], project_updates.read_updates(self.root, key)["total"]), (0, 0))
+        src_note = {"path": note.relative_to(self.root).as_posix(),
+                    "line": storage.read_record(note)["body_start"], "quote": "Решили обсудить"}
+        src_proj = {"path": original.relative_to(self.root).as_posix(),
+                    "line": storage.read_record(original)["body_start"], "quote": "Решили провести замер."}
+        rev = project_updates.read_updates(self.root, key)["revision"]
+        rev = project_updates.write_update(self.root, key, field="event", text="Сверка заметки.",
+                                           sources=[src_note], revision=rev)["revision"]
+        project_updates.write_update(self.root, key, field="event", text="Сверка проекта.",
+                                     sources=[src_proj], revision=rev)
+        moved = original.rename(self.root / "Notes" / original.name)
         note.rename(self.root / "Directions" / note.name)
         first = self.run_refresh()
-        self.assertEqual((first["examined"], first["eventsAdded"], first["issues"]), (1, 2, []))
+        self.assertEqual((first["examined"], first["eventsAdded"], first["issues"]), (1, 0, []))
         saved = project_updates.read_updates(self.root, key)
         self.assertEqual({e["sources"][0]["path"] for e in saved["events"]},
                          {"Directions/Протокол.md", moved.relative_to(self.root).as_posix()})
         self.assertTrue(all(e["sources"][0]["available"] for e in saved["events"]))
-        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
 
-    def test_a_fresh_decision_after_rotation_cites_the_current_project(self):
+    def test_explicit_event_after_rotation_cites_the_current_project(self):
         decision = "Решили печатать карты на матовой бумаге."
         key, path = self.card("Тираж", f"## История статусов\n### 2024-01-10 — образцы\n{decision}\n\n"
                                        f"## Сегодня\n{decision}\n")
         options = dict(as_of="2026-11-28", min_kept=0)
         plan = history_archive.rotate(self.root, key, **options)
         history_archive.rotate(self.root, key, apply=plan["revision"], **options)
-        self.assertEqual(self.run_refresh()["eventsAdded"], 1)
+        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
+        line = path.read_text().splitlines().index(decision) + 1
+        project_updates.write_update(self.root, key, field="event", text=decision,
+                                     sources=[{"path": path.relative_to(self.root).as_posix(),
+                                               "line": line, "quote": decision}],
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
+        self.assertEqual(self.run_refresh()["issues"], [])
         event = project_updates.read_updates(self.root, key)["events"][0]
         self.assertEqual(event["sources"][0]["path"], path.relative_to(self.root).as_posix())
         self.assertEqual(event["sources"][0]["archivePlan"], plan["revision"])
 
-    def test_canonical_state_and_project_decisions_are_citable_and_repeatable(self):
+    def test_canonical_state_and_explicit_status_brief_are_citable_and_repeatable(self):
         key, path = self.card("Тираж", "Решили печатать карты на матовой бумаге.\n\nУтвердили обложку.\n", status="Готов")
         storage.create(self.root, "note", "Посторонний протокол", "Утвердили другое решение.", direction=self.area)
         result = self.run_refresh()
         self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"], result["issues"]),
-                         (1, 2, 1, []))
+                         (1, 0, 1, []))
         shown = project_updates.read_updates(self.root, key)
-        self.assertEqual(shown["total"], 2)
+        self.assertEqual(shown["total"], 0)
         self.assertEqual(shown["brief"]["text"], "Статус — Готов")
-        self.assertTrue(all(e["sources"][0]["available"] for e in [*shown["events"], shown["brief"]]))
+        self.assertTrue(shown["brief"]["sources"][0]["available"])
         before = path.read_bytes()
         self.assertEqual(self.run_refresh()["changed"], 0)
         self.assertEqual(path.read_bytes(), before)
@@ -109,7 +125,7 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertEqual(project_updates.read_updates(self.root, key)["total"], 0)
 
-    def test_hidden_decision_cannot_become_project_brief_or_event(self):
+    def test_prose_in_comments_or_body_never_creates_project_brief_or_event(self):
         hidden = "<!-- Черновик\nРешили заказать черновой тираж.\n-->\n"
         key, path = self.card("Оформление", hidden)
         self.assertEqual(self.run_refresh()["changed"], 0)
@@ -119,33 +135,38 @@ class RefreshProjectsTests(unittest.TestCase):
         visible = "Решили заказать утверждённый тираж."
         record = storage.read_record(path)
         storage.update(self.root, key, record["body"] + "\nСинтаксис комментария начинается с `<!--`.\n" + visible, record["revision"])
-        self.assertEqual(self.run_refresh()["eventsAdded"], 1)
+        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
+        line = path.read_text().splitlines().index(visible) + 1
+        project_updates.write_update(self.root, key, field="event", text=visible,
+                                     sources=[{"path": path.relative_to(self.root).as_posix(),
+                                               "line": line, "quote": visible}],
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
         event, = project_updates.read_updates(self.root, key)["events"]
         self.assertEqual(event["sources"][0]["quote"], visible)
         self.assertTrue(event["sources"][0]["available"])
+        brief_res = self.run_refresh()
+        self.assertEqual((brief_res["eventsAdded"], brief_res["summariesUpdated"], brief_res["changed"]), (0, 1, 1))
         self.assertEqual(self.run_refresh()["changed"], 0)
 
-    def test_tentative_examples_and_duplicates_do_not_block_an_independent_project(self):
+    def test_duplicates_fail_while_independent_project_reorders_and_stays_citable(self):
         _, first = self.card("Дубль", "Решили заказать тираж.")
         copy = first.with_name("Копия.md")
         original = first.read_bytes()
         copy.write_bytes(original)
-        key, path = self.card("Настоящий", "Решили бы перенести тираж.\n\n## Предложения\n"
-                              "Утвердили бюджет.\n### Смета\nСогласовали цены.\n"
-                              "## Пример\nРешили нанять курьера.\n## Итоги\n"
-                              "Решили заказать пробный тираж.\n```md\nРешили изменить макет.\n```\n")
+        key, path = self.card("Настоящий", "## Итоги\nРешили заказать пробный тираж.\n", status="В работе")
         result = self.run_refresh()
-        self.assertEqual((result["examined"], result["changed"], result["eventsAdded"]), (3, 1, 1))
+        self.assertEqual((result["examined"], result["changed"], result["eventsAdded"], result["summariesUpdated"]),
+                         (3, 1, 0, 1))
         self.assertEqual({i["path"] for i in result["issues"]}, {p.relative_to(self.root).as_posix() for p in [first, copy]})
         self.assertEqual(first.read_bytes(), original)
         self.assertEqual(copy.read_bytes(), original)
+        line = path.read_text().splitlines().index("Решили заказать пробный тираж.") + 1
+        project_updates.write_update(self.root, key, field="event", text="Заказан пробный тираж.",
+                                     sources=[{"path": path.relative_to(self.root).as_posix(),
+                                               "line": line, "quote": "Решили заказать пробный тираж."}],
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
         changed = path.rename(path.with_name("Тираж мастерской.md"))
-        changed.write_text(changed.read_text().replace("## Итоги", "## Решения команды\n\nПредисловие."))
-        event, = project_updates.read_updates(self.root, key)["events"]
-        self.assertEqual(event["sources"][0]["quote"], "Решили заказать пробный тираж.")
-        self.assertTrue(event["sources"][0]["available"])
-        self.assertEqual(event["sources"][0]["path"], changed.relative_to(self.root).as_posix())
-        # Reordering the generated sections is independent of the original decision.
+        changed.write_text(changed.read_text().replace("## Итоги\n", "## Итоги\nПредисловие.\n"))
         text = changed.read_text()
         self.assertNotIn("## История сводки проекта", text)
         brief = text.index("## Коротко")
@@ -200,100 +221,79 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertEqual((result["manualPreserved"], result["issues"], result["changed"]), (1, [], 0))
         self.assertEqual(path.read_bytes(), before)
 
-    def test_recorded_agreement_and_explicit_project_link_but_not_a_name_or_two_recipients(self):
-        key, path = self.card("Кабинет", "Для первого запуска согласован вход по одноразовой ссылке.\n"
-                              "Для следующего запуска не согласован срок.\n"
-                              "Для повторного запуска будет согласован другой порядок.\n"
-                              "> Для примера согласован новый цвет.\n")
-        other_key, other = self.card("Поддержка")
-        note = storage.create(self.root, "note", "Совместная встреча",
-                              "Решили проверить [Кабинет](../Projects/Кабинет.md) на стенде.\n"
-                              "Решили проверить проект Поддержка с консультантом.\n"
-                              "Решили созвониться по [Кабинету](../Projects/Кабинет.md) и "
-                              "[Поддержке](../Projects/Поддержка.md).\n", direction=self.area)
+    def test_refresh_does_not_extract_note_links_or_recipient_issues(self):
+        key, path = self.card("Кабинет", "Для первого запуска согласован вход по одноразовой ссылке.\n")
+        other_key, _ = self.card("Поддержка")
+        storage.create(self.root, "note", "Совместная встреча",
+                       "Решили проверить [Кабинет](../Projects/Кабинет.md) на стенде.\n"
+                       "Решили созвониться по [Кабинету](../Projects/Кабинет.md) и "
+                       "[Поддержке](../Projects/Поддержка.md).\n", direction=self.area)
         result = self.run_refresh()
-        self.assertEqual((result["eventsAdded"], result["changed"]), (2, 1))
-        self.assertEqual(result["example"], {"id": key, "path": path.relative_to(self.root).as_posix()})
-        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual((result["eventsAdded"], result["changed"], result["issues"]), (0, 0, []))
         self.assertEqual(project_updates.read_updates(self.root, other_key)["total"], 0)
-        rows = project_updates.read_updates(self.root, key)["events"]
-        self.assertEqual({e["text"] for e in rows}, {"«Решили проверить Кабинет на стенде.»",
-                         "«Для первого запуска согласован вход по одноразовой ссылке.»"})
-        self.assertTrue(all(e["sources"][0]["available"] for e in rows))
-        renamed = note.rename(note.with_name("Протокол.md"))
-        before = path.read_bytes()
-        self.assertEqual(self.run_refresh()["changed"], 0)
-        self.assertEqual(path.read_bytes(), before)
-        rows = project_updates.read_updates(self.root, key)["events"]
-        self.assertTrue(any(e["sources"][0]["available"] and e["sources"][0]["path"]
-                            == renamed.relative_to(self.root).as_posix() for e in rows))
-        moved = path.rename(path.with_name("Кабинет поддержки.md"))
-        renamed.write_text(renamed.read_text().replace("Кабинет.md", "Кабинет%20поддержки.md"))
-        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
-        self.assertEqual(project_updates.read_updates(self.root, key)["total"], 2)
+        self.assertEqual(project_updates.read_updates(self.root, key)["total"], 0)
 
-    def test_unique_wikilink_targets_and_confirmed_negative_decision(self):
-        key, _ = self.card("Тираж", "Решение: пока не принято.\nРешение: возможно сменим шрифт.\nРешили не переносить выпуск.")
+    def test_wikilink_prose_is_ignored_by_refresh_projects(self):
+        key, _ = self.card("Тираж", "Решение: пока не принято.\nРешили не переносить выпуск.")
         other, _ = self.card("Архив")
-        storage.create(self.root, "note", "Архив", "Решили изучить смету.", direction=self.area)
         storage.create(self.root, "note", "Совет", "Решили проверить [[Projects/Тираж|журнал]] в пятницу.\n"
                        "Утвердили цену для [[Тираж]].\nРешили изменить [[Архив]].", direction=self.area)
         result = self.run_refresh()
-        self.assertEqual((result["changed"], result["eventsAdded"]), (1, 3))
-        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual((result["changed"], result["eventsAdded"], result["issues"]), (0, 0, []))
         self.assertEqual(project_updates.read_updates(self.root, other)["total"], 0)
-        result = project_updates.read_updates(self.root, key)
-        self.assertEqual({e["text"] for e in result["events"]}, {"«Решили проверить журнал в пятницу.»",
-                         "«Утвердили цену для Тираж.»", "«Решили не переносить выпуск.»"})
-        self.assertEqual(self.run_refresh()["changed"], 0)
+        self.assertEqual(project_updates.read_updates(self.root, key)["total"], 0)
 
-    def test_first_refresh_keeps_markdown_source_labels_on_the_original_line(self):
-        _, path = self.card("Поставка", "Цель — выпустить карту.\n\nДля первого запуска согласован вход по ссылке.")
+    def test_first_refresh_keeps_markdown_source_labels_and_crlf(self):
+        _, path = self.card("Поставка", "Цель — выпустить карту.\n\nПодготовка.\n", status="Готов")
         original = path.read_bytes().replace(b"schema_version: 1", b"schema_version: 1 # owner setting")
         path.write_bytes(original.replace(b"\n", b"\r\n"))
-        fact = "Для первого запуска согласован вход по ссылке."
-        number = path.read_text().splitlines().index(fact) + 1
+        number = next(i for i, line in enumerate(path.read_text().splitlines(), 1) if line.startswith("status:"))
         result = self.run_refresh()
-        self.assertEqual((result["eventsAdded"], result["summariesUpdated"], result["issues"]), (1, 1, []))
+        self.assertEqual((result["eventsAdded"], result["summariesUpdated"], result["issues"]), (0, 1, []))
         current = path.read_bytes()
         lines = current.decode().splitlines()
-        self.assertEqual(lines[number - 1], fact)
         footers = [line for line in lines if line.startswith("[Источник, строка ")]
-        self.assertEqual(len(footers), 2)
-        self.assertTrue(all(line.startswith(f"[Источник, строка {number}]") for line in footers))
+        self.assertEqual(len(footers), 1)
+        self.assertTrue(footers[0].startswith(f"[Источник, строка {number}]"))
         self.assertIn(b"schema_version: 1 # owner setting", current)
         self.assertNotIn(b"\n", current.replace(b"\r\n", b""))
         self.assertEqual(self.run_refresh()["changed"], 0)
         self.assertEqual(path.read_bytes(), current)
 
     def test_processed_sources_and_summary_survive_properties_rewrites_and_event_edits(self):
-        edited = "Решили сохранить макет."
-        removed = "Решили заказать тираж."
+        edited = "Сохранить макет."
+        removed = "Заказать тираж."
+        note = storage.create(self.root, "note", "Протокол макета", edited + "\n" + removed, direction=self.area)
+        first_line = storage.read_record(note)["body_start"]
+        rel = note.relative_to(self.root).as_posix()
         for legacy in ("", "standalone", "inline"):
             with self.subTest(legacy=legacy):
-                key, path = self.card("Макет " + (legacy or "новый"), edited + "\n" + removed, status="Готов")
-                self.assertEqual(self.run_refresh()["eventsAdded"], 2)
+                key, path = self.card("Макет " + (legacy or "новый"), status="Готов")
+                rev = project_updates.read_updates(self.root, key)["revision"]
+                for idx, text in enumerate((edited, removed)):
+                    rev = project_updates.write_update(self.root, key, field="event", text=text,
+                                                       sources=[{"path": rel, "line": first_line + idx, "quote": text}],
+                                                       revision=rev)["revision"]
+                self.assertEqual(self.run_refresh()["summariesUpdated"], 1)
                 raw = path.read_text()
                 self.assertNotIn("<!-- brain-project-refresh:", raw)
                 if legacy:
-                    from second_brain.core import state_store
                     saved_state = state_store.read_state(self.root, "project", key)
                     state = saved_state["refreshState"]
                     delete_state(self.root, "project", key)
                     if "entries" in saved_state:
                         state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
-                    marks = ["# project-refresh-event " + k for k in state["events"]]
-                    marks.append("# project-refresh-brief " + state["brief"])
+                    marks = ["# project-refresh-event " + "0" * 64, "# project-refresh-brief " + state["brief"]]
                     raw = raw.replace("schema_version: 1", "schema_version: 1"
                         + (("\n" + "\n".join(marks)) if legacy == "standalone" else ("  " + "  ".join(marks))))
                     path.write_text(raw)
                     result = self.run_refresh()
                     self.assertEqual((result["changed"], result["eventsAdded"], result["summariesUpdated"]), (1, 0, 0))
                 rows = path.read_text().splitlines(keepends=True)
-                index = next(i for i, line in enumerate(rows) if line.strip() == "«" + removed + "»")
+                index = next(i for i, line in enumerate(rows) if line.strip() == removed)
                 stop = index + 2 if index + 1 < len(rows) and rows[index + 1].strip() else index + 1
                 del rows[index - 1:stop]
-                raw = "".join(rows).replace("«" + edited + "»\n", "Владелец уточнил решение.\n")
+                raw = "".join(rows).replace(edited + "\n", "Владелец уточнил решение.\n")
                 raw = re.sub(r"^# project-refresh-.*\n|  # project-refresh-(?:event|brief) [a-f0-9]{64}", "", raw, flags=re.M)
                 path.write_text(raw)
                 current = storage.read_record(path)
@@ -307,18 +307,28 @@ class RefreshProjectsTests(unittest.TestCase):
                 self.assertEqual(self.run_refresh()["changed"], 0)
                 self.assertEqual(path.read_bytes(), before)
 
-    def test_later_local_decisions_keep_source_labels_and_refresh_in_one_pass(self):
-        from second_brain.core import state_store
-        key, path = self.card("Палитра", "Решили заказать обложку.", status="Готов")
+    def test_explicit_events_keep_source_labels_across_note_edits(self):
+        key, path = self.card("Палитра", "Обложка заказана.", status="Готов")
         self.run_refresh()
-        decisions = ["2026-11-19. Решили заказать оттиск.", "2026-11-20. Решили заказать переплёт."]
+        decisions = ["2026-11-19. Заказан оттиск.", "2026-11-20. Заказан переплёт."]
         path.write_text(path.read_text() + "\n## Заметки\n" + "\n".join(decisions) + "\n")
-        report = self.run_refresh()
-        self.assertEqual((report["eventsAdded"], report["issues"]), (2, []))
+        self.assertEqual(self.run_refresh()["eventsAdded"], 0)
+        rel = path.relative_to(self.root).as_posix()
+        lines_before = path.read_text().splitlines()
+        rev = project_updates.read_updates(self.root, key)["revision"]
+        for d, quote in (("2026-11-19", decisions[0]), ("2026-11-20", decisions[1])):
+            rev = project_updates.write_update(self.root, key, field="event", text=quote, date=d,
+                                               sources=[{"path": rel, "line": lines_before.index(quote) + 1, "quote": quote}],
+                                               revision=rev)["revision"]
+        path.write_text(path.read_text().replace("## Заметки\n", "## Заметки\nВводная строка.\n"))
+        project_updates.write_update(self.root, key, field="event", text="Добавили ручную заметку.",
+                                     actor="manual", revision=project_updates.read_updates(self.root, key)["revision"])
         lines = path.read_text().splitlines()
         page = project_updates.read_updates(self.root, key)
         entries_state = state_store.read_state(self.root, "project", key)["entries"]
         for event in page["events"]:
+            if not event["sources"]:
+                continue
             source, = event["sources"]
             original = lines.index(source["quote"]) + 1
             meta = entries_state[event["entryId"]]
@@ -331,8 +341,12 @@ class RefreshProjectsTests(unittest.TestCase):
 
     def test_migration_corrects_old_source_labels_when_no_new_decision_is_needed(self):
         key, path = self.card("Переплёт", "## Журнал\nРешили утвердить макет.", status="Готов")
+        rel = path.relative_to(self.root).as_posix()
+        num = path.read_text().splitlines().index("Решили утвердить макет.") + 1
+        project_updates.write_update(self.root, key, field="event", text="Утвердили макет.",
+                                     sources=[{"path": rel, "line": num, "quote": "Решили утвердить макет."}],
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
         self.run_refresh()
-        from second_brain.core import state_store
         raw = path.read_text()
         self.assertNotIn("<!-- brain-project-refresh:", raw)
         saved_state = state_store.read_state(self.root, "project", key)
@@ -340,7 +354,7 @@ class RefreshProjectsTests(unittest.TestCase):
         delete_state(self.root, "project", key)
         if "entries" in saved_state:
             state_store.write_domains(self.root, "project", key, {"entries": saved_state["entries"]})
-        marks = ["# project-refresh-event " + k for k in state["events"]] + ["# project-refresh-brief " + state["brief"]]
+        marks = ["# project-refresh-event " + "0" * 64, "# project-refresh-brief " + state["brief"]]
         # A previous release wrote its marker in YAML and an edit moved the cited passage.
         path.write_text(raw.replace("schema_version: 1", "schema_version: 1  " + "  ".join(marks))
                         .replace("## Журнал\n", "## Журнал\nПояснение владельца.\n"))
@@ -397,16 +411,22 @@ class RefreshProjectsTests(unittest.TestCase):
         self.assertFalse(updated["sources"][0]["available"])
         self.assertEqual(state_store.read_state(self.root, "project", key)["entries"][updated["entryId"]], saved_meta)
 
-    def test_bad_date_in_linked_note_leaves_other_decisions_and_summary_available(self):
-        key, path = self.card("Поставка", status="Готов")
-        note = storage.create(self.root, "note", "Протокол",
-            "2026-02-30. Решили заказать [[Поставка]].\n2026-11-20. Решили согласовать [[Поставка]].")
+    def test_damaged_sibling_project_leaves_other_project_summary_and_events_available(self):
+        key, path = self.card("Поставка")
+        note = storage.create(self.root, "note", "Протокол", "2026-11-20. Согласовали [[Поставка]].")
+        project_updates.write_update(self.root, key, field="event", text="Согласовали поставку.", date="2026-11-20",
+                                     sources=[{"path": note.relative_to(self.root).as_posix(),
+                                               "line": storage.read_record(note)["body_start"],
+                                               "quote": "2026-11-20. Согласовали [[Поставка]]."}],
+                                     revision=project_updates.read_updates(self.root, key)["revision"])
+        _, damaged = self.card("Сломанный")
+        damaged.write_text(damaged.read_text().replace("schema_version: 1", "schema_version: 9"))
         result = self.run_refresh()
-        self.assertEqual((result["eventsAdded"], result["summariesUpdated"]), (1, 1))
+        self.assertEqual((result["eventsAdded"], result["summariesUpdated"]), (0, 1))
         issue, = result["issues"]
-        self.assertEqual(issue["path"], note.relative_to(self.root).as_posix())
-        self.assertIn(f"Строка {storage.read_record(note)['body_start']}", issue["reason"])
+        self.assertEqual(issue["path"], damaged.relative_to(self.root).as_posix())
         self.assertEqual(project_updates.read_updates(self.root, key)["events"][0]["date"], "2026-11-20")
+        self.assertEqual(project_updates.read_updates(self.root, key)["brief"]["text"], "Согласовали поставку.")
         self.assertEqual(self.run_refresh()["changed"], 0)
 
     def test_inbox_field_changes_stay_outside_handwritten_project_sections(self):

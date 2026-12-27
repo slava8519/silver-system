@@ -1,43 +1,29 @@
 import {uiText} from "./i18n.js";
 
-// Python uses a word boundary after a letter. JS \b only recognizes ASCII word characters.
-const END = "(?![\\p{L}\\p{N}_])";
-const PREFIX = "^[^\\p{L}\\p{N}]*";
-
-const CANCELLED_RE = new RegExp(
-  `${PREFIX}(?:cancelled|canceled|отмен[её]н[аоы]?|отмена)${END}`,
-  "iu",
-);
-const DONE_RE = new RegExp(
-  `${PREFIX}(?:done|completed|complete|finished|closed|archived|заверш[её]н[аоы]?|закрыт[аоы]?|выполнен[аоы]?|сдан[аоы]?|в\\s+архиве|архив)${END}`,
-  "iu",
-);
-const ON_HOLD_RE = new RegExp(
-  `${PREFIX}(?:on[\\s_-]*hold|hold|paused?|frozen|deferred|postponed|blocked|на\\s+паузе|пауза|заморожен[аоы]?|приостановлен[аоы]?|отложен[аоы]?|заблокирован[аоы]?|на\\s+удержании)${END}`,
-  "iu",
-);
-const PLANNED_RE = new RegExp(
-  `${PREFIX}(?:planned|idea|draft|backlog|proposed|идея|планируется|в\\s+планах|черновик|бэклог)${END}`,
-  "iu",
-);
+const CANONICAL_STATUS_GROUPS = Object.freeze({
+  active: "active",
+  planned: "planned",
+  on_hold: "on_hold",
+  done: "done",
+  cancelled: "cancelled",
+  unknown: "unknown",
+});
 
 const SORT_RANK = Object.freeze({
   active: 0,
   planned: 1,
   on_hold: 2,
-  done: 3,
-  cancelled: 4,
+  unknown: 3,
+  done: 4,
+  cancelled: 5,
 });
 
 export function projectStatusGroup(status) {
   if (typeof status !== "string") return "active";
   const text = status.trim();
   if (!text) return "active";
-  if (CANCELLED_RE.test(text)) return "cancelled";
-  if (DONE_RE.test(text)) return "done";
-  if (ON_HOLD_RE.test(text)) return "on_hold";
-  if (PLANNED_RE.test(text)) return "planned";
-  return "active";
+  const key = text.toLowerCase();
+  return Object.hasOwn(CANONICAL_STATUS_GROUPS, key) ? CANONICAL_STATUS_GROUPS[key] : "unknown";
 }
 
 export function planStatusGroup(plan) {

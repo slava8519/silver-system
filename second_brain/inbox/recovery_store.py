@@ -11,8 +11,14 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from ..core import storage
+from ..core import state_store, storage
+from ..core.markers import format_marker, parse_markup
+from ..core.originals import original_path
+from ..core.receipts import BATCH_MARKER, load_receipt_state, receipt_bytes, receipt_path
+from ..core.types import REASON_CODES, RETRYABLE_REASON_CODES, TERMINAL_TECH_REASON_CODES, TRIAGE_KINDS
 from ..people.visibility_api import StagedSources, staged_visibility as staged_visibility
+from ..project_records.api import load_entries_state, load_stream_card
+from . import inbox_core, receipt_authors
 
 Row = dict[str, Any]
 Images = dict[str, bytes]
@@ -305,7 +311,328 @@ def reverse(root: Path, request: str, revision: str) -> Row:
             raise storage.ConflictError("Проверьте версию квитанции поправки.")
         return result
     doc, rows = _undo_rows(root, request, revision)
+    delete_reasons = {
+        target: "undo_inbox_consume"
+        for target, _, after in rows
+        if after is None and target.relative_to(root).parts[:3] in (
+            ("Settings", "State", "receipts"), ("Settings", "State", "history_links"),
+        )
+    }
     marker = {"schema": 1, "requestId": request, "reverses": revision, "at": _stamp(), "actor": "ai"}
     rows.append((path, None, encode(marker)))
-    storage.publish_transaction(root, paired_rows(root, rows, doc.get("pairs", {})))
+    storage.publish_transaction(
+        root, paired_rows(root, rows, doc.get("pairs", {})), reasons=delete_reasons or None,
+    )
     return receipt(root, request)
+
+
+_TRIAGE_ACTION_KEYS = frozenset({
+    "kind", "reason", "id", "source_id", "mode", "close",
+    "reason_code", "triage_kind", "card_id", "entry_id", "event_id",
+})
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_TRIAGE_ID_RE = re.compile(r"^[0-9a-f]{64}:[0-9a-f]{20}$")
+
+
+def _validate_triage_action(action: Row) -> tuple[str, str | None, bool, str | None, str | None]:
+    if action.keys() - _TRIAGE_ACTION_KEYS:
+        raise ValueError("Указаны неподдерживаемые поля для восстановления triage.")
+    triage_id = action.get("id")
+    source_id = action.get("source_id")
+    if triage_id is not None and (not isinstance(triage_id, str) or not _TRIAGE_ID_RE.fullmatch(triage_id)):
+        raise ValueError("Укажите корректный ID элемента triage.")
+    if source_id is not None and (not isinstance(source_id, str) or not _HEX64.fullmatch(source_id)):
+        raise ValueError("Укажите корректный ID источника.")
+    if triage_id is None and source_id is None:
+        raise ValueError("Укажите id или source_id для восстановления triage.")
+    if triage_id is not None and source_id is not None and triage_id.split(":")[0] != source_id:
+        raise ValueError("ID элемента triage не соответствует source_id.")
+    mode = action.get("mode")
+    if mode is not None and mode not in ("reclassify", "close"):
+        raise ValueError("Для mode укажите reclassify или close.")
+    close = action.get("close", False)
+    if type(close) is not bool:
+        raise ValueError("Для close укажите логическое значение.")
+    if mode == "close":
+        close = True
+    elif mode == "reclassify" and close:
+        raise ValueError("Нельзя одновременно указать mode='reclassify' и close=True.")
+    reason_code = action.get("reason_code")
+    if reason_code is not None and (not isinstance(reason_code, str) or reason_code not in REASON_CODES):
+        raise ValueError("Укажите допустимый reason_code.")
+    triage_kind = action.get("triage_kind")
+    if triage_kind is not None and (not isinstance(triage_kind, str) or triage_kind not in TRIAGE_KINDS):
+        raise ValueError("Укажите допустимый triage_kind.")
+    for key in ("card_id", "entry_id", "event_id"):
+        val = action.get(key)
+        if val is not None and (not isinstance(val, str) or not val.strip() or val.splitlines() != [val]):
+            raise ValueError(f"Укажите корректное строковое поле {key}.")
+    digest_id = source_id or str(triage_id).split(":")[0]
+    return digest_id, triage_id, close, reason_code, triage_kind
+
+
+def _verify_close_eligible(
+    root: Path, digest_id: str, jobs: dict[str, dict[str, Any]], orig_action: Row,
+    step: Row, resolved_code: str, action: Row,
+) -> None:
+    if resolved_code in TERMINAL_TECH_REASON_CODES or bool(step.get("retryStopped")):
+        return
+    act_kind = orig_action.get("kind")
+    line = orig_action.get("line")
+    quote = orig_action.get("quote")
+    for job in jobs.values():
+        if not job.get("done"):
+            continue
+        for idx, done_step in job.get("steps", {}).items():
+            if done_step.get("kind") == act_kind and idx < len(job.get("actions", [])):
+                done_act = job["actions"][idx]
+                if done_act.get("line") == line and done_act.get("quote") == quote:
+                    if act_kind in inbox_core.PROJECT_ACTIONS and done_act.get("project") != orig_action.get("project"):
+                        continue
+                    if act_kind in inbox_core.DIRECTION_ACTIONS and done_act.get("direction") != orig_action.get("direction"):
+                        continue
+                    return
+    if act_kind in (*inbox_core.PROJECT_ACTIONS, *inbox_core.DIRECTION_ACTIONS):
+        target_id = action.get("card_id") or orig_action.get("project") or orig_action.get("direction")
+        if not isinstance(target_id, str) or not target_id.strip():
+            raise storage.ConflictError("Отсутствует адресат технического шага.")
+        try:
+            _, _, card, _ = load_stream_card(root, target_id)
+        except FileNotFoundError:
+            return
+        if act_kind in ("project_event", "direction_event", "direction_desk"):
+            entries = load_entries_state(root, card)
+            field = "desk" if act_kind == "direction_desk" else "event"
+            expected_text = orig_action.get("text") or quote
+            entry_id = action.get("entry_id")
+            if entry_id is not None:
+                entry = entries.get(entry_id)
+                if (entry and entry.get("field") == field
+                        and any((r.get("id"), r.get("line"), r.get("quote")) == (digest_id, line, quote)
+                                for r in entry.get("sources", ()))):
+                    return
+            elif any(
+                e.get("field") == field and e.get("textSnapshot") == expected_text
+                and any((r.get("id"), r.get("line"), r.get("quote")) == (digest_id, line, quote)
+                        for r in e.get("sources", ()))
+                for e in entries.values()
+            ):
+                return
+    raise storage.ConflictError(
+        "Технический шаг нельзя закрыть без подтверждения применённого результата или неустранимого сбоя."
+    )
+
+
+def _write_triage_updates(
+    root: Path, digest_id: str, r_path: Path, raw: bytes, state_data: dict[str, Any] | None,
+    step_updates: dict[tuple[str, int], Row], close_jobs: list[tuple[str, str, str, str]],
+    audit_rows: list[Row],
+) -> None:
+    raw_lines = raw.decode("utf-8").splitlines(keepends=True)
+    legacy_events: list[dict[str, Any]] = []
+    legacy_step_lines: dict[tuple[str, int], tuple[int, int]] = {}
+    for line_idx, line_str in enumerate(raw_lines):
+        stripped = line_str.rstrip("\r\n")
+        if stripped.startswith(BATCH_MARKER):
+            ev = parse_markup(stripped, BATCH_MARKER)
+            ev_pos = len(legacy_events)
+            legacy_events.append(ev)
+            if ev.get("op") == "step" and isinstance(ev.get("job"), str) and type(ev.get("index")) is int:
+                legacy_step_lines[ev["job"], ev["index"]] = (line_idx, ev_pos)
+
+    has_state_events = state_data is not None and isinstance(state_data.get("events"), list)
+    state_events: list[dict[str, Any]] = list(state_data["events"]) if has_state_events else []  # type: ignore[index]
+    mirrored = bool(
+        legacy_events and state_events and len(state_events) >= len(legacy_events)
+        and state_events[:len(legacy_events)] == legacy_events
+    )
+
+    md_changed = False
+    state_events_changed = False
+    for (job_name, step_idx), new_result in step_updates.items():
+        if (job_name, step_idx) in legacy_step_lines:
+            line_idx, ev_pos = legacy_step_lines[job_name, step_idx]
+            old_line = raw_lines[line_idx]
+            eol = old_line[len(old_line.rstrip("\r\n")):]
+            updated_ev = {**legacy_events[ev_pos], "result": new_result}
+            raw_lines[line_idx] = format_marker(BATCH_MARKER, updated_ev) + eol
+            md_changed = True
+            if mirrored:
+                state_events[ev_pos] = updated_ev
+                state_events_changed = True
+        else:
+            for ev in state_events:
+                if ev.get("op") == "step" and ev.get("job") == job_name and ev.get("index") == step_idx:
+                    ev["result"] = new_result
+                    state_events_changed = True
+                    break
+
+    for q_id, job_path, src_path, resolved_code in close_jobs:
+        state_events.extend([
+            {"op": "begin", "job": q_id, "path": job_path, "source_path": src_path,
+             "actions": [{"kind": "context", "line": 0, "quote": ""}], "recovery": True},
+            {"op": "step", "job": q_id, "index": 0,
+             "result": {"kind": "context", "line": 0, "quote": "",
+                        "recoveredFromTriage": q_id, "reasonCode": resolved_code}},
+            {"op": "end", "job": q_id},
+        ])
+        state_events_changed = True
+
+    if md_changed:
+        storage.replace_bytes(r_path, raw, "".join(raw_lines).encode("utf-8"))
+    if audit_rows or state_events_changed:
+        existing_rec = list((state_data or {}).get("triageRecoveries", []))
+        if not isinstance(existing_rec, list):
+            raise storage.ConflictError("Повреждён журнал восстановления triage.")
+        updates: dict[str, Any] = {"triageRecoveries": [*existing_rec, *audit_rows]}
+        if state_events_changed:
+            updates["events"] = state_events
+        state_store.write_domains(root, "receipt", digest_id, updates)
+    inbox_core.read_journal(r_path.read_bytes(), digest_id, root=root)
+
+
+def recover_triage(root: Path, action: Row) -> Row:
+    """Preview/stage recovery for legacy open triage items without touching owner questions."""
+    digest_id, triage_id, close, reason_code, triage_kind = _validate_triage_action(action)
+    r_path = receipt_path(root, digest_id)
+    raw = receipt_bytes(r_path, digest_id)
+    if raw is None:
+        raise storage.ConflictError("Квитанция разбора для восстановления triage не найдена.")
+    try:
+        orig = original_path(root, digest_id)
+        if orig.is_symlink() or not orig.is_file() or inbox_core.file_digest(orig)[0] != digest_id:
+            raise storage.ConflictError("Архивный оригинал отсутствует или повреждён.")
+    except (FileNotFoundError, OSError, ValueError) as error:
+        raise storage.ConflictError("Архивный оригинал отсутствует или повреждён.") from error
+
+    state_data = load_receipt_state(root, digest_id)
+    jobs, questions = inbox_core.read_journal(raw, digest_id, root=root)
+    if state_data and "authorCorrections" in state_data:
+        receipt_authors.clarification_authors(root, digest_id)
+
+    step_index: dict[str, tuple[str, dict[str, Any], int, dict[str, Any]]] = {}
+    for job_name, job in jobs.items():
+        actions_list = job.get("actions")
+        if not isinstance(actions_list, list):
+            raise storage.ConflictError("Повреждён список действий журнала разбора.")
+        for idx, step in job.get("steps", {}).items():
+            if step.get("kind") != "triage":
+                continue
+            if not job.get("done"):
+                raise storage.ConflictError("Незавершённый пакет разбора нельзя восстанавливать автоматически.")
+            if type(idx) is not int or not 0 <= idx < len(actions_list) or not isinstance(actions_list[idx], dict):
+                raise storage.ConflictError("В журнале отсутствует исходное действие для элемента triage.")
+            if step.get("id") != inbox_core.question_id(digest_id, job_name, idx):
+                raise storage.ConflictError("Идентификатор элемента triage не совпадает с журналом.")
+            step_index[step["id"]] = (job_name, job, idx, step)
+
+    if triage_id is not None:
+        if triage_id not in step_index:
+            raise storage.ConflictError("Указанный элемент triage не найден в журнале.")
+        q_obj = questions.get(triage_id)
+        if q_obj is None or q_obj.get("status") != "open" or triage_id in jobs:
+            raise storage.ConflictError("Этот элемент triage уже закрыт или имеет ответ владельца.")
+        targets = [step_index[triage_id]]
+    else:
+        open_qs = [q for q in questions.values() if q.get("status") == "open" and q["id"] not in jobs]
+        if not open_qs:
+            return {"sourceId": digest_id, "changed": False, "technicalCount": 0, "ownerQuestionCount": 0, "items": []}
+        for q in open_qs:
+            if q["id"] not in step_index:
+                raise storage.ConflictError("Открытый элемент triage не связан с шагом журнала.")
+        targets = [step_index[q["id"]] for q in open_qs]
+
+    step_updates: dict[tuple[str, int], Row] = {}
+    close_jobs: list[tuple[str, str, str, str]] = []
+    audit_rows: list[Row] = []
+    result_items: list[Row] = []
+    tech_count = 0
+    owner_count = 0
+    stamp = _stamp()
+
+    for job_name, job, idx, step in targets:
+        orig_action = job["actions"][idx]
+        q_id = step["id"]
+        if orig_action.get("kind") == "triage":
+            if (step.get("triageKind") == "technical" or step.get("reasonCode") is not None
+                    or step.get("retryable") is True):
+                raise storage.ConflictError("Несогласованное состояние явного вопроса владельца.")
+            if triage_id is not None or close or triage_kind == "technical" or reason_code is not None:
+                raise storage.ConflictError("Явный вопрос владельца нельзя закрыть или перевести в техническую ошибку.")
+            owner_count += 1
+            result_items.append({
+                "id": q_id, "triageKind": "owner_question", "reasonCode": None,
+                "retryable": False, "closed": False, "changed": False,
+            })
+            continue
+
+        if triage_kind == "owner_question":
+            raise storage.ConflictError("Технический сбой шага нельзя перевести в вопрос владельцу.")
+        if "reasonCode" in step:
+            stored_code = step["reasonCode"]
+            if not isinstance(stored_code, str) or stored_code not in REASON_CODES:
+                raise storage.ConflictError("Некорректный reasonCode у технического элемента triage.")
+            if reason_code is not None and reason_code != stored_code:
+                raise storage.ConflictError("Указанный reason_code противоречит сохранённому коду шага.")
+            resolved_code = stored_code
+        else:
+            legacy_code = inbox_core.retry_code(orig_action, str(step.get("reason") or ""))
+            if reason_code is not None:
+                if legacy_code is not None and legacy_code != reason_code:
+                    raise storage.ConflictError("Указанный reason_code противоречит исходной причине технического сбоя.")
+                resolved_code = reason_code
+            elif legacy_code is not None:
+                resolved_code = legacy_code
+            else:
+                resolved_code = "storage_error" if step.get("line") == 0 else "invalid_value"
+        retry_stopped = bool(step.get("retryStopped"))
+        resolved_retryable = False if retry_stopped else (resolved_code in RETRYABLE_REASON_CODES)
+        if close:
+            _verify_close_eligible(root, digest_id, jobs, orig_action, step, resolved_code, action)
+
+        needs_reclassify = (
+            step.get("triageKind") != "technical"
+            or step.get("reasonCode") != resolved_code
+            or step.get("retryable") is not resolved_retryable
+        )
+        if needs_reclassify:
+            fp = step.get("actionFingerprint") or inbox_core.action_fingerprint([orig_action])
+            step_updates[job_name, idx] = {
+                **step,
+                "triageKind": "technical",
+                "reasonCode": resolved_code,
+                "retryable": resolved_retryable,
+                "rootTriageId": step.get("rootTriageId") or q_id,
+                "actionFingerprint": fp,
+            }
+        if close:
+            close_jobs.append((q_id, job["path"], job["source_path"], resolved_code))
+        item_changed = needs_reclassify or close
+        if item_changed:
+            audit_rows.append({
+                "id": q_id, "mode": "close" if close else "reclassify",
+                "triageKind": "technical", "reasonCode": resolved_code,
+                "retryable": resolved_retryable, "closed": close,
+                "reason": action["reason"], "actor": "ai", "updated": stamp,
+            })
+        tech_count += 1
+        result_items.append({
+            "id": q_id, "triageKind": "technical", "reasonCode": resolved_code,
+            "retryable": resolved_retryable, "closed": close, "changed": item_changed,
+        })
+
+    if step_updates or close_jobs or audit_rows:
+        _write_triage_updates(root, digest_id, r_path, raw, state_data, step_updates, close_jobs, audit_rows)
+
+    changed = any(item["changed"] for item in result_items)
+    summary: Row = {
+        "sourceId": digest_id, "changed": changed,
+        "technicalCount": tech_count, "ownerQuestionCount": owner_count, "items": result_items,
+    }
+    if triage_id is not None and len(result_items) == 1:
+        only = result_items[0]
+        summary.update(
+            id=only["id"], triageKind=only["triageKind"], reasonCode=only["reasonCode"],
+            retryable=only["retryable"], closed=only["closed"],
+        )
+    return summary

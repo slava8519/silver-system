@@ -102,6 +102,12 @@ _TEMPLATE_LINK_LINE = re.compile(
 )
 
 
+def _value_at(message: str, line: int) -> ValueError:
+    err = ValueError(message)
+    setattr(err, "line", line)
+    return err
+
+
 def issue_parts(record: Row, *, root: Path | None = None, prepared: Sources | None = None) -> tuple[str, str, str, Sources]:
     """Separate authored text from the exact stored Markdown of the evidence appendix."""
     lines = record["body"].splitlines(keepends=True)
@@ -136,11 +142,11 @@ def issue_parts(record: Row, *, root: Path | None = None, prepared: Sources | No
             line = raw.rstrip("\r\n")
             if line == FOOTER:
                 if start is not None:
-                    raise ValueError(f"Раздел оснований выпуска открыт повторно, строка {first + index}.")
+                    raise _value_at(f"Раздел оснований выпуска открыт повторно, строка {first + index}.", first + index)
                 start = index
             elif line == END:
                 if start is None or end is not None:
-                    raise ValueError(f"Лишняя закрывающая отметка раздела оснований, строка {first + index}.")
+                    raise _value_at(f"Лишняя закрывающая отметка раздела оснований, строка {first + index}.", first + index)
                 end = index
             elif start is not None and end is None and line.startswith(SOURCE):
                 try:
@@ -149,12 +155,12 @@ def issue_parts(record: Row, *, root: Path | None = None, prepared: Sources | No
                     source = json.loads(line[len(SOURCE):-4])
                     report_sources.validate_saved(source)
                 except ValueError as error:
-                    raise ValueError(f"Повреждена запись основания выпуска, строка {first + index}.") from error
+                    raise _value_at(f"Повреждена запись основания выпуска, строка {first + index}.", first + index) from error
                 saved.append(source)
         if start is None:
             return record["body"], "", "", saved
         if end is None:
-            raise ValueError(f"В выпуске не закрыт раздел оснований, строка {first + start}.")
+            raise _value_at(f"В выпуске не закрыт раздел оснований, строка {first + start}.", first + start)
         return "".join(lines[:start]), "".join(lines[start:end + 1]), "".join(lines[end + 1:]), saved
 
     # Pure CommonMark mode: detect managed template link + optional ## Основания выпуска / ## Supporting evidence.

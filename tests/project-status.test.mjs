@@ -12,31 +12,27 @@ import {
   statusFilterOptions,
 } from "../second_brain/web/shared/project-status.js";
 
-test("projectStatusGroup classifies canonical EN, RU, emoji-prefixed, blank, and custom project statuses", () => {
+test("projectStatusGroup classifies canonical codes and blank statuses, leaving free-form text unknown", () => {
   assert.equal(projectStatusGroup(null), "active");
   assert.equal(projectStatusGroup(""), "active");
   assert.equal(projectStatusGroup("active"), "active");
-  assert.equal(projectStatusGroup("В работе"), "active");
-  assert.equal(projectStatusGroup("На согласовании"), "active");
   assert.equal(projectStatusGroup("planned"), "planned");
-  assert.equal(projectStatusGroup("Идея"), "planned");
-  assert.equal(projectStatusGroup("В планах"), "planned");
   assert.equal(projectStatusGroup("on_hold"), "on_hold");
-  assert.equal(projectStatusGroup("На паузе"), "on_hold");
-  assert.equal(projectStatusGroup("Заморожен"), "on_hold");
-  assert.equal(projectStatusGroup("⏸ Отложен"), "on_hold");
   assert.equal(projectStatusGroup("done"), "done");
-  assert.equal(projectStatusGroup("Завершён"), "done");
-  assert.equal(projectStatusGroup("Закрыт"), "done");
-  assert.equal(projectStatusGroup("В архиве"), "done");
   assert.equal(projectStatusGroup("cancelled"), "cancelled");
-  assert.equal(projectStatusGroup("Отменён"), "cancelled");
+  assert.equal(projectStatusGroup("unknown"), "unknown");
+  for (const freeForm of ["В работе", "На согласовании", "Идея", "В планах", "⏸ Отложен", "Завершён", "Отменён", "Закрыт только первый этап"]) {
+    assert.equal(projectStatusGroup(freeForm), "unknown", freeForm);
+  }
 });
 
-test("planStatusGroup, matchesStatusFilter, and sort rank separate active, paused, planned, and archive items", () => {
+test("planStatusGroup, matchesStatusFilter, and sort rank separate active, paused, planned, unknown, and archive items", () => {
   assert.equal(planStatusGroup({status: "active"}), "active");
   assert.equal(planStatusGroup({status: "closed"}), "closed");
   assert.equal(matchesStatusFilter("active", ""), true);
+  assert.equal(matchesStatusFilter("unknown", ""), true);
+  assert.equal(matchesStatusFilter("unknown", "closed"), false);
+  assert.equal(matchesStatusFilter("unknown", "cancelled"), false);
   assert.equal(matchesStatusFilter("on_hold", "active"), false);
   assert.equal(matchesStatusFilter("on_hold", "on_hold"), true);
   assert.equal(matchesStatusFilter("done", "closed"), true);
@@ -47,7 +43,8 @@ test("planStatusGroup, matchesStatusFilter, and sort rank separate active, pause
 
   assert.ok(projectStatusSortRank("active") < projectStatusSortRank("planned"));
   assert.ok(projectStatusSortRank("planned") < projectStatusSortRank("on_hold"));
-  assert.ok(projectStatusSortRank("on_hold") < projectStatusSortRank("done"));
+  assert.ok(projectStatusSortRank("on_hold") < projectStatusSortRank("unknown"));
+  assert.ok(projectStatusSortRank("unknown") < projectStatusSortRank("done"));
   assert.ok(projectStatusSortRank("done") < projectStatusSortRank("cancelled"));
 });
 

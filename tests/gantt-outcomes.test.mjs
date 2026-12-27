@@ -13,7 +13,8 @@ test("Dates and explicit delivery confirm completion independently of work readi
   assert.equal(outcomeParts({due}, today, 100).status, "");
   assert.equal(outcomeParts({due}, today, 25).status, "В работе");
   assert.equal(outcomeParts({due}, today, "99.9999999999999999").status, "В работе");
-  assert.equal(taskDueText({due,status:"⌛ In progress"}, day), "Срок 15.12 · В работе");
+  assert.equal(taskDueText({due,status:"in_progress",statusGroup:"active"}, day), "Срок 15.12 · В работе");
+  assert.equal(taskDueText({due,status:"⌛ In progress"}, day), "Срок 15.12");
   assert.equal(outcomeParts({confirmedOnTime:true}, today, 90).status, "✓ Выполнено в срок");
   assert.equal(outcomeParts({due, completed:due}, today).status, "✓ Выполнено в срок 15.12");
   assert.equal(outcomeParts({due, completed:today}, today).status, "Выполнено позже срока 17.12");
@@ -29,7 +30,7 @@ test("An agreed reschedule shows both dates, unlike a forecast, correction or mo
   assert.equal(taskDueText({...row, completed:today}, day), "");
   assert.equal(taskDueText({...row, due:null}, day), "");
   assert.equal(taskDueText({...row, previousDue:"2026-11-18", dueCorrection:true}, day), taskDueText(row, day));
-  assert.equal(taskDueText({previousDue:row.due, due:row.forecast, status:"in progress"}, day),
+  assert.equal(taskDueText({previousDue:row.due, due:row.forecast, status:"in progress", statusGroup:"active"}, day),
     "Перенос 30.11 → 03.01.2027 · В работе");
   assert.equal(dueMoved({previousQuarter:"2026-Q4", due:today}), false);
   assert.equal(agreedDates({previousQuarter:"2026-Q4", dueQuarter:"2027-Q1"}, today), "IV квартал 2026 → I квартал 2027");

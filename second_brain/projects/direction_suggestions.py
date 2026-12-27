@@ -43,8 +43,8 @@ def collect_direction_initiative_candidates(
             if visible_originals(root, item["sources"], records):
                 live_items.append({**item, "_kind": "desk"})
         for ev in events:
-            txt = str(ev.get("text") or "")
-            if txt.startswith("Выделен проект ") or txt.startswith("Закрыто со стола:"):
+            prov = ev.get("provenance")
+            if (isinstance(prov, dict) and prov.get("operation") == "promote_to_project") or ev.get("deskAction") == "closed":
                 continue
             if ev.get("archiveId") or not visible_originals(root, ev["sources"], records):
                 continue

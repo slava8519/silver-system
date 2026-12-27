@@ -1,4 +1,4 @@
-"""Pure Layer-0 deterministic 3-pass matcher for pure-CommonMark editable feeds (§9.2.В).
+"""Pure Layer-0 deterministic 2-pass matcher for pure-CommonMark editable feeds.
 
 Zero imports from other second_brain modules so it sits safely at Layer 0.
 """
@@ -19,20 +19,6 @@ _MD_LINK = re.compile(
 _DATE_PREFIX = re.compile(
     r"^\s*(?:[-*+]\s+)?(?:\*\*)?(\d{4}-\d{2}-\d{2})(?:\*\*)?(?:\s*[·:—–-]\s*|\s+)"
 )
-_WORD = re.compile(r"[a-zа-яё0-9]{3,}", re.I)
-_RU_ENDINGS = (
-    "иями", "ями", "ами", "иях", "овать", "евать", "ться", "ого", "его", "ому", "ему",
-    "ыми", "ими", "ать", "ять", "ить", "еть", "ной", "ная", "ное", "ные", "ных",
-    "ия", "ие", "ий", "ой", "ая", "ое", "ые", "ых", "их", "ов", "ев", "ам", "ям",
-    "ах", "ях", "ом", "ем", "ой", "ей", "ую", "юю", "а", "я", "ы", "и", "о", "е", "у", "ю",
-)
-_STOPWORDS = frozenset((
-    "для", "при", "под", "над", "без", "про", "или", "что", "как", "это", "все", "всё",
-    "его", "её", "они", "она", "оно", "был", "была", "были", "было", "будет", "есть",
-    "нет", "уже", "еще", "ещё", "так", "там", "тут", "где", "чем", "после", "перед",
-    "через", "между", "the", "and", "for", "with", "from", "that", "this", "are", "was",
-    "источник", "строка", "основания", "основание",
-))
 
 
 def normalize_text(text: str) -> str:
@@ -97,43 +83,6 @@ def extract_date_prefix(text: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _stem_word(word: str) -> str:
-    w = word.lower().replace("ё", "е")
-    if len(w) >= 5 and "а" <= w[0] <= "я":
-        for suffix in _RU_ENDINGS:
-            if w.endswith(suffix) and len(w) - len(suffix) >= 3:
-                return w[:-len(suffix)]
-        return w
-    if len(w) >= 5 and "a" <= w[0] <= "z":
-        for suffix in ("ing", "ed", "es", "s"):
-            if w.endswith(suffix) and len(w) - len(suffix) >= 3:
-                return w[:-len(suffix)]
-    return w
-
-
-def stems_of(text: str) -> set[str]:
-    """Extract semantic word stems from visible Markdown prose (ignoring link URLs & markup)."""
-    if not isinstance(text, str) or not text.strip():
-        return set()
-    # Replace Markdown links [label](url) with just label so URL paths don't dominate similarity.
-    plain = _MD_LINK.sub(lambda m: m.group(0).split("](", 1)[0][1:], text)
-    plain = _DATE_PREFIX.sub("", plain)
-    stems: set[str] = set()
-    for token in _WORD.findall(plain):
-        low = token.lower().replace("ё", "е")
-        if low in _STOPWORDS or low.isdigit():
-            continue
-        stems.add(_stem_word(low))
-    return stems
-
-
-def jaccard(a: set[str], b: set[str]) -> float:
-    if not a or not b:
-        return 0.0
-    union = a | b
-    return len(a & b) / len(union) if union else 0.0
-
-
 def _stored_digests(stored: dict[str, Any]) -> set[str]:
     digests = set()
     for key in ("textDigest", "digest"):
@@ -167,6 +116,15 @@ class _EntryMeta(NamedTuple):
     links: tuple[str, ...]
     digests: set[str]
     text: str
+    item_id: str | None
+
+
+def _explicit_item_id(item: dict[str, Any]) -> str | None:
+    for key in ("entryId", "factId", "_entryId", "_fid", "id"):
+        val = item.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return None
 
 
 def _build_vis_meta(visible_items: list[dict[str, Any]]) -> list[_EntryMeta]:
@@ -186,7 +144,7 @@ def _build_vis_meta(visible_items: list[dict[str, Any]]) -> list[_EntryMeta]:
             digests.add(item["digest"])
         if item.get("textDigest"):
             digests.add(item["textDigest"])
-        vis_meta.append(_EntryMeta(field, date, links, digests, text))
+        vis_meta.append(_EntryMeta(field, date, links, digests, text, _explicit_item_id(item)))
     return vis_meta
 
 
@@ -198,9 +156,46 @@ def _build_sto_meta(stored_entries: list[dict[str, Any]]) -> list[_EntryMeta]:
             _stored_links(sto),
             _stored_digests(sto),
             sto.get("textSnapshot") or "",
+            _explicit_item_id(sto),
         )
         for sto in stored_entries
     ]
+
+
+def _match_by_id(
+    vis_meta: list[_EntryMeta],
+    sto_meta: list[_EntryMeta],
+    matched_vis: dict[int, tuple[int, bool]],
+    used_sto: set[int],
+    diagnostics: list[dict[str, Any]] | None,
+) -> None:
+    """Pass 1a: explicit entryId / factId match within the same field when unambiguous."""
+    vis_by_key: dict[tuple[str | None, str], list[int]] = {}
+    sto_by_key: dict[tuple[str | None, str], list[int]] = {}
+    for v_idx, meta in enumerate(vis_meta):
+        if meta.item_id is not None:
+            vis_by_key.setdefault((meta.field, meta.item_id), []).append(v_idx)
+    for s_idx, meta in enumerate(sto_meta):
+        if meta.item_id is not None:
+            sto_by_key.setdefault((meta.field, meta.item_id), []).append(s_idx)
+
+    for key, v_list in vis_by_key.items():
+        s_list = sto_by_key.get(key)
+        if not s_list:
+            continue
+        if len(v_list) == 1 and len(s_list) == 1:
+            v_idx, s_idx = v_list[0], s_list[0]
+            edited = not bool(vis_meta[v_idx].digests & sto_meta[s_idx].digests)
+            matched_vis[v_idx] = (s_idx, edited)
+            used_sto.add(s_idx)
+        elif diagnostics is not None:
+            diagnostics.append({
+                "code": "ambiguous_entry_id",
+                "field": key[0],
+                "id": key[1],
+                "visibleIndices": list(v_list),
+                "storedCount": len(s_list),
+            })
 
 
 def _match_by_digest(
@@ -209,16 +204,20 @@ def _match_by_digest(
     matched_vis: dict[int, tuple[int, bool]],
     used_sto: set[int],
 ) -> None:
-    """Pass 1: exact textDigest / digest within the same field (manual=False)."""
+    """Pass 1b: exact textDigest / digest within the same field (manual=False)."""
     by_field_digest: dict[tuple[str | None, str], list[int]] = {}
-    for s_idx, (s_field, _, _, s_digests, _) in enumerate(sto_meta):
-        for digest in s_digests:
-            by_field_digest.setdefault((s_field, digest), []).append(s_idx)
+    for s_idx, meta in enumerate(sto_meta):
+        if s_idx in used_sto:
+            continue
+        for digest in meta.digests:
+            by_field_digest.setdefault((meta.field, digest), []).append(s_idx)
 
-    for v_idx, (v_field, _, _, v_digests, _) in enumerate(vis_meta):
+    for v_idx, meta in enumerate(vis_meta):
+        if v_idx in matched_vis:
+            continue
         hit = None
-        for digest in v_digests:
-            candidates = by_field_digest.get((v_field, digest))
+        for digest in meta.digests:
+            candidates = by_field_digest.get((meta.field, digest))
             if not candidates:
                 continue
             for s_idx in candidates:
@@ -240,18 +239,18 @@ def _match_unique_by_links(
     *,
     include_date: bool,
 ) -> None:
-    """Pass 2a / 2b: unique (field[, date], sorted(footerLinks)) among remaining items (manual=True)."""
+    """Pass 2a / 2b: strictly 1-to-1 (field[, date], sorted(footerLinks)) among remaining items (manual=True)."""
     vis_by_key: dict[tuple[Any, ...], list[int]] = {}
     sto_by_key: dict[tuple[Any, ...], list[int]] = {}
-    for v_idx, (v_field, v_date, v_links, _, _) in enumerate(vis_meta):
-        if v_idx in matched_vis or not v_links:
+    for v_idx, meta in enumerate(vis_meta):
+        if v_idx in matched_vis or not meta.links:
             continue
-        key = (v_field, v_date, v_links) if include_date else (v_field, v_links)
+        key = (meta.field, meta.date, meta.links) if include_date else (meta.field, meta.links)
         vis_by_key.setdefault(key, []).append(v_idx)
-    for s_idx, (s_field, s_date, s_links, _, _) in enumerate(sto_meta):
-        if s_idx in used_sto or not s_links:
+    for s_idx, meta in enumerate(sto_meta):
+        if s_idx in used_sto or not meta.links:
             continue
-        key = (s_field, s_date, s_links) if include_date else (s_field, s_links)
+        key = (meta.field, meta.date, meta.links) if include_date else (meta.field, meta.links)
         sto_by_key.setdefault(key, []).append(s_idx)
 
     for key, v_list in vis_by_key.items():
@@ -262,58 +261,48 @@ def _match_unique_by_links(
             used_sto.add(s_idx)
 
 
-def _match_by_jaccard(
+def _collect_link_ambiguities(
     vis_meta: list[_EntryMeta],
     sto_meta: list[_EntryMeta],
     matched_vis: dict[int, tuple[int, bool]],
     used_sto: set[int],
-    jaccard_threshold: float,
+    diagnostics: list[dict[str, Any]],
 ) -> None:
-    """Pass 3: Jaccard >= threshold on stems within same (field, date) (manual=True)."""
-    scored_pairs: list[tuple[float, int, int]] = []
-    vis_stems_cache: dict[int, set[str]] = {}
-    sto_stems_cache: dict[int, set[str]] = {}
-    for v_idx, (v_field, v_date, _, _, v_text) in enumerate(vis_meta):
-        if v_idx in matched_vis:
+    """Record structured diagnostics for remaining entries sharing (field, footerLinks)."""
+    vis_by_key: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
+    sto_by_key: dict[tuple[str | None, tuple[str, ...]], list[int]] = {}
+    for v_idx, meta in enumerate(vis_meta):
+        if v_idx in matched_vis or not meta.links:
             continue
-        for s_idx, (s_field, s_date, _, _, s_text) in enumerate(sto_meta):
-            if s_idx in used_sto or v_field != s_field or v_date != s_date or not s_text:
-                continue
-            if v_idx not in vis_stems_cache:
-                vis_stems_cache[v_idx] = stems_of(v_text)
-            if s_idx not in sto_stems_cache:
-                sto_stems_cache[s_idx] = stems_of(s_text)
-            score = jaccard(vis_stems_cache[v_idx], sto_stems_cache[s_idx])
-            if score >= jaccard_threshold:
-                scored_pairs.append((score, v_idx, s_idx))
+        vis_by_key.setdefault((meta.field, meta.links), []).append(v_idx)
+    for s_idx, meta in enumerate(sto_meta):
+        if s_idx in used_sto or not meta.links:
+            continue
+        sto_by_key.setdefault((meta.field, meta.links), []).append(s_idx)
 
-    scored_pairs.sort(key=lambda pair: (-pair[0], pair[1], pair[2]))
-    for _, v_idx, s_idx in scored_pairs:
-        if v_idx in matched_vis or s_idx in used_sto:
-            continue
-        matched_vis[v_idx] = (s_idx, True)
-        used_sto.add(s_idx)
+    for (field, links), v_list in vis_by_key.items():
+        s_list = sto_by_key.get((field, links))
+        if s_list:
+            diagnostics.append({
+                "code": "ambiguous_entry_match",
+                "field": field,
+                "footerLinks": list(links),
+                "visibleIndices": list(v_list),
+                "storedCount": len(s_list),
+            })
 
 
 def match_visible_entries(
     visible_items: list[dict[str, Any]],
     stored_entries: list[dict[str, Any]],
     *,
-    jaccard_threshold: float = 0.6,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> tuple[list[tuple[int, dict[str, Any] | None, bool]], list[dict[str, Any]]]:
-    """Deterministic greedy 3-pass 1-to-1 matcher between visible Markdown items and Settings/State entries.
+    """Deterministic 2-pass 1-to-1 matcher between visible Markdown items and Settings/State entries.
 
-    Each visible item should provide:
-      - field: str ("brief" | "desk" | "event" | "latest" | "shared" | "personal" | ...)
-      - text: str
-      - footer: str (optional, default "")
-      - date: str | None (optional; extracted from text if omitted)
-      - footerLinks: list[str] (optional; extracted from text + footer if omitted)
-      - digest / textDigest: str (optional; computed if omitted)
-
-    Returns:
-      (matches, disappeared_stored)
-      where matches[i] = (i, matched_stored_dict_or_None, manually_edited_bool)
+    Pass 1 matches by explicit entryId/factId or exact textDigest within the same field.
+    Pass 2 matches strictly unambiguous 1-to-1 (field[, date], sorted(footerLinks)) with non-empty links.
+    Ambiguous entries are left unmatched (keeping text and old history separate) and logged in diagnostics.
     """
     matched_vis: dict[int, tuple[int, bool]] = {}  # vis_idx -> (sto_idx, manually_edited)
     used_sto: set[int] = set()
@@ -321,10 +310,12 @@ def match_visible_entries(
     vis_meta = _build_vis_meta(visible_items)
     sto_meta = _build_sto_meta(stored_entries)
 
+    _match_by_id(vis_meta, sto_meta, matched_vis, used_sto, diagnostics)
     _match_by_digest(vis_meta, sto_meta, matched_vis, used_sto)
     _match_unique_by_links(vis_meta, sto_meta, matched_vis, used_sto, include_date=True)
     _match_unique_by_links(vis_meta, sto_meta, matched_vis, used_sto, include_date=False)
-    _match_by_jaccard(vis_meta, sto_meta, matched_vis, used_sto, jaccard_threshold)
+    if diagnostics is not None:
+        _collect_link_ambiguities(vis_meta, sto_meta, matched_vis, used_sto, diagnostics)
 
     matches: list[tuple[int, dict[str, Any] | None, bool]] = []
     for v_idx in range(len(visible_items)):
@@ -336,3 +327,13 @@ def match_visible_entries(
 
     disappeared = [stored_entries[s_idx] for s_idx in range(len(stored_entries)) if s_idx not in used_sto]
     return matches, disappeared
+
+
+def match_visible_entries_with_diagnostics(
+    visible_items: list[dict[str, Any]],
+    stored_entries: list[dict[str, Any]],
+) -> tuple[list[tuple[int, dict[str, Any] | None, bool]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Run match_visible_entries and return (matches, disappeared, diagnostics)."""
+    diagnostics: list[dict[str, Any]] = []
+    matches, disappeared = match_visible_entries(visible_items, stored_entries, diagnostics=diagnostics)
+    return matches, disappeared, diagnostics

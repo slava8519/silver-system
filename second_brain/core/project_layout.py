@@ -66,6 +66,8 @@ def validate_entry_meta(entry_id: Any, meta: Any) -> dict[str, Any]:
         raise ValueError("Проверьте отметку согласия владельца в метаданных записи.")
     if "protected" in meta and type(meta["protected"]) is not bool:
         raise ValueError("Проверьте защиту записи от автоматической замены.")
+    if "deskAction" in meta and (meta["field"] != "event" or meta["deskAction"] != "closed"):
+        raise ValueError("Проверьте отметку закрытия пункта «На столе» в метаданных записи.")
     if "provenance" in meta or meta["author"] == "system":
         origin = meta.get("provenance")
         if (not isinstance(origin, dict) or origin.get("operation") != "promote_to_project"
@@ -94,7 +96,7 @@ def validate_entries(entries: Any) -> dict[str, dict[str, Any]]:
 
 
 def _origin(meta: Mapping[str, Any]) -> dict[str, Any]:
-    keys = ("protected", "provenance", "dateEvidence", "reportedOn", "reportedEvidence",
+    keys = ("protected", "provenance", "deskAction", "dateEvidence", "reportedOn", "reportedEvidence",
             "splitParts", "splitFrom", "splitKey")
     return {key: meta[key] for key in keys if key in meta}
 
@@ -434,7 +436,10 @@ def _match_clean_entries(
             "footer": meta.get("footer", ""),
             "footerLinks": meta_links,
         })
-    matches, _ = entry_matcher.match_visible_entries(visible_payload, stored_payload)
+    diagnostics: list[dict[str, Any]] = []
+    matches, _ = entry_matcher.match_visible_entries(visible_payload, stored_payload, diagnostics=diagnostics)
+    if diagnostics and warnings is not None and len(warnings) < 5:
+        warnings.append("Не удалось однозначно сопоставить изменённые записи в карточке по ссылкам.")
     for v_idx, sto, edited in matches:
         if sto is None:
             continue
@@ -459,7 +464,7 @@ def _match_clean_entries(
             # Manually edited brief keeps manual protection without carrying stale AI proof.
             row.update(author="manual", manual=True, sources=[], entryId=eid)
         else:
-            # Pass 2 / Pass 3 match on desk/event preserves sources & date and marks manual=True (§9.2.В).
+            # Pass 2 match on desk/event preserves sources & date and marks manual=True.
             row.update(
                 author="manual",
                 manual=True,
@@ -534,7 +539,7 @@ def parse_layout(
             continue
         i += 1
 
-    # Pure-CommonMark 3-pass matching against Settings/State/<kind>/<id>.json["entries"] (§9.2.В).
+    # Pure-CommonMark 2-pass matching against Settings/State/<kind>/<id>.json["entries"].
     if clean_items:
         _match_clean_entries(
             record, root, state_entries, loaded_state, strict, warnings, claimed_ids, clean_items, entries

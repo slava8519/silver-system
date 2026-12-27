@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from decimal import Decimal, Inexact, localcontext
-from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +10,7 @@ import re
 from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 
 from ..core import evidence, plan_transaction, state_store, storage
+from ..core.types import validate_literal_span
 from ..work import api as plan_core
 from ..core.markdown_sections import fenced_lines, has_marker
 from .contracts import WeightRows, ProgressPacket
@@ -19,19 +19,13 @@ from .metric_progress import rounded_progress
 from .result_readiness import apply_result_readiness, owned_criteria
 from .weight_history import link_history, normalize_after_removal
 from .okr_core import (
-    COUNT_SEPARATOR,
-    GROUPED_INTEGER,
-    UNGROUP_TRANS,
-    check_observation_date,
-    check_quote,
-    dated_observation,
-    is_reported_quantity,
-    latest_observation,
-    measured_date,
-    observation_reference,
-    parse_number,
-    protect_evidence_text,
-    require_line,
+    check_literal_number, check_observation_date, latest_observation, measured_date,
+    observation_reference, parse_number, protect_evidence_text, require_line, validate_reading_count,
+)
+from .readiness_events import (
+    COUNT_PAIR_RE as COUNT_PAIR_RE,
+    INTEGER_PATTERN as INTEGER_PATTERN,
+    check_fact_evidence as check_fact_evidence,
 )
 
 
@@ -42,9 +36,6 @@ TASK_FORMULA = "Σ(вес задачи × готовность задачи)"
 GOAL_FORMULA = "Σ(вес КР × готовность КР)"
 PLAN_FORMULA = "Среднее арифметическое готовности всех целей"
 INCLUDED_GOAL_MEAN = "Среднее арифметическое готовности включённых целей"
-INTEGER_PATTERN = rf"(?:{GROUPED_INTEGER}|[0-9]+)"
-COUNT_PAIR_RE = re.compile(rf"(?<![\w.,:+−/\-])({INTEGER_PATTERN}){COUNT_SEPARATOR}({INTEGER_PATTERN})"
-                         r"(?![\w/:%+−-]|[.,][0-9])", re.IGNORECASE)
 
 
 def bounded_number(value: object, maximum: int) -> str:
@@ -56,37 +47,16 @@ def bounded_number(value: object, maximum: int) -> str:
 
 def check_readiness_fact(
     value: str, date: str, quote: str, *, count: object = None, full_line: str | None = None,
+    literal_span: object = None,
 ) -> None:
-    if count is None:
-        return check_quote(value, "%", date, quote, full_line=full_line)
-    if not isinstance(count, (list, tuple)) or len(count) != 2 or any(type(n) is not int for n in count):
-        raise ValueError("Укажите целые числа выполненных работ и общего количества.")
-    done, total = count
-    if total <= 0 or not 0 <= done <= total:
-        raise ValueError("Должно быть 0 ≤ выполнено ≤ всего, всего больше нуля.")
-    supplied = Fraction(value)
-    if 0 < done < total and supplied in (0, 100):
-        raise ValueError("Для незавершённого ненулевого счётчика укажите процент между 0 и 100.")
-    # Round half up at hundredths or at the higher precision supplied for a small remainder.
-    scale = 10 ** max(2, len(value.partition(".")[2]))
-    units, remainder = divmod(done * 100 * scale, total)
-    rounded = Fraction(units + (2 * remainder >= total), scale)
-    if supplied != rounded:
-        raise ValueError("Процент готовности расходится с отношением выполнено / всего.")
-    if full_line is None:
-        line = quote
-        dates = check_observation_date(date, line)
-    else:
-        line, quote, dates = dated_observation(date, full_line, quote)
-    for pair in COUNT_PAIR_RE.finditer(line):
-        if any(start < pair.end() and pair.start() < end for start, end in dates):
-            continue
-        if [text.translate(UNGROUP_TRANS).lstrip("0") or "0" for text in pair.groups()] != [str(done), str(total)]:
-            continue
-        if any(span.start() <= pair.start() and pair.end() <= span.end() for span in re.finditer(re.escape(quote), line)):
-            if full_line is None or is_reported_quantity(line, pair.start(), pair.end()):
-                return
-    raise ValueError("В цитате нужна целая пара «выполнено из всего» или «выполнено/всего».")
+    check_fact_evidence(value, date, quote, count=count, full_line=full_line, literal_span=literal_span)
+
+
+def _conflict_line(message: str, line: int) -> storage.ConflictError:
+    err = storage.ConflictError(message)
+    if line >= 1:
+        setattr(err, "line", line)
+    return err
 
 
 def iter_marked(record: Mapping[str, Any], marker: str) -> Iterator[tuple[int, str, dict[str, Any]]]:
@@ -104,7 +74,8 @@ def iter_marked(record: Mapping[str, Any], marker: str) -> Iterator[tuple[int, s
                 if not isinstance(data, dict):
                     raise ValueError
             except ValueError as error:
-                raise storage.ConflictError(f'Проверьте запись в строке {index + record["body_start"]}.') from error
+                line_no = index + record["body_start"]
+                raise _conflict_line(f"Проверьте запись в строке {line_no}.", line_no) from error
             yield index, visible, data
 
 
@@ -119,7 +90,8 @@ def legacy_weights(record: Mapping[str, Any]) -> WeightRows:
                 raise ValueError
             rows[(edge["kind"], edge["id"])] = (index, bounded_number(weight, 1))
         except ValueError as error:
-            raise storage.ConflictError(f'Проверьте вес в строке {index + record["body_start"]}.') from error
+            line_no = index + record["body_start"]
+            raise _conflict_line(f"Проверьте вес в строке {line_no}.", line_no) from error
     return rows
 
 
@@ -182,22 +154,44 @@ def validate_reading(data: object, *, line: int, error_message: str | None, visi
         reason = data["reason"]
         if reason is not None:
             require_line(reason, "основание")
+        if "workEventId" in data and (not isinstance(data["workEventId"], str) or not data["workEventId"].strip()):
+            raise ValueError
         owner_basis = reason and (data["actor"] == "manual" or data["ownerConfirmed"])
         count = data.get("count")
-        if count is not None and (data["kind"] != "fact" or data["source"] is None):
-            raise ValueError
-        if data["source"] is not None:
+        if "sources" in data:
+            raw_sources = data["sources"]
+            if not isinstance(raw_sources, list) or not raw_sources:
+                raise ValueError
+            data["sources"] = [evidence.linked_source(item, allow_originals=True) for item in raw_sources]
+        if data.get("source") is not None:
             data["source"] = evidence.linked_source(data["source"], allow_originals=True)
-            if data["kind"] == "fact" and (count is not None or not owner_basis):
-                check_readiness_fact(value, date, data["source"]["quote"], count=count)
-        elif not owner_basis:
+            if "sources" in data:
+                if ({k: v for k, v in data["sources"][0].items() if k != "href"}
+                        != {k: v for k, v in data["source"].items() if k != "href"}):
+                    raise ValueError
+        elif not data.get("sources") and not owner_basis:
             raise ValueError
+        else:
+            data.setdefault("source", None)
+        if count is not None:
+            if data["kind"] != "fact" or (data["source"] is None and not data.get("sources")):
+                raise ValueError
+            validate_reading_count(value, count)
+        primary_source = data["source"] or (data["sources"][0] if data.get("sources") else None)
+        if primary_source is not None and data["kind"] == "fact" and (count is not None or not owner_basis):
+            literal_span = data.get("literal_span")
+            if literal_span is None:
+                literal_span = primary_source.get("literal_span")
+            elif (primary_source.get("literal_span") is not None
+                    and list(validate_literal_span(primary_source["quote"], literal_span)) != primary_source["literal_span"]):
+                raise ValueError("Укажите единый участок literal_span без расхождений.")
+            check_fact_evidence(value, date, primary_source["quote"], count=count, literal_span=literal_span)
         return {**data, "line": line}
     except (KeyError, TypeError, ValueError) as error:
         if error_message is None:
             detail = str(error) if isinstance(error, ValueError) and str(error) else "Проверьте параметры оценки."
             raise ValueError(f"Готовность не сохранена. {detail}") from error
-        raise storage.ConflictError(error_message) from error
+        raise _conflict_line(error_message, line) from error
 
 
 def legacy_readings(record: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -245,6 +239,8 @@ def reading_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     item = {k: v for k, v in row.items() if k != "line"}
     if item.get("source") is not None:
         item["source"] = {k: v for k, v in item["source"].items() if k != "href"}
+    if isinstance(item.get("sources"), list):
+        item["sources"] = [{k: v for k, v in s.items() if k != "href"} for s in item["sources"]]
     return item
 
 
@@ -253,9 +249,16 @@ def resolve_reading(
 ) -> dict[str, Any] | None:
     if not row:
         return None
+    cache = sources if sources is not None else {}
+    if row.get("sources"):
+        resolved_sources = [observation_reference(root, s, records=cache) for s in row["sources"]]
+        resolved = {**row, "sources": resolved_sources}
+        if row.get("source") is not None:
+            resolved["source"] = resolved_sources[0]
+        return protect_evidence_text(resolved)
     if row["source"] is None:
         return dict(row)
-    source = observation_reference(root, row["source"], records=sources if sources is not None else {})
+    source = observation_reference(root, row["source"], records=cache)
     return protect_evidence_text({**row, "source": source})
 
 
@@ -270,11 +273,10 @@ def validate_resolution_state(raw: object, location: str) -> dict[str, Any]:
     """Validate structured resolution state for a task or project."""
     error_msg = f"Проверьте статус закрытия resolution в файле состояния {location}."
     try:
-        if not isinstance(raw, dict):
+        if (not isinstance(raw, dict) or storage.validate_resolution(raw.get("status")) is None):
             raise ValueError
         status = storage.validate_resolution(raw.get("status"))
-        if status is None:
-            raise ValueError
+        assert status is not None
         res_date = measured_date(raw["date"])
         actor = raw.get("actor")
         owner_confirmed = raw.get("ownerConfirmed")
@@ -296,18 +298,13 @@ def validate_resolution_state(raw: object, location: str) -> dict[str, Any]:
             if not isinstance(fcount, (list, tuple)) or len(fcount) != 2 or any(type(n) is not int for n in fcount):
                 raise ValueError
             fcount = list(fcount)
-        cleaned = {
-            "status": status,
-            "date": res_date,
-            "reason": reason,
-            "actor": actor,
-            "ownerConfirmed": owner_confirmed,
-            "source": src,
+        return {
+            "status": status, "date": res_date, "reason": reason, "actor": actor,
+            "ownerConfirmed": owner_confirmed, "source": src,
             **({"factualReadiness": factual} if factual is not None else {}),
             **({"factualCount": fcount} if fcount is not None else {}),
             **({"updated": raw["updated"]} if isinstance(raw.get("updated"), str) and raw["updated"] else {}),
         }
-        return cleaned
     except (KeyError, TypeError, ValueError) as error:
         raise storage.ConflictError(error_msg) from error
 
@@ -558,14 +555,8 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
     if missing:
         task_readings(root, missing)
     readings = {task["id"]: task["readiness"] for task in view["items"]}
-    resolutions = {
-        task["id"]: task["resolution"]
-        for task in view["items"]
-        if isinstance(task.get("resolution"), dict)
-    }
-    cancelled_tasks = {
-        tid for tid, res in resolutions.items() if res.get("status") == "cancelled"
-    }
+    resolutions = {t["id"]: t["resolution"] for t in view["items"] if isinstance(t.get("resolution"), dict)}
+    cancelled_tasks = {tid for tid, res in resolutions.items() if res.get("status") == "cancelled"}
     for task in view["items"]:
         if task["id"] in cancelled_tasks:
             task["excludedFromCalculation"] = True
@@ -590,9 +581,8 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
                 result["taskIds"], result["taskWeights"], readings, excluded, resolutions=resolutions, normalize=normalize,
             )
             if excluded and len(excluded) == len(result["taskIds"]):
-                original = task_progress(
-                    result["taskIds"], result["taskWeights"], readings, resolutions=resolutions, normalize=normalize,
-                )
+                original = task_progress(result["taskIds"], result["taskWeights"], readings,
+                                         resolutions=resolutions, normalize=normalize)
                 result["progress"] = retained_progress(original)
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],
                                                 "reason": "Все инициативы исключены из расчёта"})

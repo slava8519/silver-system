@@ -287,7 +287,10 @@ class InboxWorkEvidenceTests(MCPServerFixture):
                             revision=incoming["revision"], actions=[event]))
         self.assertEqual(receipt["sync"]["needsReview"], 0)
         _, row = self.cards(project, task)
-        record = next(item for item in row["latest"] if item["sources"][0]["quote"] == quote)
+        record = next(
+            item for item in row["latest"]
+            if item.get("sources") and item["sources"][0]["quote"] == quote
+        )
         args = dict(action="readiness", id=row["id"], actor="ai", kind="estimate", value=value, date=day,
                     revision=row["revision"], reason="Проверена часть объёма, осталась сверка.",
                     source=record["sources"][0])
@@ -304,14 +307,27 @@ class InboxWorkEvidenceTests(MCPServerFixture):
     def test_reverse_transitions_and_new_samples_differ_from_reworded_results(self):
         work = self.work("Переезд базы заказов", None, "Перенос между регионами", 10)
         self.assess_event(work, self.day, "Перенесли данные из Москвы в Казань.", 40, accepted=True)
-        for text, accepted in (
-            ("Данные перенесли из Москвы в Казань.", False),
-            ("Выполнена миграция данных Москва — Казань.", False),
-            ("Список вариантов переноса.", False),
-            ("Перенесли данные из Казани в Москву.", True),
+        # Distinct work events accept any phrasing/rewording without semantic novelty blocking.
+        for value, text in (
+            (50, "Данные перенесли из Москвы в Казань."),
+            (60, "Выполнена миграция данных Москва — Казань."),
+            (65, "Список вариантов переноса."),
+            (70, "Перенесли данные из Казани в Москву."),
         ):
             with self.subTest(text=text):
-                self.assess_event(work, "2026-04-16", text, 70, accepted=accepted)
+                self.assess_event(work, "2026-04-16", text, value, accepted=True)
+        # Structural guards still reject reusing an already-used workEventId with a different % or older date.
+        _, project, task = work
+        _, row = self.cards(project, task)
+        used_event = row["latest"][-1]
+        before = Progress(self.root).readiness(task["id"])
+        self.call("task_manage", dict(
+            action="readiness", id=row["id"], actor="ai", kind="estimate", value=75, date="2026-04-16",
+            revision=row["revision"], reason="Повтор использованного события.",
+            source=used_event["sources"][0], work_event_id=used_event["id"],
+        ), expect_error=True)
+        self.assertEqual(Progress(self.root).readiness(task["id"]), before)
+
         work = self.work("Проба № 3", "Сравнение проб", "Сверить образцы", 10)
         for value, text in (
             (20, "Проверили образец 1."), (40, "Проверили образец 2."),
@@ -329,8 +345,12 @@ class InboxWorkEvidenceTests(MCPServerFixture):
                                          revision=task["revision"], text=quote))
         Progress(self.root).set_readiness(task["id"], actor="manual", from_gantt=True, date=self.day,
                                           reason="Пересмотрено.", value=35, kind="estimate", revision=row["revision"])
-        self.assess_event(work, "2026-04-16", quote, 70, accepted=False)
-        self.assess_event(work, "2026-04-16", "Проверили образец 2 на коже.", 70, accepted=True)
+        # Same-day arrival captured before manual edit or earlier dated event is blocked by manual guard;
+        # later arrival succeeds regardless of wording.
+        self.assess_event(work, self.day, quote, 70, accepted=False, manual_after_capture=True)
+        self.assess_event(work, "2026-04-14", "Проверили образец 0 на коже.", 70, accepted=False)
+        self.assess_event(work, "2026-04-16", quote, 70, accepted=True)
+        self.assess_event(work, "2026-04-17", "Проверили образец 2 на коже.", 80, accepted=True)
 
     def test_arrival_before_manual_edit_and_legacy_dates(self):
         work = self.work("Переезд базы заказов", None, "Сверить записи", 10)

@@ -24,15 +24,10 @@ from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 KINDS = ("meeting", "report", "thread", "recipe", "image", "attachment", "other")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
-_DATE = re.compile(r"(?<!\d)(\d{1,2}) (" + "|".join(_MONTHS) + r") (\d{4})(?!\d)")
-_MEETING_DATE_PREFIX = re.compile(
-    r'^(?:транскрипция записи\s*(?:["«].*["»]\s*)?|.{0,30}начало встречи \(календарь\):\s*)', re.I)
-_PATTERNS = (
-    ("thread", r"\b(?:тред\w*|перепис\w*|thread|чат)\b"),
-    ("meeting", r"\b(?:созвон\w*|синк\w*|план[её]рк\w*|транскрип\w*|расшифровк\w*|протокол\w*|встреч[аиу]|transcript|meeting|sync)\b"),
-    ("report", r"\b(?:отч[её]т\w*|дайджест\w*|report|digest)\b"),
-    ("recipe", r"\b(?:рецепт\w*|формул[аыу]|recipe)\b"),
-)
+_DATE = re.compile(r"(?<!\d)(\d{1,2}) (" + "|".join(_MONTHS) + r") (\d{4})(?!\d)", re.I)
+_ISO_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
+_DOT_DATE = re.compile(r"(?<!\d)(\d{2})\.(\d{2})\.(\d{4})(?!\d)")
+_IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif", ".tif", ".tiff"})
 _UNDATED = "undated"
 
 
@@ -169,29 +164,47 @@ def _digest(path: Path) -> str:
     return _active_digest(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
 
-def _kind(name: Path, heading: str) -> str:
-    def detect(text: str) -> str | None:
-        for kind, pattern in _PATTERNS:
-            if re.search(pattern, text, re.I):
-                return kind
-        return None
+def _frontmatter(lines: list[str]) -> tuple[dict[str, tuple[int, str]], int]:
+    if not lines or lines[0].rstrip() != "---":
+        return {}, 0
+    fields: dict[str, tuple[int, str]] = {}
+    has_key = False
+    for number, row in enumerate(lines[1:], 2):
+        if row.rstrip() in ("---", "..."):
+            return (fields, number) if has_key else ({}, 0)
+        if not row.strip() or row.lstrip().startswith("#") or row[0].isspace() or row.startswith("- "):
+            continue
+        key, sep, value = row.partition(":")
+        name = key.strip()
+        if not sep or not name or any(ch.isspace() for ch in name):
+            return {}, 0
+        has_key = True
+        if name in ("kind", "meeting_date", "meetingDate"):
+            try:
+                fields[name] = (number, storage.parse_scalar(value))
+            except ValueError:
+                pass
+    return {}, 0
 
-    # A transcript export identifies itself even when saved under its meeting topic.
-    if re.match(r"^транскрипция записи\b", heading, re.I):
-        return "meeting"
-    named = detect(name.stem.replace("_", " "))
-    if named:
-        return named
-    heading_kind = detect(heading)
-    if heading_kind:
-        return heading_kind
-    if name.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif", ".tif", ".tiff"}:
-        return "image"
-    return "other" if name.suffix.lower() in EXTENSIONS else "attachment"
+
+def _parse_line_date(line: str) -> tuple[str, str] | None:
+    hits = [
+        (m.start(), m.end(), int(m[1]) if idx == 0 else int(m[3]),
+         int(m[2]) if idx != 2 else _MONTHS.index(m[2].lower()) + 1,
+         int(m[3]) if idx == 0 else int(m[1]))
+        for idx, pat in enumerate((_ISO_DATE, _DOT_DATE, _DATE))
+        for m in pat.finditer(line)
+    ]
+    for start, end, year, month, day in sorted(hits):
+        try:
+            return date(year, month, day).isoformat(), line[start:end]
+        except ValueError:
+            continue
+    return None
 
 
 def _content(source: Path | None, digest: str, *, verify: bool) -> bytes:
-    """Verify before classifying. A changed heading could itself change the kind."""
+    """Verify before describing. A changed source invalidates extracted fields."""
     if source is None:
         return b""
     if source.suffix.lower() not in EXTENSIONS:
@@ -207,26 +220,28 @@ def _content(source: Path | None, digest: str, *, verify: bool) -> bytes:
 
 def _describe(name: Path, raw: bytes, *, scoped: bool, quote: bool) -> _Material:
     lines = raw[:4096].decode("utf-8-sig", errors="replace").splitlines()
-    lines = [line.strip(" #*\t") for line in lines]
-    heading = next((line for line in lines if line), "")[:300]
-    kind = _kind(name, heading)
+    metadata, body_offset = _frontmatter(lines)
+    explicit_kind = metadata.get("kind", (0, ""))[1].strip().lower()
+    kind = (explicit_kind if explicit_kind in KINDS
+            else "image" if name.suffix.lower() in _IMAGE_SUFFIXES
+            else "other" if name.suffix.lower() in EXTENSIONS else "attachment")
     details: _Material = {"title": name.name, "kind": kind}
-    if kind == "meeting":
-        for number, line in enumerate(lines[:8], 1):
-            prefix = _MEETING_DATE_PREFIX.match(line)
-            if not prefix:
-                continue
-            match = _DATE.match(line.lower(), prefix.end())
-            if match:
-                try:
-                    details["meetingDate"] = date(int(match[3]), _MONTHS.index(match[2]) + 1, int(match[1])).isoformat()
-                    if scoped:
-                        details["meetingDateLine"] = number
-                    if quote:
-                        details["meetingDateQuote"] = line[match.start():match.end()]
-                    break
-                except ValueError:
-                    continue
+    explicit = metadata.get("meeting_date") or metadata.get("meetingDate")
+    candidates: list[tuple[int, str, str]] = []
+    if explicit and storage.iso_date(explicit[1]) is not None:
+        candidates.append((explicit[0], explicit[1], explicit[1]))
+    else:
+        for number, line in enumerate(lines[body_offset:body_offset + 8], body_offset + 1):
+            if parsed := _parse_line_date(line.strip(" #*\t")):
+                candidates.append((number, parsed[0], parsed[1]))
+                break
+    if candidates:
+        line_no, iso_val, excerpt = candidates[0]
+        details["meetingDate"] = iso_val
+        if scoped:
+            details["meetingDateLine"] = line_no
+        if quote:
+            details["meetingDateQuote"] = excerpt
     return details
 
 

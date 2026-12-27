@@ -154,9 +154,16 @@ def add_criterion(
         if baseline is not None:
             if not isinstance(baseline, dict):
                 raise ValueError("Укажите значение базы, дату и ссылку на строку.")
-            obs = check_observation(service.root, definition, baseline.get("value"), baseline.get("date"), baseline.get("source"), baseline=True)
+            obs = check_observation(
+                service.root, definition, baseline.get("value"), baseline.get("date"), baseline.get("source"),
+                baseline=True, literal_span=baseline.get("literal_span"),
+            )
             checked = obs["source"]
-            params.append([obs["value"], obs["date"], checked["id"], checked["ref"], checked["quote"]])
+            span = checked.get("literal_span")
+            params.append([
+                obs["value"], obs["date"], checked["id"], checked["ref"], checked["quote"],
+                *([span] if span is not None else ()),
+            ])
             new_events.append({"id": cid, "event": "baseline", **obs})
         definition["requestHash"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
         if cid in criteria:
@@ -180,6 +187,7 @@ def add_criterion(
 def observe_criterion(
     service: ResultService, identifier: str, criterion_id: str, *, value: object = None, date: str, source: object,
     revision: str, baseline: bool = False, numerator: object = None, denominator: object = None,
+    literal_span: object = None,
 ) -> dict[str, Any]:
     valid_revision(revision)
     if type(baseline) is not bool:
@@ -192,12 +200,21 @@ def observe_criterion(
         if c is None:
             raise FileNotFoundError("Критерий не найден в указанном КР.")
         if c["primary"] and not baseline:
-            return service.measure(identifier, value=value, date=date, source=source, revision=revision,
+            merged_source = source
+            if literal_span is not None:
+                if not isinstance(source, dict):
+                    raise ValueError("Проверьте формат ссылки на строку.")
+                if source.get("literal_span") is not None and list(source["literal_span"]) != (
+                    list(literal_span) if isinstance(literal_span, (list, tuple)) else literal_span
+                ):
+                    raise ValueError("Укажите единый участок literal_span без расхождений.")
+                merged_source = {**source, "literal_span": literal_span}
+            return service.measure(identifier, value=value, date=date, source=merged_source, revision=revision,
                                    numerator=numerator, denominator=denominator)
         if baseline and c["kind"] != "numeric":
             raise ValueError("Базовое значение применимо к числовому критерию.")
         obs = check_observation(service.root, c, value, date, source, baseline=baseline,
-                                numerator=numerator, denominator=denominator)
+                                numerator=numerator, denominator=denominator, literal_span=literal_span)
         history = c["baselineHistory" if baseline else "history"]
         if observation_replayed(reversed(history), obs, fresh_revision=revision == record["revision"]):
             return service.summarize(path, record, detailed=True, criteria=criteria)

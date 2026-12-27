@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, Mapping, TypedDict, cast
 
 
 Resolution = Literal["measured", "accepted_by_stakeholder", "cancelled"]
@@ -38,7 +38,188 @@ TEAM_STATUSES = ("active", "archived")
 GROUP_KINDS = ("company", "division", "department", "team", "group")
 TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
 CYCLE_SEAL = "brain_cycle_snapshot"
+PLAN_PERIOD_FIELD = "period"
+PLAN_SCALARS: tuple[str, ...] = (CYCLE_SEAL, PLAN_PERIOD_FIELD)
 KR_FIELDS = ("objective", "objective_id", "unit", "target")
+
+ReasonCode = Literal[
+    "revision_conflict",
+    "rule_conflict",
+    "invalid_quote",
+    "unconfirmed_date",
+    "invalid_target_link",
+    "invalid_value",
+    "source_restricted",
+    "ambiguous_target",
+    "storage_error",
+    "archive_failed",
+]
+REASON_CODES: tuple[str, ...] = (
+    "revision_conflict",
+    "rule_conflict",
+    "invalid_quote",
+    "unconfirmed_date",
+    "invalid_target_link",
+    "invalid_value",
+    "source_restricted",
+    "ambiguous_target",
+    "storage_error",
+    "archive_failed",
+)
+RETRYABLE_REASON_CODES: frozenset[str] = frozenset({
+    "revision_conflict",
+    "rule_conflict",
+    "invalid_quote",
+    "unconfirmed_date",
+    "invalid_target_link",
+    "invalid_value",
+})
+TERMINAL_TECH_REASON_CODES: frozenset[str] = frozenset({
+    "source_restricted",
+    "ambiguous_target",
+    "storage_error",
+})
+
+TriageKind = Literal["technical", "owner_question"]
+TRIAGE_KINDS: tuple[str, ...] = ("technical", "owner_question")
+
+StatusGroup = Literal["active", "done", "cancelled", "on_hold", "planned", "unknown"]
+STATUS_GROUPS: tuple[str, ...] = ("active", "done", "cancelled", "on_hold", "planned", "unknown")
+CANONICAL_PROJECT_STATUSES: tuple[str, ...] = ("active", "planned", "on_hold", "done", "cancelled")
+
+TerminalKind = Literal["cancelled", "completion", "finished", "closed"]
+
+
+class _TerminalStateRequired(TypedDict):
+    kind: TerminalKind
+    source: Literal["resolution", "completed", "status"]
+    text: str
+
+
+class TerminalState(_TerminalStateRequired, total=False):
+    rawStatus: str
+
+
+_PROJECT_STATUS_MAP: dict[str, StatusGroup] = {
+    **{k: "active" for k in (
+        "active", "in_progress", "open",
+        "в работе", "в процессе", "открыт", "активный", "активен", "активна", "активно",
+    )},
+    **{k: "planned" for k in (
+        "planned", "idea", "draft", "backlog", "proposed",
+        "идея", "планируется", "в планах", "черновик", "бэклог",
+    )},
+    **{k: "on_hold" for k in (
+        "on_hold", "hold", "paused", "pause", "frozen", "deferred", "postponed", "blocked",
+        "на паузе", "пауза", "заморожен", "заморожена", "заморожено", "заморожены",
+        "приостановлен", "приостановлена", "приостановлено",
+        "отложен", "отложена", "отложено",
+        "заблокирован", "заблокирована", "заблокировано", "на удержании",
+    )},
+    **{k: "done" for k in (
+        "done", "completed", "complete", "finished", "closed", "archived",
+        "завершен", "завершена", "завершено", "завершены",
+        "закрыт", "закрыта", "закрыто", "закрыты",
+        "выполнен", "выполнена", "выполнено", "выполнены",
+        "сдан", "сдана", "сдано", "в архиве", "архив",
+        "принят", "принята", "принято",
+    )},
+    **{k: "cancelled" for k in (
+        "cancelled", "canceled", "отменен", "отменена", "отменено", "отменены", "отмена",
+    )},
+}
+
+_TASK_FINISHED_STATUSES = frozenset({
+    "done", "completed", "complete", "finished",
+    "готово", "завершено", "завершен", "завершена", "выполнено", "выполнен", "выполнена",
+})
+_TASK_CLOSED_STATUSES = frozenset({"closed", "закрыто", "закрыт", "закрыта"})
+_TASK_CANCELLED_STATUSES = frozenset({"canceled", "cancelled", "отмена", "отменено", "отменен", "отменена"})
+
+
+def project_status_group(value: object) -> StatusGroup:
+    """Classify a project status into a canonical lifecycle bucket without regex heuristics."""
+    if not isinstance(value, str):
+        return "active"
+    text = value.strip().casefold().replace("ё", "е")
+    if not text:
+        return "active"
+    if text.isascii():
+        text = text.replace("-", "_").replace(" ", "_")
+    return _PROJECT_STATUS_MAP.get(text, "unknown")
+
+
+def is_closed_project_status(value: object) -> bool:
+    return project_status_group(value) in ("done", "cancelled")
+
+
+def task_terminal_state(record: Mapping[str, Any]) -> TerminalState | None:
+    """Resolve terminal task state from explicit resolution, completion, or exact canonical/legacy status."""
+    resolution = record.get("resolutionStatus")
+    if resolution is None:
+        raw_res = record.get("resolution")
+        resolution = raw_res.get("status") if isinstance(raw_res, Mapping) else raw_res
+    if resolution == "cancelled":
+        return {"kind": "cancelled", "source": "resolution", "text": "Отменено (вне расчёта ОКР)"}
+    if record.get("completed"):
+        return {"kind": "completion", "source": "completed", "text": "Завершено"}
+    if resolution == "accepted_by_stakeholder":
+        return {"kind": "finished", "source": "resolution", "text": "Принято заказчиком (100% в ОКР)"}
+    raw_status = record.get("status")
+    raw = raw_status.strip() if isinstance(raw_status, str) else str(raw_status or "").strip()
+    if not raw:
+        return None
+    key = raw.casefold().replace("ё", "е")
+    if key in _TASK_FINISHED_STATUSES:
+        return {"kind": "finished", "source": "status", "text": f"Статус в карточке · {raw}", "rawStatus": raw}
+    if key in _TASK_CLOSED_STATUSES:
+        return {"kind": "closed", "source": "status", "text": f"Статус в карточке · {raw}", "rawStatus": raw}
+    if key in _TASK_CANCELLED_STATUSES:
+        return {"kind": "cancelled", "source": "status", "text": f"Статус в карточке · {raw}", "rawStatus": raw}
+    return None
+
+
+def task_is_inactive(record: Mapping[str, Any]) -> bool:
+    return task_terminal_state(record) is not None
+
+
+LiteralSpan = list[int]
+
+
+class _DateBasisRequired(TypedDict):
+    expression: str
+    anchor: str
+    source: Literal["owner", "original", "card", "note", "rule", "inbox"]
+
+
+class DateBasis(_DateBasisRequired, total=False):
+    relation: Literal["exact", "after", "before", "next", "last", "on_or_after"]
+    span: LiteralSpan
+
+
+def validate_literal_span(quote: str, span: object) -> tuple[int, int]:
+    """Validate a 2-element [start, end] codepoint span inside quote."""
+    if not isinstance(quote, str):
+        raise ValueError("Укажите строковую цитату для literal_span.")
+    if not isinstance(span, (list, tuple)) or len(span) != 2:
+        raise ValueError("Для literal_span укажите пару целых индексов [start, end].")
+    start, end = span
+    if type(start) is not int or type(end) is not int:
+        raise ValueError("Индексы literal_span должны быть целыми числами.")
+    if start < 0 or end <= start or end > len(quote):
+        raise ValueError("Индексы literal_span выходят за границы цитаты.")
+    return start, end
+
+
+class IntakeStepError(ValueError):
+    """Structured Inbox step failure carrying a closed ReasonCode."""
+
+    def __init__(self, message: str, *, reason_code: ReasonCode, mask_reason: bool = False) -> None:
+        if reason_code not in REASON_CODES:
+            raise ValueError(f"Unsupported reason_code: {reason_code!r}")
+        super().__init__(message)
+        self.reason_code: ReasonCode = reason_code
+        self.mask_reason: bool = mask_reason
 
 
 def validate_resolution(value: object) -> Resolution | None:
@@ -157,6 +338,28 @@ class EvidenceRef(_EvidenceRefRequired, total=False):
     href: str
     sectionState: Literal["legacy"]
     unavailable: bool
+
+
+class _ReadinessRowRequired(TypedDict):
+    value: str
+    date: str
+    kind: Literal["fact", "estimate"]
+    actor: Literal["ai", "manual"]
+    ownerConfirmed: bool
+    reason: str | None
+    source: EvidenceRef | None
+
+
+class ReadinessRow(_ReadinessRowRequired, total=False):
+    sources: list[EvidenceRef]
+    workEventId: str
+    count: list[int]
+    origin: str
+    recordedAt: str
+    line: int
+
+
+ReadinessStateRow = ReadinessRow
 
 
 class _RecordRequired(TypedDict):
@@ -302,7 +505,9 @@ class PlanRow(_PlanRowRequired, total=False):
     dueCorrection: bool
     revision: str | None
     status: str
+    statusGroup: StatusGroup
     statusLine: int
+    terminalState: TerminalState | None
     baseline: str
     baselineLine: int
     resolutionStatus: Resolution

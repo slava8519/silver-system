@@ -34,13 +34,13 @@ class ArrivalViewTests(unittest.TestCase):
         *, project: Path | None = None,
     ) -> str:
         title = f"Транскрипция записи «{name}»" + (f" {day} МАРТА 2026 г." if day else "")
-        body = f"\n## {title}\n".encode()
+        body = f"---\nkind: meeting\n---\n\n## {title}\n".encode()
         digest = hashlib.sha256(body).hexdigest()
         path = f"Inbox/{name}.md"
         (self.root / path).write_bytes(body)
         instant = datetime.fromisoformat(stamp or "2026-03-05T00:00:00+00:00")
         record_arrival(self.root, path, digest, received_at=instant)
-        action = {"kind": "context", "quote": title, "line": 2}
+        action = {"kind": "context", "quote": title, "line": 5}
         if project is not None:
             card = state_store.apply_revision(self.root, storage.read_record(project))
             action.update(kind="project_event", project=card["id"], direction=card["direction"],
@@ -71,7 +71,7 @@ class ArrivalViewTests(unittest.TestCase):
         item, = page["items"]
         self.assertEqual(item["sourceId"], one)
         self.assertTrue(item["receivedByCutoff"])
-        self.assertEqual(item["meetingDateLine"], 2)
+        self.assertEqual(item["meetingDateLine"], 5)
         self.assertEqual(item["meetingDateQuote"], "2 МАРТА 2026")
         original = (self.root / item["originalPath"]).read_text()
         self.assertIn(item["meetingDateQuote"], original.splitlines()[item["meetingDateLine"] - 1])
@@ -122,11 +122,15 @@ class ArrivalViewTests(unittest.TestCase):
         page = self.read("boundary")
         self.assertTrue(page["resume"]["earlierGapsPossible"])
         self.assertIsNone(page["resume"]["ifComplete"])
-        item, = page["items"]
+        # Lost/changed original cannot be classified as 'meeting' from its filename alone.
+        self.assertEqual(page["coverage"]["unclassifiedCount"], 1)
+        self.assertEqual(page["items"], [])
+        table = inbox_activity(self.root, arrival_view="table", materials=True)
+        item, = table["items"]
         self.assertFalse(item["sourceAvailable"])
         self.assertNotIn("originalPath", item)
         self.assertNotIn("meetingDateQuote", item)
-        self.assertEqual(item["missing"], ["meetingDate"])
+        self.assertNotIn("meetingDate", item)
 
     def test_calendar_flags_partial_ranges_and_preserves_every_date_in_table(self) -> None:
         days = range(1, 21, 2)

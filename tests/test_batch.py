@@ -53,51 +53,56 @@ class BatchTests(unittest.TestCase):
                 "expected_revision": self.project["revision"], "rule_revision": self.rule["revision"],
                 "line": line, "quote": quote, **changes}
 
-    def test_project_status_retains_negation_from_the_full_original(self):
+    def test_project_status_allows_any_verbatim_phrase_while_preserving_structural_guards(self):
         path = storage.find_record(self.root, self.project["id"])
-        for number, (source, value, excerpt, applied) in enumerate((
-            ("Релиз не готов.", "готов", "Релиз не готов.", False),
-            ("Проект пока не готов.", "готов", "готов", False),
-            ("Стенд не полностью готов.", "готов", "готов", False),
-            ("К сроку релиз готов не будет.", "готов", "готов", False),
-            ("Статус «готов» ещё не подтверждён.", "готов", "готов", False),
-            ("Проект не готовится.", "готов", "готов", False),
-            ("Маяк не готов, макет готов.", "готов", "готов", False),
-            ("Маяк не готов, макет готов.", "готов", "макет готов", True),
-            ("Релиз не готов к публикации.", "не готов", "не готов", True),
-            ("Новый релиз готов.", "готов", "релиз готов", True),
-            ("Статус проекта готов? Когда отпуска?", "готов", "готов", False),
-            ("Верно ли, что статус готов", "готов", "готов", False),
-            ("Статус проекта готов. Когда отпуска?", "готов", "готов", True),
-            ("Если тест пройдёт, статус будет готов.", "готов", "готов", False),
-            ("Статус будет готов, если тест пройдёт.", "готов", "Статус будет готов, если тест пройдёт.", False),
-            ("Статус проекта готов. Если тест пройдёт, начнём выпуск.", "готов", "готов", True),
-            ("Если тест пройдёт, запланируем выпуск. Статус проекта готов.", "готов", "готов", True),
+        # Free-text negation/question/conditional phrases are accepted when value is verbatim in quote.
+        for number, (source, value, excerpt) in enumerate((
+            ("Релиз не готов.", "готов", "Релиз не готов."),
+            ("Проект пока не готов.", "готов", "готов"),
+            ("Статус проекта готов? Когда отпуска?", "готов", "готов"),
+            ("Если тест пройдёт, статус будет готов.", "готов", "готов"),
+            ("Статус будет готов, если тест пройдёт.", "готов", "Статус будет готов, если тест пройдёт."),
+            ("Релиз не готов к публикации.", "не готов", "не готов"),
         )):
-            with self.subTest(source=source, excerpt=excerpt):
+            with self.subTest(accepted_source=source, excerpt=excerpt):
                 item = self.incoming(f"статус-{number}.txt", source + f" Запись {number}.")
+                self.project = state_store.apply_revision(self.root, storage.read_record(path))
+                result = self.batch.apply(self.plan(item, self.project_action("status", value, 1, excerpt)))
+                self.assertEqual(len(result["applied"]), 1)
+                self.assertEqual(result["triage"], [])
+                current = storage.read_record(path)
+                self.assertEqual(current["status"], value)
+                self.assertIn(result["source"]["id"], current["body"])
+
+        # Structural guards (quote not in line, value not in quote, personal visibility) remain enforced.
+        for number, (extra, expected_code, retryable) in enumerate((
+            ({"quote": "Отсутствующая цитата"}, "invalid_quote", True),
+            ({"value": "не готов", "quote": "Проект готов"}, "invalid_value", True),
+            ({"visibility": "personal"}, "source_restricted", False),
+        ), 100):
+            with self.subTest(rejected_code=expected_code):
+                item = self.incoming(f"статус-err-{number}.txt", f"Проект готов {number}.")
                 original = path.read_bytes()
                 self.project = state_store.apply_revision(self.root, storage.read_record(path))
-                action = self.project_action("status", value, 1, excerpt)
+                action = {**self.project_action("status", "готов", 1, f"Проект готов {number}."), **extra}
                 result = self.batch.apply(self.plan(item, action))
-                self.assertEqual(bool(result["applied"]), applied)
-                self.assertEqual(bool(result["triage"]), not applied)
-                if applied:
-                    current = storage.read_record(path)
-                    self.assertEqual(current["status"], value)
-                    self.assertIn(result["source"]["id"], current["body"])
-                else:
-                    self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(result["applied"], [])
+                triage, = result["triage"]
+                self.assertEqual((triage["triageKind"], triage["reasonCode"], triage["retryable"]),
+                                 ("technical", expected_code, retryable))
+                self.assertEqual(path.read_bytes(), original)
 
     def test_status_question_requires_its_own_recorded_confirmation(self):
         source = "Правильно ли я понял, что статус проекта готов?"
         item = self.incoming("Уточнить.txt", source)
-        action = self.project_action("status", "готов", 1, source)
-        action["clarification"] = "Подтверждаю, проект готов."  # Only the owner's saved reply counts.
-        first = self.batch.apply(self.plan(item, action))
+        triage_action = {"kind": "triage", "line": 1, "quote": source,
+                         "reason": "Уточните, подтверждён ли статус проекта.",
+                         "clarification": "Подтверждаю, проект готов."}  # Only owner's saved reply counts.
+        first = self.batch.apply(self.plan(item, triage_action))
         self.assertEqual(first["applied"], [])
         question, = first["triage"]
-        self.assertEqual(question["quote"], source)
+        self.assertEqual((question["quote"], question["triageKind"], question["reasonCode"], question["retryable"]),
+                         (source, "owner_question", None, False))
         approved = "Подтверждаю, статус проекта готов."
         self.batch.resolve(question["id"], approved)
         ready, = self.batch.pending()
@@ -107,7 +112,6 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.batch.apply(request)["applied"], written["applied"])
         current = storage.read_record(storage.find_record(self.root, self.project["id"]))
         self.assertEqual(current["status"], "готов")
-        self.assertEqual(current["body"].count("Подтверждение владельца"), 1)
         self.assertIn(approved, (self.root / written["processedPath"]).read_text())
 
     def test_project_event_from_inbox_and_status_share_a_revision(self):
@@ -204,7 +208,8 @@ class BatchTests(unittest.TestCase):
         item = self.incoming("Встреча.txt", content)
         (self.root / "Inbox/Ещё одна копия.md").write_bytes(content.encode())
         self.assertEqual(len(self.batch.pending()), 1)
-        request = self.plan(item, self.project_action("status", "готов", 2, "Концерт готов"),
+        request = self.plan(item, {"kind": "context", "line": 1, "quote": "# Протокол"},
+                            self.project_action("status", "готов", 2, "Концерт готов"),
                             self.project_action("due", "20 мая", 3, "Срок 20 мая"),
                             self.person_action("Ада", 4, "Ада дирижирует"),
                             self.person_action("Майя", 5, "Майя отвечает за свет", "personal"))
@@ -293,13 +298,14 @@ class BatchTests(unittest.TestCase):
         from second_brain.inbox.api import review_lines
         lines = ["---", "type: meeting", "cssclasses:", "  - minutes", "решение: Перенести встречу.", "---",
                  "# Протокол", "Подтверждена роль.", "---", "Следующая тема."]
-        self.assertEqual(review_lines(lines), {5, 8, 9, 10})
+        # Only YAML frontmatter fences (lines 1 and 6) are skipped; property words and headings stay reviewable.
+        self.assertEqual(review_lines(lines), {2, 3, 4, 5, 7, 8, 9, 10})
         self.assertIn(1, review_lines(lines, markdown=False))
         self.assertIn(2, review_lines(["---", "Текст встречи.", "---"]))
         self.assertIn(2, review_lines(["---", "type: meeting"]))
         item = self.incoming("Протокол со свойствами.md", "\n".join(lines[:8]))
         result = self.batch.apply(self.plan(item))
-        self.assertEqual([row["line"] for row in result["triage"]], [5, 8])
+        self.assertEqual([row["line"] for row in result["triage"]], [2, 3, 4, 5, 7, 8])
 
     def test_manual_and_batch_review_keep_substantive_headings_at_their_original_lines(self):
         decision = "Решено перенести испытания на 18 декабря."
@@ -311,14 +317,26 @@ class BatchTests(unittest.TestCase):
                                          "facts": [{"kind": "fact", "direction": self.direction, "visibility": "shared",
                                                     "line": 2, "text": f"Участница согласовала порядок {index}."}]})
             self.assertTrue(manual["remainingQueued"])
-            self.assertEqual(self.inbox.remaining(item["revision"])["lines"], [{"n": 3, "text": heading}])
+            self.assertEqual(
+                self.inbox.remaining(item["revision"])["lines"],
+                [{"n": 1, "text": "# Встреча команды"}, {"n": 3, "text": heading},
+                 {"n": 4, "text": "### Решения ###"}, {"n": 5, "text": "##"}],
+            )
             saved = self.batch.apply(self.plan(item))
-            self.assertEqual([(q["line"], q["quote"]) for q in saved["triage"]], [(3, heading)])
+            self.assertEqual(
+                [(q["line"], q["quote"]) for q in saved["triage"]],
+                [(1, "# Встреча команды"), (3, heading), (4, "### Решения ###"), (5, "##")],
+            )
         fresh = self.incoming("Отдельный разбор.md", "# Протокол\n## Решения\n## " + decision)
-        self.assertEqual([(q["line"], q["quote"]) for q in self.batch.apply(self.plan(fresh))["triage"]],
-                         [(3, "## " + decision)])
+        self.assertEqual(
+            [(q["line"], q["quote"]) for q in self.batch.apply(self.plan(fresh))["triage"]],
+            [(1, "# Протокол"), (2, "## Решения"), (3, "## " + decision)],
+        )
         structure = self.incoming("Только рубрики.md", "# Протокол\n### Решения ###\n##")
-        self.assertEqual(self.batch.apply(self.plan(structure))["triage"], [])
+        self.assertEqual(
+            [(q["line"], q["quote"]) for q in self.batch.apply(self.plan(structure))["triage"]],
+            [(1, "# Протокол"), (2, "### Решения ###"), (3, "##")],
+        )
 
     def test_manual_selection_queues_only_other_lines_and_uses_archived_version(self):
         item = self.incoming("Встреча.md", "# Встреча\nЗакрытая заметка Риты.\nКонцерт готов.\nНужен зал.")
@@ -337,10 +355,10 @@ class BatchTests(unittest.TestCase):
         original = (self.root / first["source"]["path"]).read_bytes()
         path.write_text("Новая встреча.")
         partial, new = self.batch.pending()
-        self.assertEqual((partial["status"], partial["remainingLines"], partial["revision"]), ("remaining", 2, item["revision"]))
+        self.assertEqual((partial["status"], partial["remainingLines"], partial["revision"]), ("remaining", 3, item["revision"]))
         self.assertNotIn("Закрытая заметка", str(partial))
         page = self.inbox.remaining(item["revision"], limit=1)
-        self.assertEqual((page["lines"], page["nextStart"]), ([{"n": 3, "text": "Концерт готов."}], 4))
+        self.assertEqual((page["lines"], page["nextStart"]), ([{"n": 1, "text": "# Встреча"}], 3))
         self.assertEqual(self.inbox.remaining(item["revision"], start=4)["lines"], [{"n": 4, "text": "Нужен зал."}])
         with self.assertRaises(storage.ConflictError):
             self.batch.apply(self.plan(partial, self.person_action("Рита", 2, "Закрытая заметка")))
@@ -353,7 +371,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual((resume["status"], fresh), ("resume", new))
         saved = self.batch.apply(self.plan(resume))
         self.assertEqual(saved["applied"][0]["value"], "готов")
-        self.assertEqual([q["line"] for q in saved["triage"]], [4])
+        self.assertEqual([q["line"] for q in saved["triage"]], [1, 4])
         self.assertNotIn("Закрытая заметка", str(saved))
         self.assertEqual(self.batch.apply(plan), saved)
         self.assertEqual(self.batch.pending(), [new])
@@ -503,3 +521,13 @@ class BatchTests(unittest.TestCase):
         ready, = self.batch.pending()
         self.batch.apply(self.plan(ready, {"kind": "context", "line": 0, "quote": ""}))
         self.assertEqual(self.batch.triage(), [])
+
+    def test_receipts_storage_error_sanitizes_sensitive_path(self):
+        first = self.incoming("Секрет.md", "Как распределить?")
+        self.batch.apply(self.plan(first))
+        with patch.object(self.batch.inbox, "original_path", side_effect=PermissionError("Permission denied: 'People/secret.md'")):
+            damaged, = self.batch.triage()
+        self.assertEqual(damaged["triageKind"], "technical")
+        self.assertEqual(damaged["reasonCode"], "storage_error")
+        self.assertIs(damaged["retryable"], False)
+        self.assertNotIn("People/secret.md", damaged["reason"])

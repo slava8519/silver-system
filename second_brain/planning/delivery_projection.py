@@ -42,16 +42,17 @@ def work_summary(row: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]],
             "planned": planned and not (outcome.get("completed") or outcome.get("confirmedOnTime"))}
 
 
-def plan_day(title: str, today: str) -> str:
-    """An explicit quarter takes precedence over activity inferred from unrelated dates."""
-    match = re.fullmatch(r"(?i)(?:OKR\s+)?(?:Q([1-4])|(IV|III|II|I|[1-4])(?:-?й)?\s+кв(?:артал)?\.?)\s+(\d{4})",
-                         title.strip())
-    if not match or match[3] == "0000":
+def plan_day(period_or_plan: str | Mapping[str, Any] | None, today: str) -> str:
+    """An explicit plan period takes precedence over today without parsing plan titles."""
+    raw = period_or_plan.get("period") if isinstance(period_or_plan, Mapping) else period_or_plan
+    if not isinstance(raw, str):
         return today
-    token = (match[1] or match[2]).upper()
-    number = int(token) if token.isdigit() else ("I", "II", "III", "IV").index(token) + 1
-    start = f"{match[3]}-{number * 3 - 2:02d}-01"
-    end = f"{match[3]}-{number * 3:02d}-{31 if number in (1, 4) else 30}"
+    match = re.fullmatch(r"(?!0000)(\d{4})-Q([1-4])", raw.strip())
+    if not match:
+        return today
+    year, number = match[1], int(match[2])
+    start = f"{year}-{number * 3 - 2:02d}-01"
+    end = f"{year}-{number * 3:02d}-{31 if number in (1, 4) else 30}"
     return min(max(today, start), end)
 
 

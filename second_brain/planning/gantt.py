@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from datetime import date, datetime, timezone
+import inspect
 
 from ..core import plan_transaction, state_store, storage
 from ..work.api import (
@@ -15,6 +16,7 @@ from ..work.api import (
     current_field,
     frozen_rows,
     outline as plan_outline,
+    task_terminal_state,
 )
 from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
@@ -140,13 +142,23 @@ class Gantt:
         for index, event in enumerate(fields["history"]):
             if event.get("field") in ("start", "baseline") and event.get("sources"):
                 fields["history"][index] = next(resolved_history(self.root, [event]))
-        return {**self.planning.task_summary(path, record, self.planning.project_directions([record])),
+        summary = self.planning.task_summary(path, record, self.planning.project_directions([record]))
+        if resolution is not None:
+            summary["terminalState"] = task_terminal_state({**record, "resolution": resolution})
+        return {**summary,
                 "readiness": current_readiness(self.root, record),
                 **({"resolution": resolution} if resolution else {}),
                 "scheduleHistory": list(resolved_history(self.root, reversed(dates[-8:]))), "scheduleHistoryTotal": len(dates),
                 **visible_snapshot(self.root, fields)}
 
-    def edit(self, data: dict[str, Any], *, accepted_manual_revision: str | None = None, distinct: bool = False) -> dict[str, Any]:
+    def edit(
+        self,
+        data: dict[str, Any],
+        *,
+        accepted_manual_revision: str | None = None,
+        distinct: bool = False,
+        entry_kind: str | None = None,
+    ) -> dict[str, Any]:
         if not isinstance(data, dict) or data.get("actor") not in ("ai", "manual"):
             raise ValueError("Укажите автора правки: manual или ai.")
         field, actor = data.get("field"), data["actor"]
@@ -180,8 +192,13 @@ class Gantt:
                 header = storage.patch_header(header, record, {"start": start})
                 change = {"before": previous_start, "after": start}
             else:
-                change = write_entry(self.root, path, data, lines, newline, updated, accepted_manual_revision,
-                                     record=record, state_out=state_out, distinct=distinct)
+                entry_payload = data if entry_kind is None or "entryKind" in data else {**data, "entryKind": entry_kind}
+                write_kwargs: dict[str, Any] = {"record": record, "state_out": state_out, "distinct": distinct}
+                if entry_kind is not None and "entry_kind" in inspect.signature(write_entry).parameters:
+                    write_kwargs["entry_kind"] = entry_kind
+                change = write_entry(
+                    self.root, path, entry_payload, lines, newline, updated, accepted_manual_revision, **write_kwargs
+                )
             if change is None:
                 return current
             history_entry = {**change, "field": field, "actor": actor, "updated": updated}

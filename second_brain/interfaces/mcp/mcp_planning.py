@@ -199,9 +199,10 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     if action == "create":
         plan = Planning(root).create_plan(
             require_str(args, "title"),
+            period=optional_str(args, "period"),
             request_id=optional_str(args, "request_id"),
         )
-        return {k: plan[k] for k in ("id", "title", "path", "revision")}
+        return {k: plan[k] for k in ("id", "title", "path", "revision", "period") if k in plan}
     if action == "set_project":
         plan_id = pick_id(args, "id", "plan_id")
         project_id = require_str(args, "project_id")

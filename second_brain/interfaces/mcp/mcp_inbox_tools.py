@@ -183,6 +183,10 @@ def inbox_process_or_apply(root: Path, action: str, args: dict[str, Any]) -> dic
         data["direction_fields"] = args["direction_fields"]
     if "person_visibilities" in args and args["person_visibilities"] is not None:
         data["person_visibilities"] = args["person_visibilities"]
+    if "allow_zero_without_data" in args and args["allow_zero_without_data"] is not None:
+        if type(args["allow_zero_without_data"]) is not bool:
+            raise ValueError("Parameter 'allow_zero_without_data' must be a boolean.")
+        data["allow_zero_without_data"] = args["allow_zero_without_data"]
     revision = optional_str(args, "revision")
     if revision is not None:
         data["expected_revision"] = revision

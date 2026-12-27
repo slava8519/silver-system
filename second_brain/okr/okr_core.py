@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date as calendar_date, datetime
 from decimal import Decimal, localcontext
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, Collection, Iterable, Iterator, Mapping, Sequence
 import uuid
 
 from ..core.entry_dates import validate_due
-from ..core.types import EvidenceRef, KR_FIELDS as KR_FIELDS, Record
+from ..core.types import EvidenceRef, KR_FIELDS as KR_FIELDS, Record, validate_literal_span
 from ..core.text_utils import require_line as require_line
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources, resolve_event_source
@@ -102,7 +103,6 @@ UNGROUP_TRANS = str.maketrans("", "", " \u00a0\u202f")
 COUNT_INTEGER = rf"(?:{GROUPED_INTEGER}|[0-9]+)"
 COUNT_SEPARATOR = r"(?i:\s+(?:из|(?:out\s+)?of)\s+|\s*/\s*)"
 AFTER_COUNT_OF = re.compile(rf"[0-9]{COUNT_SEPARATOR}$")
-COUNT_MODIFIER = r"(?i:[а-яё-]+(?:ых|их))"
 
 
 def check_observation_date(date: str, line: str) -> dict[tuple[int, int], str]:
@@ -113,73 +113,54 @@ def check_observation_date(date: str, line: str) -> dict[tuple[int, int], str]:
 
 
 def dated_observation(date: str, line: str, quote: str) -> tuple[str, str, dict[tuple[int, int], str]]:
-    """Select the same dated statement for both the source context and its quoted value."""
+    """Verify date consistency across source context and quoted excerpt without splitting."""
     dates = check_observation_date(date, line)
-    if len(set(dates.values())) <= 1:
-        return line, quote, dates
-    candidates = []
-    # Splitting outside decimals and written dates keeps both 0.5 and 22.11.2026 intact.
-    for statement in re.split(r"(?<=[.!?])\s+|[;|]", line):
-        statement = statement.strip()
-        stated_dates = evidence.date_spans(statement)
-        if set(stated_dates.values()) != {date}:
-            continue
-        if quote in statement:
-            candidates.append((statement, quote, stated_dates))
-        elif statement in quote:
-            # The browser submits the entire selected line.
-            candidates.append((statement, statement, stated_dates))
-    if len(candidates) != 1:
-        raise ValueError("В строке несколько дат. Выберите отдельную фразу с датой и её результатом.")
-    return candidates[0]
+    if quote != line:
+        check_observation_date(date, quote)
+    return line, quote, dates
 
 
-# Number roles are scoped to the clause in the source, even when the picker submits only "95%".
-TARGET_PATTERN = (r"(?:целев\w*|целью|цель|цели|порог(?:а|ом|е|у|ов\w*)?|ориентир\w*|"
-           r"план(?:а|у|ом|ов\w*)?|прогноз\w*|ожида\w*|предварительная\s+оценка|оценка\s+готовности|"
-           r"target|threshold|goal|forecast|planned|expected|estimated|estimate)")
-ACTUAL_PATTERN = (r"(?:факт(?:ическ\w*)?|измер\w*|замер\w*|получ\w*|зафиксир\w*|составил\w*|"
-           r"подтвержд\w*|выполн\w*|достиг\w*|actual|measured|observed)")
-UNATTAINED_PATTERN = (rf"(?:не\s+(?:(?:был[аио]?|удалось)\s+)?(?:{ACTUAL_PATTERN}|достичь|дошл\w*|набрал\w*)|"
-               r"(?:not|never)\s+(?:yet\s+)?(?:reach\w*|achiev\w*|measur\w*|observ\w*|record\w*))")
-ROLE_PATTERN = re.compile(rf"\b(?:(?P<unobserved>{UNATTAINED_PATTERN}|{TARGET_PATTERN})|{ACTUAL_PATTERN})\b", re.I)
-CLAUSE_BREAK = re.compile(r"[;|!?()]|[.,](?!\d)|\b(?:но|однако|but)\b", re.I)
-TRAILING_TARGET = re.compile(rf"\s*(?:(?:[—–-]|это|is|was)\s*(?:это\s+)?{TARGET_PATTERN}|"
-                              rf"(?:(?:[—–-]|is|was)\s*)?{UNATTAINED_PATTERN})\b", re.I)
-BOUND_BEFORE = re.compile(r"(?:[<>≤≥≠≈~]=?|!=|\b(?:ниже|выше|менее|более|меньше|больше|"
-                           r"не\s+(?:выше|ниже|превышает|достигает)|до|свыше|от|около|примерно|"
-                           r"less\s+than|more\s+than|at\s+(?:least|most)|below|above|under|over|about))\s*$", re.I)
-BOUND_AFTER = re.compile(r"\s+(?:или\s+(?:меньше|больше|менее|более|выше|ниже)|or\s+(?:less|more))\b", re.I)
-RETRACTED_PATTERN = (r"(?:отозван|аннулирован|отмен[её]н)(?:а|о|ы)?|признан(?:а|о|ы)?\s+ошибочн\w+|"
-              r"retracted|withdrawn|invalidated")
-RETRACTED_BEFORE = re.compile(
-    rf"\b(?P<negated>не\s+|not\s+)?(?:{RETRACTED_PATTERN}|отозванн\w+|аннулированн\w+|отозвали)"
-    r"\s*(?:(?:прежн\w*|замер\w*|измерени\w*|значени\w*|результат\w*|measurement|reading|value)\b\s*)*"
-    r"(?:в\s+|на\s+)?[:—–-]?\s*$", re.I)
-RETRACTED_AFTER = re.compile(rf"\s*(?:[—–-]\s*)?(?:(?:был[оаи]?|was|were|официально|officially)\s+)*"
-                              rf"(?:{RETRACTED_PATTERN})\b", re.I)
-
-
-def is_reported_quantity(line: str, start: int, end: int) -> bool:
-    """Whether this occurrence measures a result, as opposed to stating a goal."""
-    if BOUND_BEFORE.search(line[:start]) or BOUND_AFTER.match(line[end:]):
-        return False
-    before = CLAUSE_BREAK.split(line[:start])[-1]
-    retraction = RETRACTED_BEFORE.search(before)
-    if (retraction and not retraction["negated"]) or RETRACTED_AFTER.match(line[end:]):
-        return False
-    roles = list(ROLE_PATTERN.finditer(before))
-    if (roles and roles[-1].lastgroup == "unobserved") or re.search(r"\b(?:не|not)\s*$", before, re.I):
-        return False
-    after = line[end:]
-    return not TRAILING_TARGET.match(after)
+def _literal_span_value(
+    quote: str,
+    start: int,
+    end: int,
+    *,
+    unit: str | None = None,
+    line: str | None = None,
+    excerpt_offset: int = 0,
+) -> str:
+    target = line if line is not None else quote
+    abs_start = excerpt_offset + start
+    abs_end = excerpt_offset + end
+    qm = next((m for m in re.finditer(QUANTITY_PATTERN, target) if m.start(1) == abs_start), None)
+    if qm is None or qm.end(1) > abs_end:
+        raise ValueError("Указанный участок literal_span должен выделять целое число.")
+    expected_unit = unit if unit is not None else "%"
+    unit_pattern = re.escape(expected_unit) + r"(?![\w/])"
+    if qm.end(1) == abs_end:
+        if unit is not None and not re.match(r"\s*" + unit_pattern, target[abs_end:]):
+            raise ValueError("В цитате рядом с literal_span должна быть указана единица измерения.")
+    else:
+        suffix = quote[qm.end(1) - excerpt_offset:end]
+        if not re.fullmatch(r"\s*" + re.escape(expected_unit), suffix) or not re.match(
+            r"\s*" + unit_pattern, target[qm.end(1):]
+        ):
+            raise ValueError("Указанный участок literal_span должен выделять число и единицу измерения.")
+    return parse_number(qm[1].translate(UNGROUP_TRANS))
 
 
 def count_in_quote(
-    value: str, unit: str, line: str, dates: dict[tuple[int, int], str], excerpts: Sequence[tuple[int, int]], *,
-    check_role: bool,
+    value: str,
+    raw_unit: str,
+    unit: str,
+    line: str,
+    dates: dict[tuple[int, int], str],
+    excerpts: Sequence[tuple[int, int]],
+    *,
+    literal_span: tuple[int, int] | None = None,
 ) -> bool:
-    pattern = rf"(?<![0-9])({COUNT_INTEGER}){COUNT_SEPARATOR}({COUNT_INTEGER})\s+(?:{COUNT_MODIFIER}\s+)*{unit}"
+    unit_re = re.compile((r"(?<!\w)" if raw_unit[0].isalnum() else "") + unit)
+    pattern = rf"(?<![0-9])({COUNT_INTEGER}){COUNT_SEPARATOR}({COUNT_INTEGER})(?![\w/]|[.,]\d)"
     for pair in re.finditer(pattern, line):
         if pair.start() and re.match(r"[\w.,:+−/-]", line[pair.start() - 1]):
             continue
@@ -188,27 +169,80 @@ def count_in_quote(
         if any(a < pair.end(2) and pair.start() < b for a, b in dates):
             continue
         done, total = (Decimal(number.translate(UNGROUP_TRANS)) for number in pair.groups())
-        if done == Decimal(value) and done <= total and any(a <= pair.start() and pair.end() <= b for a, b in excerpts):
-            if not check_role or is_reported_quantity(line, pair.start(), pair.end()):
-                return True
+        if done != Decimal(value) or done > total:
+            continue
+        for a, b in excerpts:
+            if not (a <= pair.start() and pair.end() <= b):
+                continue
+            unit_match = next(
+                (m for m in unit_re.finditer(line) if pair.end() <= m.start() and m.end() <= b),
+                None,
+            )
+            if unit_match is None:
+                continue
+            if literal_span is not None:
+                span_start = a + literal_span[0]
+                span_end = a + literal_span[1]
+                valid_span = (
+                    (span_start, span_end) in (
+                        (pair.start(1), pair.end(1)),
+                        (pair.start(), pair.end()),
+                        (pair.start(), unit_match.end()),
+                    )
+                    or (
+                        span_start == pair.start()
+                        and pair.end() <= span_end <= b
+                        and not re.search(r"\d", line[pair.end():span_end])
+                    )
+                )
+                if not valid_span:
+                    continue
+            return True
     return False
 
 
 def check_quote(
-    value: str, unit: str, date: str, quote: str, *, full_line: str | None = None, allow_counts: bool = False,
+    value: str,
+    unit: str,
+    date: str,
+    quote: str,
+    *,
+    full_line: str | None = None,
+    allow_counts: bool = False,
+    literal_span: object = None,
 ) -> None:
     line = full_line if full_line is not None else quote
-    if full_line is not None:
-        line, quote, dates = dated_observation(date, line, quote)
-    else:
-        dates = check_observation_date(date, line)
+    dates = check_observation_date(date, line)
+    if quote != line:
+        check_observation_date(date, quote)
     unit_pattern = re.escape(unit) + r"(?![\w/])"
     excerpts = [m.span() for m in re.finditer(re.escape(quote), line)]
+    if not excerpts:
+        raise ValueError("Укажите точную цитату из выбранной строки.")
+    span: tuple[int, int] | None = None
+    if literal_span is not None:
+        span = validate_literal_span(quote, literal_span)
+        quote_dates = check_observation_date(date, quote)
+        if any(a < span[1] and span[0] < b for a, b in quote_dates) or any(
+            a < ex[0] + span[1] and ex[0] + span[0] < b for ex in excerpts for a, b in dates
+        ):
+            raise ValueError("Выбранный участок literal_span пересекается с датой в цитате.")
     if allow_counts and unit[0].isalpha() and count_in_quote(
-            value, unit_pattern, line, dates, excerpts, check_role=full_line is not None):
+        value, unit, unit_pattern, line, dates, excerpts, literal_span=span,
+    ):
         return
+    if span is not None:
+        for a, _ in excerpts:
+            if allow_counts and full_line is not None and AFTER_COUNT_OF.search(line, 0, a + span[0]):
+                continue
+            try:
+                parsed = _literal_span_value(quote, span[0], span[1], unit=unit, line=line, excerpt_offset=a)
+            except ValueError:
+                continue
+            if parsed == value:
+                return
+        raise ValueError("Число в literal_span не совпадает с переданным значением.")
     units = re.compile(QUANTITY_PATTERN + r"\s*" + unit_pattern)
-    cited_quantity = False
     for m in units.finditer(line):
         if allow_counts and full_line is not None and AFTER_COUNT_OF.search(line, 0, m.start()):
             continue
@@ -217,13 +251,7 @@ def check_quote(
         if parse_number(m[1].translate(UNGROUP_TRANS)) != value:
             continue
         if any(a <= m.start() and m.end() <= b for a, b in excerpts):
-            cited_quantity = True
-            if full_line is None or is_reported_quantity(line, m.start(), m.end()):
-                return
-    if full_line is not None and (cited_quantity or any(role.lastgroup == "unobserved" for role in ROLE_PATTERN.finditer(line))):
-        raise ValueError("Укажите цитату с фактически измеренным значением.")
-    if full_line is not None and line != full_line:
-        raise ValueError(f"Фраза за {date} не подтверждает {value} {unit}. Уточните цитату или значение.")
+            return
     if allow_counts:
         raise ValueError("Приведите значение с единицей измерения или полный счёт «сколько из скольких» с единицей.")
     raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
@@ -303,31 +331,119 @@ def visible_snapshot(root: Path, value: Any, *, compact_metrics: bool = False) -
     return project(value)
 
 
-def ratio_measurement(
-    numerator: object, denominator: object, day: str, quote: str, *, full_line: str | None = None,
-) -> dict[str, Any]:
-    """One dated count pair, never two unrelated counts or an invented quoted percent."""
-    if not all(re.fullmatch(r"[0-9]{1,60}", str(number)) for number in (numerator, denominator)):
+def check_literal_number(
+    value: str,
+    date: str,
+    quote: str,
+    *,
+    unit: str | None = None,
+    literal_span: object = None,
+) -> None:
+    """Verify date consistency and literal presence of a numeric value without semantic word checks."""
+    dates = check_observation_date(date, quote)
+    unit_pattern = re.escape(unit) + r"(?![\w/])" if unit is not None else None
+    if literal_span is not None:
+        start, end = validate_literal_span(quote, literal_span)
+        if any(a < end and start < b for a, b in dates):
+            raise ValueError("Выбранный участок literal_span пересекается с датой в цитате.")
+        if _literal_span_value(quote, start, end, unit=unit) != value:
+            raise ValueError("Число в literal_span не совпадает с переданным значением.")
+        return
+    for match in re.finditer(QUANTITY_PATTERN, quote):
+        if any(a < match.end(1) and match.start(1) < b for a, b in dates):
+            continue
+        if unit_pattern is not None and not re.match(r"\s*" + unit_pattern, quote[match.end(1):]):
+            continue
+        if parse_number(match[1].translate(UNGROUP_TRANS)) == value:
+            return
+    if unit is not None:
+        raise ValueError("В цитате должны быть записаны измеренное значение и его единица рядом.")
+    raise ValueError("В цитате не найдено указанное числовое значение.")
+
+
+def validate_ratio_values(numerator: object, denominator: object, stored_value: object) -> str | None:
+    """Verify non-negative integer ratio bounds and exact decimal quotient without text regexes."""
+    if (type(numerator) is bool or type(denominator) is bool
+            or not re.fullmatch(r"[0-9]{1,60}", str(numerator))
+            or not re.fullmatch(r"[0-9]{1,60}", str(denominator))):
         raise ValueError("Укажите числитель и знаменатель целыми неотрицательными числами.")
     n, d = int(str(numerator)), int(str(denominator))
     if n > d:
         raise ValueError("Числитель доли не может быть больше знаменателя.")
-    line, excerpt, dates = dated_observation(day, full_line or quote, quote)
+    with localcontext() as ctx:
+        ctx.prec = 30
+        value = format(Decimal(n) * 100 / Decimal(d), "f") if d else None
+    if value != stored_value:
+        raise ValueError("Значение доли не совпадает с отношением числителя и знаменателя.")
+    return value
+
+
+def validate_reading_count(value: str, count: object) -> None:
+    """Verify integer count pair and half-up percentage rounding without semantic word checks."""
+    if not isinstance(count, (list, tuple)) or len(count) != 2 or any(type(n) is not int for n in count):
+        raise ValueError("Укажите целые числа выполненных работ и общего количества.")
+    done, total = count
+    if total <= 0 or not 0 <= done <= total:
+        raise ValueError("Должно быть 0 ≤ выполнено ≤ всего, всего больше нуля.")
+    supplied = Fraction(value)
+    if 0 < done < total and supplied in (0, 100):
+        raise ValueError("Для незавершённого ненулевого счётчика укажите процент между 0 и 100.")
+    scale = 10 ** max(2, len(value.partition(".")[2]))
+    units, remainder = divmod(done * 100 * scale, total)
+    rounded = Fraction(units + (2 * remainder >= total), scale)
+    if supplied != rounded:
+        raise ValueError("Процент готовности расходится с отношением выполнено / всего.")
+
+
+def ratio_observation(
+    numerator: object,
+    denominator: object,
+    day: str,
+    quote: str,
+    *,
+    full_line: str | None = None,
+    literal_span: object = None,
+) -> dict[str, Any]:
+    """Validate an integer numerator/denominator pair against the cited text without semantic word checks."""
+    if (type(numerator) is bool or type(denominator) is bool
+            or not all(re.fullmatch(r"[0-9]{1,60}", str(number)) for number in (numerator, denominator))):
+        raise ValueError("Укажите числитель и знаменатель целыми неотрицательными числами.")
+    n, d = int(str(numerator)), int(str(denominator))
+    if n > d:
+        raise ValueError("Числитель доли не может быть больше знаменателя.")
+    line = full_line if full_line is not None else quote
+    dates = check_observation_date(day, line)
+    if quote != line:
+        check_observation_date(day, quote)
+    excerpts = [m.span() for m in re.finditer(re.escape(quote), line)]
+    if not excerpts:
+        raise ValueError("Укажите точную цитату из выбранной строки.")
+    span: tuple[int, int] | None = None
+    if literal_span is not None:
+        span = validate_literal_span(quote, literal_span)
+        quote_dates = check_observation_date(day, quote)
+        if any(a < span[1] and span[0] < b for a, b in quote_dates) or any(
+            a < ex[0] + span[1] and ex[0] + span[0] < b for ex in excerpts for a, b in dates
+        ):
+            raise ValueError("Выбранный участок literal_span пересекается с датой в цитате.")
     pattern = rf"(?<![\w.,:+−/-])({COUNT_INTEGER}){COUNT_SEPARATOR}({COUNT_INTEGER})(?![\w/]|[.,]\d)"
     for pair in re.finditer(pattern, line):
         if AFTER_COUNT_OF.search(line, 0, pair.start()) or any(a < pair.end() and b > pair.start() for a, b in dates):
             continue
         if tuple(int(x.translate(UNGROUP_TRANS)) for x in pair.groups()) != (n, d):
             continue
-        if not any(m.start() <= pair.start() and pair.end() <= m.end() for m in re.finditer(re.escape(excerpt), line)):
-            continue
-        if not is_reported_quantity(line, pair.start(), pair.end()):
-            continue
-        with localcontext() as ctx:
-            ctx.prec = 30
-            value = format(Decimal(n) * 100 / Decimal(d), "f") if d else None
-        return {"value": value, "numerator": n, "denominator": d}
-    raise ValueError("В одной строке источника укажите фактический счёт «сколько из скольких» за тот же период.")
+        for a, b in excerpts:
+            if not (a <= pair.start() and pair.end() <= b):
+                continue
+            if span is not None:
+                s, e = a + span[0], a + span[1]
+                if not (s == pair.start() and pair.end() <= e <= b and not re.search(r"\d", line[pair.end():e])):
+                    continue
+            with localcontext() as ctx:
+                ctx.prec = 30
+                value = format(Decimal(n) * 100 / Decimal(d), "f") if d else None
+            return {"value": value, "numerator": n, "denominator": d}
+    raise ValueError("В цитате должен быть указан счёт «сколько из скольких» (например, 2 из 5 или 2/5).")
 
 
 def measurement_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -363,14 +479,19 @@ def read_ledger(
                         mode=item.get("mode", "once"), ratio=item.get("ratio", False))
                 if item.get("window") != window_key(period, date):
                     raise ValueError
+                span = item.get("literal_span")
+                if span is None:
+                    span = source.get("literal_span")
+                elif source.get("literal_span") is not None and list(validate_literal_span(source["quote"], span)) != source["literal_span"]:
+                    raise ValueError
                 if item.get("ratio"):
-                    pair = ratio_measurement(item["numerator"], item["denominator"], date, source["quote"])
-                    value = pair["value"]
-                    if value != item["value"]:
-                        raise ValueError
+                    check_observation_date(date, source["quote"])
+                    value = validate_ratio_values(item["numerator"], item["denominator"], item["value"])
+                    if span is not None:
+                        ratio_observation(item["numerator"], item["denominator"], date, source["quote"], literal_span=span)
                 else:
                     value = parse_number(item["value"])
-                    check_quote(value, unit, date, source["quote"], allow_counts=True)
+                    check_quote(value, unit, date, source["quote"], allow_counts=True, literal_span=span)
             except (KeyError, ValueError, TypeError) as error:
                 raise storage.ConflictError(
                     f'Проверьте измерение в «{record["title"]}» ({state_rel}).'
@@ -402,11 +523,18 @@ def observation_replayed(
     newest_first: Iterable[Mapping[str, Any]], observation: Mapping[str, Any], *, fresh_revision: bool,
 ) -> bool:
     cited = evidence.source_identity(observation["source"])
+    span = observation.get("literal_span")
+    if span is None:
+        span = observation["source"].get("literal_span")
     for previous in newest_first:
         if previous["date"] != observation["date"]:
             continue
+        prev_span = previous.get("literal_span")
+        if prev_span is None:
+            prev_span = previous["source"].get("literal_span")
         if (all(previous.get(k) == observation.get(k) for k in ("value", "window", "numerator", "denominator", "version"))
-                and evidence.source_identity(previous["source"]) == cited):
+                and evidence.source_identity(previous["source"]) == cited
+                and prev_span == span):
             return True
         if fresh_revision:
             break

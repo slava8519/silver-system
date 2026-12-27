@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from ..people.visibility_api import require_shared_sources
 from ..core import brief, evidence, state_store, storage
+from ..core.project_layout import MAX_STREAM_SOURCES
 from ..work import api as plan_core
 from ..work.api import closed_metadata
 from .okr import KeyResults
-from .readiness_events import validate_estimate
+from .readiness_events import citation_key, validate_estimate, work_event
 from .okr_core import check_write_base, latest_observation, measured_date, require_line, valid_revision
 from .weight_history import link_history
 from .okr_readiness import (
@@ -27,7 +29,7 @@ from .okr_readiness import (
     WEIGHT_MARKER,
     add_edge_shares,
     bounded_number,
-    check_readiness_fact,
+    check_fact_evidence,
     diagnose_readings,
     goal_progress,
     legacy_readings,
@@ -103,6 +105,33 @@ def enrich_card(root: Path, card: dict[str, Any]) -> None:
                                      resolutions=resolutions, normalize=normalize)
     weights = {key: card["taskWeights"].get(key) for key in readings}
     add_edge_shares(card["progress"], weights, TASK_FORMULA, normalize=normalize)
+
+
+def _decision_source_keys(row: Mapping[str, Any]) -> Counter[tuple[Any, ...]]:
+    items = row.get("sources") or ([row["source"]] if row.get("source") else [])
+    return Counter(
+        (
+            citation_key(src),
+            tuple(src["literal_span"]) if src.get("literal_span") is not None else None,
+        )
+        for src in items
+    )
+
+
+def _same_readiness_decision(
+    same_day: Mapping[str, Any],
+    decision: Mapping[str, Any],
+    *,
+    explicit_work_event_id: str | None,
+) -> bool:
+    for field in ("value", "date", "kind", "actor", "reason", "count", "origin"):
+        if same_day.get(field) != decision.get(field):
+            return False
+    if bool(same_day.get("ownerConfirmed")) != bool(decision.get("ownerConfirmed")):
+        return False
+    if explicit_work_event_id is not None and same_day.get("workEventId") != explicit_work_event_id:
+        return False
+    return _decision_source_keys(same_day) == _decision_source_keys(decision)
 
 
 class Progress:
@@ -200,9 +229,21 @@ class Progress:
                     "items": [resolve_reading(self.root, row, sources=sources) for row in page["items"]]}
 
     def set_readiness(
-        self, task_id: str, *, value: str | int | float, date: str, kind: str, revision: str, actor: str,
-        reason: str | None = None, source: object = None, owner_confirmed: bool = False,
-        count: Sequence[int] | None = None, from_gantt: bool = False,
+        self,
+        task_id: str,
+        *,
+        value: str | int | float,
+        date: str,
+        kind: str,
+        revision: str,
+        actor: str,
+        reason: str | None = None,
+        source: object = None,
+        sources: Sequence[object] | None = None,
+        work_event_id: str | None = None,
+        owner_confirmed: bool = False,
+        count: Sequence[int] | None = None,
+        from_gantt: bool = False,
     ) -> dict[str, Any]:
         valid_revision(revision)
         value = bounded_number(value, 100)
@@ -211,21 +252,54 @@ class Progress:
             raise ValueError("Проверьте вид готовности, автора и подтверждение владельца.")
         if reason is not None:
             reason = require_line(reason, "основание")
+        if work_event_id is not None:
+            work_event_id = require_line(work_event_id, "ID события работы")
+        if sources is not None:
+            if (isinstance(sources, (str, bytes)) or not isinstance(sources, Sequence)
+                    or not sources or len(sources) > MAX_STREAM_SOURCES):
+                raise ValueError(f"Укажите от 1 до {MAX_STREAM_SOURCES} ссылок на источники.")
+            if source is not None and list(sources) != [source]:
+                raise ValueError("Укажите либо source, либо список sources без расхождений.")
+        raw_sources = list(sources) if sources is not None else ([source] if source is not None else [])
+        explicit_sources = sources is not None
         manual = actor == "manual" or owner_confirmed
-        if source is None and not (manual and reason):
+        if not raw_sources and not (manual and reason):
             raise ValueError("Укажите источник или явное основание владельца.")
-        if count is not None and (kind != "fact" or source is None):
+        if count is not None and (kind != "fact" or not raw_sources):
             raise ValueError("Для счётчика нужны вид fact и цитата источника.")
         with storage.write_lock(self.root):
             path, original, record, header = self.planning.find("task", task_id)
-            full_line = ""
-            if source is not None:
-                source, full_line = evidence.verify_source_line(self.root, source, allow_originals=True)
-                require_shared_sources(self.root, [source])
+            verified_sources: list[dict[str, Any]] = []
+            full_lines: list[str] = []
+            for item in raw_sources:
+                verified, line_text = evidence.verify_source_line(self.root, item, allow_originals=True)
+                verified_sources.append(dict(verified))
+                full_lines.append(line_text)
+            if verified_sources:
+                require_shared_sources(self.root, verified_sources)
                 if kind == "fact" and (count is not None or not (manual and reason)):
-                    check_readiness_fact(value, date, source["quote"], count=count, full_line=full_line)
-            decision = {"value": value, "date": date, "kind": kind, "actor": actor, "ownerConfirmed": owner_confirmed,
-                        "reason": reason, "source": source}
+                    primary = verified_sources[0]
+                    check_fact_evidence(
+                        value,
+                        date,
+                        primary["quote"],
+                        count=count,
+                        full_line=full_lines[0],
+                        literal_span=primary.get("literal_span"),
+                    )
+            decision: dict[str, Any] = {
+                "value": value,
+                "date": date,
+                "kind": kind,
+                "actor": actor,
+                "ownerConfirmed": owner_confirmed,
+                "reason": reason,
+                "source": verified_sources[0] if verified_sources else None,
+            }
+            if verified_sources and explicit_sources:
+                decision["sources"] = verified_sources
+            if work_event_id is not None:
+                decision["workEventId"] = work_event_id
             if from_gantt:
                 decision["origin"] = "gantt"
             if count is not None:
@@ -233,22 +307,38 @@ class Progress:
             rows = read_readings(record, root=self.root)
             latest = latest_observation(rows)
             same_day = next((r for r in reversed(rows) if r["date"] == date), None)
-            if same_day:
-                previous = {k: same_day.get(k) for k in decision}
-                if previous["source"]:
-                    previous["source"] = {k: v for k, v in previous["source"].items() if k != "href"}
-                if previous == decision and same_day.get("count") == decision.get("count"):
-                    return {**self.planning.summary(path, record), "readiness": resolve_reading(self.root, latest)}
+            if same_day and _same_readiness_decision(same_day, decision, explicit_work_event_id=work_event_id):
+                return {**self.planning.summary(path, record), "readiness": resolve_reading(self.root, latest)}
             if revision != record["revision"]:
                 raise storage.ConflictError("Карточка задачи изменилась. Перечитайте её готовность.")
             protected = same_day or (latest if latest and date >= latest["date"] else None)
             if kind == "estimate" and not manual:
-                validate_estimate(self.root, record, rows, latest, decision, full_line)
-                if latest and value == latest["value"]:
-                    return {**self.planning.summary(path, record), "readiness": resolve_reading(self.root, latest)}
-            elif protected and not manual and (protected["actor"] == "manual" or protected["ownerConfirmed"]
-                                               or (protected["kind"] == "fact" and kind == "estimate")):
-                raise storage.ConflictError("Для изменения подтверждённой готовности нужно явное решение владельца.")
+                validate_estimate(
+                    self.root,
+                    record,
+                    rows,
+                    latest,
+                    decision,
+                    full_lines[0] if full_lines else "",
+                    explicit_sources=explicit_sources,
+                )
+            else:
+                if protected and not manual and (
+                    protected["actor"] == "manual"
+                    or protected["ownerConfirmed"]
+                    or (protected["kind"] == "fact" and kind == "estimate")
+                ):
+                    raise storage.ConflictError("Для изменения подтверждённой готовности нужно явное решение владельца.")
+                if work_event_id is not None:
+                    decision["workEventId"] = work_event(
+                        self.root,
+                        record,
+                        rows,
+                        latest,
+                        decision,
+                        full_lines[0] if full_lines else "",
+                        explicit_sources=explicit_sources,
+                    )
             decision["recordedAt"] = datetime.now(timezone.utc).isoformat(timespec="microseconds")
             stored_rows = [*(reading_to_state(r) for r in rows), reading_to_state(decision)]
             target, before, after = state_store.prepare_domains(self.root, "task", task_id, {"readiness": stored_rows})

@@ -147,6 +147,7 @@ def _resolve_project_target(
         "title": p_rec["title"],
         "path": p_path.relative_to(root).as_posix(),
         "currentStatus": p_rec.get("status"),
+        "statusGroup": direction_overview.project_status_group(p_rec.get("status")),
         "revision": p_rec["revision"],
     }
     candidate_task_ids: list[str] = []
@@ -346,6 +347,7 @@ def _evaluate_candidate_projects(
             "title": p_rec["title"],
             "path": p_rel,
             "currentStatus": p_rec.get("status"),
+            "statusGroup": direction_overview.project_status_group(p_rec.get("status")),
             "nextStep": p_rec.get("next_step"),
             "alreadyClosed": already_closed,
             "willClose": can_close,

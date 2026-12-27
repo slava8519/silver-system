@@ -76,33 +76,60 @@ from .storage import vault_language as vault_language
 from .storage import write_lock as write_lock
 from .text_utils import normalize as normalize
 from .text_utils import word_stems as word_stems
+from .types import CANONICAL_PROJECT_STATUSES as CANONICAL_PROJECT_STATUSES
 from .types import Citation as Citation
+from .types import DateBasis as DateBasis
 from .types import DirectionRecord as DirectionRecord
 from .types import EvidenceRef as EvidenceRef
 from .types import HistoryMode as HistoryMode
+from .types import IntakeStepError as IntakeStepError
+from .types import LiteralSpan as LiteralSpan
+from .types import PLAN_PERIOD_FIELD as PLAN_PERIOD_FIELD
+from .types import PLAN_SCALARS as PLAN_SCALARS
 from .types import PlanRow as PlanRow
 from .types import PrivacyMode as PrivacyMode
 from .types import ProjectRecord as ProjectRecord
+from .types import REASON_CODES as REASON_CODES
+from .types import RETRYABLE_REASON_CODES as RETRYABLE_REASON_CODES
+from .types import ReadinessRow as ReadinessRow
+from .types import ReadinessStateRow as ReadinessStateRow
+from .types import ReasonCode as ReasonCode
 from .types import Record as Record
 from .types import Resolution as Resolution
+from .types import STATUS_GROUPS as STATUS_GROUPS
 from .types import SearchHit as SearchHit
 from .types import SearchScope as SearchScope
 from .types import StateDocument as StateDocument
+from .types import StatusGroup as StatusGroup
+from .types import TERMINAL_TECH_REASON_CODES as TERMINAL_TECH_REASON_CODES
+from .types import TRIAGE_KINDS as TRIAGE_KINDS
 from .types import TaskRecord as TaskRecord
+from .types import TerminalKind as TerminalKind
+from .types import TerminalState as TerminalState
+from .types import TriageKind as TriageKind
+from .types import is_closed_project_status as is_closed_project_status
+from .types import project_status_group as project_status_group
+from .types import task_is_inactive as task_is_inactive
+from .types import task_terminal_state as task_terminal_state
+from .types import validate_literal_span as validate_literal_span
 
 __all__ = [
     "APPROVAL_MODES",
+    "CANONICAL_PROJECT_STATUSES",
     "Citation",
     "ConflictError",
     "DEFAULT_LIMIT",
     "DRAFT_STATUSES",
+    "DateBasis",
     "DirectionRecord",
     "EXCERPT_LENGTH",
     "EvidenceRef",
     "GROUP_KINDS",
     "HANDLED_RUN_STATUSES",
     "HistoryMode",
+    "IntakeStepError",
     "KINDS",
+    "LiteralSpan",
     "MAX_LIMIT",
     "NOTE_MARKERS",
     "OpLogBindingError",
@@ -111,6 +138,8 @@ __all__ = [
     "OpLogError",
     "OpLogIntegrityError",
     "OpLogPathError",
+    "PLAN_PERIOD_FIELD",
+    "PLAN_SCALARS",
     "SOURCE_KEY_PATTERN",
     "note_references",
     "note_role",
@@ -120,14 +149,26 @@ __all__ = [
     "PlanRow",
     "PrivacyMode",
     "ProjectRecord",
+    "REASON_CODES",
+    "RETRYABLE_REASON_CODES",
+    "ReadinessRow",
+    "ReadinessStateRow",
+    "ReasonCode",
     "Record",
     "Resolution",
     "SCHEDULE_RUN_STATUSES",
+    "STATUS_GROUPS",
     "SearchHit",
     "SearchScope",
     "StateDocument",
+    "StatusGroup",
     "TEAM_STATUSES",
+    "TERMINAL_TECH_REASON_CODES",
+    "TRIAGE_KINDS",
     "TaskRecord",
+    "TerminalKind",
+    "TerminalState",
+    "TriageKind",
     "UnmanagedMarkdown",
     "UnsupportedSchema",
     "apply_revision",
@@ -144,6 +185,7 @@ __all__ = [
     "headings",
     "initialize",
     "inside_vault",
+    "is_closed_project_status",
     "read_import_text", "require_import_scope",
     "is_personalization_path",
     "iter_markdown_paths",
@@ -159,6 +201,7 @@ __all__ = [
     "parse_record",
     "patch_header",
     "previous_versions",
+    "project_status_group",
     "prose_lines",
     "publish",
     "read_bytes",
@@ -170,7 +213,10 @@ __all__ = [
     "resolve_op_log_db_path",
     "result_limit",
     "state_path",
+    "task_is_inactive",
+    "task_terminal_state",
     "update",
+    "validate_literal_span",
     "vault_language",
     "vault_lock",
     "word_stems",

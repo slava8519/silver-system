@@ -29,7 +29,8 @@ class MCPPlanningTests(MCPServerFixture):
         note = storage.create(self.root, "note", "Review", claim, direction=area)
         line = note.read_text(encoding="utf-8").splitlines().index(claim) + 1
         write["sources"] = [{"path": note.relative_to(self.root).as_posix(), "line": line, "quote": claim}]
-        call("plan_gantt", {**write, "due_quarter": "2027-Q2"}, expect_error=True)
+        call("plan_gantt", {**write, "due_quarter": "2027-Q5"}, expect_error=True)
+        call("plan_gantt", {**write, "sources": [{**write["sources"][0], "quote": "Wrong quote"}]}, expect_error=True)
         saved = call("plan_gantt", write)
         self.assertTrue(saved["changed"])
         current = call("plan_read", {**read, "max_chars": 1600, "compact": True})

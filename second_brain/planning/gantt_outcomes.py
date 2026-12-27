@@ -38,6 +38,7 @@ def _check_owner(service: KeyResults, plan_id: str, owner_key: str) -> None:
 
 def delivery_context(root: Path, plan_id: str, goals: list[Row]) -> Row:
     """Only one owning goal, plus separate historical movement receipts for departed results."""
+    root = Path(root).expanduser().resolve()
     events = transfer_events(root, plan_id)
     rows: list[Row] = []
     records: dict[Path, Any] = {}
@@ -63,8 +64,10 @@ def set_outcome(
     due_quarter: str | None = None, actor: str = "manual", sources: list[Row] | None = None,
     start: object = state_store.UNSET, due_month: str | None = None, proposed_month: str | None = None,
     clear_proposal: object = False, clear_deadline: object = False, customer_decision: object = False,
+    date_basis: Mapping[str, Any] | None = None,
 ) -> Row:
     """Replace one outcome. Older clients omit the KR start; only an explicit null clears it."""
+    root = Path(root).expanduser().resolve()
     if not isinstance(plan_id, str) or not plan_id.strip():
         raise ValueError("Укажите план.")
     if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
@@ -95,7 +98,7 @@ def set_outcome(
         if preserve_completion:
             completed = None
         if proposing:
-            if (due or due_quarter or due_month or clear_deadline or customer_decision
+            if (due or due_quarter or due_month or clear_deadline or customer_decision or date_basis is not None
                     or completed or confirmed_on_time or clear_proposal and proposed_month is not None):
                 raise ValueError("Предложение не меняет согласованные даты.")
             if clear_proposal and not before.get("proposedMonth"):
@@ -127,6 +130,7 @@ def set_outcome(
                 "actor": actor, "sources": sources if sources is not None else [], "changedOn": date.today().isoformat(),
                 **({"dueMonth": due_month} if due_month is not None else {}),
                 **({"customerApproved": True} if customer_decision else {}),
+                **({"date_basis": date_basis} if date_basis is not None else {}),
             }
             if before.get("proposedMonth") and commitment(payload) == commitment(before) and not clear_deadline:
                 payload.update({key: before[key] for key in ("proposedMonth", "proposalActor",

@@ -52,9 +52,30 @@ def _evidence_options(parser: ArgumentParser) -> None:
     parser.add_argument("--source", metavar="ПУТЬ", help="путь к заметке, проекту или общему оригиналу Входящих")
     parser.add_argument("--line", type=int, metavar="N", help="номер строки основания")
     parser.add_argument("--quote", help="точная цитата из строки основания")
+    parser.add_argument("--sources", help="JSON-список ссылок [{path, line, quote, ...}]")
+
+
+def _parse_json_value(raw: str | None, *, expect_type: type, message: str) -> Any:
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except ValueError as error:
+        raise ValueError(message) from error
+    if not isinstance(parsed, expect_type):
+        raise ValueError(message)
+    return parsed
 
 
 def _evidence_sources(args: Namespace) -> list[dict[str, Any]]:
+    raw_sources = getattr(args, "sources", None)
+    if raw_sources is not None:
+        if args.source is not None or args.line is not None or args.quote is not None:
+            raise ValueError("Укажите либо --source и --line, либо --sources.")
+        parsed = _parse_json_value(raw_sources, expect_type=list, message="Для --sources передайте JSON-список ссылок.")
+        if not all(isinstance(item, dict) for item in parsed):
+            raise ValueError("Для --sources передайте JSON-список ссылок.")
+        return parsed
     if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
         raise ValueError("Для ссылки передайте --source ПУТЬ и --line N вместе.")
     sources = []
@@ -80,6 +101,7 @@ def _schedule_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     schedule.add_argument("--apply", metavar="REV", help="применить версию из предпросмотра")
     schedule.add_argument("--reason", help="сохранить пояснение в истории правки")
     schedule.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил дату или её исправление")
+    schedule.add_argument("--date-basis", help="JSON-объект основания даты {expression, anchor, source, relation?, span?}")
     _evidence_options(schedule)
     _paging(schedule)
     schedule.set_defaults(planning=True)
@@ -91,7 +113,7 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
     service = Schedule(root)
     field = next((name for name in ("start", "baseline", "forecast", "completed") if hasattr(args, name)), None)
     if field is None:
-        if any(v is not None for v in (args.apply, args.reason, args.source, args.line, args.quote)) or args.owner_confirmed:
+        if any(v is not None for v in (args.apply, args.reason, args.source, args.sources, args.line, args.quote, args.date_basis)) or args.owner_confirmed:
             raise ValueError("Для записи выберите --start, --baseline, --forecast, --completed или соответствующее снятие даты.")
         if args.history:
             return _date_history(planning.root, args, None)
@@ -99,7 +121,10 @@ def _schedule(root: Path, planning: Planning, args: Namespace) -> dict[str, Any]
         return {key: row[key] for key in ("id", "title", "path", "start", "startLine", "baseline", "baselineLine", "due", "dueLine",
                                           "forecast", "forecastLine", "completed", "completedLine") if key in row}
     sources = _evidence_sources(args)
-    evidence = {"actor": "ai", "sources": sources, "reason": args.reason, "owner_confirmed": args.owner_confirmed}
+    date_basis = _parse_json_value(args.date_basis, expect_type=dict, message="Для --date-basis передайте JSON-объект.")
+    evidence: dict[str, Any] = {"actor": "ai", "sources": sources, "reason": args.reason, "owner_confirmed": args.owner_confirmed}
+    if date_basis is not None:
+        evidence["date_basis"] = date_basis
     value = getattr(args, field)
     if args.apply is None:
         result = service.preview(args.task_id, field, value, **evidence)
@@ -117,6 +142,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     for parser in (task, plan):
         parser.add_argument("title")
         parser.add_argument("--request-id", help="устойчивый ключ одного запроса на создание")
+    plan.add_argument("--period", help="период плана в формате YYYY-Q[1-4]")
     task.add_argument("--project", metavar="ID")
     task.add_argument("--direction", metavar="ID")
     task.add_argument("--due", metavar="YYYY-MM-DD")
@@ -202,6 +228,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     edit = commands.add_parser("gantt-edit", help="обновить Коротко или Последнее по источникам из JSON на stdin")
     edit.add_argument("--accept-manual", metavar="REV",
                       help="применить согласованный владельцем текст к прочитанной ручной версии")
+    edit.add_argument("--entry-kind", choices=("update", "outcome", "maintenance"),
+                      help="тип записи для поля latest")
     pending = commands.add_parser("gantt-feedback", help="найти ещё не сверенные ручные правки и даты")
     pending.add_argument("--plan", metavar="ID")
     _paging(pending)
@@ -290,6 +318,10 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             if not isinstance(data, dict) or "actor" in data or data.get("field") not in ("brief", "latest"):
                 raise ValueError("Передайте JSON с полем brief или latest. Правки через эту команду отмечаются как ИИ.")
             kind = data.pop("kind", "task")
+            if args.entry_kind is not None:
+                if "entryKind" in data and data["entryKind"] != args.entry_kind:
+                    raise ValueError("Укажите один тип записи entryKind.")
+                data["entryKind"] = args.entry_kind
             if kind == "task":
                 saved = gantt.edit({**data, "actor": "ai"}, accepted_manual_revision=args.accept_manual)
             else:
@@ -327,8 +359,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return planning.create_task(args.title, project=args.project, direction=args.direction,
                                     due=args.due, request_id=args.request_id, kind=args.kind)
     if command == "plan-create":
-        plan = planning.create_plan(args.title, request_id=args.request_id)
-        return {key: plan[key] for key in ("id", "title", "path", "revision")}
+        plan = planning.create_plan(args.title, period=args.period, request_id=args.request_id)
+        return {key: plan[key] for key in ("id", "title", "path", "revision", "period") if key in plan}
     if command in ("task-list", "plan-list"):
         rows: Iterable[dict[str, Any]]
         if command == "task-list":

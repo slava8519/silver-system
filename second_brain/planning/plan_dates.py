@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 
-from ..core import plan_transaction, state_store, storage
+from ..core import evidence, plan_transaction, state_store, storage
 from ..okr import readiness_api
 from ..okr.api import decision_sources
 from ..work.api import due_options, read_due_history, validate_due
@@ -37,18 +37,29 @@ def date_event(entry: Mapping[str, Any], state_path: str) -> dict[str, Any]:
 
 def _change_to_state(change: Mapping[str, Any]) -> dict[str, Any]:
     return {k: change[k] for k in ("before", "after", "revision", "updated", "reason", "correction",
-                                               "customerDecision", "actor", "sources") if k in change}
+                                   "customerDecision", "actor", "sources", "dateEvidence") if k in change}
 
 
 def _options(root: Path, due: str | None, reason: str | None, correction: bool, customer: bool,
-             sources: list[dict[str, Any]] | None, actor: str) -> dict[str, Any]:
+             sources: list[dict[str, Any]] | None, actor: str,
+             date_basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
     options = due_options(reason, correction)
     if type(customer) is not bool or (not customer and sources):
         raise ValueError("Для атрибуции требуется явное решение заказчика.")
+    if date_basis is not None:
+        if not isinstance(date_basis, Mapping):
+            raise ValueError("Проверьте состав основания даты события.")
+        if due is None:
+            raise ValueError("Укажите подтверждённую дату вместе с основанием.")
+        if not customer:
+            raise ValueError("Для атрибуции требуется явное решение заказчика.")
     if customer:
         if correction or not options.get("reason"):
             raise ValueError("Укажите основание переноса. Исправление ошибки не является переносом.")
         refs = decision_sources(root, sources or [], actor=actor, customer=True, target=due)
+        if date_basis is not None:
+            evidence.require_event_date(due, refs, dict(date_basis), root=root)
+            options["dateEvidence"] = dict(date_basis)
         options.update(customerDecision=True, actor=actor, sources=refs)
     return options
 
@@ -75,12 +86,14 @@ class Deadlines:
 
     def preview(self, task_id: str, due: str | None, *, reason: str | None = None,
                 correction: bool = False, customer_decision: bool = False,
-              sources: list[dict[str, Any]] | None = None, actor: str = "manual") -> dict[str, Any]:
+              sources: list[dict[str, Any]] | None = None, actor: str = "manual",
+              date_basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
         due = validate_due(due)
         with storage.vault_lock(self.root, write=False):
             path, _, record, header = self.planning.find("task", task_id)
             self._check_start(record, due)
-            options = _options(self.root, due, reason, correction, customer_decision, sources, actor)
+            options = _options(self.root, due, reason, correction, customer_decision, sources, actor,
+                               date_basis=date_basis)
             return self._preview(path.relative_to(self.root).as_posix(), record, header, due, options)
 
     @staticmethod
@@ -95,12 +108,14 @@ class Deadlines:
 
     def apply(self, task_id: str, due: str | None, revision: str, *, reason: str | None = None,
               correction: bool = False, customer_decision: bool = False,
-              sources: list[dict[str, Any]] | None = None, actor: str = "manual") -> dict[str, Any]:
+              sources: list[dict[str, Any]] | None = None, actor: str = "manual",
+              date_basis: Mapping[str, Any] | None = None) -> dict[str, Any]:
         due = validate_due(due)
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise ValueError("Укажите версию из предварительного просмотра.")
         with storage.write_lock(self.root):
-            options = _options(self.root, due, reason, correction, customer_decision, sources, actor)
+            options = _options(self.root, due, reason, correction, customer_decision, sources, actor,
+                               date_basis=date_basis)
             file, data, record, header = self.planning.find("task", task_id)
             path = file.relative_to(self.root).as_posix()
             proposal = self._preview(path, record, header, due, options)
@@ -110,7 +125,7 @@ class Deadlines:
             ledger = raw if present and isinstance(raw, list) else [_change_to_state(c) for c in changes]
             existing = next((change for change in changes if change["revision"] == revision), None)
             result = {key: proposal[key] for key in ("id", "title", "path", "due", "taskRevision", "plans")}
-            previous = next(({k: c[k] for k in ("reason", "correction", "customerDecision", "actor", "sources") if k in c}
+            previous = next(({k: c[k] for k in ("reason", "correction", "customerDecision", "actor", "sources", "dateEvidence") if k in c}
                              for c in ledger if c["revision"] == revision), None)
             if existing and existing["after"] == due and previous == options:
                 return {**result, "changed": False, "replayed": True, "change": existing}

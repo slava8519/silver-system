@@ -174,9 +174,10 @@ def execute(
         # Owner confirmation authorizes a different date, but never turns a
         # contradictory line or an unrelated deadline into forecast evidence.
         refs = []
-        if (value and other["type"] != "task" and not other.get("origins")
-                and evidence.confirms_forecast(root, reference(other), value)):
-            refs.append(reference(other))
+        if value and other["type"] != "task" and not other.get("origins"):
+            verified, _ = evidence.verify_source_line(root, reference(other))
+            if evidence.dated_quote(value, [verified]) is not None:
+                refs.append(reference(other))
         preview = schedule.preview(key, "forecast", value, actor="ai", reason=reason,
                                    owner_confirmed=True, sources=refs)
         if preview["taskRevision"] != revision:

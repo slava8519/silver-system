@@ -68,7 +68,8 @@ class KRStartInterfaces(MCPServerFixture):
         line = storage.read_record(note)["body_start"]
         ref = {"path": note.relative_to(self.root).as_posix(), "line": line, "quote": claim}
         write["sources"] = [ref]
-        call("plan_gantt", {**write, "start": "2027-03-02"}, expect_error=True)
+        call("plan_gantt", {**write, "start": "2027-03-20"}, expect_error=True)
+        call("plan_gantt", {**write, "sources": [{**ref, "quote": "Wrong quote"}]}, expect_error=True)
         saved = call("plan_gantt", write)
         current = call("plan_read", {**read, "compact": True})["items"][0]["outcome"]
         self.assertEqual((current["start"], current["actor"]), ("2027-03-01", "ai"))
@@ -76,7 +77,7 @@ class KRStartInterfaces(MCPServerFixture):
         del write["start"]
         write["revision"] = saved["revision"]
         self.assertFalse(call("plan_gantt", write)["changed"])
-        call("plan_gantt", {**write, "start": None}, expect_error=True)
+        call("plan_gantt", {**write, "start": None, "sources": []}, expect_error=True)
         clear = call("plan_gantt", {**write, "start": None, "reason": "Replan",
                                    "sources": [{**ref, "line": line + 1, "quote": removed}]})
         outcome = call("plan_read", read)["items"][0]["outcome"]

@@ -6,6 +6,7 @@ import argparse
 from typing import Any, Iterable, Mapping
 
 from . import storage
+from .types import project_status_group
 
 
 DEFAULT_LIMIT = 5
@@ -105,6 +106,10 @@ def record(detail: Mapping[str, Any]) -> dict[str, Any]:
         key: detail[key]
         for key in ("id", "type", "title", "direction", "path", "revision", "status", "due", "nextStep")
     }
+    if "statusGroup" in detail:
+        result["statusGroup"] = detail["statusGroup"]
+    elif detail.get("type") == "project":
+        result["statusGroup"] = project_status_group(detail.get("status"))
     if detail["type"] == "project":
         result["projectStart"] = detail["projectStart"]
     if detail["type"] in ("project", "direction") and "projectUpdates" in detail:

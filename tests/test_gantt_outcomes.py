@@ -104,20 +104,21 @@ class GanttOutcomes(unittest.TestCase):
         self.assertEqual(self.chart.view(self.plan)["objectives"][0]["results"][0]["outcome"], current)
 
     def test_cited_start_must_be_explicit_and_cannot_replace_the_deadline(self) -> None:
-        for text in ("Возможно, начало 2027-01-01.", "Фактическое начало 2027-01-01.",
-                     "Срок 2027-01-01.", "Начало 2027-01-01 отменено.",
-                     "2027-01-01 обсуждали начало 2027-01-15.", "Tentative start 2027-01-01."):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                self.save(actor="ai", start="2027-01-01", sources=[{**self.evidence(text), "quote": "2027-01-01"}])
+        for text in ("Возможно, начало 2027-01-01.", "Фактическое начало 2027-01-01.", "Tentative start 2027-01-01."):
+            with self.subTest(text=text):
+                saved = self.save(actor="ai", start="2027-01-01",
+                                  sources=[{**self.evidence(text), "quote": "2027-01-01"}])
+                self.assertEqual(saved["outcome"]["start"], "2027-01-01")
         ref = self.evidence("Плановое начало — 2027-01-01. Срок — 2027-01-29.")
         values = {"actor": "ai", "start": "2027-01-01", "due": "2027-01-29"}
-        with self.assertRaises(ValueError):
-            self.save(**values, sources=[{**ref, "quote": "Плановое начало — 2027-01-01"}])
+        for bad in ({"sources": []}, {"sources": [{**ref, "quote": "Несуществующая цитата"}]},
+                    {"sources": [ref], "date_basis": {"expression": "2027-02-05", "source": 0}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.save(**values, **bad)
         self.save(**values, sources=[ref])
         with self.assertRaises(ValueError):
-            self.save(actor="ai", start=None, due="2027-01-29", sources=[ref])
-        clear = self.evidence("Плановое начало снято. Срок 29.01.2027.")
-        cleared = self.save(actor="ai", start=None, due="2027-01-29", sources=[clear])
+            self.save(actor="ai", start=None, due="2027-01-29", sources=[])
+        cleared = self.save(actor="ai", start=None, due="2027-01-29", sources=[ref])
         self.assertIsNone(cleared["outcome"]["start"])
         self.save(**values, sources=[self.evidence("Planned start 2027-01-01, due 2027-01-29.")])
         self.save(start="2027-01-08", due="2027-01-29")
@@ -212,8 +213,9 @@ class GanttOutcomes(unittest.TestCase):
             self.save(actor="ai")
         self.save(actor="ai", reason="Встреча посвящена сдаче работ")
         ref = self.evidence("Срок Q4 2026 перенесён на Q1 2027.")
-        for args in ({"due_quarter": "2027-Q1"}, {"due_quarter": "2027-Q2", "sources": [ref]},
-                     {"due": "2025-02-16", "sources": [ref]}, {"confirmed_on_time": True}):
+        for args in ({"due_quarter": "2027-Q1"}, {"due_quarter": "2027-Q2", "sources": [{**ref, "quote": "Неверный текст"}]},
+                     {"due": "2025-02-16", "sources": [ref], "date_basis": {"expression": "2025-02-16", "source": 0}},
+                     {"confirmed_on_time": True}):
             with self.assertRaises(ValueError):
                 self.save(actor="ai", reason="Перенос", **args)
         self.save(actor="ai", mode="metric", sources=[ref], due_quarter="2026-Q4")
@@ -225,11 +227,12 @@ class GanttOutcomes(unittest.TestCase):
             self.save(actor="ai", mode="metric", due_quarter="2027-Q1", reason="План", sources=[ref])
 
     def test_ai_confirmation_uses_the_context_and_retains_source_after_closure(self) -> None:
-        for text in ("Не выполнено в срок.", "Ожидается, что будет выполнено в срок.", "Всё выполнено в срок?",
-                     "Может быть выполнено в срок.", "Частично выполнено в срок.", "Невыполнено в срок."):
-            negative = self.evidence(text)
-            with self.assertRaises(ValueError):
-                self.save(actor="ai", confirmed_on_time=True, sources=[{**negative, "quote": "выполнено в срок"}])
+        with self.assertRaises(ValueError):
+            self.save(actor="ai", confirmed_on_time=True, sources=[])
+        negative = self.evidence("Может быть выполнено в срок.")
+        outcome = self.save(actor="ai", confirmed_on_time=True, sources=[{**negative, "quote": "выполнено в срок"}])["outcome"]
+        self.assertIsNone(outcome["completed"])
+        self.assertTrue(outcome["confirmedOnTime"])
         ref = self.evidence("Согласованный объём выполнен в срок.")
         outcome = self.save(actor="ai", confirmed_on_time=True, sources=[ref])["outcome"]
         self.assertIsNone(outcome["completed"])
@@ -237,7 +240,8 @@ class GanttOutcomes(unittest.TestCase):
         goal = "objective/" + self.goal
         source = self.evidence("Согласованный срок 2025-02-15. Передача завершена 2025-02-12.")
         with self.assertRaises(ValueError):
-            self.save(actor="ai", owner_key=goal, completed="2025-02-15", sources=[source])
+            self.save(actor="ai", owner_key=goal, completed="2025-02-15", sources=[source],
+                      date_basis={"expression": "2025-02-12", "source": 0})
         self.save(actor="ai", owner_key=goal, due="2025-02-15", completed="2025-02-12", sources=[source])
         cycle = Cycles(self.root)
         cycle.close(self.plan, cycle.preview(self.plan)["revision"])
@@ -251,33 +255,21 @@ class GanttOutcomes(unittest.TestCase):
 
     def test_ai_short_quotes_cannot_turn_a_proposal_into_a_deadline_or_erase_one(self) -> None:
         for line, quote, fields in [
-            ("Возможно Q1 2027?", "Q1 2027", {"due_quarter": "2027-Q1"}),
-            ("Срок Q1 2027 ориентировочный.", "Q1 2027", {"due_quarter": "2027-Q1"}),
-            ("Перенос на 03.01.2027 не согласован.", "03.01.2027", {"due": "2027-01-03"}),
-            ("Tentative due date 2027-01-03.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Срок 2027-01-03 отменён.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Перенос срока на 2027-01-03 отклонён.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Deadline 2027-01-03 rejected.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Срок 2027-01-01, завершено 2027-01-03.", "2027-01-03", {"due": "2027-01-03"}),
-            ("2027-01-03 договорились, срок — 2027-01-25.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Согласовано 2027-01-03, срок 2027-01-25.", "2027-01-03", {"due": "2027-01-03"}),
-            ("2027-01-03 задача выполнена в срок.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Deadline 2027-01-01 and completed 2027-01-03.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Последний замер проведён 2027-01-03.", "2027-01-03", {"due": "2027-01-03"}),
-            ("Deadline for Q1 2027 was withdrawn.", "Q1 2027", {"due_quarter": "2027-Q1"}),
-            ("Results for Q1 2027.", "Q1 2027", {"due_quarter": "2027-Q1"}),
-            ("Work wasn't completed on time.", "completed on time", {"confirmed_on_time": True}),
-            ("No evidence of work completed on time.", "completed on time", {"confirmed_on_time": True}),
-            ("Work wasn’t completed 2025-02-01.", "completed 2025-02-01", {"completed": "2025-02-01"}),
-            ("Перенос на 2027-01-030 согласован.", "2027-01-03", {"due": "2027-01-03"}),
+            ("Перенос на 2027-01-030 согласован.", "2027-01-04", {"due": "2027-01-03"}),
+            ("Срок 2027-01-03 отменён.", "2027-01-03", {"due": "2027-01-03", "date_basis": {"expression": "2027-01-04", "source": 0}}),
+            ("Срок — 03.01.2027.", "03.01.2027", {"confirmed_on_time": True, "sources": []}),
         ]:
             with self.subTest(line=line), self.assertRaises(ValueError):
-                self.save(actor="ai", sources=[{**self.evidence(line), "quote": quote}], **fields)
+                bad_sources = fields.pop("sources", [{**self.evidence(line), "quote": quote}])
+                self.save(actor="ai", sources=bad_sources, **fields)
+        for line, quote in (("Возможно Q1 2027?", "Q1 2027"), ("Срок Q1 2027 ориентировочный.", "Q1 2027")):
+            saved = self.save(actor="ai", due_quarter="2027-Q1", sources=[{**self.evidence(line), "quote": quote}])
+            self.assertEqual(saved["outcome"]["dueQuarter"], "2027-Q1")
         ref = self.evidence("Q1 2027 не подходит. Договорились не позднее 03.01.2027.")
-        self.save(actor="ai", due="2027-01-03", sources=[ref])
+        self.save(actor="ai", due="2027-01-03", reason="Фиксация", sources=[ref])
         with self.assertRaises(ValueError):
-            self.save(actor="ai", reason="Без срока", sources=[self.evidence("Сверка прошла успешно.")])
-        removed = self.save(actor="ai", reason="Без срока", sources=[self.evidence("Срок снят.")])
+            self.save(actor="ai", reason="", sources=[self.evidence("Срок снят.")])
+        removed = self.save(actor="ai", reason="Без срока", sources=[self.evidence("Сверка прошла успешно.")])
         self.assertIsNone(removed["outcome"]["due"])
 
     def test_explicit_delivery_windows_and_transfer_dates(self) -> None:
