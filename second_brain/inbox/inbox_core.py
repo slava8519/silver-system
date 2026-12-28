@@ -183,6 +183,7 @@ def consecutive_failure_count(
 
 def retry_target(
     jobs: dict[str, dict[str, Any]], question: dict[str, Any], actions: list[dict[str, Any]],
+    *, replay: bool = False,
 ) -> str:
     """Bind the repair to the failed operation, never to a free-form owner question."""
     for job in jobs.values():
@@ -233,6 +234,13 @@ def retry_target(
                 raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
             if code != "invalid_target_link" and _destinations(previous) != _destinations(candidate):
                 raise ValueError("Технический повтор не меняет адресатов записи.")
+            if replay and "triageKind" not in result:
+                if any(
+                    previous.get(key) != candidate.get(key)
+                    for key in ("kind", "line", "direction", "project", "field", "value", "fact_key", "same_as")
+                ):
+                    raise ValueError("Повтор должен относиться к тому же действию, строке и карточке.")
+                return code
             for key in (set(previous) | set(candidate)) - editable:
                 if key == "targets":
                     if not previous.get("targets") and not candidate.get("targets"):
@@ -407,7 +415,7 @@ def _replay_begin(event: dict[str, Any], digest: str, jobs: dict[str, dict[str, 
     elif any(action["kind"] == "transcript" for action in event["actions"]):
         raise ValueError()
     if "retry" in event and (event.get("actor") != "ai"
-                             or retry_target(jobs, questions[name], event["actions"]) != event["retry"]):
+                             or retry_target(jobs, questions[name], event["actions"], replay=True) != event["retry"]):
         raise ValueError()
     jobs[name] = {**event, "steps": {}, "done": False}
 

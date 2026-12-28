@@ -254,6 +254,87 @@ class RemoveSemanticChecksLegacyAndGuardsTests(unittest.TestCase):
             self.assertIs(kr_md_after["criteria"][1]["measurement"]["value"], True)
             self.assertEqual(KeyResults(root).show(legacy["kr_state_id"])["measurement"]["value"], "40")
 
+    def test_legacy_receipt_retry_replay_preserves_pre_spec_text_and_null_summary_changes(self) -> None:
+        from second_brain.inbox import inbox_core
+
+        digest = "a" * 64
+        qid = inbox_core.question_id(digest, "initial", 0)
+        orig_action = {
+            "kind": "project_event",
+            "direction": "dir-1",
+            "project": "proj-1",
+            "line": 12,
+            "quote": "x" * 650,
+            "expected_revision": "r1",
+            "rule_revision": "rr1",
+            "text": "Первая формулировка события",
+        }
+        retried_action = {
+            **orig_action,
+            "quote": "x" * 200,
+            "expected_revision": "r2",
+            "text": "Уточнённая формулировка события",
+            "summary": None,
+        }
+        legacy_step = {
+            "kind": "triage",
+            "id": qid,
+            "path": "Inbox/demo.txt",
+            "source_path": f"Sources/Originals/{digest}.txt",
+            "revision": digest,
+            "line": 12,
+            "quote": orig_action["quote"],
+            "reason": "Укажите точную цитату из выбранной строки (до 600 символов).",
+            "reasonCode": "invalid_quote",
+            "retryable": True,
+            "status": "open",
+        }
+        base_events = [
+            {"op": "begin", "job": "initial", "path": "Inbox/demo.txt",
+             "source_path": f"Sources/Originals/{digest}.txt", "actions": [orig_action]},
+            {"op": "step", "job": "initial", "index": 0, "result": legacy_step},
+            {"op": "end", "job": "initial"},
+        ]
+        retry_begin = {
+            "op": "begin", "job": qid, "actor": "ai", "retry": "invalid_quote",
+            "path": "Inbox/demo.txt", "source_path": f"Sources/Originals/{digest}.txt",
+            "actions": [retried_action],
+        }
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            state_dir = root / "Settings/State/receipts"
+            state_dir.mkdir(parents=True)
+            state_file = state_dir / f"{digest}.json"
+
+            def write_events(events: list[dict[str, object]]) -> None:
+                state_file.write_text(
+                    json.dumps({"schema_version": 1, "kind": "receipt", "id": digest, "events": events}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+
+            # 1. Legacy receipt (without triageKind) replays cleanly on read.
+            write_events([*base_events, retry_begin])
+            jobs, questions = inbox_core.read_journal(b"", digest, root=root)
+            self.assertIn(qid, jobs)
+            self.assertEqual(questions[qid]["reasonCode"], "invalid_quote")
+
+            # 2. Live retry (replay=False) still enforces strict editable-field whitelist.
+            write_events(base_events)
+            jobs_before, questions_before = inbox_core.read_journal(b"", digest, root=root)
+            with self.assertRaises(ValueError):
+                inbox_core.retry_target(jobs_before, questions_before[qid], [retried_action])
+
+            # 3. Post-spec receipt (with triageKind) still enforces strict editable-field whitelist on replay.
+            modern_events = [
+                base_events[0],
+                {"op": "step", "job": "initial", "index": 0, "result": {**legacy_step, "triageKind": "technical"}},
+                base_events[2],
+                retry_begin,
+            ]
+            write_events(modern_events)
+            with self.assertRaises(core.ConflictError):
+                inbox_core.read_journal(b"", digest, root=root)
+
 
 if __name__ == "__main__":
     unittest.main()
