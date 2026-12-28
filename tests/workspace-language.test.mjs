@@ -853,6 +853,7 @@ test("English localization renders technical triage, source_restricted, retrySto
         "from second_brain.interfaces.web import web_language",
         "triage = web_language.english_response('/api/inbox/triage', {'items': [" +
         "{'id': 't1', 'triageKind': 'technical', 'reasonCode': 'source_restricted', 'retryable': False, 'reason': 'Источник или фрагмент недоступен по ограничениям видимости.'}," +
+        "{'id': 't1b', 'triageKind': 'technical', 'reasonCode': 'source_pending', 'retryable': True, 'reason': 'Дополнительное основание #1 (строка 25) временно заблокировано незавершённым действием q0 (triage, шаг 1). Повторите после его завершения.'}," +
         "{'id': 't2', 'reasonCode': 'invalid_quote', 'retryable': False, 'retryStopped': True, 'reason': 'Цитата не совпадает со строкой оригинала.'}," +
         "{'id': 'q1', 'triageKind': 'owner_question', 'reasonCode': None, 'retryable': False, 'reason': 'Кто заказчик?'}" +
         "]})",
@@ -870,8 +871,12 @@ test("English localization renders technical triage, source_restricted, retrySto
   );
   const parsed = JSON.parse(pyResult);
   assert.equal(parsed.triage.items[0].reason, "The source or excerpt is unavailable due to visibility restrictions.");
-  assert.equal(parsed.triage.items[1].reason, "The quotation does not match the original line.");
-  assert.equal(parsed.triage.items[2].reason, "Кто заказчик?");
+  assert.equal(
+    parsed.triage.items[1].reason,
+    "Additional source #1 (line 25) is temporarily blocked by unfinished action q0 (triage, step 1). Retry after it completes.",
+  );
+  assert.equal(parsed.triage.items[2].reason, "The quotation does not match the original line.");
+  assert.equal(parsed.triage.items[3].reason, "Кто заказчик?");
   assert.equal(parsed.draft.warnings[0].title, "[redacted]");
   assert.equal(parsed.draft.warnings[1].title, "Source requires review");
   assert.equal(parsed.draft.reviewItems[0].title, "Technical check: The quotation does not match the original line.");

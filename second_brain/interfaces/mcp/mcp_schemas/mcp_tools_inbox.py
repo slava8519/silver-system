@@ -65,7 +65,7 @@ def tool_inbox_manage() -> dict[str, Any]:
             "Apply one event with sources, optional date_basis/reported_basis, and explicit targets. For each additional project use kind=project, id, revision, "
             "text and optional summary (project_quote is optional when project id is known, and required only when resolving a name/alias without id). "
             "List affected tasks separately. Use context + same_as for corroboration. "
-            "Triage items carry triageKind ('technical' | 'owner_question'), closed reasonCode, retryable, and retryStopped. "
+            "Triage items carry triageKind ('technical' | 'owner_question'), closed reasonCode (including retryable source_pending for unfinished sibling actions/windows and terminal source_restricted for visibility/skip restrictions), retryable, retryStopped, and optional safe blockedSource/blockedBy diagnostics. "
             "Retry technical stops, resolve owner questions, save rules (with optional allow_zero_without_data) or archive. "
             "For history_apply pass the reviewed actions, preview revision and request_id. For history_undo use receipt revision."
         ),

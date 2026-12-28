@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence, Union
 
-from . import inbox, inbox_core
+from . import event_sources, inbox, inbox_core
 from ..core import storage
 from ..core.types import IntakeStepError, RETRYABLE_REASON_CODES, ReasonCode
 from ..people import api as people
@@ -428,6 +428,10 @@ def verify_inbox_undo_guards(root: Path | str, op: Mapping[str, Any]) -> dict[st
     return {"conflicts": conflicts, "preservedOriginals": sorted(preserved), "originalPreserved": bool(preserved) and not conflicts}
 
 
+def step_error_details(error: BaseException) -> dict[str, Any]:
+    return event_sources.step_error_details(error)
+
+
 def classify_step_error(error: BaseException) -> tuple[ReasonCode, bool, str]:
     if isinstance(error, (IntakeStepError, inbox_core.StepConflictError)):
         code = error.reason_code
@@ -440,7 +444,7 @@ def classify_step_error(error: BaseException) -> tuple[ReasonCode, bool, str]:
         code, masked = "invalid_value", False
     retryable = code in RETRYABLE_REASON_CODES
     if code == "source_restricted":
-        reason = "Источник или фрагмент недоступен по ограничениям видимости."
+        reason = event_sources.format_restricted_reason(getattr(error, "details", None))
     elif code == "storage_error" or masked:
         reason = "Ошибка доступа к хранилищу при выполнении шага."
     else:

@@ -59,6 +59,7 @@ ReasonCode = Literal[
     "invalid_target_link",
     "invalid_value",
     "source_restricted",
+    "source_pending",
     "ambiguous_target",
     "storage_error",
     "archive_failed",
@@ -71,6 +72,7 @@ REASON_CODES: tuple[str, ...] = (
     "invalid_target_link",
     "invalid_value",
     "source_restricted",
+    "source_pending",
     "ambiguous_target",
     "storage_error",
     "archive_failed",
@@ -82,6 +84,7 @@ RETRYABLE_REASON_CODES: frozenset[str] = frozenset({
     "unconfirmed_date",
     "invalid_target_link",
     "invalid_value",
+    "source_pending",
 })
 TERMINAL_TECH_REASON_CODES: frozenset[str] = frozenset({
     "source_restricted",
@@ -223,12 +226,20 @@ def validate_literal_span(quote: str, span: object) -> tuple[int, int]:
 class IntakeStepError(ValueError):
     """Structured Inbox step failure carrying a closed ReasonCode."""
 
-    def __init__(self, message: str, *, reason_code: ReasonCode, mask_reason: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason_code: ReasonCode,
+        mask_reason: bool = False,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         if reason_code not in REASON_CODES:
             raise ValueError(f"Unsupported reason_code: {reason_code!r}")
         super().__init__(message)
         self.reason_code: ReasonCode = reason_code
         self.mask_reason: bool = mask_reason
+        self.details: dict[str, Any] | None = dict(details) if details else None
 
 
 def validate_resolution(value: object) -> Resolution | None:

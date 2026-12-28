@@ -24,6 +24,7 @@ _REASON_CODE_EN: dict[str, str] = {
     "invalid_target_link": "Check the target card link or ID.",
     "invalid_value": "Check the action field value.",
     "source_restricted": "The source or excerpt is unavailable due to visibility restrictions.",
+    "source_pending": "The cited excerpt is temporarily blocked by an unfinished action or unreviewed window. Retry after it completes.",
     "ambiguous_target": "Target resolution is ambiguous. Specify an explicit ID.",
     "storage_error": "Storage access error while executing this step.",
     "archive_failed": "Could not archive the processed item.",

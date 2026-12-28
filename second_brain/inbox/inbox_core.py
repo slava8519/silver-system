@@ -67,8 +67,14 @@ _RETRY_EDITABLE_FIELDS: dict[str, frozenset[str]] = {
         "line", "quote", "date", "date_basis", "reported_on", "reported_basis",
         "sources", "expected_revision", "rule_revision",
     }),
-    "invalid_target_link": frozenset({"targets", "project", "expected_revision", "rule_revision"}),
+    "invalid_target_link": frozenset({
+        "targets", "project", "direction", "sources", "expected_revision", "rule_revision",
+    }),
     "invalid_value": frozenset({"value", "field", "text", "summary", "expected_revision", "rule_revision"}),
+    "source_pending": frozenset({
+        "quote", "sources", "date", "date_basis", "reported_on", "reported_basis",
+        "expected_revision", "rule_revision",
+    }),
 }
 
 _FINGERPRINT_KEYS = (
@@ -82,12 +88,20 @@ _FINGERPRINT_KEYS = (
 class StepConflictError(storage.ConflictError):
     """Structured Inbox step conflict carrying a closed ReasonCode."""
 
-    def __init__(self, message: str, *, reason_code: ReasonCode, mask_reason: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason_code: ReasonCode,
+        mask_reason: bool = False,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         if reason_code not in REASON_CODES:
             raise ValueError(f"Unsupported reason_code: {reason_code!r}")
         super().__init__(message)
         self.reason_code: ReasonCode = reason_code
         self.mask_reason: bool = mask_reason
+        self.details: dict[str, Any] | None = dict(details) if details else None
 
 
 def retry_code(action: Mapping[str, Any], reason: str) -> str | None:
@@ -245,7 +259,7 @@ def retry_target(
                 if key == "targets":
                     if not previous.get("targets") and not candidate.get("targets"):
                         continue
-                    if code in ("revision_conflict", "rule_conflict"):
+                    if code != "invalid_target_link":
                         if _targets_without_revision(previous.get("targets")) != _targets_without_revision(candidate.get("targets")):
                             raise ValueError("Технический повтор не меняет адресатов записи.")
                         continue

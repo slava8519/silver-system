@@ -144,6 +144,7 @@ def run_step(
         return {
             **base, "kind": "triage", "triageKind": "technical",
             "reasonCode": code, "retryable": retryable, "reason": reason,
+            **batch_models.step_error_details(error),
         }
 
 

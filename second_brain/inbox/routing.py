@@ -49,17 +49,29 @@ def _find_record(root: Path, identifier: str) -> Path:
         raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
 
 
+def _action_visibility_details(source: Mapping[str, str] | str, action: Mapping[str, Any]) -> dict[str, Any]:
+    source_id = source["id"] if isinstance(source, Mapping) else source
+    line = action.get("line")
+    details: dict[str, Any] = {"blockedBy": {"kind": "action_visibility"}}
+    if isinstance(source_id, str) and type(line) is int:
+        details["blockedSource"] = {"role": "primary", "sourceIndex": 0, "sourceId": source_id, "line": line}
+    return details
+
+
 def _resolve_event_sources(
     root: Path, source: Mapping[str, str], action: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if action.get("personal") or action.get("skip") or action.get("visibility", "shared") != "shared":
         raise StepConflictError(
-            "Личную, явно пропущенную или ожидающую решения строку нельзя использовать в общей истории.",
+            "Личную или явно пропущенную строку нельзя использовать в общей истории.",
             reason_code="source_restricted",
             mask_reason=True,
+            details=_action_visibility_details(source, action),
         )
     try:
         return event_sources(root, source, action)
+    except StepConflictError:
+        raise
     except storage.ConflictError as error:
         raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
     except ValueError as error:
@@ -84,6 +96,8 @@ def _resolve_event_sources(
             }
             try:
                 event_sources(root, source, without_dates)
+            except StepConflictError:
+                raise
             except ValueError as src_err:
                 if action.get("date_basis") is None:
                     raise IntakeStepError(str(src_err), reason_code="invalid_target_link") from src_err
@@ -199,6 +213,7 @@ class Routing(IntakeRules):
                 "События проекта доступны в общем поиске. Выберите общую цитату.",
                 reason_code="source_restricted",
                 mask_reason=True,
+                details=_action_visibility_details(source, action),
             )
         refs, date_info = _resolve_event_sources(self.root, source, action)
         date = action.get("date")
@@ -263,6 +278,7 @@ class Routing(IntakeRules):
                 "События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату.",
                 reason_code="source_restricted",
                 mask_reason=True,
+                details=_action_visibility_details(source, action),
             )
         refs, date_info = _resolve_event_sources(self.root, source, action)
         date = action.get("date")
@@ -336,6 +352,7 @@ class Routing(IntakeRules):
                 "Для направления из Inbox можно обновлять только общедоступное поле next_step.",
                 reason_code="source_restricted",
                 mask_reason=True,
+                details=_action_visibility_details(source, action),
             )
         if field != "next_step":
             raise IntakeStepError(
@@ -364,6 +381,8 @@ class Routing(IntakeRules):
             raise IntakeStepError("Значение поля направления должно дословно входить в цитату.", reason_code="invalid_value")
         try:
             verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
+        except StepConflictError:
+            raise
         except storage.ConflictError as error:
             raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
         path = _find_record(self.root, direction_id)
@@ -417,6 +436,7 @@ class Routing(IntakeRules):
                 "Укажите общедоступное поле проекта.",
                 reason_code="source_restricted",
                 mask_reason=True,
+                details=_action_visibility_details(source, action),
             )
         if field not in storage.STATE_FIELDS:
             raise IntakeStepError("Укажите общедоступное поле проекта.", reason_code="invalid_value")
@@ -442,6 +462,8 @@ class Routing(IntakeRules):
             raise IntakeStepError("Значение поля проекта должно дословно входить в цитату.", reason_code="invalid_value")
         try:
             verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
+        except StepConflictError:
+            raise
         except storage.ConflictError as error:
             raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
         path = _find_record(self.root, project_id)

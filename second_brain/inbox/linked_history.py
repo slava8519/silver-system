@@ -11,9 +11,11 @@ from ..core import evidence, linked_facts, state_store, storage
 from ..core.linked_facts import marker as event_marker
 from ..core.project_layout import MAX_STREAM_SOURCES
 from ..core.text_utils import require_line
+from ..core.types import IntakeStepError
 from ..planning.api import Gantt, GanttGroups, group_card_id, validate_due, work_events
 from ..project_records import api as streams
 from .event_sources import confirmed_message_basis
+from .inbox_core import StepConflictError
 from .linked_targets import STREAMS, LinkedTargets, identity
 from .routing import Routing
 
@@ -51,7 +53,10 @@ def _verified(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
     # Revalidate their union here without dropping any of the original evidence.
     limit = MAX_STREAM_SOURCES if fact.get("origin_entry_id") or fact.get("same_as") else 8
     result["sources"] = evidence.verify_sources(root, fact.get("sources"), allow_originals=True, max_sources=limit)
-    require_shared_sources(root, result["sources"])
+    try:
+        require_shared_sources(root, result["sources"])
+    except storage.ConflictError as error:
+        raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
     if not result["sources"]:
         raise ValueError("Укажите строку источника для факта.")
     result["date"] = validate_due(fact.get("date"))
@@ -291,14 +296,14 @@ def _permissions(root: Path, target: dict[str, Any], rule: dict[str, Any]) -> li
         return list(rule[scope])
     directions = list(storage.record_headers(root, ("direction",), {target["targetDirectionId"]}))
     if len(directions) != 1:
-        raise ValueError("Проверьте направление адресата.")
+        raise IntakeStepError("Проверьте направление адресата.", reason_code="invalid_target_link")
     destination = Routing(root).rule(directions[0])
     if destination.get("error"):
-        raise ValueError(destination["error"])
+        raise IntakeStepError(destination["error"], reason_code="rule_conflict")
     fields = "direction_fields" if "contextProjectId" in target else "project_fields"
     allowed = [field for field in rule["project_fields"] if field in destination[fields]]
     if "event" not in allowed:
-        raise ValueError("Проверьте разрешение на события в правилах обоих направлений.")
+        raise IntakeStepError("Проверьте разрешение на события в правилах обоих направлений.", reason_code="rule_conflict")
     return allowed
 
 
@@ -327,7 +332,7 @@ def _sync(
         extra = [s for s in fact["sources"] if not any(_same_source(s, old) for old in event["sources"])]
         if extra:
             if target.get("revision") != row["revision"]:
-                raise storage.ConflictError("Направление изменилось. Перечитайте пункт «На столе».")
+                raise StepConflictError("Направление изменилось. Перечитайте пункт «На столе».", reason_code="revision_conflict")
             row, event = card.corroborate(row, event, extra, event["date"], fact)
             result.update(sources_added=len(extra), revision=row["revision"])
         return {**result, "entry_id": _entry_id(event)}
@@ -358,12 +363,12 @@ def _sync(
         proposed = target.get("summary") or (fact.get("summary") if not routes.origin else None)
         if (not (event or linked) or restore_date or restore_report or additional
                 or proposed and (row.get("brief") or {}).get("text") != proposed):
-            raise storage.ConflictError("Карточка изменилась. Перечитайте её перед записью.")
+            raise StepConflictError("Карточка изменилась. Перечитайте её перед записью.", reason_code="revision_conflict")
     if not event and linked:
         result["history"] = "linked"
     elif not event:
         if (card.id in routes.shared or target.get("project") in routes.shared) and not target.get("text"):
-            raise ValueError("Опишите последствие факта для нового адресата в text.")
+            raise IntakeStepError("Опишите последствие факта для нового адресата в text.", reason_code="invalid_target_link")
         row = card.edit(row, fact, "latest", text)
         event = _locate(card, row, fact, text)
         if (not event or event["date"] != fact["date"] or event.get("reportedOn") != fact.get("reported_on")
@@ -400,10 +405,10 @@ def sync_fact(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
         fact = _verified(root, fact)
         directions = list(storage.record_headers(root, ("direction",), {fact["direction"]}))
         if len(directions) != 1:
-            raise ValueError("Проверьте ID направления факта.")
+            raise IntakeStepError("Проверьте ID направления факта.", reason_code="invalid_target_link")
         rule = Routing(root).rule(directions[0])
         if rule.get("error"):
-            raise ValueError(rule["error"])
+            raise IntakeStepError(rule["error"], reason_code="rule_conflict")
         routes = LinkedTargets(root, fact)
         if routes.origin:
             kind = "direction" if routes.origin == routes.direction else "project"
@@ -417,7 +422,18 @@ def sync_fact(root: Path, fact: dict[str, Any]) -> dict[str, Any]:
             try:
                 items.append(_sync(root, target, fact, rule, routes, reflected))
             except (ValueError, FileNotFoundError) as error:
-                items.append({**identity(target), "history": "needs_review", "summary": "unchanged", "reason": str(error)})
+                if isinstance(error, (IntakeStepError, StepConflictError)):
+                    code = error.reason_code
+                elif isinstance(error, storage.ConflictError):
+                    code = "revision_conflict"
+                elif isinstance(error, FileNotFoundError):
+                    code = "invalid_target_link"
+                else:
+                    code = "invalid_value"
+                items.append({
+                    **identity(target), "history": "needs_review", "summary": "unchanged",
+                    "reason": str(error), "reasonCode": code,
+                })
         for inherited in routes.inherited(set(reflected)):
             items.append({**inherited, "history": "linked", "summary": "unchanged"})
         return {"fact_id": fact["fact_id"], "items": items}

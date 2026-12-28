@@ -198,6 +198,8 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
     refs = [dict(verify_source(root, ref)) for ref in entry["sources"]]
     try:
         verify_event_visibility(root, refs)
+    except StepConflictError:
+        raise
     except storage.ConflictError as error:
         raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
     return {"fact_id": fact_id, "text": text, "date": entry.get("date"),
@@ -285,6 +287,8 @@ def _corroborate(root: Path, source: str, options: Row, chain: _RevisionChain | 
         raise StepConflictError("Сверьте правило направления для нового подтверждения.", reason_code="rule_conflict")
     try:
         refs, _ = event_sources(root, {"id": source}, options)
+    except StepConflictError:
+        raise
     except storage.ConflictError as error:
         raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
     except ValueError as error:
@@ -361,17 +365,35 @@ def stage_shared_event(root: Path, action: Row, source: Row, chain: _RevisionCha
             for item in projection["items"]:
                 if item["history"] not in ("added", "existing", "linked") or item["summary"] == "needs_review":
                     reason = item.get("reason") or "Проверьте доступ и состояние всех адресатов события."
+                    item_code = item.get("reasonCode")
+                    if item_code in ("ambiguous_target", "invalid_target_link", "rule_conflict", "invalid_value",
+                                     "unconfirmed_date", "invalid_quote"):
+                        raise IntakeStepError(reason, reason_code=item_code)
+                    if item_code in ("source_restricted", "source_pending", "revision_conflict"):
+                        raise StepConflictError(
+                            reason,
+                            reason_code=item_code,
+                            mask_reason=item_code == "source_restricted",
+                        )
+                    if item.get("history") == "closed":
+                        raise IntakeStepError(reason, reason_code="invalid_target_link")
+                    if item.get("history") == "not_permitted":
+                        raise IntakeStepError(reason, reason_code="rule_conflict")
                     matching = next(
                         (t for t in targets if t.get("kind") == item.get("kind") and t.get("id") == item.get("id")
                          and (t.get("kind") != "group" or t.get("plan_id") == item.get("plan_id"))),
                         None,
                     )
-                    if matching and matching.get("revision") and matching["revision"] != item.get("revision"):
+                    if (matching and matching.get("revision") and item.get("revision") is not None
+                            and matching["revision"] != item["revision"]):
                         raise StepConflictError(reason, reason_code="revision_conflict")
-                    if matching and matching.get("kind") == "project" and "revision" not in item:
-                        raise IntakeStepError(reason, reason_code="invalid_target_link")
                     if item.get("history") == "needs_review" and "revision" not in item:
                         raise IntakeStepError(reason, reason_code="invalid_target_link")
+                    if item.get("summary") == "needs_review":
+                        raise IntakeStepError(
+                            reason,
+                            reason_code="invalid_target_link" if matching and matching.get("summary") else "invalid_value",
+                        )
                     raise StepConflictError(reason, reason_code="revision_conflict")
             if saved:
                 origin = action.get("project") or action["direction"]

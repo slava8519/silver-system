@@ -327,7 +327,7 @@ def reverse(root: Path, request: str, revision: str) -> Row:
 
 
 _TRIAGE_ACTION_KEYS = frozenset({
-    "kind", "reason", "id", "source_id", "mode", "close",
+    "kind", "reason", "id", "triage_id", "source_id", "mode", "close",
     "reason_code", "triage_kind", "card_id", "entry_id", "event_id",
 })
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -337,7 +337,10 @@ _TRIAGE_ID_RE = re.compile(r"^[0-9a-f]{64}:[0-9a-f]{20}$")
 def _validate_triage_action(action: Row) -> tuple[str, str | None, bool, str | None, str | None]:
     if action.keys() - _TRIAGE_ACTION_KEYS:
         raise ValueError("Указаны неподдерживаемые поля для восстановления triage.")
-    triage_id = action.get("id")
+    raw_id, alias_id = action.get("id"), action.get("triage_id")
+    if raw_id is not None and alias_id is not None and raw_id != alias_id:
+        raise ValueError("Поля id и triage_id для восстановления triage должны совпадать.")
+    triage_id = raw_id if raw_id is not None else alias_id
     source_id = action.get("source_id")
     if triage_id is not None and (not isinstance(triage_id, str) or not _TRIAGE_ID_RE.fullmatch(triage_id)):
         raise ValueError("Укажите корректный ID элемента triage.")

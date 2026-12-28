@@ -15,51 +15,243 @@ from .receipt_visibility import private_excerpts, quotes_overlap as quotes_overl
 from .recovery_store import digest as checksum, encode
 
 
-_RESTRICTED = "Личную, явно пропущенную или ожидающую решения строку нельзя использовать в общей истории."
+_RESTRICTED = "Личную или явно пропущенную строку нельзя использовать в общей истории."
 _STREAM_ACTIONS = ("project_event", "direction_event", "direction_desk")
 _OCCUPIED = "Сверьте границы цитаты. Этот фрагмент уже использован для другого решения."
 FragmentSet = set[tuple[str, int, str]]
 
 
+def _source_info(
+    source_id: str,
+    line: int,
+    *,
+    role: str,
+    source_index: int,
+    additional_index: int | None = None,
+) -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "role": role,
+        "sourceIndex": source_index,
+        "sourceId": source_id,
+        "line": line,
+    }
+    if additional_index is not None:
+        info["additionalIndex"] = additional_index
+    return info
+
+
+def _block_details(
+    source_info: Mapping[str, Any] | None,
+    blocked_by: Mapping[str, Any],
+) -> dict[str, Any]:
+    details: dict[str, Any] = {"blockedBy": dict(blocked_by)}
+    if source_info is not None:
+        details["blockedSource"] = dict(source_info)
+    return details
+
+
+def _window_blocked_message(source_info: Mapping[str, Any] | None, line: int) -> str:
+    if isinstance(source_info, Mapping) and source_info.get("role") == "additional":
+        idx = source_info.get("sourceIndex")
+        if type(idx) is int:
+            return (
+                f"Дополнительное основание #{idx} (строка {line}) находится вне проверенного окна разбора. "
+                "Повторите после разбора окна."
+            )
+    return f"Строка {line} находится вне проверенного окна разбора. Повторите после разбора окна."
+
+
+def format_restricted_reason(details: Mapping[str, Any] | None) -> str:
+    """Format a safe visibility diagnostic from structural coordinates only, never raw quotes."""
+    if not isinstance(details, Mapping):
+        return "Источник или фрагмент недоступен по ограничениям видимости."
+    src = details.get("blockedSource")
+    by = details.get("blockedBy")
+    if not isinstance(src, Mapping):
+        return "Источник или фрагмент недоступен по ограничениям видимости."
+    role, line, idx = src.get("role"), src.get("line"), src.get("sourceIndex")
+    if isinstance(by, Mapping) and by.get("kind") == "skipped_context" and type(by.get("stepIndex")) is int:
+        step_no = by["stepIndex"] + 1
+        if role == "additional" and type(idx) is int and type(line) is int:
+            return f"Дополнительное основание #{idx} (строка {line}) недоступно: фрагмент явно пропущен (шаг {step_no})."
+        if role == "primary" and type(line) is int:
+            return f"Основная цитата (строка {line}) недоступна: фрагмент явно пропущен (шаг {step_no})."
+    if role == "additional" and type(idx) is int and type(line) is int:
+        return f"Дополнительное основание #{idx} (строка {line}) недоступно по ограничениям видимости."
+    if role == "primary" and type(line) is int:
+        return f"Основная цитата (строка {line}) недоступна по ограничениям видимости."
+    return "Источник или фрагмент недоступен по ограничениям видимости."
+
+
+def step_error_details(error: BaseException) -> dict[str, Any]:
+    """Extract safe structural diagnostics (blockedSource/blockedBy) without exposing private text."""
+    raw = getattr(error, "details", None)
+    if not isinstance(raw, Mapping):
+        return {}
+    return {key: dict(raw[key]) for key in ("blockedSource", "blockedBy") if isinstance(raw.get(key), Mapping)}
+
+
+def _pending_blocked_message(
+    source_info: Mapping[str, Any] | None,
+    blocker: Mapping[str, Any],
+    line: int,
+) -> str:
+    triage_id = blocker["triageId"]
+    action_kind = blocker["actionKind"]
+    step_no = int(blocker["stepIndex"]) + 1
+    if isinstance(source_info, Mapping) and source_info.get("role") == "additional":
+        idx = source_info.get("sourceIndex")
+        if type(idx) is int:
+            return (
+                f"Дополнительное основание #{idx} (строка {line}) временно заблокировано незавершённым действием "
+                f"{triage_id} ({action_kind}, шаг {step_no}). Повторите после его завершения."
+            )
+    return (
+        f"Основная цитата (строка {line}) временно заблокирована незавершённым действием "
+        f"{triage_id} ({action_kind}, шаг {step_no}). Повторите после его завершения."
+    )
+
+
+def _find_private_source_info(root: Path, refs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    for index, ref in enumerate(refs):
+        try:
+            require_shared_sources(root, [ref])
+        except storage.ConflictError:
+            if isinstance(ref.get("id"), str) and type(ref.get("line")) is int:
+                return _source_info(
+                    ref["id"], ref["line"],
+                    role="primary" if index == 0 else "additional",
+                    source_index=index,
+                    additional_index=None if index == 0 else index - 1,
+                )
+            return None
+    return None
+
+
 def _reviewed_jobs(
-    inbox: Inbox, digest: str, line: int, quote: str, *, primary_text: str | None = None,
+    inbox: Inbox,
+    digest: str,
+    line: int,
+    quote: str,
+    *,
+    primary_text: str | None = None,
+    source_info: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Read both completed receipts and all actions in the in-flight begin marker."""
     previous = inbox.receipt_bytes(inbox.receipt(digest), digest)
     jobs, questions = inbox_core.read_journal(previous, digest, root=inbox.root)
     windows = [job["window"] for job in jobs.values() if "window" in job]
     if windows and not any(first <= line <= last for first, last in windows):
-        raise storage.ConflictError("Для этой строки сначала проверьте видимость в её окне разбора.")
-    require_public_quote(private_excerpts(previous, jobs), line, quote, primary_text)
-    for job in jobs.values():
+        raise inbox_core.StepConflictError(
+            _window_blocked_message(source_info, line),
+            reason_code="source_pending",
+            mask_reason=False,
+            details=_block_details(source_info, {"kind": "unreviewed_window", "line": line}),
+        )
+    try:
+        require_public_quote(private_excerpts(previous, jobs), line, quote, primary_text)
+    except storage.ConflictError as error:
+        raise inbox_core.StepConflictError(
+            str(error),
+            reason_code="source_restricted",
+            mask_reason=True,
+            details=_block_details(source_info, {"kind": "visibility_restriction"}),
+        ) from error
+    pending_blocker: dict[str, Any] | None = None
+    for job_name, job in jobs.items():
         for index, action in enumerate(job["actions"]):
             if action["line"] != line:
                 continue
             if action["kind"] == "triage" and quote in action.get("citedExcerpts", []):
+                continue
+            if action.get("personal") or action.get("visibility", "shared") != "shared":
+                if primary_text is None or quotes_overlap(primary_text, quote, action["quote"]):
+                    raise inbox_core.StepConflictError(
+                        _RESTRICTED,
+                        reason_code="source_restricted",
+                        mask_reason=True,
+                        details=_block_details(source_info, {"kind": "visibility_restriction"}),
+                    )
+                continue
+            if action.get("skip"):
+                if primary_text is None or quotes_overlap(primary_text, quote, action["quote"]):
+                    raise inbox_core.StepConflictError(
+                        _RESTRICTED,
+                        reason_code="source_restricted",
+                        mask_reason=True,
+                        details=_block_details(
+                            source_info,
+                            {"kind": "skipped_context", "job": job_name, "stepIndex": index, "line": line},
+                        ),
+                    )
+                continue
+            if primary_text is not None and quote not in primary_text:
+                continue
+            if primary_text is not None and not quotes_overlap(primary_text, quote, action["quote"]):
                 continue
             step = job["steps"].get(index)
             if step and step["kind"] == "triage":
                 # The answer/retry has its own begin marker. Respect that decision instead.
                 if step["id"] not in questions or step["id"] in jobs:
                     continue
-                restricted = True
-            else:
-                restricted = (action["kind"] == "triage" or action.get("skip") or action.get("personal")
-                              or action.get("visibility", "shared") != "shared")
-            if restricted and (primary_text is None or quotes_overlap(primary_text, quote, action["quote"])):
-                raise storage.ConflictError(_RESTRICTED)
+                if pending_blocker is None:
+                    triage_kind = (
+                        step.get("triageKind")
+                        if "triageKind" in step
+                        else ("technical" if step.get("reasonCode") is not None else "owner_question")
+                    )
+                    pending_blocker = {
+                        "kind": triage_kind,
+                        "triageId": step["id"],
+                        "job": job_name,
+                        "stepIndex": index,
+                        "actionKind": action["kind"],
+                        "line": line,
+                        **({"reasonCode": step["reasonCode"]} if step.get("reasonCode") else {}),
+                    }
+            elif step is None and action["kind"] == "triage" and pending_blocker is None:
+                pending_blocker = {
+                    "kind": "owner_question",
+                    "triageId": inbox_core.question_id(digest, job_name, index),
+                    "job": job_name,
+                    "stepIndex": index,
+                    "actionKind": "triage",
+                    "line": line,
+                }
+    if pending_blocker is not None:
+        raise inbox_core.StepConflictError(
+            _pending_blocked_message(source_info, pending_blocker, line),
+            reason_code="source_pending",
+            mask_reason=False,
+            details=_block_details(source_info, pending_blocker),
+        )
     return jobs
 
 
 def verify_event_visibility(root: Path, refs: Sequence[Mapping[str, Any]]) -> None:
     """Recheck existing original citations before reusing them on another card or correcting a date."""
-    require_shared_sources(root, refs)
-    for ref in refs:
+    try:
+        require_shared_sources(root, refs)
+    except storage.ConflictError as error:
+        source_info = _find_private_source_info(root, refs)
+        raise inbox_core.StepConflictError(
+            str(error),
+            reason_code="source_restricted",
+            mask_reason=True,
+            details=_block_details(source_info, {"kind": "visibility_restriction"}),
+        ) from error
+    for index, ref in enumerate(refs):
         if not evidence.is_original_path(ref["path"]) or len(Path(ref["path"]).parts) != 3:
             continue
         inbox = Inbox(root)
         text = inbox.evidence(ref["id"], ref["line"])["text"]
-        _reviewed_jobs(inbox, ref["id"], ref["line"], ref["quote"], primary_text=text)
+        source_info = _source_info(
+            ref["id"], ref["line"],
+            role="primary" if index == 0 else "additional",
+            source_index=index,
+            additional_index=None if index == 0 else index - 1,
+        )
+        _reviewed_jobs(inbox, ref["id"], ref["line"], ref["quote"], primary_text=text, source_info=source_info)
 
 
 def fragment_key(line: int, quote: str) -> str:
@@ -209,7 +401,7 @@ def _check_fragment_supplement(
 def additional_event_source(
     inbox: Inbox, ref: Any, originals: set[str], direction: str | None,
     *, calendar_witnesses: Sequence[Mapping[str, Any]] = (), reviewed_fragments: FragmentSet | None = None,
-    fragment_supplement: bool = False,
+    fragment_supplement: bool = False, source_index: int | None = None, additional_index: int | None = None,
 ) -> dict[str, Any]:
     """Accept an exact quote from this material, another shared receipt, or a scoped card."""
     if (not isinstance(ref, dict)
@@ -265,7 +457,16 @@ def additional_event_source(
     path = inbox.original_path(digest).relative_to(inbox.root).as_posix()
     if ref.get("path", path) != path or ref.get("source_id", digest) != digest or ref.get("id", digest) != digest:
         raise ValueError("ID и путь сохранённого оригинала не совпадают.")
-    jobs = _reviewed_jobs(inbox, digest, ref["line"], ref["quote"])
+    source_info = _source_info(
+        digest, ref["line"], role="additional",
+        source_index=source_index if source_index is not None else 1,
+        additional_index=additional_index,
+    )
+    original_text = inbox.evidence(digest, ref["line"])["text"]
+    jobs = _reviewed_jobs(
+        inbox, digest, ref["line"], ref["quote"],
+        primary_text=original_text, source_info=source_info,
+    )
     if fragment_supplement and digest in originals:
         _check_fragment_supplement(jobs, digest, direction or "", ref["line"], ref["quote"])
     if digest not in originals and not (calendar_witnesses and _witnessed_header(
@@ -273,7 +474,15 @@ def additional_event_source(
         _check_original_scope(jobs, digest, direction or "", ref["line"], ref["quote"])
     citation = {k: v for k, v in ref.items() if k != "source_id"}
     citation.update(id=digest, path=path)
-    return dict(verify_source(inbox.root, citation))
+    try:
+        return dict(verify_source(inbox.root, citation))
+    except storage.ConflictError as error:
+        raise inbox_core.StepConflictError(
+            str(error),
+            reason_code="source_restricted",
+            mask_reason=True,
+            details=_block_details(source_info, {"kind": "visibility_restriction"}),
+        ) from error
 
 
 def calendar_witnesses(
@@ -340,18 +549,31 @@ def event_sources(
     original = inbox.evidence(source["id"], line)
     if not isinstance(quote, str) or not quote.strip() or quote not in original["text"]:
         raise ValueError("Цитата события не совпадает со строкой оригинала.")
+    primary_info = _source_info(source["id"], line, role="primary", source_index=0)
     if action.get("personal") or action.get("skip") or action.get("visibility", "shared") != "shared":
-        raise storage.ConflictError(_RESTRICTED)
-    _reviewed_jobs(inbox, source["id"], line, quote,
-                   primary_text=original["text"] if action.get("kind") != "context" else None)
+        raise inbox_core.StepConflictError(
+            _RESTRICTED,
+            reason_code="source_restricted",
+            mask_reason=True,
+            details=_block_details(primary_info, {"kind": "action_visibility"}),
+        )
+    _reviewed_jobs(
+        inbox, source["id"], line, quote,
+        primary_text=original["text"] if action.get("kind") != "context" or "same_as" in action else None,
+        source_info=primary_info,
+    )
     refs = [{"id": source["id"], "path": original["path"], "line": line, "quote": quote}]
     extra = action.get("sources", [])
     if not isinstance(extra, list) or len(extra) > 7:
         raise ValueError("Для события допускается до семи дополнительных оснований.")
-    for raw in extra:
-        ref = additional_event_source(inbox, raw, {source["id"]}, action["direction"],
-                                      fragment_supplement=action.get("kind") == "fragment",
-                                      calendar_witnesses=calendar_witnesses(action.get("date_basis"), raw, refs))
+    for add_index, raw in enumerate(extra):
+        ref = additional_event_source(
+            inbox, raw, {source["id"]}, action["direction"],
+            fragment_supplement=action.get("kind") == "fragment",
+            calendar_witnesses=calendar_witnesses(action.get("date_basis"), raw, refs),
+            source_index=add_index + 1,
+            additional_index=add_index,
+        )
         if not any(all(r[k] == ref[k] for k in ("path", "line", "quote")) for r in refs):
             refs.append(ref)
     info: dict[str, Any] = {}

@@ -129,10 +129,10 @@ class PackageBuildTests(unittest.TestCase):
             vault_skill = (skills / "brain-vault/SKILL.md").read_text()
             overview_skill = (skills / "brain-overview/SKILL.md").read_text()
             for word in ("inbox-new", "kind=card_question", "gantt-feedback", "glossary lookup",
-                         "triageKind", "source_restricted", "allow_zero_without_data"):
+                         "triageKind", "source_restricted", "source_pending", "blockedSource", "allow_zero_without_data"):
                 self.assertIn(word, inbox)
             for word in ("inbox-triage --ask", "inbox-triage --resolved", "inbox-apply", "review", "stale",
-                         "triageKind", "reasonCode", "retryStopped", "allow_zero_without_data"):
+                         "triageKind", "reasonCode", "source_pending", "blockedBy", "retryStopped", "allow_zero_without_data"):
                 self.assertIn(word, queue)
             self.assertNotIn("мягкий `anchor`", queue)
             self.assertNotIn("anchorAdjustments", queue)

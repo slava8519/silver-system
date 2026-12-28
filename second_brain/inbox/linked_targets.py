@@ -159,7 +159,10 @@ class LinkedTargets:
                 raise IntakeStepError("Разные варианты записи для одной карточки.", reason_code="ambiguous_target")
             if key not in cards or not target.get("revision"):
                 raise IntakeStepError("Для каждого проекта нужны его ID и ревизия.", reason_code="invalid_target_link")
-            direction = require_line(cards[key].get("direction"), "направление проекта")
+            try:
+                direction = require_line(cards[key].get("direction"), "направление проекта")
+            except ValueError as error:
+                raise IntakeStepError(str(error), reason_code="invalid_target_link") from error
             if direction != self.direction:
                 if not self.source_project or not _linked_to(self.root, key, self.source_project):
                     raise IntakeStepError(
@@ -215,10 +218,13 @@ class LinkedTargets:
         """Only an explicit, live project link on this particular KR bridges directions."""
         project = self.source_project
         if not project or project not in _contexts(card):
-            raise ValueError("Для КР другого направления нужна прямая связь с исходным проектом в контексте этого КР.")
+            raise IntakeStepError(
+                "Для КР другого направления нужна прямая связь с исходным проектом в контексте этого КР.",
+                reason_code="invalid_target_link",
+            )
         path, _, record, _ = self.okr.find(card["id"])
         if not has_project_context(self.root, path, record, project):
-            raise ValueError("Проверьте действующую связь проекта в карточке КР.")
+            raise IntakeStepError("Проверьте действующую связь проекта в карточке КР.", reason_code="invalid_target_link")
         target.update(contextProjectId=project, targetDirectionId=card["direction"])
 
     def resolve(self, target: dict[str, Any]) -> set[str]:

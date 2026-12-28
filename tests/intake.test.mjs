@@ -222,9 +222,12 @@ test("technical Inbox retries show reason codes without soliciting owner answers
           triageKind:"technical", retryable:true, reasonCode:"revision_conflict"},
         {path:"Inbox/p.md", line:4, status:"open", revision:"r2", reason:"Источник недоступен.",
           triageKind:"technical", retryable:false, reasonCode:"source_restricted"},
+        {path:"Inbox/w.md", line:5, status:"open", revision:"r4",
+          reason:"Дополнительное основание #1 (строка 5) временно заблокировано незавершённым действием q0 (triage, шаг 1). Повторите после его завершения.",
+          triageKind:"technical", retryable:true, reasonCode:"source_pending"},
         {path:"Inbox/s.md", line:6, status:"open", revision:"r3", reason:"Повтор остановлен.",
           triageKind:"technical", retryable:false, retryStopped:true, reasonCode:"invalid_quote"},
-      ], total:3
+      ], total:4
     });
     const view = doc.createElement("div");
     doc.body.append(view);
@@ -232,6 +235,7 @@ test("technical Inbox retries show reason codes without soliciting owner answers
     assert.ok(view.textAll().includes("Техническая проверка ИИ"));
     assert.ok(view.textAll().includes("revision_conflict"));
     assert.ok(view.textAll().includes("source_restricted"));
+    assert.ok(view.textAll().includes("source_pending"));
     assert.ok(view.textAll().includes("Автоматический повтор невозможен"));
     assert.ok(view.textAll().includes("Повтор остановлен после повторяющихся сбоев"));
     assert.equal(view.querySelector("form.batch-answer"), null);
