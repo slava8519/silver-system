@@ -175,17 +175,19 @@ body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
   border: 1px solid var(--kr-deadline-border); border-inline-start: 3px solid var(--kr-deadline-accent);
 }
 .delivery-card > h3 {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px;
   font: 600 clamp(14px,1.02vw,15.5px)/1.38 var(--sans);
 }
+.delivery-grid .delivery-card > h3 > .kr-type-badge { font-size: 11px; padding: 1px 6px; gap: 4px; }
+.delivery-grid .delivery-card > h3 > .gantt-tree-kind { font-size: 11.5px; padding: 1px 6px; }
 .delivery-card > h3 > .gantt-group-label {
-  flex: 1 0 100%; order: 3; margin-top: 2px; overflow-wrap: break-word; word-break: normal;
+  flex: 1 0 100%; order: 3; margin-top: 3px; overflow-wrap: break-word; word-break: normal;
 }
 .delivery-card > h3 > :is(.delivery-neutral, .period-progress) {
   order: 2; margin-inline-start: auto; white-space: nowrap;
 }
-.delivery-card .period-progress { font-size: 13.5px; padding-inline-start: 4px; }
-.delivery-card .delivery-neutral { font-size: 12px; padding-inline-start: 4px; }
+.delivery-card .period-progress { font-size: 13px; padding-inline-start: 4px; }
+.delivery-card .delivery-neutral { font-size: 11.5px; padding-inline-start: 4px; }
 .delivery-due {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px;
   margin-top: 7px; font: 500 12.5px/1.4 var(--sans); color: var(--info-fill);
@@ -239,11 +241,12 @@ body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
   margin-top: 12px; padding: 12px 14px; border: 1px solid var(--work-stroke); border-radius: 10px;
 }
 .delivery-band-head {
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 12px;
 }
+.delivery-band-head > h3 { flex: 1 1 auto; min-width: 0; }
 .delivery-band-title { font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: break-word; }
 .delivery-band-title:hover { color: var(--info-fill); text-decoration: underline; }
-.delivery-band-summary { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.delivery-band-summary { display: inline-flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
 .delivery-closed-months { font: 600 13px/1.4 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
 .delivery-empty-criteria {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px;

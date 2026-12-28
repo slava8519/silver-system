@@ -131,7 +131,7 @@ export function renderMonthlyMetricBand(ui, result, ctx = {}) {
       cell.classList.add("is-inactive-month");
       cellHead.append(node("h4", "", monthTitle), node("span", "delivery-month-inactive-tag", uiText("Не в периоде")));
       const note = startMonth && startMonth > month
-        ? uiText("Старт с ") + (ctx.monthName ? ctx.monthName(startMonth) : deliveryLabel(startMonth))
+        ? uiText("Начало: ") + (ctx.monthName ? ctx.monthName(startMonth) : deliveryLabel(startMonth))
         : uiText("Не действует в этом месяце");
       cell.append(cellHead, node("p", "delivery-month-inactive", note));
       grid.append(cell);

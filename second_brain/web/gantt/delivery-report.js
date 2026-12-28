@@ -9,7 +9,7 @@ import {objectiveEditor, openKrForm, openOkrDeleteModal, openOkrMoveModal, openW
 
 function readiness(ui, title, row, goal = false, ctx = {}) {
   if (ctx.draftShowMode) {
-    title.append(ui.node("span", "delivery-neutral", goal && !row.planned ? "—" : uiText("Запланировано")));
+    title.append(ui.node("span", "delivery-neutral", uiText("Запланировано")));
     return;
   }
   const val = row.readiness !== undefined ? row.readiness : row.workReadiness;

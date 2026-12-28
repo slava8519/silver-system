@@ -41,6 +41,7 @@ export function decisionText(row) {
 }
 
 export function monthCaption(row) {
+  if (row?.mode === "monthly_metric" || row?.mode === "quarterly_metric" || row?.mode === "metric") return "";
   const parts = [];
   if (row?.dueMonth) parts.push(uiText("Срок") + " · " + deliveryLabel(row.dueMonth));
   if (row?.proposedMonth) parts.push(uiText("На подтверждении") + " · " + deliveryLabel(row.proposedMonth));
