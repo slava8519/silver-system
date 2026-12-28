@@ -5,6 +5,7 @@ import {svgIcon} from "../shared/dom.js";
 import {readStorage, writeStorage} from "../shared/storage.js";
 import {progressText, progressValue, scheduleState} from "./gantt-axis.js";
 import {selectionParams} from "./gantt-rows.js";
+export {openQuickMeasureModal} from "./delivery-measure-modal.js";
 
 export const DEFAULT_TITLE_COL_WIDTH = 43;
 const COL_WIDTH_STORAGE_KEY = "second-brain:gantt-col-width";
@@ -59,9 +60,11 @@ export function hasPresentationParam(hash = "") {
   return new URLSearchParams(query).get("present") === "1";
 }
 
-export function ganttHash({id, projectView = false, task = null, scope = "", group = false, present = false}) {
+export function ganttHash({id, projectView = false, task = null, scope = "", group = false, present = false, draft = null, krKind = ""}) {
   const params = selectionParams(task, projectView ? null : scope, group);
   if (present) params.set("present", "1");
+  if (!projectView && (draft === "1" || draft === "0")) params.set("draft", draft);
+  if (!projectView && krKind) params.set("krKind", krKind);
   return (projectView ? "#project-gantt/" : "#plan/") + encodeURIComponent(id) + (params.size ? "?" + params : "");
 }
 
@@ -156,8 +159,16 @@ export function createShareControls(ui, {view, feedback, liveStatus, shareManual
   return {copyLinkButton, printButton, presentButton, clearShareManual};
 }
 
-export function renderPresentSummary(ui, {plan, scopeRows, statusDay, total, presentKpi}) {
+export function renderPresentSummary(ui, {plan, scopeRows, statusDay, total, presentKpi, draftShowMode = false}) {
   const {node} = ui;
+  if (draftShowMode) {
+    total.textContent = "";
+    total.hidden = true;
+    total.removeAttribute?.("aria-label");
+    presentKpi.replaceChildren(node("span", "kr-draft-badge", uiText("Драфт плана · без текущих %")));
+    return;
+  }
+  total.hidden = false;
   const kpi = presentationMetrics(plan, scopeRows, statusDay);
   const readinessValue = kpi.progress === null ? "" : (kpi.hasEstimates ? "≈" : "") + progressText(kpi.progress);
   total.textContent = readinessValue;

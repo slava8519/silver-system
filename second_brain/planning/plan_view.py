@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import brief, plan_transaction, storage
+from ..core.types import PLAN_SCALARS
 from ..okr.api import KeyResults
 from .cycles import resolve_active_plan_id
 from .planning import Planning
@@ -16,8 +17,8 @@ def plan_list(
     root: Path | str, *, status: str | None = None, include_counts: bool = False,
 ) -> list[dict[str, Any]]:
     """Optionally count distinct membership links, including unresolved task IDs."""
-    if status not in (None, "active", "closed"):
-        raise ValueError("Укажите статус плана active или closed.")
+    if status not in (None, "draft", "active", "closed"):
+        raise ValueError("Укажите статус плана: draft, active или closed.")
     planning = Planning(root)
     if not include_counts:
         rows = planning.plans()
@@ -84,7 +85,7 @@ def _plan_line(root: Path, plan: Mapping[str, Any]) -> int:
     path = storage.inside_vault(root, plan["path"])
     pending = plan_transaction.previous_versions(root)
     data = storage.read_version(path, pending) if path in pending else storage.read_header(path)
-    record, _ = storage.parse_record(path, data, kinds=("plan",))
+    record, _ = storage.parse_record(path, data, kinds=("plan",), optional_scalars=PLAN_SCALARS)
     if record["id"] != plan["id"]:
         raise storage.ConflictError("Карточка плана изменилась. Повторите запрос.")
     # A closed snapshot may preserve a title different from the live header.

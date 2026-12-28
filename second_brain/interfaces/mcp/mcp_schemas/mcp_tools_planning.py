@@ -5,11 +5,21 @@ from __future__ import annotations
 from typing import Any
 
 from .mcp_tools_common import compact_option
+from .mcp_tools_planning_ext import (
+    OKR_MANAGE_EXTRA_ACTIONS,
+    PLAN_GANTT_EXTRA_ACTIONS,
+    okr_manage_extra_properties,
+    plan_gantt_extra_properties,
+)
 
 
 def _plan_list_options() -> dict[str, Any]:
     return {
-        "status": {"type": "string", "enum": ["active", "closed"], "description": "Filter list before paging."},
+        "status": {
+            "type": "string",
+            "enum": ["draft", "active", "closed"],
+            "description": "Filter list before paging, or set 'draft'/'active' on plan_gantt(action='create').",
+        },
         "include_counts": {
             "type": "boolean", "default": False,
             "description": "For list, sort by descending taskCount (distinct member IDs). Use summary for verified counts.",
@@ -110,6 +120,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                         "outcomes",
                         "work_suggestions",
                         "close_with_cascade",
+                        *PLAN_GANTT_EXTRA_ACTIONS,
                     ],
                 },
                 "id": {"type": "string"},
@@ -125,7 +136,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "criterion_id": {"type": "string"},
                 "owner": {"type": "string", "enum": ["objective", "result"]},
                 "owner_key": {"type": "string", "description": "outcomes or set_outcome: objective/ID or result/ID in this plan."},
-                "mode": {"type": "string", "enum": ["metric", "deadline"],
+                "mode": {"type": "string", "enum": ["deadline", "monthly_metric", "quarterly_metric", "metric"],
                          "description": "set_outcome replaces the outcome at the plan revision, keeping an omitted start. Only deadline accepts completion. AI only. Preserve manual decisions."},
                 "due": {"type": "string", "description": "set_outcome/gantt_transfer agreed date YYYY-MM-DD. Omit for quarter/month terms."},
                 "due_quarter": {"type": "string", "description": "set_outcome/gantt_transfer YYYY-QN, e.g. 2027-Q1. Exclusive with due."},
@@ -193,6 +204,7 @@ def tool_plan_gantt() -> dict[str, Any]:
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
+                **plan_gantt_extra_properties(),
             },
             "required": ["action"],
         },
@@ -343,6 +355,7 @@ def tool_okr_manage() -> dict[str, Any]:
                         "close_with_cascade",
                         "unpackaged_activity",
                         "work_suggestions",
+                        *OKR_MANAGE_EXTRA_ACTIONS,
                     ],
                 },
                 "id": {"type": "string"},
@@ -356,6 +369,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "project_id": {"type": "string"},
                 "criterion_id": {"type": "string"},
                 "direction": {"type": "string"},
+                "as_of": {"type": "string", "description": "Optional cutoff date YYYY-MM-DD for board, progress, or show."},
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "title": {"type": "string"},
@@ -404,6 +418,7 @@ def tool_okr_manage() -> dict[str, Any]:
                 "match": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 "offset": {"type": "integer", "minimum": 0},
+                **okr_manage_extra_properties(),
             },
             "required": ["action"],
         },
@@ -479,7 +494,7 @@ def tool_plan_read() -> dict[str, Any]:
                 "field": {"type": "string", "enum": ["start", "baseline", "due", "forecast", "completed", "all"],
                           "description": "task_history only. Default due. Newest first per field. all groups due, forecast and completed. Request start and baseline separately."},
                 "date": {"type": "string", "description": "report: YYYY-MM-DD. Use result_id to select one KR."},
-                "as_of": {"type": "string", "description": "metrics (YYYY-MM-DD) or task_history field=all (ISO timestamp with UTC offset)."},
+                "as_of": {"type": "string", "description": "Cutoff date YYYY-MM-DD for view, report, metrics, or task_history field=all (ISO timestamp with UTC offset)."},
                 "history_offsets": {
                     "type": "object", "additionalProperties": False,
                     "description": "task_history field=all only. Pass nextOffsets unchanged instead of offset.",
@@ -540,6 +555,7 @@ def tool_okr_read() -> dict[str, Any]:
                 "result_id": {"type": "string"},
                 "criterion_id": {"type": "string"},
                 "direction": {"type": "string"},
+                "as_of": {"type": "string", "description": "Optional cutoff date YYYY-MM-DD for board, progress, or show."},
                 "start": {"type": "string"},
                 "end": {"type": "string"},
                 "view": {"type": "string", "enum": ["objectives", "results", "tasks", "gaps"]},

@@ -388,3 +388,100 @@ test("gantt-okr-tracking editors and sourcePicker handle primary lock, boolean t
     cleanup();
   }
 });
+
+test("OKR board and detail integrate draftShowMode, krKind filter, ordering, weights, criterion actions, and planEditor period/status", async t => {
+  const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#okr?plan=pl-draft&draft=1"});
+  t.after(() => {
+    if (editorDialogOpen()) leaveEditor(() => {});
+    cleanup();
+  });
+  const calls = [];
+  const boardData = {
+    plan: {id: "pl-draft", title: "Q2 2027", period: "2027-Q2", status: "draft", revision: "r1"},
+    historical: false,
+    root: "/vault",
+    progress: {value: 40, hasEstimates: true},
+    items: [{id: "t1", title: "Task 1", projectTitle: "Proj", weight: 100, readiness: {value: 40, kind: "estimate", date: "2027-01-01"}}],
+    gaps: {unlinkedTaskIds: [], unavailableReadinessTaskIds: []},
+    objectives: [{
+      id: "o1", title: "Goal 1", directionTitle: "IT", weight: 100, revision: "r1",
+      progress: {value: 40, readinessBasis: "workEstimate"},
+      results: [
+        {id: "kr1", title: "KR Metric", krKind: "monthly_metric", weight: 60, revision: "r1", taskIds: ["t1"],
+          progress: {value: 40, hasEstimates: true, contributions: {t1: 40}}, criteria: []},
+        {id: "kr1b", title: "KR Metric 2", krKind: "monthly_metric", weight: 20, revision: "r1", taskIds: [],
+          progress: {value: 0, hasEstimates: false}, criteria: []},
+        {id: "kr2", title: "KR Deadline", krKind: "deadline", weight: 20, revision: "r1", taskIds: [],
+          progress: {value: 0, hasEstimates: false}, criteria: []},
+      ],
+    }],
+  };
+  const ui = makeUI(doc, {
+    api: async (ep, opts) => {
+      calls.push({ep, method: opts?.method || "GET", body: opts?.body});
+      if (ep.startsWith("plan/okr-board")) return boardData;
+      if (ep === "plan/okr-options") return {plans: [boardData.plan], directions: [{id: "d1", title: "IT"}], tasks: [{id: "t1", title: "Task 1"}], projects: []};
+      if (ep.startsWith("plan/okr?")) {
+        return {
+          id: "kr1", title: "KR Metric", krKind: "monthly_metric", weight: 60, objectiveId: "o1", direction: "d1",
+          path: "OKR/KR1.md", revision: "r1", taskIds: ["t1"],
+          plan: boardData.plan,
+          progress: {value: 40, hasEstimates: true, contributions: {t1: 40}},
+          criteria: [{id: "c1", title: "SLA", shortLabel: "SLA", weight: 100, kind: "numeric", operator: ">=", target: 99, unit: "%",
+            measurement: {value: 99.5, date: "2027-01-05"}, displayNote: "Ок"}],
+        };
+      }
+      if (ep.startsWith("plans")) return {items: [boardData.plan], archived: []};
+      if (ep.startsWith("plan/suggestions")) return {items: []};
+      return {ok: true, revision: "r2"};
+    },
+    go: () => {},
+  });
+
+  const view = doc.createElement("div");
+  doc.body.append(view);
+  await openOKR(ui, view, null, id => "#plan/" + id, "pl-draft");
+
+  const draftBtn = view.querySelector('.okr-period-head [data-control="draft-mode"]');
+  assert.ok(draftBtn);
+  assert.equal(draftBtn.getAttribute("aria-pressed"), "true");
+  assert.ok(view.querySelector(".okr-directory-bar .kr-draft-badge"));
+  // draftShowMode hides % progress in OKR board while retaining KR weights
+  assert.ok(view.querySelector(".okr-weight"));
+  assert.equal(view.querySelector(".okr-period-progress"), null);
+  assert.ok(view.querySelector('select.gantt-okr-filter[data-control="kr-kind"]'));
+
+  const moveDownBtn = view.querySelectorAll("button.okr-row-action").find(b => b.textContent === "↓");
+  assert.ok(moveDownBtn);
+  await moveDownBtn.click();
+  assert.ok(calls.some(c => c.ep.includes("plan/okr/order")));
+
+  // Filter empty state offers reset
+  const kindSel = view.querySelector('select.gantt-okr-filter[data-control="kr-kind"]');
+  kindSel.value = "quarterly_metric";
+  kindSel.dispatch("change");
+  assert.ok(view.querySelector(".delivery-empty-filter"));
+
+  // planEditor defaults to draft for future period
+  const peBtn = planEditor(ui, () => {});
+  doc.body.append(peBtn);
+  peBtn.click();
+  const pForm = doc.body.querySelector("dialog.editor-dialog form.okr-form");
+  const periodInput = pForm.querySelector('input[name="period"]');
+  const statusSelect = pForm.querySelector('select[name="status"]');
+  assert.ok(periodInput);
+  assert.ok(statusSelect);
+  periodInput.value = "2099-Q1";
+  periodInput.dispatch("input");
+  assert.equal(statusSelect.value, "draft");
+  leaveEditor(() => {});
+
+  // Card page in draftShowMode hides % and keeps ?draft=1 on Back link
+  view.replaceChildren();
+  await openOKR(ui, view, "kr1", id => "#plan/" + id, "pl-draft");
+  const backLink = view.querySelector("a.back-link");
+  assert.ok(backLink);
+  assert.match(backLink.href, /draft=1/);
+  assert.match(view.textAll(), /Веса инициатив/);
+  assert.match(view.textAll(), /SLA/);
+});

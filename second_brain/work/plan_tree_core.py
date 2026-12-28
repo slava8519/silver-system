@@ -13,6 +13,71 @@ from .cycle_snapshots import closed_metadata
 from .models import PlanReader
 
 PARENT_MARKER = " <!-- brain-plan-parent: "
+KR_KIND_BAND_ORDER: dict[str, int] = {
+    "monthly_metric": 0,
+    "quarterly_metric": 1,
+    "deadline": 2,
+}
+
+
+def _result_band(kr: Mapping[str, Any]) -> int:
+    kind = kr.get("krKind")
+    if isinstance(kind, str) and kind in KR_KIND_BAND_ORDER:
+        return KR_KIND_BAND_ORDER[kind]
+    outcome = kr.get("outcome")
+    mode = outcome.get("mode") if isinstance(outcome, Mapping) and outcome else None
+    if isinstance(mode, str) and mode in KR_KIND_BAND_ORDER:
+        return KR_KIND_BAND_ORDER[mode]
+    criteria = kr.get("criteria") or ()
+    active = [
+        c for c in criteria
+        if isinstance(c, Mapping)
+        and not c.get("excludedFromCalculation")
+        and not ((isinstance(c.get("resolution"), Mapping) and c["resolution"].get("status") == "cancelled"))
+    ]
+    if mode == "metric":
+        if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
+            return KR_KIND_BAND_ORDER["monthly_metric"]
+        return KR_KIND_BAND_ORDER["quarterly_metric"]
+    if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
+        return KR_KIND_BAND_ORDER["monthly_metric"]
+    has_due = bool(isinstance(outcome, Mapping) and (outcome.get("due") or outcome.get("dueMonth")))
+    if not has_due and (kr.get("unit") is not None or any(c.get("kind") == "numeric" for c in active)):
+        return KR_KIND_BAND_ORDER["quarterly_metric"]
+    return KR_KIND_BAND_ORDER["deadline"]
+
+
+def _ordered_goals(
+    objectives: list[dict[str, Any]] | Any,
+    plan_order: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    goals = list(objectives)
+    if not isinstance(plan_order, Mapping):
+        return goals
+    obj_order = plan_order.get("objectiveOrder") or ()
+    res_order_map = plan_order.get("resultOrder") or {}
+    if not obj_order and not res_order_map:
+        return goals
+    obj_rank = {str(obj_id): idx for idx, obj_id in enumerate(obj_order)}
+    obj_fallback = len(obj_rank)
+    indexed_goals = list(enumerate(goals))
+    indexed_goals.sort(key=lambda pair: (obj_rank.get(str(pair[1].get("id", "")), obj_fallback), pair[0]))
+    sorted_goals: list[dict[str, Any]] = []
+    for _, goal in indexed_goals:
+        goal_id = str(goal.get("id", ""))
+        res_order = res_order_map.get(goal_id) if isinstance(res_order_map, Mapping) else None
+        res_rank = {str(kr_id): idx for idx, kr_id in enumerate(res_order or ())}
+        res_fallback = len(res_rank)
+        indexed_results = list(enumerate(goal.get("results", ())))
+        indexed_results.sort(
+            key=lambda pair: (
+                _result_band(pair[1]),
+                res_rank.get(str(pair[1].get("id", "")), res_fallback),
+                pair[0],
+            )
+        )
+        sorted_goals.append({**goal, "results": [kr for _, kr in indexed_results]})
+    return sorted_goals
 
 
 def legacy_parent_links(body: str) -> dict[str, str]:
@@ -141,13 +206,21 @@ def _readiness_fields(row: Mapping[str, Any]) -> dict[str, Any]:
                if key in progress}}
 
 
-def outline(board: Mapping[str, Any]) -> list[dict[str, Any]]:
+def outline(
+    board: Mapping[str, Any],
+    *,
+    plan_order: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """One occurrence per branch. Repeated occurrences refer to the same task ID."""
     rows = {r["id"]: r for r in board["items"]}
     parents = {r["id"]: r["parentId"] for r in rows.values() if r.get("parentId") in rows}
     check_parents(parents)
     links: dict[str, set[str]] = {}
-    goals = board["objectives"]
+    order = plan_order if plan_order is not None else (
+        board.get("planOrder")
+        or (board.get("plan", {}).get("planOrder") if isinstance(board.get("plan"), Mapping) else None)
+    )
+    goals = _ordered_goals(board["objectives"], order if isinstance(order, Mapping) else None)
     for goal in goals:
         for result in goal["results"]:
             for task_id in result["taskIds"]:

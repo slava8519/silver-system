@@ -28,6 +28,7 @@ from ...planning.api import (
     work_events as gantt_work_events,
 )
 from ...projects import api as cascade_close
+from ...vault import api as vault_api
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
@@ -348,7 +349,9 @@ def task_readiness(
     sources = args.get("sources")
     if sources is not None and (not isinstance(sources, list) or not all(isinstance(item, dict) for item in sources)):
         raise ValueError("Parameter 'sources' must be an array of objects.")
-    updated: dict[str, Any] = svc.set_readiness(
+    req_id = optional_str(args, "request_id")
+    updated: dict[str, Any] = vault_api.task_readiness(
+        root,
         task_id,
         value=args["value"],
         date=require_str(args, "date"),
@@ -361,7 +364,11 @@ def task_readiness(
         work_event_id=optional_str(args, "work_event_id"),
         owner_confirmed=optional_bool(args, "owner_confirmed", False),
         count=args.get("count"),
+        request_id=req_id,
+        interface="mcp",
     )
+    if req_id is None:
+        updated.pop("operation", None)
     return updated
 
 

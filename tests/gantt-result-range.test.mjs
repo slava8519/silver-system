@@ -115,9 +115,9 @@ test("a quarterly deadline is not turned into the last day of the quarter", t =>
 test("the list uses the existing start and due columns", t => {
   const {row} = render(t, dates, {mode:"list"});
   const cells = row.querySelectorAll("td");
-  assert.equal(cells.length, 7);
-  assert.match(cells[2].textContent, /2027/);
-  assert.equal(cells[4].textContent, "29.01.2027");
+  assert.equal(cells.length, 8);
+  assert.match(cells[3].textContent, /2027/);
+  assert.equal(cells[5].textContent, "29.01.2027");
 });
 
 test("fit includes a KR start even when it predates the first task", () => {

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping, Sequence, cast
 
+from ..okr.api import effective_kr_kind
 from ..work.api import snapshot_digest
 from .delivery_types import (
     DeliveryComposition,
@@ -17,6 +17,15 @@ from .delivery_types import (
 )
 from .gantt_metrics import metric_window
 from .gantt_outcomes import outcome_at
+from .report_metrics import (
+    build_month_series,
+    build_quarter_metrics,
+    goal_objective_metrics,
+    kr_layout_band,
+    plan_bounds,
+    plan_day as plan_day,
+    sort_delivery_objectives,
+)
 
 
 def placement(outcome: Mapping[str, Any] | None) -> PlacementInfo:
@@ -40,20 +49,6 @@ def work_summary(row: Mapping[str, Any], tasks: Mapping[str, Mapping[str, Any]],
         t.get("start") and t["start"] > today and not t.get("completed") and not t.get("readiness") for t in children))
     return {"workReadiness": value, "workEstimated": estimated,
             "planned": planned and not (outcome.get("completed") or outcome.get("confirmedOnTime"))}
-
-
-def plan_day(period_or_plan: str | Mapping[str, Any] | None, today: str) -> str:
-    """An explicit plan period takes precedence over today without parsing plan titles."""
-    raw = period_or_plan.get("period") if isinstance(period_or_plan, Mapping) else period_or_plan
-    if not isinstance(raw, str):
-        return today
-    match = re.fullmatch(r"(?!0000)(\d{4})-Q([1-4])", raw.strip())
-    if not match:
-        return today
-    year, number = match[1], int(match[2])
-    start = f"{year}-{number * 3 - 2:02d}-01"
-    end = f"{year}-{number * 3:02d}-{31 if number in (1, 4) else 30}"
-    return min(max(today, start), end)
 
 
 def decisions_for(
@@ -114,7 +109,7 @@ def _metrics(rows: Sequence[Mapping[str, Any]], cutoff: str, month: str) -> dict
         if resolution.get("status") == "cancelled":
             continue
         record: dict[str, Any] = {k: v for k, v in metric.items() if not k.endswith("History") and k not in (
-            "history", "points", "resolution", "excluded")}
+            "history", "points", "resolution", "excluded", "criterionWeight")}
         end_month = min(month, cutoff[:7])
         if metric["period"] == "quarter":
             end_month = f"{month[:4]}-{(int(month[5:]) + 2) // 3 * 3:02}"
@@ -156,30 +151,61 @@ def delivery_report(
     tasks = {t["id"]: [t.get(k) for k in ("id", "title", "start", "due", "forecast", "completed",
                                           "status", "readiness")] for t in view["items"]}
     nodes = {row["key"]: row for row in view["tree"] if row["kind"] in ("objective", "result")}
+    raw_by_result: dict[str, list[Mapping[str, Any]]] = {}
+    for raw_metric in view["metrics"]:
+        raw_by_result.setdefault(str(raw_metric["resultId"]), []).append(raw_metric)
     goals: list[DeliveryGoal] = []
     for goal in view["objectives"]:
         if goal.get("exclusion") and goal["exclusion"].get("kind") != "children":
             continue
         results: list[DeliveryResult] = []
+        goal_kr_metrics: list[list[DeliveryMetric]] = []
         for kr in goal["results"]:
             if kr.get("exclusion"):
                 continue
             row = _summary(kr, nodes.get("result/" + kr["id"], {}), cutoff)
             row.update(placement(row.get("outcome")))
-            row["metrics"] = metrics.get(kr["id"], [])
-            row["briefBasis"] = snapshot_digest([facts.get(kr["id"], []),
-                                                 [tasks.get(t) for t in kr.get("taskIds", [])]])
+            kr_raw = raw_by_result.get(kr["id"], [])
+            row_outcome = row.get("outcome")
+            if row_outcome is not None or kr.get("outcome") is not None:
+                kr_kind = effective_kr_kind(row_outcome, kr_raw, kr)
+            elif kr.get("krKind") in ("monthly_metric", "quarterly_metric", "deadline"):
+                kr_kind = str(kr["krKind"])
+            else:
+                kr_kind = effective_kr_kind(row_outcome, kr_raw, kr)
+            row["krKind"] = kr_kind
+            row["layoutBand"] = kr_layout_band(kr_kind, row.get("deliveryMonth"))
+            row["weight"] = kr.get("weight")
+            kr_metrics = metrics.get(kr["id"], [])
+            row["metrics"] = kr_metrics
+            goal_kr_metrics.append(kr_metrics)
+            if kr_kind == "monthly_metric":
+                closed_months, month_series = build_month_series(kr, kr_raw, months, cutoff)
+                row["closedMonths"] = closed_months
+                row["monthSeries"] = month_series
+                row["briefBasis"] = snapshot_digest([month_series,
+                                                     [tasks.get(t) for t in kr.get("taskIds", [])]])
+            else:
+                if kr_kind == "quarterly_metric":
+                    row["quarterMetrics"] = build_quarter_metrics(kr_metrics, kr_raw, months, cutoff)
+                row["briefBasis"] = snapshot_digest([facts.get(kr["id"], []),
+                                                     [tasks.get(t) for t in kr.get("taskIds", [])]])
             results.append(cast(DeliveryResult, row))
         summary = _summary(goal, nodes.get("objective/" + goal["id"], {}), cutoff)
+        if "status" in goal:
+            summary["status"] = goal["status"]
         comp: DeliveryComposition = goal["composition"]
-        goals.append(cast(DeliveryGoal, {**summary, "results": results, "metrics": [], "composition": comp}))
-    return {
+        obj_metrics = goal_objective_metrics(goal["id"], goal_kr_metrics)
+        goals.append(cast(DeliveryGoal, {**summary, "results": results, "metrics": obj_metrics, "composition": comp}))
+    ordered_goals = sort_delivery_objectives(goals, view.get("planOrder"))
+    period, start, end = plan_bounds(view)
+    content: DeliveryReportContent = {
         "formatVersion": 2,
         "id": view["id"],
         "title": view["title"],
         "asOf": day,
         "months": months,
-        "objectives": goals,
+        "objectives": ordered_goals,
         "metricMonth": selected,
         "transfers": [],
         "decisions": [r for r in view["decisions"] if r["changedOn"] <= cutoff],
@@ -188,3 +214,12 @@ def delivery_report(
         "snapshotId": None,
         "planRevision": view["revision"],
     }
+    if "status" in view:
+        content["status"] = view["status"]
+    if period is not None:
+        content["period"] = period
+    if start is not None:
+        content["start"] = start
+    if end is not None:
+        content["end"] = end
+    return content

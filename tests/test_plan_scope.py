@@ -32,8 +32,8 @@ class PlanScopeTests(unittest.TestCase):
                                         date="2026-11-24", revision=row["revision"])
         return row["id"]
 
-    def result(self, title, weight, tasks, goal=None):
-        kr = self.okr.create(title, objective_id=goal or self.goal, unit="%", task_ids=[t for t, _ in tasks])
+    def result(self, title, weight, tasks, goal=None, *, unit=None, target=None):
+        kr = self.okr.create(title, objective_id=goal or self.goal, unit=unit, target=target, task_ids=[t for t, _ in tasks])
         for task, fraction in tasks:
             if fraction is not None:
                 kr = self.progress.set_weight(kr["id"], task_id=task, weight=fraction, revision=kr["revision"])
@@ -257,3 +257,16 @@ class PlanScopeTests(unittest.TestCase):
             self.change("task", "unknown", "Проверка")
         with self.assertRaisesRegex(ValueError, "причину"):
             self.change("task", spare, "")
+
+    def test_metric_kr_exclusion_keeps_planned_none_without_work_fallback(self):
+        done_task = self.task("Этап", 80)
+        deadline_kr = self.result("Этапный КР", ".5", [(done_task, 1)])
+        metric_kr = self.result("Метрика", ".5", [(done_task, 1)], unit="%", target="90")
+        board = self.board()
+        self.assertIsNone(board["progress"]["value"])
+        m_row = next(r for r in board["objectives"][0]["results"] if r["id"] == metric_kr)
+        self.assertEqual((m_row["progress"]["value"], m_row["progress"]["readinessBasis"]), (None, "metricPlanned"))
+        self.change("key_result", metric_kr, "Временная метрика отложена")
+        after = self.board()
+        self.assertEqual(after["progress"]["value"], "80")
+        self.assertEqual(after["objectives"][0]["progress"]["contributions"], {deadline_kr: "80"})

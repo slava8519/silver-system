@@ -13,7 +13,7 @@ from typing import Any, Collection, Mapping, Sequence
 import unicodedata
 
 from . import context_state_sync
-from ..core import archive_reader, linked_facts, project_layout, state_store, storage
+from ..core import archive_reader, linked_facts, project_layout, state_store, storage, types
 from ..inbox import api as inbox_api
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -36,7 +36,7 @@ _PARENS_HOST = re.compile(r"^(?P<base>.+?)\s*\([A-Za-z0-9._' -]{2,64}\)$")
 _ARCHIVE_DISALLOWED_BUCKETS = frozenset({"preference", "capture", "receipt", "card_question", "owner"})
 _CARD_FIELDS: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, ()), "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
-    "team": storage.TEAM_OPTIONAL_SCALARS, "task": planning.TASK_SCALARS, "plan": (planning.CYCLE_SEAL,),
+    "team": storage.TEAM_OPTIONAL_SCALARS, "task": planning.TASK_SCALARS, "plan": types.PLAN_SCALARS,
     "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
     "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,

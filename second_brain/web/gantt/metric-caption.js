@@ -45,7 +45,7 @@ export function metricFact(metric) {
 
 export function metricReading(metric, compact = false) {
   const accepted = acceptedOn(metric) || metric.acceptedOn;
-  const target = threshold(metric, metric.target);
+  const target = compact && metric.kind === "boolean" ? "" : threshold(metric, metric.target);
   const parts = [metricFact(metric)];
   if (target) parts.push(uiText("Цель ") + target);
   if (accepted) parts.push(uiText("Принято заказчиком") + (compact ? "" : " " + formatUtcDate(accepted, "long")));
@@ -56,7 +56,7 @@ export function metricReading(metric, compact = false) {
 
 // Both views use exactly the same observation and comparison. Reading and
 // acceptance may coexist, and the number of completed tasks is unrelated.
-export function appendCaption(ui, item, metric, parentTitle) {
+export function appendCaption(ui, item, metric, parentTitle, {compact = false} = {}) {
   const {node} = ui;
   item.classList.add("metric-caption");
   item.dataset.criterion = metric.id;
@@ -65,8 +65,9 @@ export function appendCaption(ui, item, metric, parentTitle) {
   const heading = node("span", "gantt-metric-name", metric.shortLabel ||
     (repeatsMetricTitle(metric, parentTitle) ? uiText("Метрика") : metric.title));
   if (period) heading.append(node("span", "gantt-metric-label", " · " + period));
+  if (metric.proportional) heading.append(" ", node("span", "metric-proportional", uiText("Пропорционально")));
   item.append(heading);
-  const target = threshold(metric, metric.target);
+  const target = compact && metric.kind === "boolean" ? "" : threshold(metric, metric.target);
   if (target) item.append(node("span", "metric-threshold", uiText("Цель ") + target));
   const fact = node("b", "metric-fact", metricFact(metric));
   const date = metric.measurement?.date;
@@ -76,11 +77,14 @@ export function appendCaption(ui, item, metric, parentTitle) {
     time.title = formatUtcDate(date, "long");
     fact.append(time);
   }
+  if (metric.measurement?.displayNote && !metric.measurement.source?.unavailable) {
+    fact.append(node("small", "metric-display-note", metric.measurement.displayNote));
+  }
   if (metric.status === "interim") fact.append(node("small", "", uiText("Промежуточный замер")));
   if (acceptedOn(metric) || metric.acceptedOn) fact.append(node("small", "", uiText("Принято заказчиком")));
   if (metric.excluded) fact.append(node("small", "", uiText("Вне расчёта")));
   item.append(fact);
-  item.title = [metric.title, period, metricReading(metric), date].filter(Boolean).join(" · ");
+  item.title = [metric.title, period, metricReading(metric, compact), date].filter(Boolean).join(" · ");
   item.setAttribute("aria-label", item.title);
 }
 
@@ -93,6 +97,9 @@ function readingDetail(ui, parent, metric, row) {
     ? metricFact({ratio:true,measurement:row,unit:row.unit || "%"})
     : formatValue({...metric, unit:row.unit ?? metric.unit}, value));
   if (bits.length) parent.append(ui.node("div", "", bits.join(" · ")));
+  if (row?.displayNote && !row?.source?.unavailable) {
+    parent.append(ui.node("small", "metric-display-note", row.displayNote));
+  }
   const sources = row?.sources || (row?.source ? [row.source] : []);
   if (sources.length) parent.append(evidence(ui, null, {sources}));
 }
@@ -100,7 +107,8 @@ function readingDetail(ui, parent, metric, row) {
 export function appendMetricFacts(ui, parent, metric) {
   const period = periodLabel(metric);
   const rule = metric.period === "month" ? (metric.mode === "every" ? uiText("Каждый месяц") : uiText("За один месяц")) : "";
-  if (period || rule) parent.append(ui.node("p", "", [period, rule].filter(Boolean).join(" · ")));
+  const extra = metric.proportional ? uiText("Пропорциональный зачёт") : "";
+  if (period || rule || extra) parent.append(ui.node("p", "", [period, rule, extra].filter(Boolean).join(" · ")));
   readingDetail(ui, parent, metric, metric.measurement);
   if (metric.status === "interim") parent.append(ui.node("p", "", uiText("Промежуточный замер")));
   if (metric.period === "month" && typeof metric.confirmedMet === "boolean") {

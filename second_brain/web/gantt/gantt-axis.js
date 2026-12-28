@@ -339,10 +339,20 @@ export function namedQuarter(title) {
   return calendarQuarter(Date.UTC(Number(match[3]), (number - 1) * 3, 1) / dayMs);
 }
 
+export function planQuarter(plan) {
+  if (typeof plan === "string") return namedQuarter(plan);
+  if (!plan || typeof plan !== "object") return null;
+  const start = dayOf(plan.start), end = dayOf(plan.end);
+  if (start !== null && end !== null && start <= end) return {start, size: end - start + 1, zoom: "quarter"};
+  const match = typeof plan.period === "string" && /^(?!0000)(\d{4})-Q([1-4])$/.exec(plan.period.trim());
+  if (match) return calendarQuarter(Date.UTC(Number(match[1]), (Number(match[2]) - 1) * 3, 1) / dayMs);
+  return namedQuarter(plan.title);
+}
+
 // A future plan can include work that started in a previous quarter.
 // Opening its report should keep the intended months without changing task dates.
-export function futureReportStart(title, today) {
-  const quarter = namedQuarter(title);
+export function futureReportStart(titleOrPlan, today) {
+  const quarter = planQuarter(titleOrPlan);
   return quarter && quarter.start > today ? isoDay(quarter.start) : null;
 }
 

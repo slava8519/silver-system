@@ -16,7 +16,13 @@ from ..core import op_log, storage
 from . import ops_recovery, ops_undo_drafts, ops_visibility
 from .lifecycle import references as lifecycle_refs
 
-SUPPORTED_UNDO_COMMANDS = frozenset({"close_with_cascade", "draft.commit", "ops.undo"})
+SUPPORTED_UNDO_COMMANDS = frozenset({
+    "close_with_cascade", "draft.commit", "ops.undo",
+    "okr.create", "okr.delete", "okr.rename", "okr.move", "okr.order",
+    "okr.weights", "okr.criterion_rename", "okr.criterion_delete",
+    "plan.scope", "plan.activate", "plan.rename", "plan.delete",
+    "plan.carryover", "gantt.outcome", "task.readiness", "plan.close",
+})
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -196,6 +202,11 @@ def _evaluate_undo(
 
         entries = raw_op.get("entries") or ()
         all_entry_paths = {str(e["relPath"]) for e in entries}
+        renamed_or_moved_ids = {
+            str(e["recordId"])
+            for e in entries
+            if e.get("recordId") and e.get("beforeSha") is not None and e.get("afterSha") is None
+        }
         for entry in entries:
             if _is_original_entry(entry):
                 continue
@@ -232,9 +243,23 @@ def _evaluate_undo(
                     continue
 
             if not is_inbox_batch and b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
-                refs = [r for r in lifecycle_refs.find_references(root, str(entry["recordId"])) if r["path"] not in all_entry_paths]
-                if refs:
-                    conflicts.append({"code": "incoming_links_exist", "relPath": rel, "message": f"На {rel} появились новые входящие ссылки ({len(refs)})."})
+                rec_id = str(entry["recordId"])
+                is_rename_or_archive = rec_id in renamed_or_moved_ids
+                refs = [r for r in lifecycle_refs.find_references(root, rec_id) if r["path"] not in all_entry_paths]
+                blocking_refs: list[dict[str, Any]] = []
+                for ref in refs:
+                    reasons = [part.strip() for part in str(ref.get("reason") or "").split(";") if part.strip()]
+                    if is_rename_or_archive:
+                        if any(r in ("markdown link", "wiki link", "report evidence", "source citation") for r in reasons):
+                            blocking_refs.append(ref)
+                    else:
+                        ref_id = ref.get("id")
+                        plan_state_rel = f"Settings/State/plans/{ref_id}.json" if ref.get("type") == "plan" and ref_id else None
+                        if plan_state_rel and plan_state_rel in all_entry_paths and reasons and all(r.startswith("state ") for r in reasons):
+                            continue
+                        blocking_refs.append(ref)
+                if blocking_refs:
+                    conflicts.append({"code": "incoming_links_exist", "relPath": rel, "message": f"На {rel} появились новые входящие ссылки ({len(blocking_refs)})."})
                     continue
 
             inverse_plan.append({
@@ -248,7 +273,7 @@ def _evaluate_undo(
             })
 
         if not owner_review_required and raw_op["status"] == "COMMITTED":
-            ops_undo_drafts.verify_domain_guards(root, raw_op, conflicts)
+            ops_undo_drafts.verify_domain_guards(root, raw_op, conflicts, state_home=state_home)
 
         can_undo = len(conflicts) == 0 and len(inverse_plan) > 0
         rev_src = [
@@ -460,9 +485,15 @@ def ops_undo(
         ]
         guards = _inverse_guards(raw_op, inverse_plan)
         summary = {"action": "ops.undo", "undoesOpId": op_id, "targetKind": raw_op["targetKind"], "entryCount": len(entries), "requestId": request_id, "requestFingerprint": fp}
+        inverse_paths = {it["relPath"] for it in inverse_plan}
         tx_ops = [
             (storage.inside_vault(vault_root, it["relPath"]), it["beforeBytes"], it["afterBytes"], storage.inside_vault(vault_root, it["pairedPath"]))
-            if it["pairedPath"] is not None else
+            if (
+                it["pairedPath"] is not None
+                and it["relPath"].startswith("Settings/State/")
+                and not it["pairedPath"].startswith("Settings/State/")
+                and it["pairedPath"] in inverse_paths
+            ) else
             (storage.inside_vault(vault_root, it["relPath"]), it["beforeBytes"], it["afterBytes"])
             for it in inverse_plan
         ]

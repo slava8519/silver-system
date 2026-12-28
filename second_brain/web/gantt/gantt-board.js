@@ -7,11 +7,12 @@ import {appendGroupLabel, appendWorkCount, taskDueText, branchDates, chartRows, 
 import {recordedSpan} from "./gantt-rows.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {attachColResizer} from "./gantt-present.js";
+export {openQuickMeasureModal} from "./gantt-present.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 
-import {outcomeOwner, readinessLabel, renderResultOutcome, renderRowMetrics} from "./gantt-metrics.js";
+import {krTypeBadge, outcomeOwner, readinessLabel, renderMetricGanttTrack, renderResultOutcome, renderRowMetrics, resolveKrKind} from "./gantt-metrics.js";
 
-export {appendGroupLabel, initialFolds, buildTimelineLane, renderTimeAxisHeader};
+export {appendGroupLabel, initialFolds, buildTimelineLane, renderTimeAxisHeader, resolveKrKind};
 
 export function goalProgress(node, value, estimated, className) {
   if (progressValue(value) === null) return null;
@@ -71,10 +72,15 @@ function makeToggleButton(ctx, key, label, className = "gantt-fold") {
   return toggle;
 }
 
-function renderPercentageCell(ctx, tr, value, estimated, context = "", row = null, entryKey = null) {
-  const {ui, closed, presenting, onChoose} = ctx;
+function renderPercentageCell(ctx, tr, value, estimated, context = "", row = null, entryKey = null, planned = false) {
+  const {ui, closed, presenting, draftShowMode, onChoose} = ctx;
   const cell = tr.insertCell();
   cell.className = "gantt-percent";
+  if (draftShowMode) {
+    cell.textContent = planned ? uiText("Запланировано") : "—";
+    cell.setAttribute("aria-label", cell.textContent);
+    return cell;
+  }
   const known = progressValue(value) !== null;
   const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
   const descriptor = known ? (estimated ? uiText("Оценка готовности") : uiText("Готовность")) + " " + progressText(value) : uiText("Готовность не записана");
@@ -94,11 +100,15 @@ function renderPercentageCell(ctx, tr, value, estimated, context = "", row = nul
   return cell;
 }
 
-export function renderProgressBand(ui, period, className, left, right, start, end, value) {
+export function renderProgressBand(ui, period, className, left, right, start, end, value, draftShowMode = false) {
   const band = ui.node("span", "gantt-mark " + className);
   band.dataset.layer = "range";
   band.style.left = left * 100 + "%";
   band.style.width = (right - left) * 100 + "%";
+  if (draftShowMode) {
+    band.classList.add("is-planned");
+    return band;
+  }
   const filled = visibleFill(start, end, period, value);
   if (filled === null) band.classList.add("is-unknown");
   else {
@@ -148,11 +158,6 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   const {node, button} = ui;
   const goal = ctx.overview && kind === "objective";
   const owner = (kind === "objective" || kind === "result") && outcomeOwner(plan, selection);
-  if (kind === "objective" && owner && "workReadiness" in owner) {
-    value = owner.workReadiness;
-    estimated = owner.workEstimated;
-    basis = "work";
-  }
   const tr = (goal && ctx.banner ? ctx.banner.createTBody() : body).insertRow();
   tr.className = kind === "result" ? "gantt-group gantt-result" : "gantt-group gantt-section";
   if (kind === "objective") tr.classList.add("gantt-objective");
@@ -163,6 +168,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   else fold.append(node("span", "gantt-fold-space"));
   const pick = button("", "gantt-group-select", event => onActivateRow(event, selection));
   pick.dataset.selection = selection;
+  if (kind === "result" && mode === "chart") pick.append(krTypeBadge(ui, owner || {krKind: "deadline"}, owner?.weight, {showLabel: false, showWeight: false}), " ");
   appendGroupLabel(node, pick, kind, label);
   if (selection.startsWith("group/")) exclusion ||= plan.exclusions?.find(item => item.kind === "group" && item.id === selection.slice(6));
   if (exclusion) {
@@ -178,17 +184,22 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   if (goal) {
     title.colSpan = 3;
     tr.classList.add("gantt-goal-band");
-    const percent = goalProgress(node, value, estimated, "gantt-goal-progress");
+    const percent = ctx.draftShowMode ? null : goalProgress(node, value, estimated, "gantt-goal-progress");
     if (percent) {
       if (basis) percent.title = readinessLabel(basis);
       pick.title = label + " · " + percent.title + " " + percent.textContent;
       fold.append(percent);
     }
-    if (!percent && owner?.planned) fold.append(node("span", "delivery-neutral", uiText("Запланировано")));
+    if (ctx.draftShowMode || (!percent && owner?.planned)) fold.append(node("span", "delivery-neutral", uiText("Запланировано")));
     renderRowMetrics(ctx, selection, body, label, title, metricLane, value);
     return;
   }
-  renderPercentageCell(ctx, tr, value, estimated, basis ? readinessLabel(basis) : "");
+  if (mode === "list") {
+    if (kind === "result") tr.insertCell().append(krTypeBadge(ui, owner || {krKind: "deadline"}, owner?.weight, {showWeight: false}));
+    else title.colSpan = 2;
+  }
+  const plannedRow = Boolean(owner?.planned || (kind === "result" && resolveKrKind(owner) !== "deadline"));
+  renderPercentageCell(ctx, tr, value, estimated, basis ? readinessLabel(basis) : "", null, null, plannedRow);
   const commitment = kind === "result" || kind === "objective" ? outcomeOwner(plan, selection)?.outcome : null;
   const result = kind === "result" ? commitment : null;
   // Only an explicit pair of plan dates overrides the work span. Never infer
@@ -205,12 +216,15 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   rest.colSpan = mode === "chart" ? 1 : Object.keys(timelineDates).length;
   if (mode === "chart") {
     const lane = metricLane();
-    if (span) {
+    const metricDrawn = kind === "result" && renderMetricGanttTrack(ui, lane, owner, period, {draftShowMode: ctx.draftShowMode, months: ctx.planMonths || []});
+    if (metricDrawn && !ctx.draftShowMode && !ctx.closed && !ctx.presenting && typeof ctx.onMeasureKr === "function") {
+      lane.addEventListener("click", e => { e.stopPropagation(); ctx.onMeasureKr(owner, lane); });
+    } else if (span) {
       const start = Math.max(period.start, dayOf(span.start)), end = Math.min(period.start + period.size, dayOf(span.end) + 1);
       lane.title = (planned ? "" : uiText("Диапазон известных дат работ · ")) + dateRangeText(span.start, span.end);
       if (end > start) {
         const band = renderProgressBand(ui, period, "gantt-tree-span", (start - period.start) / period.size,
-          (end - period.start) / period.size, span.start, span.end, value);
+          (end - period.start) / period.size, span.start, span.end, value, ctx.draftShowMode);
         if (planned) {
           band.classList.add("gantt-range", "gantt-result-range");
           band.classList.toggle("cut-start", dayOf(span.start) < period.start);
@@ -245,6 +259,7 @@ function renderTaskRow(ctx, body, row, entry) {
   title.style.setProperty("--depth", Math.min((entry?.level ?? (grouping === "none" ? 0 : 1)) + 1, 6));
   const laneOpts = {period, today, cursorLabel, cursorVisible, group: false, projectDue: plan.project?.due};
   if (row.missing && !closed) {
+    if (mode === "list") title.colSpan = 2;
     title.append(node("span", "gantt-missing", uiText("Карточка недоступна")));
     renderPercentageCell(ctx, tr, null);
     const cell = tr.insertCell();
@@ -255,12 +270,13 @@ function renderTaskRow(ctx, body, row, entry) {
   if (entry) {
     if (entry.expandable) title.append(makeToggleButton(ctx, entry.key, row.title, "gantt-tree-toggle"));
     if (entry.reference) {
+      if (mode === "list") title.colSpan = 2;
       const ref = button("↗ " + (row.title || row.id), "gantt-tree-reference", event => onActivateRow(event, row.id, occurrence));
       const context = entry.contextOnly ? uiText("Родительская работа") : uiText("Общая работа");
       ref.title = context + uiText(" · открыть карточку");
       title.append(ref);
       if (exclusion) title.append(node("span", "gantt-scope-label", planScopeLabel(exclusion)));
-      renderPercentageCell(ctx, tr, row.readiness?.value, row.readiness?.kind === "estimate", "", row, occurrence);
+      renderPercentageCell(ctx, tr, row.readiness?.value, row.readiness?.kind === "estimate", "", row, occurrence, row.planned);
       const cell = tr.insertCell();
       if (mode === "chart") {
         cell.className = "gantt-cell-track";
@@ -274,6 +290,7 @@ function renderTaskRow(ctx, body, row, entry) {
       return;
     }
   }
+  if (mode === "list") title.colSpan = 2;
   tr.dataset.task = row.id;
   const task = button("", "gantt-task", event => onActivateRow(event, row.id, occurrence));
   const name = row.title || row.id;
@@ -306,7 +323,7 @@ function renderTaskRow(ctx, body, row, entry) {
   }
   const state = scheduleState(row, statusDay);
   if (state.kind && !exclusion) tr.classList.add("has-" + state.kind);
-  const progress = renderPercentageCell(ctx, tr, measured, row.readiness?.kind === "estimate", exclusion ? planScopeLabel(exclusion) : state.text, row, occurrence);
+  const progress = renderPercentageCell(ctx, tr, measured, row.readiness?.kind === "estimate", exclusion ? planScopeLabel(exclusion) : state.text, row, occurrence, row.planned);
   if (mode === "list") {
     for (const field of Object.keys(timelineDates)) tr.insertCell().textContent = row[field] ? dateText(row[field]) : "—";
   } else {
@@ -315,7 +332,7 @@ function renderTaskRow(ctx, body, row, entry) {
     task.setAttribute("aria-label", (row.kind === "milestone" ? uiText("Веха. ") : "") + (row.title || row.id) + ". " + progress.title + ". " + (schedule || uiText("Без дат")));
     lane.title = [progress.title, schedule || uiText("Без дат")].join(" · ");
     appendScheduleMarks(ui, lane, row, period, measured, {
-      standaloneStartLayer: "start",
+      standaloneStartLayer: "start", draftShowMode: ctx.draftShowMode,
       onDrag: closed || presenting ? null : (event, grip, kind) => attachDateDrag(ctx, event, grip, lane, row, kind),
     });
     const cell = tr.insertCell();
@@ -325,7 +342,7 @@ function renderTaskRow(ctx, body, row, entry) {
   tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) onChoose(row.id, null, false, occurrence); });
 }
 
-export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", onDrag = null} = {}) {
+export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", draftShowMode = false, onDrag = null} = {}) {
   const {node} = ui;
   const signs = {
     earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"),
@@ -337,7 +354,7 @@ export function appendScheduleMarks(ui, lane, row, period, value, {standaloneSta
   const soleStart = marks.length === 1 && marks[0].kind === "start";
   for (const mark of marks) {
     const symbol = mark.kind === "range"
-      ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), value)
+      ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), value, draftShowMode)
       : node("span", "gantt-mark gantt-" + mark.kind, signs[mark.kind]);
     symbol.dataset.layer = soleStart ? standaloneStartLayer : signs[mark.kind] ? "notes" : mark.kind;
     if (mark.at !== undefined) symbol.style.left = mark.at * 100 + "%";
@@ -375,7 +392,9 @@ export function renderGanttBoard(ctx) {
   if (monthsOnly) table.classList.add("gantt-quarter-grid");
   const workHead = th(overview ? uiText("КР и инициативы") : uiText("Работа"));
   if (mode === "chart") attachColResizer(ctx, workHead, table);
-  head.append(workHead, th(uiText("Готовность"), "gantt-percent"));
+  head.append(workHead);
+  if (mode === "list") head.append(th(uiText("Тип")));
+  head.append(th(uiText("Готовность"), "gantt-percent"));
   const statusDay = hasStatusDay ? today : null;
   const todayOnScale = statusDay === null ? -1 : (today - period.start + 0.5) / period.size;
   const cursorVisible = todayOnScale >= 0 && todayOnScale < 1;
@@ -444,6 +463,12 @@ export function renderGanttBoard(ctx) {
     sheet.append(table); board.append(sheet);
     sizing.observe(sheet);
   } else board.append(table);
-  if (!scopeRows.length) board.append(node("p", "empty-state gantt-empty", scope ? uiText("В выбранной группе пока нет работ.") : projectView ? uiText("В проекте пока нет работ.") : uiText("В этом плане пока нет задач.")));
+  const rowCount = body.rows?.length ?? body.children.length;
+  if (ctx.krKind && !rowCount) {
+    const empty = node("div", "delivery-empty-filter");
+    empty.append(node("p", "empty-state gantt-empty", uiText("Нет ключевых результатов выбранного типа.")));
+    if (ctx.onResetKrKind) empty.append(ui.button(uiText("Сбросить фильтр"), "button button-secondary", ctx.onResetKrKind));
+    board.append(empty);
+  } else if (!scopeRows.length) board.append(node("p", "empty-state gantt-empty", scope ? uiText("В выбранной группе пока нет работ.") : projectView ? uiText("В проекте пока нет работ.") : uiText("В этом плане пока нет задач.")));
   return {board, body, scopeRows, statusDay, cursorVisible};
 }

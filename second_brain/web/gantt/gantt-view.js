@@ -1,17 +1,19 @@
 import {uiText} from "../shared/i18n.js";
 import {isPopoverOpen} from "../shared/dom.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {fitWindow, namedQuarter, todayDay, zoomPeriod} from "./gantt-axis.js";
+import {fitWindow, isoDay, planQuarter, todayDay, zoomPeriod} from "./gantt-axis.js";
 import {
-  announceStatus, createShareControls, ganttHash, renderPresentSummary, syncPresentationButton, urlFor,
+  announceStatus, createShareControls, ganttHash, openQuickMeasureModal, renderPresentSummary, syncPresentationButton, urlFor,
 } from "./gantt-present.js";
 import {
   buildGanttToolbar, closedStamp, createGanttIntro, createLayerController, resolvePlanClock,
 } from "./gantt-toolbar.js";
-import {initialFolds, renderGanttBoard, revealTaskInTree} from "./gantt-board.js";
+import {initialFolds, renderGanttBoard, resolveKrKind, revealTaskInTree} from "./gantt-board.js";
 import {buildGanttLegend, drawLinks, markSelection} from "./gantt-links.js";
 import {initiativeIndex} from "./gantt-initiatives.js";
-import {addPlanTask} from "./gantt-scope.js";
+import {
+  addPlanTask, draftModeBadge, draftToggleControl, isDraftShowMode, openKrForm, quarterMonths, readDraftParam, withDraftParam,
+} from "./gantt-scope.js";
 import {
   drawInspector, endpoint, hasSelection, journalFor, readDetail, renderCycleLinks, renderProjectContextFacts,
 } from "./gantt-inspector-host.js";
@@ -31,6 +33,53 @@ function setSelected(ctx, id) {
 function addInitiative(ctx, trigger, resultId) {
   return addInitiativeForChart(ctx, trigger, resultId, {refreshAfterEdit, setSelected, reportError});
 }
+async function addKeyResult(ctx, trigger) {
+  if (ctx.closed || ctx.presenting || ctx.savedRefresh || editorDialogOpen() || trigger.disabled) return;
+  trigger.disabled = true;
+  try {
+    const opts = await ctx.ui.api("plan/okr-options");
+    if (!trigger.isConnected || ctx.presenting || editorDialogOpen()) return;
+    openKrForm(ctx.ui, {
+      plan: ctx.plan, objectives: ctx.plan.objectives || [], tasks: opts.tasks || [], projects: opts.projects || [],
+      trigger, done: async () => {
+        ctx.scope = "";
+        await refreshAfterEdit(ctx, uiText("Ключевой результат создан."));
+      },
+    });
+  } catch (error) { reportError(ctx, error); }
+  finally { trigger.disabled = false; }
+}
+async function measureKr(ctx, owner, trigger) {
+  if (ctx.closed || ctx.presenting || ctx.draftShowMode || ctx.savedRefresh || editorDialogOpen()) return;
+  try {
+    const card = await ctx.ui.api("plan/okr?id=" + encodeURIComponent(owner.id));
+    if (!ctx.view.isConnected || ctx.draftShowMode || editorDialogOpen()) return;
+    openQuickMeasureModal(ctx.ui, {
+      result: {...card, ...owner, revision: card.revision, criteria: card.criteria || owner.criteria},
+      month: ctx.plan.metricMonth || quarterMonths(ctx.plan)[0] || "",
+      today: isoDay(ctx.today), trigger,
+      onSaved: () => refreshAfterEdit(ctx, uiText("Замер сохранён.")),
+    });
+  } catch (error) { reportError(ctx, error); }
+}
+function filterPlanByKrKind(plan, krKind) {
+  if (!krKind || !plan.objectives?.length) return plan;
+  const objectives = plan.objectives.map(goal => ({...goal, results: goal.results.filter(r => resolveKrKind(r) === krKind)}))
+    .filter(goal => goal.results.length);
+  const keepIds = new Set(objectives.flatMap(g => [g.id, ...g.results.map(r => r.id)]));
+  const tree = (plan.tree || []).filter(e => keepIds.has(e.id) || keepIds.has(e.resultId));
+  return {...plan, objectives, tree};
+}
+function syncDraftControls(ctx) {
+  if (ctx.draftButton) {
+    ctx.draftButton.setAttribute("aria-pressed", String(Boolean(ctx.draftShowMode)));
+    ctx.draftButton.className = ctx.draftShowMode ? "gantt-tool gantt-draft-toggle is-active" : "gantt-tool gantt-tool-ghost gantt-draft-toggle";
+  }
+  if (ctx.draftBadge) {
+    ctx.draftBadge.hidden = !ctx.draftShowMode;
+    ctx.draftBadge.textContent = ctx.presenting && ctx.plan.status === "draft" ? uiText("Черновик") : uiText("Драфт плана · без текущих %");
+  }
+}
 function redrawChart(ctx) {
   const {ui, stage, layerController, introNodes} = ctx;
   const lastBoard = stage.querySelector(".gantt-board");
@@ -38,12 +87,14 @@ function redrawChart(ctx) {
   const toolbarLeft = stage.querySelector(".gantt-toolbar")?.scrollLeft || 0;
   const pickerOpen = isPopoverOpen(layerController.layerPanel);
   const pickerFocus = layerController.layerPanel.contains(document.activeElement) || document.activeElement === layerController.layerButton ? document.activeElement : null;
+  const displayPlan = filterPlanByKrKind(ctx.plan, ctx.krKind);
   const {controls, scopeRows} = buildGanttToolbar({
     ui, plan: ctx.plan, projectView: ctx.projectView, closed: ctx.closed, mode: ctx.mode,
     setMode: next => { ctx.mode = next; setSelected(ctx, ctx.selected); },
     grouping: ctx.grouping, inspectorDock: ctx.inspectorDock, layerController,
     isBusy: () => Boolean(ctx.savedRefresh), presenting: ctx.presenting, isDialogOpen: editorDialogOpen,
     getScope: () => ctx.scope, setScope: next => { ctx.scope = next; },
+    getKrKind: () => ctx.krKind, setKrKind: next => { ctx.krKind = next; },
     getScopeRows: () => ctx.scopeRows,
     folded: ctx.folded, getSelected: () => ctx.selected,
     isGroupSelection: key => ctx.isGroupSelection(key), hasVisibleSelection: () => ctx.hasVisibleSelection(),
@@ -55,16 +106,22 @@ function redrawChart(ctx) {
     onDrawInspector: pane => drawInspector(ctx.inspectorCtx(), pane),
     onSetSelected: id => setSelected(ctx, id),
     onAddInitiative: trigger => addInitiative(ctx, trigger),
+    onAddKeyResult: trigger => addKeyResult(ctx, trigger),
     onAddTask: (trigger, done) => addPlanTask(ui, ctx.plan, trigger, done),
     onRefreshAfterEdit: message => refreshAfterEdit(ctx, message),
   });
-  ctx.scopeRows = scopeRows;
+  ctx.scopeRows = ctx.krKind
+    ? scopeRows.filter(row => displayPlan.objectives.some(g => g.results.some(r => r.taskIds?.includes(row.id))))
+    : scopeRows;
   const boardResult = renderGanttBoard({
-    ui, stage, plan: ctx.plan, projectView: ctx.projectView, mode: ctx.mode, okrLayout: ctx.okrLayout,
+    ui, stage, plan: displayPlan, projectView: ctx.projectView, mode: ctx.mode, okrLayout: ctx.okrLayout,
     grouping: ctx.grouping, scope: ctx.scope, scopeRows: ctx.scopeRows,
     folded: ctx.folded, rootKey: ctx.rootKey, period: ctx.period,
     today: ctx.today, hasStatusDay: ctx.hasStatusDay, cursorLabel: ctx.cursorLabel,
     closed: ctx.closed, presenting: ctx.presenting, sizing: ctx.sizing,
+    draftShowMode: ctx.draftShowMode, planMonths: quarterMonths(ctx.plan), krKind: ctx.krKind,
+    onResetKrKind: () => updateChart(ctx, () => { ctx.krKind = ""; history.replaceState(history.state, "", ctx.chartURL(ctx.selected)); }),
+    onMeasureKr: (owner, trigger) => measureKr(ctx, owner, trigger),
     getTitleColWidth: () => ctx.titleColWidth, setTitleColWidth: w => { ctx.titleColWidth = w; },
     setFitTickLabels: fn => { ctx.fitTickLabels = fn; },
     onFitTicks: () => ctx.fitTickLabels(),
@@ -85,8 +142,9 @@ function redrawChart(ctx) {
   });
   renderPresentSummary(ui, {
     plan: ctx.plan, scopeRows: ctx.scopeRows, statusDay: boardResult.statusDay,
-    total: introNodes.total, presentKpi: introNodes.presentKpi,
+    total: introNodes.total, presentKpi: introNodes.presentKpi, draftShowMode: ctx.draftShowMode,
   });
+  syncDraftControls(ctx);
   introNodes.updateHeader?.(ctx.plan, ctx.scope, ctx.period, controls.querySelector(".gantt-mode-switch"));
   stage.replaceChildren(controls, boardResult.board, legend);
   layerController.arrangePicker();
@@ -288,11 +346,14 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     selectedId, query, clock, okrLayout, nodes, hasSelection, drawLinks,
   });
   const {stage, detailPlace, feedback, liveStatus, shareManual} = nodes;
+  ctx.draftParam = readDraftParam(query);
+  ctx.draftShowMode = !projectView && isDraftShowMode(initial, query, todayDay());
+  ctx.krKind = query.get("krKind") || "";
   ctx.fit = () => fitWindow(ctx.plan.items, ctx.today, ctx.plan.project, ctx.plan.objectives);
-  ctx.period = (okrLayout && namedQuarter(initial.title)) || ctx.fit();
+  ctx.period = (okrLayout && planQuarter(initial)) || ctx.fit();
   ctx.chartURL = (key, nextScope = ctx.scope, present = ctx.presenting) => {
     const group = hasSelection(ctx.plan, key, ctx.closed) && !ctx.plan.items.some(r => r.id === key);
-    const hash = ganttHash({id, projectView, task: key, scope: nextScope, group, present});
+    const hash = ganttHash({id, projectView, task: key, scope: nextScope, group, present, draft: ctx.draftParam, krKind: ctx.krKind});
     const params = new URLSearchParams();
     if (ctx.mode === "list" && !projectView) params.set("tab", "list");
     if (!projectView) for (const field of ["asOf","metricMonth","legacy"]) {
@@ -323,6 +384,22 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     getShareHash: () => ctx.chartURL(ctx.selected, ctx.scope, ctx.presenting),
     onTogglePresent: () => setPresentingMode(ctx, !ctx.presenting, {focus: true}),
   });
+  ctx.draftButton = !projectView ? draftToggleControl({
+    ui, data: ctx.plan, draftShowMode: ctx.draftShowMode,
+    onToggle: next => {
+      ctx.draftParam = next ? "1" : "0";
+      ctx.draftShowMode = next;
+      history.replaceState(history.state, "", ctx.chartURL(ctx.selected, ctx.scope, ctx.presenting));
+      redrawChart(ctx);
+      drawInspector(ctx.inspectorCtx(), detailPlace.querySelector(".gantt-inspector")?.dataset.pane);
+    },
+  }) : null;
+  ctx.draftBadge = !projectView && ctx.draftButton ? draftModeBadge(ui) : null;
+  const wrappedOkrLink = okrLink ? (u, pid) => {
+    const el = okrLink(u, pid);
+    if (el?.href && ctx.draftParam) el.href = withDraftParam(el.href, ctx.draftParam);
+    return el;
+  } : null;
   ctx.introNodes = createGanttIntro({
     ui, plan: ctx.plan, catalog, id, planId, vault, root, projectView, closed: ctx.closed, query, okrLayout,
     openPlan: () => chooseSelection(ctx, ctx.rootKey),
@@ -333,11 +410,11 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
     onRefreshAfterEdit: message => refreshAfterEdit(ctx, message),
     onRenderProjectFacts: (projectFacts, projectUpdates) => renderProjectContextFacts(ui, {plan: ctx.plan, id, vault, projectFacts, projectUpdates}),
     onRenderCycleLinks: (cycleDate, cycleStatus) => renderCycleLinks(ui, {plan: ctx.plan, root, archive: ctx.archive, cycleDate, cycleStatus}, closedStamp),
-    presentControls: ctx.shareControls, okrLink, urlFor,
+    presentControls: {...ctx.shareControls, draftButton: ctx.draftButton, draftBadge: ctx.draftBadge}, okrLink: wrappedOkrLink, urlFor,
     chartURL: (key, nextScope, present) => ctx.chartURL(key, nextScope, present),
   });
   ctx.inspectorCtx = () => ({
-    ui, view, stage, detailPlace, plan: ctx.plan, detail: ctx.detail,
+    ui, view, stage, detailPlace, plan: ctx.draftShowMode || ctx.draftParam ? {...ctx.plan, draftShowMode: ctx.draftShowMode, draftParam: ctx.draftParam} : ctx.plan, detail: ctx.detail,
     selected: ctx.selected, selectedEntryKey: ctx.selectedEntryKey,
     closed: ctx.closed, presenting: ctx.presenting, projectView, id, planId, vault, root,
     archive: ctx.archive, today: ctx.today, grouping: ctx.grouping, scope: ctx.scope,

@@ -2,9 +2,31 @@
 
 from __future__ import annotations
 
-from .metric_periods import metric_window as metric_window
-from .metric_bindings import metric_bindings as metric_bindings
-from .metric_bindings import metric_task_ids as metric_task_ids
+from .metric_periods import (
+    definition_at as definition_at,
+    effective_target as effective_target,
+    meets_target as meets_target,
+    metric_window as metric_window,
+    period_end as period_end,
+    reading_at as reading_at,
+    window_key as window_key,
+)
+from .metric_bindings import (
+    binding_weight as binding_weight,
+    metric_bindings as metric_bindings,
+    metric_task_ids as metric_task_ids,
+)
+from .monthly_metrics import (
+    effective_kr_kind as effective_kr_kind,
+    evaluate_monthly_metric as evaluate_monthly_metric,
+    load_kr_criteria as load_kr_criteria,
+    quarter_months as quarter_months,
+)
+from .okr_evidence import (
+    validate_display_note as validate_display_note,
+    validate_monthly_targets as validate_monthly_targets,
+    validate_proportional as validate_proportional,
+)
 from .plan_outcomes import effective_outcome as effective_outcome
 from .plan_outcomes import outcome_events as outcome_events
 from .plan_outcomes import decision_sources as decision_sources
@@ -30,14 +52,38 @@ from .okr_core import resolve_observation_source as resolve_observation_source
 from .okr_core import valid_revision as valid_revision
 from .okr_core import visible_snapshot as visible_snapshot
 from .okr_criteria import criterion_id as criterion_id
+from .okr_criteria import delete_criterion as delete_criterion
 from .okr_criteria import event_to_state as event_to_state
+from .okr_criteria import prepare_delete_criterion as prepare_delete_criterion
+from .okr_criteria import prepare_rename_criterion as prepare_rename_criterion
 from .okr_criteria import read_criteria as read_criteria
 from .okr_criteria import read_events as read_events
+from .okr_criteria import rename_criterion as rename_criterion
 from .okr_criteria import replay_event as replay_event
+from .okr_create import (
+    create_kr as create_kr,
+    prepare_create_kr as prepare_create_kr,
+)
 from .okr_editing import create_initiative as create_initiative
 from .okr_editing import manual_wording as manual_wording
+from .okr_editing import prepare_rename as prepare_rename
 from .okr_editing import rename as rename
 from .okr_editing import wording_history as wording_history
+from .okr_move import move_key_result as move_key_result
+from .okr_move import prepare_move_key_result as prepare_move_key_result
+from .okr_order import (
+    KR_KIND_BAND_ORDER as KR_KIND_BAND_ORDER,
+    prepare_okr_order as prepare_okr_order,
+    read_plan_order as read_plan_order,
+    set_okr_order as set_okr_order,
+    sort_objective_results as sort_objective_results,
+    sort_plan_board as sort_plan_board,
+    validate_plan_order as validate_plan_order,
+)
+from .okr_weights import (
+    prepare_weights_batch as prepare_weights_batch,
+    set_weights_batch as set_weights_batch,
+)
 from .okr_links import connections as connections
 from .okr_links import context_project_rows as context_project_rows
 from .okr_links import context_projects as context_projects
@@ -46,6 +92,7 @@ from .okr_links import remove_connection as remove_connection
 from .okr_links import strip_legacy_project_markers as strip_legacy_project_markers
 from .okr_progress import Progress as Progress
 from .okr_progress import enrich_card as enrich_card
+from .okr_progress import prepare_readiness as prepare_readiness
 from .okr_readiness import add_board_shares as add_board_shares
 from .okr_readiness import check_readiness_fact as check_readiness_fact
 from .okr_readiness import current_readiness as current_readiness
@@ -62,7 +109,33 @@ from .readiness_events import newer_event as newer_event
 from .weight_history import project_task_link as project_task_link
 
 __all__ = [
+    "KR_KIND_BAND_ORDER",
+    "binding_weight",
     "check_initiatives",
+    "create_kr",
+    "definition_at",
+    "effective_kr_kind",
+    "effective_target",
+    "evaluate_monthly_metric",
+    "load_kr_criteria",
+    "meets_target",
+    "period_end",
+    "prepare_create_kr",
+    "prepare_okr_order",
+    "prepare_readiness",
+    "prepare_weights_batch",
+    "quarter_months",
+    "read_plan_order",
+    "reading_at",
+    "set_okr_order",
+    "set_weights_batch",
+    "sort_objective_results",
+    "sort_plan_board",
+    "validate_display_note",
+    "validate_monthly_targets",
+    "validate_plan_order",
+    "validate_proportional",
+    "window_key",
     "weights_to_state",
     "link_history",
     "propose_month",
@@ -82,11 +155,13 @@ __all__ = [
     "criterion_id",
     "current_readiness",
     "current_resolution",
+    "delete_criterion",
     "enrich_board",
     "enrich_card",
     "event_to_state",
     "manual_wording",
     "measured_date",
+    "move_key_result",
     "newer_event",
     "observation_reference",
     "metric_window",
@@ -97,7 +172,11 @@ __all__ = [
     "parse_key_result",
     "parse_number",
     "plan_task_ids",
+    "prepare_delete_criterion",
+    "prepare_move_key_result",
     "prepare_outcome",
+    "prepare_rename",
+    "prepare_rename_criterion",
     "project_outcome",
     "project_task_link",
     "progress_page",
@@ -109,6 +188,7 @@ __all__ = [
     "read_weights",
     "remove_connection",
     "rename",
+    "rename_criterion",
     "replay_event",
     "require_line",
     "resolve_observation_source",

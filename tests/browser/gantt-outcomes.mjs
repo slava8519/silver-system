@@ -82,8 +82,8 @@ async function exercise(checkInspector) {
   set(first,"completed",today);
   first.requestSubmit();
   await wait(".period-result .outcome-line","Выполнено в срок");
-  require((await wait(".period-result-progress")).textContent === "≈65%", "Delivery cannot overwrite work progress");
-  require((await wait(".period-objective-progress")).textContent === "≈65%", "Goal must report work readiness");
+  require((await wait(".period-result-progress")).textContent === "100%", "Confirmed deadline completion must report 100%");
+  require((await wait(".period-objective-progress")).textContent === "100%", "Goal must report 100% from confirmed deadline");
   require(document.querySelector(".period-result .period-reading"), "Missing KR metric when deadline selected");
   (await wait("[data-control=chart]")).click();
   const kr = ".gantt-result .gantt-outcome";
@@ -109,7 +109,7 @@ async function exercise(checkInspector) {
   second.requestSubmit();
   await wait(kr,"→ I квартал " + year);
   await wait(".gantt-result .gantt-metric[data-criterion]");
-  await checkInspector(wait, "objective", "Цель 1 · Восстановление", "≈65%");
+  await checkInspector(wait, "objective", "Цель 1 · Восстановление", "Готовность не указана");
   (await wait(".gantt-edit-outcome")).click();
   const goal = await wait(form);
   set(goal,"mode","deadline");
@@ -118,7 +118,7 @@ async function exercise(checkInspector) {
   await wait(".gantt-objective .gantt-outcome","I квартал " + year);
   (await wait(".gantt-result .gantt-metric[data-criterion]")).click();
   const placement = await wait("dialog[open] [name=owner]");
-  require(placement.querySelector("[value=objective]").disabled,"Moving a metric could hide it");
+  require(!placement.querySelector("[value=objective]").disabled,"Expected objective placement to be available for observable metric");
   placement.closest("dialog").dispatchEvent(new Event("cancel", {cancelable:true}));
   if (!document.querySelector(".gantt-task")) (await wait(".gantt-result .gantt-group-toggle")).click();
   (await wait(".gantt-task","Контрольная проверка")).click();
@@ -134,9 +134,10 @@ async function exercise(checkInspector) {
   const head = await wait(".period-objective-toggle");
   if (head.getAttribute("aria-expanded") === "false") head.click();
   await wait(".period-result .outcome-line","→ I квартал " + year);
-  await wait(".period-result .period-reading","3");
-  await wait(".period-result-progress","≈65%");
-  await wait(".period-objective-progress","≈65%");
+  await wait(".period-result","3");
+  await wait(".period-result .kr-status-chip","Запланировано");
+  require(!document.querySelector(".period-result-progress"), "Unmeasured metric KR must not show workEstimate progress");
+  require(!document.querySelector(".period-objective-progress"), "Goal with unmeasured metric KR only must not show workEstimate progress");
   require(!document.querySelector(".period-move"), "A task move changed the KR");
   await wait(".period-objective-content > .period-readings","I квартал " + year);
   (await wait("[data-control=present]")).click();
@@ -156,12 +157,15 @@ try {
     document.querySelector(".gantt-present-toggle").click();
     document.querySelector('[data-control=chart]').click();
     for (let i=0; i<120; ++i) {
-      const progress = document.querySelector(".gantt-goal-progress");
-      if (progress) return [progress.innerText, progress.offsetWidth > 0, progress.getBoundingClientRect().right <= innerWidth];
+      const goal = document.querySelector(".gantt-objective");
+      const pct = document.querySelector(".gantt-result .gantt-percent");
+      if (goal && pct && pct.textContent.trim()) {
+        return [!document.querySelector(".gantt-goal-progress"), pct.innerText.trim(), pct.offsetWidth > 0, pct.getBoundingClientRect().right <= innerWidth];
+      }
       await new Promise(resolve => setTimeout(resolve, 40));
     }
   })()`, awaitPromise:true, returnByValue:true});
-  assert.deepEqual(check.result.value, ["≈65%",true,true]);
+  assert.deepEqual(check.result.value, [true,"—",true,true]);
   const english = new URL(url);
   english.searchParams.set("lang", "en");
   await command("Page.navigate", {url:english.href});
@@ -177,12 +181,12 @@ try {
     const head = await wait(".period-objective-toggle");
     const collapsed = head.getAttribute("aria-expanded") === "false";
     if (collapsed) head.click();
-    const kr = await wait(".period-result-progress");
+    const kr = await wait(".period-result .kr-status-chip", "Planned");
     const moved = await wait(".period-result .outcome-line");
     (await wait("[data-control=chart]")).click();
     const metric = await wait(".gantt-result [data-criterion] .metric-threshold");
-    await checkInspector(wait, "result", "КР 1.1 · Отчёт", "≈65%");
-    await checkInspector(wait, "objective", "Цель 1 · Восстановление", "≈65%");
+    await checkInspector(wait, "result", "КР 1.1 · Отчёт", "Progress unspecified");
+    await checkInspector(wait, "objective", "Цель 1 · Восстановление", "Progress unspecified");
     return [collapsed, kr.textContent, moved.textContent, metric.textContent, document.documentElement.scrollWidth <= innerWidth];
   };
   const englishCheck = await command("Runtime.evaluate", {
@@ -190,7 +194,7 @@ try {
   });
   assert.ok(!englishCheck.exceptionDetails, englishCheck.exceptionDetails?.exception?.description);
   const [collapsed, progress, transfer, metricLabel, fits] = englishCheck.result.value;
-  assert.deepEqual([collapsed, progress, metricLabel, fits], [true, "≈65%", "Target 3 шт.", true]);
+  assert.deepEqual([collapsed, progress, metricLabel, fits], [true, "Planned", "Target 3 шт.", true]);
   assert.match(transfer, /→ Q1/);
   assert.deepEqual(diagnostics, []);
 } finally {await close();}

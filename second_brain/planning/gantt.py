@@ -63,37 +63,45 @@ class Gantt:
         self, plan_id: str, *, include_metrics: bool = True, as_of: str | None = None,
         metric_month: str | None = None, raw_metrics: bool = False,
     ) -> dict[str, Any]:
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         with storage.vault_lock(self.root, write=False), state_store.read_snapshot():
-            board = KeyResults(self.root).board(plan_id, metric_history=include_metrics)
+            board = KeyResults(self.root).board(plan_id, metric_history=include_metrics, as_of=as_of)
             plan = board["plan"]
             frozen = closed_metadata(self.planning.find("plan", plan_id)[2]) if plan["status"] == "closed" else None
             if frozen:
                 context = visible_snapshot(self.root, frozen.get("deliveryContext", {}))
             else:
                 context = delivery_context(self.root, plan_id, board["objectives"])
+            plan_order: dict[str, Any] | None = None
+            if not frozen:
+                has_order, raw_order = state_store.get_domain(self.root, "plan", plan_id, "planOrder")
+                if has_order and isinstance(raw_order, Mapping) and (
+                    raw_order.get("objectiveOrder") or raw_order.get("resultOrder")
+                ):
+                    plan_order = dict(raw_order)
         today = (frozen.get("closedDay") or plan["closedAt"][:10]) if frozen else date.today().isoformat()
-        if as_of is not None and not storage.iso_date(as_of):
-            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         day = as_of or today
-        tree = plan_outline(board)
+        tree = plan_outline(board, plan_order=plan_order)
         tasks = {t["id"]: t for t in board["items"]}
         outline = []
         by_key: dict[str, dict[str, Any]] = {}
         for goal in board["objectives"]:
             results = []
             for kr in goal["results"]:
-                fields = ("id", "title", "taskIds", "exclusion", "revision", "outcome")
+                kr_fields = ("id", "title", "taskIds", "exclusion", "revision", "outcome", "krKind", "weight")
                 summary = {**work_summary(kr, tasks, today), **placement(kr.get("outcome"))}
-                results.append({**{k: kr[k] for k in fields if k in kr}, **summary})
-                by_key["result/" + kr["id"]] = summary
+                results.append({**{k: kr[k] for k in kr_fields if k in kr}, **summary})
+                result_meta = {k: kr[k] for k in ("krKind", "weight") if k in kr}
+                by_key["result/" + kr["id"]] = {**summary, **result_meta}
             count = context.get("composition", {}).get(goal["id"], {})
             summary = {**work_summary(goal, tasks, today), "composition": count}
             included = [r for r in results if not r.get("exclusion")]
             if included and all(r["planned"] for r in included) and summary["workReadiness"] is None:
                 summary["planned"] = True
             by_key["objective/" + goal["id"]] = summary
-            fields = ("id", "title", "direction", "directionTitle", "exclusion", "outcome")
-            outline.append({**{k: goal[k] for k in fields if k in goal}, **summary, "results": results})
+            goal_fields = ("id", "title", "direction", "directionTitle", "exclusion", "outcome")
+            outline.append({**{k: goal[k] for k in goal_fields if k in goal}, **summary, "results": results})
         for row in tree:
             row.update(by_key.get(row["key"], {}))
             if row["kind"] == "task":
@@ -103,7 +111,8 @@ class Gantt:
         result = {**plan, "items": board["items"], "objectives": outline, "tree": tree,
                   "composition": context.get("composition", {}),
                   "decisions": decisions_for(outline, context.get("transfers", []), plan_id, today, tasks),
-                  "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"]}
+                  "progress": board.get("progress"), "hierarchyRecorded": board["hierarchyRecorded"],
+                  **({"planOrder": plan_order} if plan_order is not None else {})}
         if include_metrics:
             metrics = plan_metrics(board)
             month = day[:7] if metric_month is None else metric_month

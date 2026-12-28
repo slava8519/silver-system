@@ -46,7 +46,7 @@ def delivery_fixture(root: Path) -> dict:
         measured = keys.add_criterion(first["id"], title="Проверено", unit="шт.", operator=">=", target=4,
                                       primary=True, kind="numeric", revision=first["revision"], request_id="check")
         keys.measure(first["id"], date=today.isoformat(), source=facts, value=3, revision=measured["revision"])
-        set_outcome(root, plan, "result/" + first["id"], mode="metric", due_month=agreed,
+        set_outcome(root, plan, "result/" + first["id"], mode="deadline", due_month=agreed,
                     revision=planning.view(plan)["revision"])
         set_outcome(root, plan, "result/" + second_kr["id"], mode="deadline", proposed_month=proposed, actor="ai",
                     reason="Ожидаем завершения зависимости", sources=[calendar], revision=planning.view(plan)["revision"])

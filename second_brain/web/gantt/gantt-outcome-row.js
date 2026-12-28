@@ -3,6 +3,7 @@ import {formatUtcDate} from "../shared/date-format.js";
 import {dateText, dayOf, isoDay, timelineDates, deliveryWindow} from "./gantt-axis.js";
 import {agreedDates, outcomeOwner, outcomeParts, appendOutcome, dueMoved, monthCaption, compositionText, decisionText} from "./gantt-outcomes.js";
 import {openOutcome} from "./gantt-outcome-form.js";
+import {krDueSummary} from "./gantt-okr-values.js";
 export {outcomeOwner};
 
 export function deliveryLine(ctx, key, title, lead) {
@@ -32,6 +33,7 @@ export function deliveryLine(ctx, key, title, lead) {
 }
 
 export function acceptsMetric(plan, key) {
+  if (key.startsWith("objective/")) return Boolean(outcomeOwner(plan, key));
   return outcomeOwner(plan, key)?.outcome?.mode !== "deadline";
 }
 
@@ -92,6 +94,14 @@ export function renderResultOutcome(ctx, key, title, container, progress) {
   control.setAttribute("aria-label", control.title);
   const dates = canSet ? uiText("Указать срок") : agreedDates(row, null);
   if (ctx.mode === "list") {
+    const metricDue = krDueSummary(owner, plan.period);
+    if (metricDue) {
+      for (const field of Object.keys(timelineDates)) {
+        const cell = container.insertCell();
+        cell.textContent = field === "due" ? metricDue : "—";
+      }
+      return;
+    }
     for (const field of Object.keys(timelineDates)) {
       const cell = container.insertCell();
       if (field === "due" && (dates || parts.closed || waiting)) {
@@ -154,7 +164,7 @@ export function renderOutcomeRow(ctx, key, body, title, buildLane, progress) {
   row.dataset.owner = key;
   const lead = row.insertCell();
   lead.className = "gantt-measure-lead";
-  lead.colSpan = 2;
+  lead.colSpan = ctx.mode === "list" ? 3 : 2;
   lead.append(trigger);
   const cell = row.insertCell();
   cell.className = "gantt-cell-track";

@@ -29,9 +29,14 @@ class WorkSummary(TypedDict):
     planned: bool
 
 
-class DeliveryComposition(TypedDict):
+class _DeliveryCompositionRequired(TypedDict):
     originalCount: int
     activeCount: int
+
+
+class DeliveryComposition(_DeliveryCompositionRequired, total=False):
+    addedCount: int
+    removedCount: int
 
 
 class _OutcomeSnapshotBase(TypedDict, total=False):
@@ -87,6 +92,9 @@ class _DeliveryMetricReadingRequired(TypedDict):
 class DeliveryMetricReading(_DeliveryMetricReadingRequired, total=False):
     source: dict[str, Any]
     sources: list[dict[str, Any]]
+    displayNote: str | None
+    numerator: int
+    denominator: int
 
 
 class _DeliveryMetricResolutionRequired(TypedDict):
@@ -130,6 +138,9 @@ class DeliveryMetric(_DeliveryMetricRequired, total=False):
     previous: dict[str, Any]
     confirmation: list[dict[str, Any]]
     points: list[dict[str, Any]]
+    proportional: bool
+    trend: list[dict[str, Any]]
+    weight: str | float | None
 
 
 class _GoalFragmentRequired(TypedDict):
@@ -167,6 +178,12 @@ class DeliveryResult(_DeliveryResultRequired, total=False):
     hasEstimates: bool | None
     awaitingAcceptance: bool | None
     outcome: OutcomeSnapshot
+    krKind: str
+    layoutBand: str
+    weight: str | float | None
+    monthSeries: list[dict[str, Any]] | None
+    closedMonths: dict[str, Any] | None
+    quarterMetrics: list[DeliveryMetric]
 
 
 class _DeliveryGoalRequired(TypedDict):
@@ -186,8 +203,15 @@ class DeliveryGoal(_DeliveryGoalRequired, total=False):
     hasEstimates: bool | None
     awaitingAcceptance: bool | None
     outcome: OutcomeSnapshot
+    krKind: str
+    layoutBand: str
+    weight: str | float | None
+    monthSeries: list[dict[str, Any]] | None
+    closedMonths: dict[str, Any] | None
+    quarterMetrics: list[DeliveryMetric]
     summary: GoalFragment
     escalation: GoalFragment
+    status: str
 
 
 class ReportSnapshotMeta(TypedDict):
@@ -217,6 +241,10 @@ class DeliveryReportContent(_DeliveryReportContentRequired, total=False):
     hasLegacyEdits: bool
     revision: str
     snapshots: list[ReportSnapshotMeta]
+    period: str
+    status: str
+    start: str
+    end: str
 
 
 class _ReportCellPartRequired(TypedDict):
@@ -291,6 +319,7 @@ class GanttReportItem(_GanttReportItemRequired, total=False):
     composition: DeliveryComposition
     summary: GoalFragment
     escalation: GoalFragment
+    status: str
 
 
 class _GanttReportDataRequired(TypedDict):
@@ -313,3 +342,7 @@ class GanttReportData(_GanttReportDataRequired, total=False):
     planRevision: str
     revision: str
     snapshots: list[ReportSnapshotMeta]
+    period: str
+    status: str
+    start: str
+    end: str

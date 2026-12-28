@@ -1,4 +1,4 @@
-import {acceptsMetric, deliveryLine, renderOutcomeRow} from "./gantt-outcome-row.js";
+import {acceptsMetric, deliveryLine, outcomeOwner, renderOutcomeRow} from "./gantt-outcome-row.js";
 import {uiText} from "../shared/i18n.js";
 import {appendCaption, appendMetricFacts, metricReading, threshold} from "./metric-caption.js";
 export {metricReading} from "./metric-caption.js";
@@ -7,6 +7,10 @@ import {renderConflictAction} from "../shared/conflict.js";
 import {dateLabels, dateText, timelineDates} from "./gantt-axis.js";
 import {resultURL} from "./gantt-okr-values.js";
 
+export {
+  krKindClass, krTypeBadge, krWeightBadge, statusChip, resolveKrKind,
+  renderMonthlyMetricBand, renderQuarterlyMetricBand, renderMetricGanttTrack,
+} from "./delivery-metric-band.js";
 export {readinessLabel} from "./gantt-okr-values.js";
 export {outcomeOwner, renderResultOutcome} from "./gantt-outcome-row.js";
 
@@ -26,11 +30,13 @@ export function renderRowMetrics(ctx, selection, body, title, lead, buildLane, p
     return;
   }
   if (!selection.startsWith("result/")) return;
+  const owner = outcomeOwner(ctx.plan, selection);
+  const isDeadline = (owner?.krKind || owner?.outcome?.mode) === "deadline";
   for (const metric of ctx.plan.metrics || []) {
     if ((metric.resultId ? "result/" + metric.resultId : metric.ownerKey) !== selection || (ctx.presenting && metric.excluded)) continue;
     const item = ctx.ui.button("", "gantt-metric", event => openMetric(ctx, metric, event.currentTarget));
     item.setAttribute("aria-haspopup", "dialog");
-    appendCaption(ctx.ui, item, metric, title);
+    appendCaption(ctx.ui, item, metric, title, {compact: isDeadline});
     lead.append(item);
   }
 }

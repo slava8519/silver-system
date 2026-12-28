@@ -155,3 +155,82 @@ test("delivery-report renders objective cards, month buckets, out-of-window link
     cleanup();
   }
 });
+
+test("delivery-report renders 4-level bands, goal.metrics strip, weight badges, quick-measure modal, and edit actions", async t => {
+  const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/p1?tab=report"});
+  t.after(cleanup);
+  const apiCalls = [];
+  const ui = makeUI(doc, {
+    api: async ep => {
+      apiCalls.push(ep);
+      if (ep.startsWith("plan/okr?")) return {id: "r-mm", revision: "rev1", criteria: [{id: "mm1", title: "SLA", kind: "numeric", target: 99, operator: ">=", unit: "%"}]};
+      return {id: "p1", revision: "r1", objectives: [], items: [], tasks: [], projects: [], directions: []};
+    },
+  });
+  const body = doc.createElement("div");
+  const report = {
+    id: "p1",
+    period: "2026-Q4",
+    status: "active",
+    asOf: "2026-12-10",
+    metricMonth: "2026-11",
+    months: ["2026-10", "2026-11", "2026-12"],
+    objectives: [{
+      id: "o1",
+      title: "Цель 1",
+      weight: 100,
+      readiness: "40",
+      workReadiness: 20,
+      outcome: {mode: "deadline", dueQuarter: "2026-Q4"},
+      metrics: [{id: "gm1", title: "Годовая выручка", kind: "numeric", target: 100, operator: ">=", unit: "M", measurement: {value: 80}}],
+      results: [
+        {
+          id: "r-mm", title: "Ежемесячная метрика", krKind: "monthly_metric", weight: 30, readiness: "100",
+          monthlyMetrics: [
+            {month: "2026-10", state: "met", criteria: [{id: "mm1", title: "SLA", kind: "numeric", period: "month", target: 99, operator: ">=", unit: "%", met: true, measurement: {value: 99.5, date: "2026-10-25"}}]},
+            {month: "2026-11", state: "future", criteria: [{id: "mm1", title: "SLA", kind: "numeric", period: "month", target: 99, operator: ">=", unit: "%"}]},
+            {month: "2026-12", state: "future", criteria: [{id: "mm1", title: "SLA", kind: "numeric", period: "month", target: 99, operator: ">=", unit: "%"}]},
+          ],
+          metrics: [{id: "mm1", title: "SLA", kind: "numeric", period: "month", target: 99, operator: ">=", unit: "%"}],
+        },
+        {
+          id: "r-qm", title: "Квартальная метрика", krKind: "quarterly_metric", weight: 30, readiness: "50",
+          metrics: [{id: "qm1", title: "Запуск", kind: "boolean", target: true, measurement: null}],
+        },
+        {
+          id: "r-dl", title: "Дедлайновый КР", krKind: "deadline", weight: 40, readiness: "0", deliveryMonth: "2026-11",
+          outcome: {dueMonth: "2026-11"},
+          metrics: [{id: "dm1", title: "Готово?", kind: "boolean", target: true, measurement: null}],
+        },
+      ],
+    }],
+  };
+  const ctx = {
+    canEdit: true,
+    editing: true,
+    presenting: false,
+    draftShowMode: false,
+    asOf: "2026-12-10",
+    monthName: m => m,
+    onOutcome: () => {},
+    onFragment: () => {},
+    onReload: () => {},
+  };
+  deliveryReport(ui, body, report, "", null, ctx);
+
+  assert.ok(body.querySelector(".delivery-band-monthly"));
+  assert.ok(body.querySelector(".delivery-band-quarterly"));
+  assert.ok(body.querySelector(".delivery-goal-metrics"));
+  assert.equal(body.querySelector(".delivery-undated"), null);
+  assert.equal(body.querySelector(".delivery-composition"), null);
+  assert.doesNotMatch(body.textAll(), /Цель:\s*Да|2026-Q4/);
+  assert.ok(body.querySelector(".kr-weight-badge"));
+  assert.ok(body.querySelector('.period-month[data-month="2026-11"].is-active-month'));
+  assert.ok(body.querySelector(".delivery-band-actions button.period-edit"));
+
+  // draftShowMode disables quick-measure CTA and hides % progress
+  const draftBody = doc.createElement("div");
+  deliveryReport(ui, draftBody, {...report, status: "draft"}, "", null, {...ctx, editing: false, draftShowMode: true});
+  assert.equal(draftBody.querySelector(".delivery-measure-cta"), null);
+  assert.equal(draftBody.querySelector(".delivery-composition"), null);
+});

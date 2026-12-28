@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..core import environment_notes, state_store, storage
+from ..core.types import PLAN_SCALARS
 from ..okr import api as okr_api
 from ..people import api as people_api
 from ..planning import api as planning_api
@@ -36,7 +37,7 @@ _SCOPES: dict[str, tuple[str, ...]] = {
 }
 _OPTIONAL_SCALARS: dict[str, tuple[str, ...]] = {
     "direction": (), "note": (), "project": (), "task": planning_api.TASK_SCALARS,
-    "plan": (planning_api.CYCLE_SEAL,), "objective": ("plan_id",),
+    "plan": PLAN_SCALARS, "objective": ("plan_id",),
     "gantt_group": planning_api.GROUP_FIELDS, "weekly_review": (*storage.WEEKLY_REPORT_FIELDS, "closed_at"),
     "report_issue": reports_api.ISSUE_FIELDS, "report_series": reports_api.SERIES_FIELDS,
 }

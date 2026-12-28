@@ -7,6 +7,8 @@ from typing import Any, Collection, Iterator, List, Mapping, Sequence
 
 from .contracts import CardEntry, Objective
 from .metric_bindings import metric_bindings
+from .monthly_metrics import effective_kr_kind
+from .okr_order import read_plan_order, sort_plan_board
 from .plan_outcomes import outcome_events, project_outcome
 from . import okr_core, okr_criteria, okr_links, okr_readiness
 from ..core.types import Record
@@ -104,10 +106,34 @@ class KeyResults:
     def plan_task_ids(self, plan_ids: Collection[str]) -> dict[str, list[str]]:
         return okr_core.plan_task_ids(self.root, plan_ids)
 
+    def _resolve_active_plan_id(self) -> str:
+        active: list[tuple[str, str]] = []
+        drafts: list[tuple[str, str]] = []
+        for summary in self.planning.plans():
+            status = summary.get("status")
+            if status == "active":
+                active.append((summary["id"], summary["title"]))
+            elif status == "draft":
+                drafts.append((summary["id"], summary["title"]))
+        if len(active) == 1:
+            return active[0][0]
+        if not active:
+            if drafts:
+                choices = ", ".join(f"{pid} ({title})" for pid, title in drafts[:5])
+                raise ValueError(
+                    f"Нет активного плана; найдены черновики ({len(drafts)}): {choices}. "
+                    "Укажите plan_id или утвердите черновик через plan-activate."
+                )
+            raise ValueError("Нет активного плана; укажите plan_id закрытого плана.")
+        choices = ", ".join(f"{pid} ({title})" for pid, title in active[:5])
+        raise ValueError(f"Найдено несколько активных планов ({len(active)}); укажите plan_id: {choices}.")
+
     def active_board(
         self, path: Path, plan: Mapping[str, Any], *, validate_dates: bool = False,
-        metric_history: bool = False,
+        metric_history: bool = False, as_of: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         catalog = storage.HeaderCatalog()
         plan_id = plan["id"]
         goals = {o["id"]: o for o in self.iter_objectives({plan_id})}
@@ -124,7 +150,7 @@ class KeyResults:
             for result_path, _, record, _ in self.entries(goals):
                 goal = goals[record["objective_id"]]
                 result = self.summarize(result_path, record, parent=goal, project_cache=project_cache,
-                                        catalog=catalog, metric_history=metric_history)
+                                        catalog=catalog, metric_history=metric_history, as_of=as_of)
                 ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=result_path)
                 goal["results"].append({**result, "taskIds": ids})
                 linked.update(dict.fromkeys(ids))
@@ -148,20 +174,29 @@ class KeyResults:
                     if entries := okr_core.effective_history(outcomes.get("result/" + kr["id"], ()), "changedOn"):
                         kr["outcome"] = project_outcome(self.root, entries)
         # Metric ownership is part of scoring even in compact reads with no measurement history.
-        bindings = metric_bindings(self.root, plan_id) if metric_history or outcomes else []
+        bindings = metric_bindings(self.root, plan_id)
         if bindings:
             structure["metricBindings"] = bindings
         exclusions = plan_core.decisions(plan, root=self.root)
         if exclusions:
             view["exclusions"] = exclusions
-        okr_readiness.enrich_board(self.root, view, structure)
+        okr_readiness.enrich_board(self.root, view, structure, as_of=as_of)
+        plan_order = read_plan_order(self.root, plan_id)
+        structure["objectives"] = sort_plan_board(
+            structure["objectives"], plan_order, effective_kind_fn=effective_kr_kind,
+        )
         if not metric_history:
             structure.pop("metricBindings", None)
         return view, structure
 
-    def board(self, plan_id: str, *, metric_history: bool = False) -> dict[str, Any]:
+    def board(
+        self, plan_id: str | None = None, *, metric_history: bool = False, as_of: str | None = None,
+    ) -> dict[str, Any]:
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         with storage.vault_lock(self.root, write=False):
-            path, _, record, _ = self.planning.find("plan", plan_id)
+            target_id = self._resolve_active_plan_id() if plan_id is None else plan_id
+            path, _, record, _ = self.planning.find("plan", target_id)
             closed = closed_metadata(record)
             historical = closed is not None
             if closed is not None:
@@ -173,7 +208,7 @@ class KeyResults:
                     # Preserve the compact shape of ordinary OKR reads after closing a plan.
                     structure.pop("metricBindings", None)
             else:
-                plan, structure = self.active_board(path, record, metric_history=metric_history)
+                plan, structure = self.active_board(path, record, metric_history=metric_history, as_of=as_of)
             okr_readiness.add_board_shares(structure)
             items = plan.pop("items")
             empty: dict[str, Any] = {"objectives": [], "gaps": {"unlinkedTaskIds": [], "emptyObjectiveIds": [],
@@ -204,23 +239,24 @@ class KeyResults:
         self, path: Path, record: Record, detailed: bool = False, parent: Objective | None = None,
         project_cache: dict[str, dict[str, Any]] | None = None, *, catalog: storage.HeaderCatalog | None = None,
         metric_history: bool = False, criteria: dict[str, dict[str, Any]] | None = None,
-        ledger: list[tuple[None, dict[str, Any]]] | None = None,
+        ledger: list[tuple[None, dict[str, Any]]] | None = None, as_of: str | None = None,
     ) -> dict[str, Any]:
         rows = read_ledger(record, root=self.root)[0] if ledger is None else ledger
         # Markdown shows the newest first. When two observations share a date,
         # the one added last sits above its predecessor.
         history = sorted((row for _, row in reversed(rows)), key=lambda row: row["date"])
-        measurement = latest_observation(history)
+        measurement = latest_observation(history, cutoff=as_of)
         if criteria is None:
             criteria, _ = okr_criteria.read_criteria(record, root=self.root)
         primary_calendar = any(c.get("primary") and c.get("period") in ("month", "quarter") for c in criteria.values())
         if not detailed and not metric_history and not primary_calendar:
             history = [measurement] if measurement else []
         elif not detailed:
-            history = okr_core.effective_history(history)
+            history = okr_core.effective_history(history, cutoff=as_of)
         records: dict[Path, Any] = {}
         for row in history:
             row["source"] = okr_core.observation_reference(self.root, row["source"], records=records)
+            okr_core.protect_evidence_text(row)
         result: dict[str, Any] = {"id": record["id"], "title": record["title"], "objective": record["objective"],
                                   "direction": record["direction"], "unit": record["unit"]}
         result.update(objectiveId=record.get("objective_id"), planId=None)
@@ -248,7 +284,7 @@ class KeyResults:
             result["history"] = history
         result["contextProjects"] = okr_links.context_projects(self.root, record, project_cache, catalog=catalog)
         result.update(okr_criteria.summarize(self.root, record, history, detailed, include_history=metric_history,
-                                             records=records, criteria=criteria),
+                                             records=records, criteria=criteria, as_of=as_of),
                       **okr_readiness.weight_fields(record, root=self.root))
         primary = next((c for c in result["criteria"] if c.get("primary")), None)
         if primary and primary.get("status"):
@@ -262,33 +298,40 @@ class KeyResults:
         unit: str | None = None, operator: str | None = None, target: object = None, primary: bool = False,
         baseline: dict[str, Any] | None = None, weight: str | int | float | None = None,
         period: str = "point", mode: str = "once", ratio: bool = False,
+        monthly_targets: Mapping[str, object] | None = None, proportional: bool = False,
+        short_label: str | None = None,
         actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
     ) -> dict[str, Any]:
         return okr_criteria.add_criterion(
             self, identifier, title=title, kind=kind, revision=revision, request_id=request_id, unit=unit,
             operator=operator, target=target, primary=primary, baseline=baseline, weight=weight,
-            period=period, mode=mode, ratio=ratio,
+            period=period, mode=mode, ratio=ratio, monthly_targets=monthly_targets,
+            proportional=proportional, short_label=short_label,
             actor=actor, owner_confirmed=owner_confirmed, source=source, reason=reason,
         )
 
     def observe_criterion(
         self, identifier: str, criterion_id: str, *, value: object = None, date: str, source: object,
         revision: str, baseline: bool = False, numerator: object = None, denominator: object = None,
-        literal_span: object = None,
+        literal_span: object = None, display_note: str | None = None,
     ) -> dict[str, Any]:
         return okr_criteria.observe_criterion(
             self, identifier, criterion_id, value=value, date=date, source=source, revision=revision,
             baseline=baseline, numerator=numerator, denominator=denominator, literal_span=literal_span,
+            display_note=display_note,
         )
 
     def set_criterion_target(
         self, identifier: str, criterion_id: str, *, operator: str, target: object, revision: str,
         unit: str | None = None, period: str | None = None, mode: str | None = None, ratio: bool | None = None,
+        monthly_targets: Mapping[str, object] | None = None, clear_month_targets: bool = False,
+        proportional: bool | None = None, short_label: object = state_store.UNSET,
         actor: str | None = None, owner_confirmed: bool = False, source: object = None, reason: str | None = None,
     ) -> dict[str, Any]:
         return okr_criteria.set_criterion_target(
             self, identifier, criterion_id, operator=operator, target=target, revision=revision,
-            unit=unit, period=period, mode=mode, ratio=ratio,
+            unit=unit, period=period, mode=mode, ratio=ratio, monthly_targets=monthly_targets,
+            clear_month_targets=clear_month_targets, proportional=proportional, short_label=short_label,
             actor=actor, owner_confirmed=owner_confirmed, source=source, reason=reason,
         )
 
@@ -320,10 +363,12 @@ class KeyResults:
                     results.append(self.summarize(path, record, parent=parent, project_cache=project_cache))
             return results
 
-    def show(self, identifier: str) -> dict[str, Any]:
+    def show(self, identifier: str, *, as_of: str | None = None) -> dict[str, Any]:
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         with storage.vault_lock(self.root, write=False):
             path, _, record, _ = self.find(identifier)
-            return self.summarize(path, record, detailed=True)
+            return self.summarize(path, record, detailed=True, as_of=as_of)
 
     def criterion_page(
         self, identifier: str, criterion_id: str, *, history: str | None = None, limit: int = 20, offset: int = 0,
@@ -332,14 +377,16 @@ class KeyResults:
             path, _, record, _ = self.find(identifier)
             return okr_criteria.criterion_page(self.root, path, record, criterion_id, history, limit, offset)
 
-    def show_objective(self, identifier: str) -> dict[str, Any]:
+    def show_objective(self, identifier: str, *, as_of: str | None = None) -> dict[str, Any]:
+        if as_of is not None and not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
         with storage.vault_lock(self.root, write=False):
             goal = self.objective(identifier)
             goal.pop("creation_hash", None)
             project_cache: dict[str, dict[str, Any]] = {}
             results = []
             for result_path, _, record, _ in self.entries({goal["id"]}):
-                summary = self.summarize(result_path, record, parent=goal, project_cache=project_cache)
+                summary = self.summarize(result_path, record, parent=goal, project_cache=project_cache, as_of=as_of)
                 ids, _ = plan_core.membership(record["body"], root=self.root, record=record, card_path=result_path)
                 results.append({**summary, "taskIds": ids, "tasksTotal": len(ids)})
             names = {r["id"]: r["title"] for r in storage.record_headers(self.root, ("direction",), {goal["direction"]})}
@@ -506,6 +553,7 @@ class KeyResults:
     def measure(
         self, identifier: str, *, value: object = None, date: str, source: object, revision: str,
         numerator: object = None, denominator: object = None, literal_span: object = None,
+        display_note: str | None = None,
     ) -> dict[str, Any]:
         valid_revision(revision)
         with storage.write_lock(self.root):
@@ -518,6 +566,7 @@ class KeyResults:
             observation = okr_criteria.check_observation(
                 self.root, primary, value, date, source,
                 numerator=numerator, denominator=denominator, literal_span=literal_span,
+                display_note=display_note,
             )
             rows, _ = read_ledger(record, root=self.root)
             if observation_replayed((past for _, past in rows), observation,

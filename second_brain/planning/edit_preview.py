@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 from typing import Any
 
-from ..core import storage
+from ..core import state_store, storage
 from ..okr import api as okr
 from ..work import api as work
 from .dependencies import Dependencies
@@ -186,3 +188,154 @@ def plan_edit(
         if not task_id:
             raise ValueError("Укажите ID работы.")
         return (service.link if action == "link" else service.unlink)(identifier, task_id, revision)
+
+
+def _scope_tx_entry(root: Path, path: Path, before: bytes | None, after: bytes | None, plan_id: str) -> Row:
+    return {
+        "rel_path": path.relative_to(root).as_posix(),
+        "record_kind": "plan",
+        "record_id": plan_id,
+        "action": "create" if before is None else ("delete" if after is None else "update"),
+        "before_bytes": before,
+        "after_bytes": after,
+        "paired_path": None,
+    }
+
+
+def _scope_tx_guards(entries: list[Row]) -> list[Row]:
+    return [
+        {
+            "guard_type": "file_sha256",
+            "target_kind": entry["record_kind"],
+            "target_id": entry["record_id"],
+            "rel_path": entry["rel_path"],
+            "expected": {
+                "sha256": hashlib.sha256(entry["after_bytes"]).hexdigest(),
+                "byteLen": len(entry["after_bytes"]),
+            },
+        }
+        for entry in entries if entry["after_bytes"] is not None
+    ]
+
+
+def _scope_preview(
+    service: okr.KeyResults, identifier: str, revision: str, *, kind: str, row_id: str,
+    reason: str | None, actor: str,
+) -> Row:
+    board = active_board(service, identifier, revision)
+    proposed = deepcopy(board)
+    norm_reason = work.normalize_reason(reason)
+    current = proposed["plan"].get("exclusions", [])
+    previous = next((r for r in current if (r["kind"], r["id"]) == (kind, row_id)), None)
+    if norm_reason is not None or not previous:
+        path, plan = service.active_plan(identifier)
+        scope_row_title(service, path, plan, kind, row_id)
+    if norm_reason != (previous or {}).get("reason"):
+        rows = [r for r in current if r != previous]
+        if norm_reason is not None:
+            rows.append({"kind": kind, "id": row_id, "reason": norm_reason})
+        proposed["plan"]["exclusions"] = rows
+    change: Row = {
+        "changed": board != proposed, "id": identifier, "taskId": row_id if kind == "task" else None,
+        "revision": revision, "title": board["plan"]["title"],
+        **(task_context(service.root, board, row_id) if kind == "task" else {}),
+        **impact(service.root, board, proposed, row_id if kind == "task" else None, result_id=None),
+    }
+    change["token"] = payload_hash([
+        "set_scope", actor, change, board_version(board), None, kind, row_id, norm_reason, None,
+    ])
+    return change
+
+
+def prepare_plan_edit(
+    root: Path | str, action: str, identifier: str, revision: str, *, task_id: str | None = None,
+    parent_id: str | None = None, kind: str | None = None, row_id: str | None = None,
+    reason: str | None = None, weight: Any = None, preview: bool = False,
+    token: str | None = None, actor: str = "ai",
+) -> Row:
+    """Validate and stage plan.scope edit under caller's write_lock without writing to disk."""
+    del parent_id, weight
+    if type(preview) is not bool or (preview and token is not None):
+        raise ValueError("Передайте preview=true для проверки или token для записи.")
+    if action != "set_scope":
+        raise ValueError("Журналируемая подготовка доступна только для действия set_scope.")
+    if actor not in ("ai", "manual"):
+        raise ValueError("Укажите автора изменения.")
+    if kind not in work.SCOPE_KINDS or not row_id:
+        raise ValueError("Укажите вид и ID строки.")
+    okr.valid_revision(revision)
+    clean_row_id = okr.require_line(row_id, "ID строки")
+    norm_reason = work.normalize_reason(reason)
+    service = okr.KeyResults(root)
+    vault_root = service.root
+    fp = payload_hash(["plan.scope", identifier, kind, clean_row_id, norm_reason, actor])
+    lock = storage.vault_lock(vault_root, write=False) if preview else storage.write_lock(vault_root)
+    with lock:
+        if preview or token is not None:
+            change = _scope_preview(
+                service, identifier, revision, kind=kind, row_id=clean_row_id, reason=reason, actor=actor,
+            )
+            if preview:
+                return {
+                    "tx_ops": [], "entries": [], "guards": [],
+                    "target_kind": "plan", "target_id": identifier,
+                    "summary": {"action": "plan.scope", "planId": identifier, "kind": kind,
+                                "rowId": clean_row_id, "reason": norm_reason, "actor": actor,
+                                "preview": True, "entryCount": 0},
+                    "result": change, "request_fingerprint": fp,
+                }
+            check_token(token, change)
+        path, _, plan, _ = service.planning.find("plan", identifier)
+        if work.closed_metadata(plan):
+            raise storage.ConflictError("Участие строк зафиксировано в снимке закрытого плана.")
+        events = work.scope_history(plan, root=vault_root)
+        previous = next((e for e in reversed(events) if (e["kind"], e["id"]) == (kind, clean_row_id)), None)
+        result: Row = {"id": identifier, "kind": kind, "rowId": clean_row_id,
+                       "reason": norm_reason, "revision": plan["revision"]}
+        if previous and previous["reason"] == norm_reason:
+            return {
+                "tx_ops": [], "entries": [], "guards": [], "target_kind": "plan", "target_id": identifier,
+                "summary": {"action": "plan.scope", "planId": identifier, "kind": kind,
+                            "rowId": clean_row_id, "reason": norm_reason, "actor": actor,
+                            "updatedPaths": [], "entryCount": 0},
+                "result": result, "request_fingerprint": fp,
+            }
+        if revision != plan["revision"]:
+            raise storage.ConflictError("План изменился. Откройте его ещё раз перед изменением участия строки.")
+        if norm_reason is None and previous:
+            title = previous["title"]
+        else:
+            title = scope_row_title(service, path, plan, kind, clean_row_id)
+            if norm_reason is None:
+                return {
+                    "tx_ops": [], "entries": [], "guards": [], "target_kind": "plan", "target_id": identifier,
+                    "summary": {"action": "plan.scope", "planId": identifier, "kind": kind,
+                                "rowId": clean_row_id, "reason": norm_reason, "actor": actor,
+                                "updatedPaths": [], "entryCount": 0},
+                    "result": result, "request_fingerprint": fp,
+                }
+        when = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        event = {"kind": kind, "id": clean_row_id, "title": title, "reason": norm_reason,
+                 "updated": when, "actor": actor}
+        s_path, s_before, s_after = state_store.prepare_domains(
+            vault_root, "plan", identifier, {"scopeHistory": [*events, event]},
+        )
+        new_rev = state_store.effective_revision(
+            vault_root, "plan", identifier, plan["md_revision"], state_bytes=s_after,
+        )
+        tx_ops = [(s_path, s_before, s_after)] if s_before != s_after else []
+        entries = [_scope_tx_entry(vault_root, s_path, s_before, s_after, identifier)] if tx_ops else []
+        return {
+            "tx_ops": tx_ops,
+            "entries": entries,
+            "guards": _scope_tx_guards(entries),
+            "target_kind": "plan",
+            "target_id": identifier,
+            "summary": {
+                "action": "plan.scope", "planId": identifier, "kind": kind, "rowId": clean_row_id,
+                "reason": norm_reason, "actor": actor,
+                "updatedPaths": [e["rel_path"] for e in entries], "entryCount": len(entries),
+            },
+            "result": {**result, "revision": new_rev},
+            "request_fingerprint": fp,
+        }

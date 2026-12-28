@@ -8,7 +8,7 @@ from typing import Any, Iterator, Mapping
 
 from ..core import state_store, storage
 from ..okr.api import metric_window as metric_window
-from ..okr.api import KeyResults, metric_bindings, parse_number
+from ..okr.api import KeyResults, binding_weight, metric_bindings, parse_number
 
 Row = dict[str, Any]
 
@@ -56,12 +56,24 @@ def plan_metrics(board: Row) -> list[Row]:
                 points = [_point(p, tasks, criterion) for p in binding.get("points", ())]
                 points.sort(key=lambda p: p["due"] or p["baseline"] or p["forecast"] or p["completed"] or "~")
                 measurement = criterion.get("measurement")
+                extra_fields = {
+                    k: criterion[k]
+                    for k in (
+                        "resolutionHistory", "baselineHistory", "targetHistory",
+                        "definition", "period", "mode", "ratio",
+                        "proportional", "monthlyTargets", "weight",
+                    )
+                    if k in criterion
+                }
+                if objective:
+                    extra_fields["criterionWeight"] = criterion.get("weight")
+                    extra_fields["weight"] = binding_weight(binding) or "0"
                 rows.append({
                     **{k: criterion.get(k) for k in (
                         "id", "title", "kind", "primary", "unit", "operator", "target", "met",
                         "resolution", "baseline", "measurement",
                     )},
-                    **{k: criterion[k] for k in ("resolutionHistory", "baselineHistory", "targetHistory", "definition", "period", "mode", "ratio") if k in criterion},
+                    **extra_fields,
                     "resultId": kr["id"], "objectiveId": goal["id"],
                     **({"shortLabel": binding["shortLabel"]} if binding.get("shortLabel") else {}),
                     "ownerKey": "objective/" + goal["id"] if objective else "result/" + kr["id"],
@@ -141,4 +153,5 @@ def set_metric(root: Path, plan_id: str, result_id: str, criterion_id: str, *,
             revision = record["revision"]
         return {"id": plan_id, "resultId": result_id, "criterionId": criterion_id,
                 **({"shortLabel": label} if label else {}),
+                **({"weight": "0"} if owner == "objective" else {}),
                 "owner": owner, "points": checked, "revision": revision, "changed": changed}

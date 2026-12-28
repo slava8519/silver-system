@@ -8,16 +8,20 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from ...core import entry_matcher, link_sections, plan_transaction, state_store, storage
+from ...core.types import PLAN_SCALARS
+from ...okr import api as okr_api
 from ...planning import api as planning
 from .navigation import preview_links
 from .gantt_links import rewrite_plan_paths
 from .common import (
+    ALL_TYPES,
     LINK_REWRITE_FOLDERS,
     MANAGED_KINDS,
     iter_md_files,
+    locate_card_in_vault,
     locate_managed_card,
     rewrite_links_in_text,
     split_frontmatter,
@@ -257,19 +261,60 @@ def _collect_state_path_rewrites(
     return pending_updates, updated_paths
 
 
-def rename_record(
+def _check_open_for_rename(root: Path, record: Mapping[str, Any]) -> None:
+    kind = record["type"]
+    if kind == "plan":
+        if planning.closed_metadata(record, root=root) is not None:
+            raise storage.ConflictError("Закрытый план нельзя переименовать.")
+        return
+    plan_id: str | None = None
+    if kind == "objective":
+        raw_pid = record.get("plan_id")
+        plan_id = str(raw_pid) if raw_pid else None
+    elif kind == "key_result":
+        raw_oid = record.get("objective_id")
+        if raw_oid:
+            objs = locate_card_in_vault(root, str(raw_oid), folders=("Plans",))
+            if objs:
+                raw_pid = objs[0][2].get("plan_id")
+                plan_id = str(raw_pid) if raw_pid else None
+    if plan_id:
+        plans = locate_card_in_vault(root, plan_id, folders=("Plans",))
+        if plans and planning.closed_metadata(plans[0][2], root=root) is not None:
+            raise storage.ConflictError("План закрыт. Переименование карточек закрытого плана запрещено.")
+
+
+def _sync_okr_heading(
+    body_bytes: bytes, record_type: str, old_title: str, new_title: str, newline: str,
+) -> bytes:
+    if record_type not in ("plan", "objective", "key_result") or new_title == old_title or not body_bytes:
+        return body_bytes
+    text = body_bytes.decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None and lines[first].rstrip("\r\n") in (
+        "# " + old_title,
+        "# " + storage.markdown_label(old_title),
+    ):
+        ending = lines[first][len(lines[first].rstrip("\r\n")):] or newline
+        lines[first] = "# " + storage.markdown_label(new_title) + ending
+        return "".join(lines).encode("utf-8")
+    return body_bytes
+
+
+def _execute_rename(
     root: Path,
     record_id: str,
     revision: str,
-    new_title: str,
+    new_title: str | None,
     *,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Rename a managed card in Directions/, Notes/, Projects/, or Tasks/ and update incoming Markdown links."""
     root = vault_root(root)
     record_id = validate_single_line(record_id, "ID записи")
     revision = validate_revision(revision)
-    new_title = validate_title(new_title)
+    if new_title is not None:
+        new_title = validate_title(new_title)
     validate_bool(dry_run, "dry_run")
 
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
@@ -277,17 +322,22 @@ def rename_record(
         old_path, old_bytes, record, header = locate_managed_card(root, record_id)
         if record["revision"] != revision:
             raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        _check_open_for_rename(root, record)
+        target_title = new_title if new_title is not None else record["title"]
         old_rel = old_path.relative_to(root).as_posix()
-        new_path = _rename_target(old_path, new_title, record_id)
+        new_path = _rename_target(old_path, target_title, record_id)
         new_rel = new_path.relative_to(root).as_posix()
 
-        metadata = {"title": new_title} if new_title != record["title"] else {}
+        metadata = {"title": target_title} if target_title != record["title"] else {}
         new_header = storage.patch_header(header, record, metadata)
         _, body_bytes = split_frontmatter(old_bytes)
+        newline = storage.header_newline(new_header)
+        body_bytes = _sync_okr_heading(body_bytes, record["type"], record["title"], target_title, newline)
         if body_bytes and not new_header.endswith((b"\r", b"\n")):
-            new_header += storage.header_newline(new_header).encode("ascii")
+            new_header += newline.encode("ascii")
         new_bytes = new_header + body_bytes
 
+        self_links_changed = False
         if old_rel != new_rel:
             new_bytes, self_links_changed = rewrite_links_in_text(
                 new_bytes,
@@ -299,8 +349,11 @@ def rename_record(
                 new_target_path=new_path,
             )
 
-        optional = planning.TASK_SCALARS if record["type"] == "task" else ()
-        storage.parse_record(new_path, new_bytes, kinds=MANAGED_KINDS, optional_scalars=optional)
+        if record["type"] == "key_result":
+            okr_api.parse_key_result(new_path, new_bytes)
+        else:
+            optional = PLAN_SCALARS if record["type"] == "plan" else ALL_TYPES.get(record["type"], ())
+            storage.parse_record(new_path, new_bytes, kinds=MANAGED_KINDS, optional_scalars=optional)
         own_state = state_store.UNSET
         pending_link_updates: list[tuple[Any, ...]] = []
         state_owners: dict[Path, Path] = {}
@@ -338,7 +391,7 @@ def rename_record(
             "action": "rename",
             "dryRun": dry_run,
             "id": record_id,
-            "title": new_title,
+            "title": target_title,
             "from": old_rel,
             "to": new_rel,
             "updatedLinks": updated_links,
@@ -350,6 +403,8 @@ def rename_record(
         case_only = False
         tx_ops: list[tuple[Any, ...]]
         if old_rel == new_rel:
+            if new_bytes == old_bytes and not pending_link_updates:
+                return result
             tx_ops = [(old_path, old_bytes, new_bytes), *pending_link_updates]
         elif os.path.lexists(new_path):
             if (
@@ -373,3 +428,27 @@ def rename_record(
         else:
             storage.replace_bytes(*tx_ops[0])
         return result
+
+
+def rename_record(
+    root: Path,
+    record_id: str,
+    revision: str,
+    new_title: str,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Rename a managed card (including Plans/ and Plans/OKR/) and update incoming links."""
+    return _execute_rename(root, record_id, revision, new_title, dry_run=dry_run)
+
+
+def sync_card_filename(
+    root: Path,
+    record_id: str,
+    revision: str,
+    *,
+    new_title: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Sync a card's .md filename to new_title (or its current YAML title) and rewrite all links."""
+    return _execute_rename(root, record_id, revision, new_title, dry_run=dry_run)

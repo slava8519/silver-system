@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
-
 from ...core import api as brief
 from .plan_changes import preview_options
 from ...okr.api import KeyResults
@@ -18,11 +17,11 @@ from ...planning.api import (
     outline,
     parent_links,
     set_metric,
-    set_outcome,
     transfer_result,
     plan_edit,
     validate_state_parents,
 )
+from ...vault import api as vault
 
 
 def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -35,7 +34,7 @@ def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     write = commands.add_parser("gantt-outcome", help="изменить режим оценки и даты одной цели или КР")
     write.add_argument("id")
     write.add_argument("owner_key", metavar="objective/ID|result/ID")
-    write.add_argument("--mode", choices=("metric", "deadline"), required=True)
+    write.add_argument("--mode", choices=("deadline", "monthly_metric", "quarterly_metric", "metric"), required=True)
     write.add_argument("--revision", required=True, help="ревизия плана из gantt-outcomes")
     start = write.add_mutually_exclusive_group()
     start.add_argument("--start", default=SUPPRESS, metavar="YYYY-MM-DD", help="плановое начало КР, по умолчанию сохраняется")
@@ -55,6 +54,7 @@ def _outcome_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
                       help="снять подтверждение выполнения")
     done.add_argument("--confirmed-on-time", action="store_true", help="владелец подтвердил выполнение в срок без даты")
     write.add_argument("--actor", choices=("ai", "manual"), default="ai")
+    write.add_argument("--owner-confirmed", action="store_true", help="владелец явно подтвердил это решение")
     write.add_argument("--reason", default="", help="основание изменения")
     write.add_argument("--source", action="append", default=[], metavar="ПУТЬ")
     write.add_argument("--line", action="append", default=[], type=int, metavar="N")
@@ -119,12 +119,15 @@ def _outcome(root: Path, args: Namespace) -> dict[str, Any]:
             customer_decision=args.customer_decision, actor=args.actor, due=args.due, due_month=args.due_month,
             due_quarter=args.due_quarter, token=args.token,
         )
-    return set_outcome(root, args.id, args.owner_key, mode=args.mode, revision=args.revision, due=args.due,
-                       due_month=args.due_month, proposed_month=args.proposed_month, clear_proposal=args.clear_proposal,
-                       clear_deadline=args.clear_deadline, customer_decision=args.customer_decision,
-                       due_quarter=args.due_quarter, confirmed_on_time=args.confirmed_on_time,
-                       reason=args.reason, actor=args.actor, sources=sources,
-                       **{k: vars(args)[k] for k in ("start", "completed") if k in vars(args)})
+    extra_kw: dict[str, Any] = {k: vars(args)[k] for k in ("start", "completed") if k in vars(args)}
+    return vault.gantt_outcome(
+        root, args.id, args.owner_key, mode=args.mode, revision=args.revision, due=args.due,
+        due_month=args.due_month, proposed_month=args.proposed_month, clear_proposal=args.clear_proposal,
+        clear_deadline=args.clear_deadline, customer_decision=args.customer_decision,
+        due_quarter=args.due_quarter, confirmed_on_time=args.confirmed_on_time,
+        reason=args.reason, actor=args.actor, owner_confirmed=args.owner_confirmed,
+        sources=sources, interface="cli", **extra_kw,
+    )
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -199,8 +202,9 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return set_metric(root, args.id, args.result, args.criterion, owner=args.owner,
                           points=points, revision=args.revision, short_label=args.short_label)
     if args.command == "plan-scope":
-        return plan_edit(root, "set_scope", args.id, args.revision, kind=args.kind, row_id=args.row,
-                         reason=args.exclude, preview=args.preview, token=args.token)
+        return vault.plan_scope(root, args.id, args.revision, kind=args.kind, row_id=args.row,
+                                reason=args.exclude, preview=args.preview, token=args.token,
+                                actor="ai", interface="cli")
     if args.command == "plan-parent":
         return plan_edit(root, "set_parent", args.id, args.revision, task_id=args.task, parent_id=args.parent,
                          preview=args.preview, token=args.token)

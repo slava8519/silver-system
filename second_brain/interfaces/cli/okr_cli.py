@@ -5,25 +5,79 @@ from __future__ import annotations
 from types import SimpleNamespace
 import json
 from pathlib import Path
-from argparse import BooleanOptionalAction, ArgumentParser, Namespace, _SubParsersAction
+import sys
+from argparse import SUPPRESS, BooleanOptionalAction, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
 from ...okr.api import KeyResults
-
 from ...core import api as core
 from ...planning.api import plan_edit
+from ...vault import api as vault
 from .plan_changes import decision_source, preview_options, resolution_options
 
 
-def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+def _add_lifecycle_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    move_kr = commands.add_parser("okr-move", help="перенести КР к другой цели в том же открытом плане")
+    move_kr.add_argument("id", metavar="KR_ID")
+    move_kr.add_argument("--to-objective", required=True, metavar="OBJ_ID")
+    move_kr.add_argument("--allow-direction-change", action="store_true", help="разрешить смену направления КР")
+    move_kr.add_argument("--plan", metavar="PLAN_ID", help="проверяемый ID плана")
+    move_kr.add_argument("--index", type=int, metavar="N", help="позиция КР в целевой цели")
+    move_kr.add_argument("--revision", required=True, help="прочитанная ревизия КР")
+    preview_options(move_kr)
+
+    delete_okr = commands.add_parser("okr-delete", help="удалить или архивировать карточку КР или цели")
+    delete_okr.add_argument("id", metavar="ID")
+    delete_okr.add_argument("--revision", required=True, help="прочитанная ревизия карточки")
+    delete_okr.add_argument("--cascade-results", action="store_true", help="каскадно удалить дочерние КР черновика без истории")
+    delete_okr.add_argument("--reassign-to", metavar="OBJ_ID", help="перепривязать дочерние КР черновика к другой цели")
+    delete_okr.add_argument("--archive", action="store_true", help="переместить в Archive/ вместо удаления")
+    preview_options(delete_okr)
+
+    crit_rename = commands.add_parser("okr-criterion-rename", help="переименовать критерий КР с сохранением истории")
+    crit_rename.add_argument("--title", required=True, help="новое название критерия")
+    crit_rename.add_argument("--short-label", default=SUPPRESS, help="короткая подпись на Ганте (пусто для очистки)")
+    crit_rename.add_argument("--revision", required=True, help="прочитанная ревизия КР")
+    crit_delete = commands.add_parser("okr-criterion-delete", help="удалить критерий КР без замеров и решений")
+    crit_delete.add_argument("--revision", required=True, help="прочитанная ревизия КР")
+    preview_options(crit_delete)
+    for parser in (crit_rename, crit_delete):
+        parser.add_argument("id", metavar="KR_ID")
+        parser.add_argument("criterion_id", metavar="CRITERION_ID")
+    order_cmd = commands.add_parser("okr-order", help="задать порядок целей и КР в открытом плане")
+    order_cmd.add_argument("id", metavar="PLAN_ID")
+    order_cmd.add_argument("--objectives", nargs="+", metavar="ID", help="порядок ID целей (через запятую или пробел)")
+    order_cmd.add_argument("--objective", metavar="OBJ_ID", help="ID цели для упорядочивания её КР")
+    order_cmd.add_argument("--results", nargs="+", metavar="KR_ID", help="порядок ID КР (через запятую или пробел)")
+    order_cmd.add_argument("--revision", help="прочитанная ревизия плана")
+    weights_cmd = commands.add_parser("okr-weights", help="пакетно задать веса КР в цели или инициатив в КР")
+    weights_cmd.add_argument("--scope", required=True, choices=("objective", "key_result"))
+    weights_cmd.add_argument("--owner", required=True, metavar="ID")
+    weights_cmd.add_argument("--weights-json", required=True, metavar="JSON", help="JSON [{id, weight}] или {id: weight}, либо - для stdin")
+    weights_cmd.add_argument("--allow-partial", action="store_true")
+    weights_cmd.add_argument("--revision")
+    preview_options(weights_cmd)
+    for parser in (move_kr, delete_okr, crit_rename, crit_delete, order_cmd, weights_cmd):
+        parser.set_defaults(okr=True)
+
+
+def _add_create_and_objective_commands(commands: _SubParsersAction[ArgumentParser]) -> tuple[ArgumentParser, ArgumentParser]:
     create = commands.add_parser("okr-create", help="создать ключевой результат цели и связать с задачами")
     create.add_argument("title")
     parent = create.add_mutually_exclusive_group(required=True)
     parent.add_argument("--objective", help="текст цели для отдельного КР без плана")
     parent.add_argument("--objective-id", metavar="ID", help="цель выбранного плана")
     create.add_argument("--direction", metavar="ID", help="направление для отдельного КР")
+    create.add_argument("--kr-kind", choices=("deadline", "monthly_metric", "quarterly_metric"), help="тип ключевого результата")
     create.add_argument("--unit", help="единица измерения")
     create.add_argument("--target", help="целевое значение")
+    create.add_argument("--weight", help="вес КР в цели от 0 до 1")
+    create.add_argument("--context-project", metavar="ID", help="контекстный проект КР")
     create.add_argument("--task", action="append", default=[], metavar="ID", help="связать задачу (можно повторять)")
+    create.add_argument("--task-ids", metavar="IDS", help="список ID задач через запятую или JSON-массив")
+    create.add_argument("--outcome-json", metavar="JSON", help="JSON объекта outcome или - для stdin")
+    create.add_argument("--criteria-json", metavar="JSON", help="JSON-список критериев или - для stdin")
+    create.add_argument("--owner-confirmed", action="store_true", help="владелец подтвердил параметры КР")
+    create.add_argument("--reason", help="основание создания/сроков КР")
     create.add_argument("--request-id", required=True, help="устойчивый ключ одного запроса на создание")
 
     objective = commands.add_parser("okr-objective-create", help="создать цель в выбранном плане")
@@ -31,6 +85,12 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     objective.add_argument("--plan", required=True, metavar="ID")
     objective.add_argument("--direction", required=True, metavar="ID")
     objective.add_argument("--request-id", required=True)
+    return create, objective
+
+
+def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
+    _add_lifecycle_commands(commands)
+    create, objective = _add_create_and_objective_commands(commands)
 
     rename = commands.add_parser("okr-rename", help="изменить формулировку цели, КР или инициативы")
     rename.add_argument("kind", choices=("objective", "key_result", "task"))
@@ -38,6 +98,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     rename.add_argument("title")
     rename.add_argument("--result", help="ID КР для инициативы")
     rename.add_argument("--revision", required=True)
+    rename.add_argument("--sync-filename", action="store_true", help="синхронизировать имя файла в Plans/OKR в черновом плане")
     initiative = commands.add_parser("okr-initiative-create", help="создать инициативу и связать её с КР")
     initiative.add_argument("id", metavar="KR_ID")
     initiative.add_argument("title")
@@ -103,6 +164,9 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     condition.add_argument("--baseline-source")
     condition.add_argument("--baseline-line", type=int)
     condition.add_argument("--baseline-quote")
+    condition.add_argument("--weight", help="вес критерия от 0 до 1")
+    condition.add_argument("--month-target", action="append", default=None, metavar="YYYY-MM=VALUE", help="помесячный порог")
+    condition.add_argument("--short-label", help="короткая подпись в Ганте")
     condition.add_argument("--request-id", required=True)
     threshold = commands.add_parser("okr-criterion-target", help="изменить порог критерия с записью истории")
     threshold.add_argument("id", metavar="KR_ID")
@@ -110,6 +174,10 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     threshold.add_argument("--operator", required=True, choices=("<=", ">=", "="))
     threshold.add_argument("--target", required=True)
     threshold.add_argument("--unit", help="новая единица только для следующих измерений")
+    threshold.add_argument("--short-label", default=SUPPRESS, help="короткая подпись в Ганте (пусто для очистки)")
+    mt_group = threshold.add_mutually_exclusive_group()
+    mt_group.add_argument("--month-target", action="append", default=None, metavar="YYYY-MM=VALUE", help="помесячный порог")
+    mt_group.add_argument("--clear-month-targets", action="store_true", help="очистить помесячные пороги")
     for definition in (threshold, condition):
         definition.add_argument("--source", metavar="ПУТЬ", help="основание порога и единицы")
         definition.add_argument("--line", type=int, metavar="N")
@@ -120,6 +188,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         definition.add_argument("--mode", choices=("once", "every"), help="достичь раз или поддерживать каждый месяц")
         definition.add_argument("--ratio", action=BooleanOptionalAction, default=None,
                                 help="считать долю по числителю и знаменателю")
+        definition.add_argument("--proportional", action=BooleanOptionalAction, default=None,
+                                help="включить или отключить пропорциональный зачёт")
     observe = commands.add_parser("okr-criterion-measure", help="подтвердить замер или качественный исход")
     observe.add_argument("id", metavar="KR_ID")
     observe.add_argument("criterion_id", metavar="CRITERION_ID")
@@ -145,10 +215,11 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         parser.add_argument("--line", required=True, type=int, metavar="N", help="строка подтверждения")
         parser.add_argument("--quote", help="точная выдержка из строки")
         parser.add_argument("--literal-span", help="JSON-пара индексов [start, end] внутри цитаты")
+        parser.add_argument("--display-note", help="краткая подпись контекста замера до 60 символов")
     for parser in (measure, link, unlink, context, assign, condition, threshold, observe):
         parser.add_argument("--revision", required=True, help="прочитанная ревизия ключевого результата")
-    for parser in (objective, board, create, rename, initiative, listing, show, link, unlink, context, measure, assign,
-                   condition, threshold, observe, criterion):
+    for parser in (objective, board, create, rename, initiative, listing, show, link, unlink,
+                   context, measure, assign, condition, threshold, observe, criterion):
         parser.set_defaults(okr=True)
 
 
@@ -164,8 +235,13 @@ def short_measurement(value: dict[str, Any] | None) -> dict[str, Any] | None:
     if value is None:
         return None
     source = value["source"]
-    return {"value": value["value"], "date": value["date"],
-            "source": {k: source[k] for k in ("path", "line", "unavailable") if k in source}}
+    out: dict[str, Any] = {
+        "value": value["value"], "date": value["date"],
+        "source": {k: source[k] for k in ("path", "line", "unavailable") if k in source},
+    }
+    if value.get("displayNote") is not None:
+        out["displayNote"] = value["displayNote"]
+    return out
 
 
 def board_page(board: dict[str, Any], args: Namespace | SimpleNamespace) -> dict[str, Any]:
@@ -250,6 +326,50 @@ def _target_options(args: Namespace) -> dict[str, Any]:
     return data
 
 
+def _read_json_arg(raw: str | None, flag: str) -> Any:
+    if raw is None:
+        return None
+    text = sys.stdin.read() if raw == "-" else raw
+    try:
+        return json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"Для {flag} передайте корректный JSON.") from error
+
+
+def _parse_month_targets(raw: list[str] | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    parsed: dict[str, str] = {}
+    for entry in raw:
+        month, sep, value = entry.partition("=")
+        if not sep or not month.strip() or not value.strip():
+            raise ValueError("Укажите помесячный порог как ГГГГ-ММ=ЗНАЧЕНИЕ.")
+        parsed[month.strip()] = value.strip()
+    return parsed
+
+
+def _parse_id_args(raw: list[str] | None) -> list[str] | None:
+    if raw is None:
+        return None
+    ids = [part.strip() for chunk in raw for part in chunk.split(",")]
+    if not ids or any(not item for item in ids):
+        raise ValueError("Укажите непустой список ID через запятую или пробел.")
+    return ids
+
+
+def _parse_task_ids(tasks: list[str], raw_ids: str | None) -> list[str]:
+    merged = list(tasks or ())
+    if raw_ids is not None:
+        if raw_ids.lstrip().startswith("["):
+            parsed = _read_json_arg(raw_ids, "--task-ids")
+            if not isinstance(parsed, list):
+                raise ValueError("Для --task-ids передайте JSON-массив или список через запятую.")
+            merged.extend(parsed)
+        else:
+            merged.extend(part.strip() for part in raw_ids.split(",") if part.strip())
+    return merged
+
+
 def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
     if args.command == "okr-criterion-add":
         baseline = None
@@ -259,10 +379,14 @@ def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
             if args.baseline_quote is not None:
                 source["quote"] = args.baseline_quote
             baseline = {"value": args.baseline, "date": args.baseline_date, "source": source}
-        card = service.add_criterion(args.id, title=args.title, kind=args.kind, primary=args.primary, unit=args.unit,
-                                     operator=args.operator, target=args.target, baseline=baseline,
-                                     revision=args.revision, request_id=args.request_id, period=args.period or "point",
-                                     mode=args.mode or "once", ratio=bool(args.ratio), **_target_options(args))
+        card = service.add_criterion(
+            args.id, title=args.title, kind=args.kind, primary=args.primary, unit=args.unit,
+            operator=args.operator, target=args.target, baseline=baseline, weight=args.weight,
+            revision=args.revision, request_id=args.request_id, period=args.period or "point",
+            mode=args.mode or "once", ratio=bool(args.ratio),
+            monthly_targets=_parse_month_targets(args.month_target), proportional=bool(args.proportional),
+            short_label=args.short_label, **_target_options(args),
+        )
         from ...okr.api import criterion_id
         selected = criterion_id(args.id, args.request_id)
     else:
@@ -275,31 +399,99 @@ def _criterion_write(service: KeyResults, args: Namespace) -> dict[str, Any]:
                 source=decision_source(args), reason=args.reason, actor="ai", owner_confirmed=args.owner_confirmed,
             )
         elif args.command == "okr-criterion-target":
-            card = service.set_criterion_target(args.id, selected, operator=args.operator, target=args.target,
-                                                revision=args.revision, unit=args.unit, period=args.period,
-                                                mode=args.mode, ratio=args.ratio, **_target_options(args))
+            extra_kw: dict[str, Any] = {"short_label": args.short_label} if hasattr(args, "short_label") else {}
+            card = service.set_criterion_target(
+                args.id, selected, operator=args.operator, target=args.target,
+                revision=args.revision, unit=args.unit, period=args.period,
+                mode=args.mode, ratio=args.ratio,
+                monthly_targets=_parse_month_targets(args.month_target),
+                clear_month_targets=args.clear_month_targets, proportional=args.proportional,
+                **extra_kw, **_target_options(args),
+            )
         else:
             value = {"true": True, "false": False}.get(args.value, args.value) if isinstance(args.value, str) else args.value
             source = {"path": args.source, "line": args.line}
             if args.quote is not None:
                 source["quote"] = args.quote
-            card = service.observe_criterion(args.id, selected, value=value, date=args.date, source=source,
-                                             baseline=args.baseline, revision=args.revision, numerator=args.numerator,
-                                             denominator=args.denominator,
-                                             literal_span=_parse_literal_span(args.literal_span))
+            card = service.observe_criterion(
+                args.id, selected, value=value, date=args.date, source=source,
+                baseline=args.baseline, revision=args.revision, numerator=args.numerator,
+                denominator=args.denominator, literal_span=_parse_literal_span(args.literal_span),
+                display_note=args.display_note,
+            )
     item = next(c for c in card["criteria"] if c["id"] == selected)
     return {"id": card["id"], "revision": card["revision"], "path": card["path"],
             "criterion": criterion_summary(item), **assessment_summary(card)}
+
+
+def _okr_lifecycle_command(root: Path, service: KeyResults, args: Namespace) -> dict[str, Any]:
+    del service
+    if args.command == "okr-rename":
+        return vault.okr_rename(
+            root, args.id, kind=args.kind, title=args.title, revision=args.revision,
+            result_id=args.result, actor="ai", sync_filename=args.sync_filename, interface="cli",
+        )
+    if args.command == "okr-move":
+        return vault.okr_move(
+            root, args.id, args.to_objective, plan_id=args.plan, revision=args.revision,
+            allow_direction_change=args.allow_direction_change, index=args.index,
+            preview=args.preview, token=args.token, actor="ai", interface="cli",
+        )
+    if args.command == "okr-delete":
+        op = vault.archive_okr_card if args.archive else vault.delete_okr_card
+        return op(
+            root, args.id, args.revision, cascade_results=args.cascade_results,
+            reassign_to=args.reassign_to, preview=args.preview, token=args.token, actor="ai", interface="cli",
+        )
+    if args.command == "okr-criterion-rename":
+        kw: dict[str, Any] = {"short_label": args.short_label} if hasattr(args, "short_label") else {}
+        card = vault.okr_criterion_rename(
+            root, args.id, args.criterion_id, title=args.title, revision=args.revision,
+            actor="ai", interface="cli", **kw,
+        )
+        item = next(c for c in card["criteria"] if c["id"] == args.criterion_id)
+        out: dict[str, Any] = {"id": card["id"], "revision": card["revision"], "path": card["path"],
+                              "criterion": criterion_summary(item), **assessment_summary(card)}
+        if "operation" in card:
+            out["operation"] = card["operation"]
+        return out
+    if args.command == "okr-order":
+        if args.objectives is not None and (args.objective is not None or args.results is not None):
+            raise ValueError("Укажите либо --objectives, либо --objective вместе с --results.")
+        return vault.okr_order(
+            root, args.id,
+            objective_order=_parse_id_args(args.objectives),
+            objective_id=args.objective,
+            result_order=_parse_id_args(args.results),
+            revision=args.revision,
+            actor="ai",
+            interface="cli",
+        )
+    if args.command == "okr-weights":
+        raw_weights = _read_json_arg(args.weights_json, "--weights-json")
+        if isinstance(raw_weights, dict):
+            items = [{"id": k, "weight": v} for k, v in raw_weights.items()]
+        elif isinstance(raw_weights, list):
+            items = raw_weights
+        else:
+            raise ValueError("Для --weights-json передайте JSON-список [{id, weight}] или словарь {id: weight}.")
+        return vault.okr_weights(
+            root, args.scope, args.owner, items,
+            allow_partial=args.allow_partial, revision=args.revision,
+            preview=args.preview, token=args.token, actor="ai", interface="cli",
+        )
+    return vault.okr_criterion_delete(
+        root, args.id, args.criterion_id, revision=args.revision,
+        preview=args.preview, token=args.token, actor="ai", interface="cli",
+    )
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...okr.api import KeyResults
 
     service = KeyResults(root)
-    if args.command == "okr-rename":
-        from ...okr.api import rename
-        return rename(service, args.id, kind=args.kind, title=args.title, revision=args.revision, result_id=args.result,
-                      actor="ai")
+    if args.command in ("okr-rename", "okr-move", "okr-delete", "okr-criterion-rename", "okr-criterion-delete", "okr-order", "okr-weights"):
+        return _okr_lifecycle_command(root, service, args)
     if args.command == "okr-initiative-create":
         from ...okr.api import create_initiative
         return create_initiative(service, args.id, title=args.title, project=args.project,
@@ -372,9 +564,33 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                 field: page["items"], field + "Total": page["total"], "projectsTotal": len(record["contextProjects"]),
                 "truncated": page["truncated"]}
     if args.command == "okr-create":
-        record = service.create(args.title, objective=args.objective, objective_id=args.objective_id,
-                                direction=args.direction, unit=args.unit,
-                                target=args.target, task_ids=args.task, request_id=args.request_id)
+        task_ids = _parse_task_ids(args.task, args.task_ids)
+        criteria_val = _read_json_arg(args.criteria_json, "--criteria-json")
+        outcome_val = _read_json_arg(args.outcome_json, "--outcome-json")
+        record = vault.okr_create(
+            root, title=args.title, request_id=args.request_id,
+            objective_id=args.objective_id, objective=args.objective, direction=args.direction,
+            kr_kind=args.kr_kind, unit=args.unit, target=args.target, weight=args.weight,
+            context_project_id=args.context_project, task_ids=task_ids,
+            outcome=outcome_val, criteria=() if criteria_val is None else criteria_val,
+            owner_confirmed=args.owner_confirmed, reason=args.reason or "", actor="ai", interface="cli",
+        )
+        out: dict[str, Any] = {
+            "id": record["id"], "path": record["path"], "revision": record["revision"],
+            "planId": record["planId"], "objectiveId": record["objectiveId"],
+            "tasksTotal": len(record["tasks"]), "projectsTotal": len(record["contextProjects"]),
+            "historyTotal": len(record["history"]), "unit": record["unit"],
+            "measurement": record["measurement"], "krKind": record.get("krKind"),
+            "weight": record.get("weight"),
+            "criteria": [criterion_summary(c) for c in record.get("criteria", ())],
+            "replayed": record.get("replayed", False),
+        }
+        if "outcome" in record:
+            out["outcome"] = record["outcome"]
+        if "operation" in record:
+            out["operation"] = record["operation"]
+        core.clip_fields(out, ("unit",))
+        return out
     elif args.command == "okr-assign":
         record = service.assign_objective(args.id, args.objective_id, args.revision)
     elif args.command == "okr-context":
@@ -390,7 +606,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             source["quote"] = args.quote
         record = service.measure(args.id, value=args.value, date=args.date, source=source, revision=args.revision,
                                  numerator=args.numerator, denominator=args.denominator,
-                                 literal_span=_parse_literal_span(args.literal_span))
+                                 literal_span=_parse_literal_span(args.literal_span),
+                                 display_note=args.display_note)
     result = {"id": record["id"], "path": record["path"], "revision": record["revision"],
               "planId": record["planId"], "objectiveId": record["objectiveId"],
               "tasksTotal": len(record["tasks"]), "projectsTotal": len(record["contextProjects"]),

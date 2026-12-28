@@ -58,6 +58,7 @@ export function evidence(ui, root, entry) {
 }
 
 function appendResultFacts(ui, measures, group, settings) {
+  if (settings.draftShowMode ?? settings.plan?.draftShowMode) return;
   const {node} = ui;
   const progress = group.progress;
   if (progress?.value == null) return;
@@ -93,9 +94,11 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
   if (span) measures.append(node("dt", "", uiText("Даты работ")), node("dd", "", dateRangeText(span.start, span.end)));
   const actions = work ? node("div", "work-tools") : cardActions;
   if (group.kind === "key_result") {
-    actions.append(link(uiText("Критерии и замеры"), resultURL(group.id, settings.plan.id), "text-link"));
+    const dp = settings.plan?.draftParam;
+    const withDraft = href => dp === "1" || dp === "0" ? href + (href.includes("?") ? "&" : "?") + "draft=" + dp : href;
+    actions.append(link(uiText("Критерии и замеры"), withDraft(resultURL(group.id, settings.plan.id)), "text-link"));
     if (!readOnly && !settings.presenting) actions.append(link(uiText("Инициативы и веса"),
-      resultURL(group.id, settings.plan.id, "initiatives"), "text-link"));
+      withDraft(resultURL(group.id, settings.plan.id, "initiatives")), "text-link"));
   }
   facts.append(measures, cardActions);
   if (group.rows.length) {
@@ -150,15 +153,16 @@ export function appendTaskFacts(ui, facts, {task, root, readOnly, milestone, car
   const {node, button, link, api, notice} = ui;
   const dates = node("dl", "gantt-facts");
   const state = task.readiness;
-  const readiness = node("dd", "", readinessText(state));
+  const draftShowMode = Boolean(settings.draftShowMode ?? settings.plan?.draftShowMode);
+  const readiness = node("dd", "", readinessText(state, draftShowMode));
   let editReadiness = null;
-  if (!readOnly) {
+  if (!readOnly && !draftShowMode) {
     editReadiness = button(state?.value != null ? uiText("Изменить") : uiText("Указать"), "gantt-action gantt-readiness-edit",
       () => onEditReadiness(editReadiness));
     editReadiness.setAttribute("aria-label", uiText("Изменить готовность"));
     readiness.append(editReadiness);
   }
-  if (state?.reason || state?.source) {
+  if (!draftShowMode && (state?.reason || state?.source)) {
     const basis = node("details", "gantt-schedule-history");
     basis.append(node("summary", "", uiText("Основание готовности")));
     if (state.reason) basis.append(prose(state.reason, "gantt-event-text"));

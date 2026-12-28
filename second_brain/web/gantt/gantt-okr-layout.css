@@ -151,3 +151,7 @@
 @media print {
   .gantt-okr-modes, .gantt-more-tools { display: none; }
 }
+.gantt-okr-grid .kr-type-badge { font-size: 11px; padding: 1px 6px; }
+.gantt-metric-segment.is-planned, .delivery-quarter-track.is-planned, .gantt-mark.is-planned {
+  border-style: dashed; background: var(--surface-subtle);
+}

@@ -33,6 +33,7 @@ from .gantt import Gantt
 from .report_fragments import (
     apply_fragments, freeze_fragments, prepare_fragments, validate_fragments, visible_edition,
 )
+from .report_metrics import plan_bounds
 from .report_months import project_quarter, quarter_months
 from .report_outcomes import move_text, ongoing_text, outcome_text
 
@@ -403,11 +404,15 @@ class GanttReport:
 
     def _draft(self, state: ReportState, identifier: str, as_of: str | None) -> GanttReportData:
         with state_store.read_snapshot():
-            view = self.gantt.view(identifier, raw_metrics=True)
-            frozen = closed_metadata(self.gantt.planning.find("plan", identifier)[2]) if view["status"] == "closed" else None
+            plan_path, _, plan_record, _ = self.gantt.planning.find("plan", identifier)
+            frozen = closed_metadata(plan_record)
+            plan_meta = self.gantt.planning.plan_summary(plan_path, plan_record, frozen)
+            today = (frozen.get("closedDay") or plan_meta["closedAt"][:10]) if frozen else date.today().isoformat()
+            resolved_day = as_of if as_of is not None else (today if frozen else plan_day(plan_meta, today))
+            board_as_of = resolved_day if (not self.legacy or as_of is not None) else None
+            view = self.gantt.view(identifier, raw_metrics=True, as_of=board_as_of)
             if not self.legacy and view["objectives"] and (not frozen or "deliveryContext" in frozen):
-                today = (frozen.get("closedDay") or view["closedAt"][:10]) if frozen else date.today().isoformat()
-                day = as_of if as_of is not None else (today if frozen else plan_day(view.get("period"), today))
+                day = as_of if as_of is not None else (today if frozen else plan_day(view, today))
                 months = quarter_months(day)
                 if frozen and day > today:
                     raise ValueError("Выберите дату не позднее закрытия плана.")
@@ -421,6 +426,16 @@ class GanttReport:
                     _overlay(self.root, raw_data, {"changes": frozen["reportEdits"], "snapshots": []}, sealed=True)
                 else:
                     _overlay(self.root, raw_data, state)
+                if not frozen:
+                    period, start, end = plan_bounds(view)
+                    if "status" in view:
+                        raw_data["status"] = view["status"]
+                    if period is not None:
+                        raw_data["period"] = period
+                    if start is not None:
+                        raw_data["start"] = start
+                    if end is not None:
+                        raw_data["end"] = end
         return cast(GanttReportData, {
             **visible_edition(self.root, raw_data),
             "revision": _version(raw_data),
@@ -503,6 +518,9 @@ class GanttReport:
             }
             if data.get("formatVersion") == 2:
                 content.update({k: data_map[k] for k in ("formatVersion", "metricMonth", "decisions")})
+                for k in ("period", "status", "start", "end"):
+                    if k in data_map:
+                        content[k] = data_map[k]
             identifier = _identity(content)
             if any(row["id"] == identifier for row in state["snapshots"]):
                 return cast("dict[str, Any]", self._snapshot(state, identifier, data.get("planRevision", "")))

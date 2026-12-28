@@ -66,9 +66,10 @@ def _validate_extensions(event: Row) -> None:
         raise ValueError("Укажите явное подтверждение владельца.")
 
 
-def _validate(event: Row, before: Row) -> None:
-    if event["mode"] not in ("metric", "deadline") or event["actor"] not in ("manual", "ai"):
-        raise ValueError("Укажите вид результата (metric или deadline) и автора (manual или ai).")
+def _validate(event: Row, before: Row, *, is_result: bool = True) -> None:
+    allowed_modes = ("deadline", "monthly_metric", "quarterly_metric", "metric") if is_result else ("deadline", "metric")
+    if event["mode"] not in allowed_modes or event["actor"] not in ("manual", "ai"):
+        raise ValueError("Укажите вид результата и автора (manual или ai).")
     day = validate_due(event["changedOn"])
     if not day or day < before.get("changedOn", ""):
         raise ValueError("Проверьте последовательность дат решений по результату.")
@@ -86,13 +87,22 @@ def _validate(event: Row, before: Row) -> None:
     confirmed = event["confirmedOnTime"]
     if type(confirmed) is not bool or (confirmed and completed):
         raise ValueError("Укажите дату завершения или отметку о выполнении в срок без точной даты.")
-    if event["mode"] == "metric" and (completed or confirmed):
+    if event["mode"] in ("monthly_metric", "quarterly_metric", "metric") and (completed or confirmed):
         raise ValueError("Для метрики укажите замер в критериях КР.")
+    if event["mode"] in ("monthly_metric", "quarterly_metric") and (
+        due or event.get("dueMonth") or event.get("proposedMonth")
+    ):
+        raise ValueError("Для ежемесячной или квартальной метрики срок сдачи (due, dueMonth, proposedMonth) запрещён.")
     reason = event["reason"]
     if not isinstance(reason, str) or len(reason) > 600 or any(ord(c) < 32 for c in reason) or len(reason.splitlines()) > 1:
         raise ValueError("Опишите основание одной строкой до 600 символов.")
     _validate_extensions(event)
     previous = commitment(before)
+    if (before.get("mode", "deadline") == "deadline"
+            and event["mode"] in ("monthly_metric", "quarterly_metric")
+            and (previous or before.get("proposedMonth"))
+            and (commitment(event) or not reason.strip())):
+        raise ValueError("Для перехода с проектного срока на метрику явно снимите срок и укажите причину.")
     if previous and previous != commitment(event) and not reason.strip():
         raise ValueError("Укажите причину изменения согласованного срока.")
     sources = event["sources"]
@@ -110,15 +120,20 @@ def _validate(event: Row, before: Row) -> None:
                 event.get(k) != before.get(k) for k in _FIELDS - {"changedOn"} | {"dueMonth", "start"})):
             raise ValueError("Предложение не меняет согласованные даты.")
         return
+    if event.get("ownerConfirmed") and not reason.strip():
+        raise ValueError("Укажите причину решения с подтверждением владельца.")
     if event["actor"] == "ai":
         if (before.get("actor") == "manual" or
                 before.get("proposalActor") == "manual" and before.get("proposedMonth") != event.get("proposedMonth")):
             raise storage.ConflictError("Решение владельца можно изменить только вручную.")
-        if not sources and (start or before.get("start") or commitment(event) or completed or confirmed or previous
-                            or before.get("completed") or before.get("confirmedOnTime")):
-            raise ValueError("Для изменения дат результата укажите подтверждающие источники.")
-        if not (sources or reason.strip()):
-            raise ValueError("Укажите основание выбора вида результата.")
+        if before.get("ownerConfirmed") is True and not event.get("ownerConfirmed"):
+            raise storage.ConflictError("Решение с подтверждением владельца можно изменить только с подтверждением владельца.")
+        if not event.get("ownerConfirmed"):
+            if not sources and (start or before.get("start") or commitment(event) or completed or confirmed or previous
+                                or before.get("completed") or before.get("confirmedOnTime")):
+                raise ValueError("Для изменения дат результата укажите подтверждающие источники.")
+            if not (sources or reason.strip()):
+                raise ValueError("Укажите основание выбора вида результата.")
 
 
 def decision_sources(
@@ -163,7 +178,7 @@ def prepare_outcome(
     root: Path, event: Row, before: Row, *, date_basis: Mapping[str, Any] | None = None,
 ) -> Row:
     """Check all submitted references, keeping only persistent citation data."""
-    _validate(event, before)
+    _validate(event, before, is_result=("start" in event))
     checked = evidence.verify_sources(root, event["sources"], allow_originals=True)
     require_shared_sources(root, checked)
     refs = [{key: value for key, value in ref.items() if key != "href"} for ref in checked]
@@ -223,7 +238,7 @@ def outcome_events(root: Path, plan_id: str) -> dict[str, list[Row]]:
                 )
                 if set(entry) - extras not in shapes:
                     raise ValueError
-                _validate(entry, before)
+                _validate(entry, before, is_result=(kind == "result"))
                 for source in entry["sources"] + entry.get("proposalSources", []):
                     if not isinstance(source, dict):
                         raise ValueError

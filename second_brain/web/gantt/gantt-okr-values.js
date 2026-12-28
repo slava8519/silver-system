@@ -70,12 +70,28 @@ export function readinessLabel(basis) {
   switch (basis) {
     case "delivery": return uiText("Сдача подтверждена");
     case "metric": return uiText("Готовность по метрикам");
+    case "monthlyMetricInterim": return uiText("Промежуточный расчёт по месяцам");
+    case "monthlyMetricPlanned": return uiText("Запланировано по месяцам");
+    case "metricPlanned": return uiText("Ожидает замера метрики");
     case "work": return uiText("Готовность по работам");
     case "results": return uiText("Готовность по КР");
     case "workEstimate": return uiText("Оценка по работам");
     case "resultsEstimate": return uiText("Оценка по КР");
     default: return uiText("Готовность");
   }
+}
+
+export function shortQuarterLabel(value) {
+  const m = String(value || "").trim().match(/^(?!0000)(\d{4})-(Q[1-4])$/);
+  return m ? m[2] + " " + m[1] : String(value || "");
+}
+
+export function krDueSummary(row, planPeriod = "") {
+  const kind = row?.krKind || row?.outcome?.mode;
+  const suffix = shortQuarterLabel(planPeriod);
+  if (kind === "monthly_metric") return suffix ? uiText("Ежемесячно · ") + suffix : uiText("Ежемесячно");
+  if (kind === "quarterly_metric") return suffix ? uiText("Квартал · ") + suffix : uiText("Квартал");
+  return "";
 }
 
 export function childrenReadiness(progress) {

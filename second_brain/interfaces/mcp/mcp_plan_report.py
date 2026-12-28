@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from ...core import api as core
-from ...planning.api import Gantt, GanttReport, set_metric, set_outcome
+from ...planning.api import Gantt, GanttReport, set_metric
+from ...vault import api as vault_api
 from ..cli.gantt_report_cli import report_page
 from ..cli.plan_tree import outcome_page
 from . import mcp_budgets, mcp_plan_budgets
@@ -44,7 +45,7 @@ def _report(data: Row, result: str | None, objective: str | None, limit: int, of
 
 _READ = {"limit", "offset"}
 _FIELDS = {
-    "report": _READ | {"date", "snapshot_id", "result_id", "objective_id", "legacy", "metric_month"},
+    "report": _READ | {"date", "as_of", "snapshot_id", "result_id", "objective_id", "legacy", "metric_month"},
     "metrics": _READ | {"result_id", "objective_id", "as_of", "metric_month"},
     "outcomes": _READ | {"owner_key"},
     "edit_report": {"date", "revision", "cells", "legacy"},
@@ -53,7 +54,7 @@ _FIELDS = {
     "set_metric": {"revision", "result_id", "criterion_id", "owner", "points", "short_label"},
     "set_outcome": {"revision", "owner_key", "mode", "start", "due", "due_quarter", "due_month",
                     "proposed_month", "clear_proposal", "clear_deadline", "customer_decision",
-                    "completed", "confirmed_on_time", "reason", "sources"},
+                    "completed", "confirmed_on_time", "owner_confirmed", "reason", "sources"},
 }
 
 
@@ -78,17 +79,20 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
             extra["start"] = optional_str(args, "start")
         if "completed" in args:
             extra["completed"] = optional_str(args, "completed")
-        outcome = set_outcome(root, identifier, require_str(args, "owner_key"), revision=require_str(args, "revision"),
-                              mode=require_str(args, "mode"), due=optional_str(args, "due"), actor="ai",
-                              due_quarter=optional_str(args, "due_quarter"),
-                              due_month=optional_str(args, "due_month"),
-                              proposed_month=optional_str(args, "proposed_month"),
-                              clear_proposal=optional_bool(args, "clear_proposal", False),
-                              clear_deadline=optional_bool(args, "clear_deadline", False),
-                              customer_decision=optional_bool(args, "customer_decision", False),
-                              confirmed_on_time=optional_bool(args, "confirmed_on_time", False),
-                              reason=optional_str(args, "reason") or "", sources=args.get("sources"),
-                              **extra)
+        outcome = vault_api.gantt_outcome(
+            root, identifier, require_str(args, "owner_key"), revision=require_str(args, "revision"),
+            mode=require_str(args, "mode"), due=optional_str(args, "due"), actor="ai",
+            due_quarter=optional_str(args, "due_quarter"),
+            due_month=optional_str(args, "due_month"),
+            proposed_month=optional_str(args, "proposed_month"),
+            clear_proposal=optional_bool(args, "clear_proposal", False),
+            clear_deadline=optional_bool(args, "clear_deadline", False),
+            customer_decision=optional_bool(args, "customer_decision", False),
+            confirmed_on_time=optional_bool(args, "confirmed_on_time", False),
+            owner_confirmed=optional_bool(args, "owner_confirmed", False),
+            reason=optional_str(args, "reason") or "", sources=args.get("sources"),
+            interface="mcp", **extra,
+        )
         return {key: outcome[key] for key in ("id", "ownerKey", "revision", "changed")}
     metric_month = optional_str(args, "metric_month")
     if action == "metrics":
@@ -108,7 +112,11 @@ def execute(root: Path, args: Row, action: str, *, limit: int, offset: int, budg
         snapshot_id = optional_str(args, "snapshot_id")
         if snapshot_id is not None and metric_month is not None:
             raise ValueError("Снимок сохраняет исходный период измерения.")
-        data = service.view(identifier, optional_str(args, "date"), snapshot_id=snapshot_id)
+        day_arg = optional_str(args, "date")
+        as_of_arg = optional_str(args, "as_of")
+        if day_arg is not None and as_of_arg is not None and day_arg != as_of_arg:
+            raise ValueError("Specify either 'date' or 'as_of', not differing values.")
+        data = service.view(identifier, day_arg if day_arg is not None else as_of_arg, snapshot_id=snapshot_id)
         return _report(data, result, objective, limit, offset, budget, compact)
     day, revision = require_str(args, "date"), require_str(args, "revision")
     if action == "edit_report":

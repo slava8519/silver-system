@@ -174,6 +174,10 @@ class OpsCascadeUndoTests(unittest.TestCase):
             "Закрытие стендов ЕКЦ", objective_id=goal["id"],
             task_ids=[t1["id"], t2["id"], t3["id"]],
         )
+        planning.set_outcome(
+            self.root, plan["id"], "result/" + kr["id"], mode="deadline",
+            actor="manual", revision=plan_svc.view(plan["id"])["revision"],
+        )
         okr_links.set_connection(
             kr_svc, kr["id"], proj["id"], kind="project", present=True, revision=kr_svc.show(kr["id"])["revision"],
         )

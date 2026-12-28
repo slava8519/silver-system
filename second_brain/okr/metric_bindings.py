@@ -7,10 +7,15 @@ the authority for measurements and the milestone for all calendar dates.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from ..core import state_store, storage
 from .okr_core import parse_number
+
+
+def binding_weight(binding: Mapping[str, Any]) -> str | None:
+    """Objective-level bindings are contextual indicators with weight 0."""
+    return "0" if binding.get("owner") == "objective" else None
 
 
 def _identifier(value: object) -> bool:

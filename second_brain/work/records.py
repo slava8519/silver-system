@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -12,8 +13,11 @@ import uuid
 from ..catalog import api as search_index
 from ..core import plan_transaction, state_store, storage
 from ..core.types import (
+    PLAN_END_FIELD,
     PLAN_PERIOD_FIELD,
     PLAN_SCALARS,
+    PLAN_START_FIELD,
+    PLAN_STATUS_FIELD,
     Record,
     project_status_group,
     task_terminal_state,
@@ -33,6 +37,8 @@ from .plan_core import (
 
 
 _PERIOD_RE = re.compile(r"(?!0000)(\d{4})-Q([1-4])")
+_ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+PLAN_STATUSES = ("draft", "active")
 
 
 def validate_period(value: object) -> str | None:
@@ -41,6 +47,38 @@ def validate_period(value: object) -> str | None:
     if not isinstance(value, str) or not _PERIOD_RE.fullmatch(value):
         raise ValueError("Укажите период плана в формате ГГГГ-Q1..Q4, например 2027-Q1.")
     return value
+
+
+def validate_plan_status(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in PLAN_STATUSES:
+        raise ValueError("Укажите статус плана: draft или active.")
+    return value
+
+
+def _validate_plan_date(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+        raise ValueError(f"Укажите {label} плана в формате ГГГГ-ММ-ДД.")
+    try:
+        date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError("Укажите существующую календарную дату.") from error
+    return value
+
+
+def validate_plan_bounds(
+    start: object, end: object, period: object = None,
+) -> tuple[str | None, str | None]:
+    if period is not None:
+        validate_period(period)
+    clean_start = _validate_plan_date(start, "дату начала")
+    clean_end = _validate_plan_date(end, "дату окончания")
+    if clean_start is not None and clean_end is not None and clean_start > clean_end:
+        raise ValueError("Дата начала плана не может быть позже даты окончания.")
+    return clean_start, clean_end
 
 
 class PlanCards:
@@ -190,10 +228,28 @@ class PlanCards:
             if closed is not None and PLAN_PERIOD_FIELD in closed
             else record.get(PLAN_PERIOD_FIELD)
         )
+        start_raw = (
+            closed.get(PLAN_START_FIELD)
+            if closed is not None and PLAN_START_FIELD in closed
+            else record.get(PLAN_START_FIELD)
+        )
+        end_raw = (
+            closed.get(PLAN_END_FIELD)
+            if closed is not None and PLAN_END_FIELD in closed
+            else record.get(PLAN_END_FIELD)
+        )
         period = validate_period(period_raw)
-        extra = {PLAN_PERIOD_FIELD: period} if period is not None else {}
+        start, end = validate_plan_bounds(start_raw, end_raw, period)
+        extra: dict[str, Any] = {}
+        if period is not None:
+            extra[PLAN_PERIOD_FIELD] = period
+        if start is not None:
+            extra[PLAN_START_FIELD] = start
+        if end is not None:
+            extra[PLAN_END_FIELD] = end
         if closed is None:
-            return {**result, "status": "active", "closedAt": None, **extra}
+            status = "draft" if record.get(PLAN_STATUS_FIELD) == "draft" else "active"
+            return {**result, "status": status, "closedAt": None, **extra}
         return {**result, "title": closed["title"], "status": "closed", "closedAt": closed["closedAt"], **extra,
                 **({"archiveDates": closed["archiveDates"]} if "archiveDates" in closed else {})}
 
@@ -228,7 +284,7 @@ class PlanStore(PlanCards):
                     members = [row["id"] for row in frozen_rows(record, closed)]
                 else:
                     continue
-                summary = self.summary(path, record) if closed is None else self.plan_summary(path, record, closed)
+                summary = self.plan_summary(path, record, closed)
                 memberships.append((summary, members))
         yield from memberships
 
@@ -325,8 +381,27 @@ class PlanStore(PlanCards):
             values["task_kind"] = kind
         return self._create("task", title, values, request_id)
 
-    def create_plan(self, title: str, *, period: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-        options = {PLAN_PERIOD_FIELD: validate_period(period)} if period is not None else {}
+    def create_plan(
+        self,
+        title: str,
+        *,
+        period: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        status: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        options: dict[str, str | None] = {}
+        if period is not None:
+            options[PLAN_PERIOD_FIELD] = validate_period(period)
+        clean_start, clean_end = validate_plan_bounds(start, end, period)
+        if clean_start is not None:
+            options[PLAN_START_FIELD] = clean_start
+        if clean_end is not None:
+            options[PLAN_END_FIELD] = clean_end
+        clean_status = validate_plan_status(status)
+        if clean_status is not None:
+            options[PLAN_STATUS_FIELD] = clean_status
         return self._create("plan", title, options, request_id)
 
     def prepare_create(
@@ -335,6 +410,14 @@ class PlanStore(PlanCards):
         """Validate and prepare bytes for a new task or plan under the caller's write lock."""
         if not isinstance(title, str) or not title.strip() or title.splitlines() != [title] or "\0" in title:
             raise ValueError("Укажите название карточки в одну строку.")
+        if kind == "plan":
+            validate_period(options.get(PLAN_PERIOD_FIELD))
+            validate_plan_bounds(
+                options.get(PLAN_START_FIELD),
+                options.get(PLAN_END_FIELD),
+                options.get(PLAN_PERIOD_FIELD),
+            )
+            validate_plan_status(options.get(PLAN_STATUS_FIELD))
         fields: dict[str, Any] = {"type": kind, "schema_version": 1, "title": title}
         fields.update({k: v for k, v in options.items() if v is not None})
         if request_id is None:

@@ -1,6 +1,8 @@
 import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
-import {actionDialog, resultLink, taskPicker} from "./gantt-okr-forms.js";
+import {actionDialog, openKrForm, resultLink, taskPicker} from "./gantt-okr-forms.js";
+export {openKrForm};
+export {draftModeBadge, draftToggleControl, isDraftShowMode, quarterMonths, readDraftParam, withDraftParam} from "./draft-mode.js";
 
 export function planScopeLabel(exclusion) {
   return exclusion ? uiText("Вне расчёта · ") + exclusion.reason : "";
@@ -135,8 +137,9 @@ function membershipFields(ui, form, plan, row) {
     try {
       const data = await api("plans");
       if (request !== version || !form.isConnected) return;
-      plans = data.items.filter(item => item.id !== plan.id && item.status === "active");
-      choices(plans, plans.length ? uiText("Выбрать план") : uiText("Других активных планов нет"));
+      plans = data.items.filter(item => item.id !== plan.id && (item.status === "active" || item.status === "draft"))
+        .map(item => item.status === "draft" ? {...item, title: item.title + " (" + uiText("черновик") + ")"} : item);
+      choices(plans, plans.length ? uiText("Выбрать план") : uiText("Других планов нет"));
     } catch (error) {
       if (request === version && form.isConnected) hint.replaceChildren(ui.notice(error.message));
     }

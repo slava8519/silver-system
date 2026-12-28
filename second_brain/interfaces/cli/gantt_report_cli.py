@@ -35,17 +35,53 @@ def add_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     parser.set_defaults(planning=True)
 
 
+def _small_reading(reading: Row | None) -> Row | None:
+    if not reading:
+        return None
+    fields = ("value", "date", "displayNote", "numerator", "denominator")
+    return {k: reading[k] for k in fields if k in reading and reading[k] is not None}
+
+
+def _small_trend_point(point: Row) -> Row:
+    fields = ("month", "value", "date", "met", "displayNote", "unavailable")
+    return {k: point[k] for k in fields if k in point and point[k] is not None}
+
+
 def _small_metric(metric: Row) -> Row:
-    reading = metric["measurement"]
-    return {**{k: metric[k] for k in ("id", "resultId", "title", "kind", "operator", "unit", "target", "acceptedOn",
-            "period", "mode", "status", "window", "ratio", "met", "confirmedMet", "confirmedWindow") if metric.get(k) is not None},
-            "measurement": {k: reading[k] for k in ("value", "date")} if reading else None}
+    keys = ("id", "resultId", "title", "shortLabel", "kind", "operator", "unit", "target", "acceptedOn",
+            "period", "mode", "status", "window", "ratio", "proportional", "met", "confirmedMet", "confirmedWindow")
+    out: Row = {k: metric[k] for k in keys if metric.get(k) is not None}
+    out["measurement"] = _small_reading(metric.get("measurement"))
+    if "trend" in metric and metric["trend"] is not None:
+        out["trend"] = [_small_trend_point(p) for p in metric["trend"]]
+    return out
+
+
+def _small_month_series(series: list[Row]) -> list[Row]:
+    crit_keys = ("id", "title", "shortLabel", "kind", "unit", "operator", "target", "baseTarget",
+                 "hasMonthOverride", "weight", "ratio", "proportional", "state", "met", "score", "acceptedOn")
+    out: list[Row] = []
+    for entry in series:
+        criteria: list[Row] = []
+        for crit in entry.get("criteria") or ():
+            item: Row = {k: crit[k] for k in crit_keys if k in crit}
+            if "measurement" in crit:
+                item["measurement"] = _small_reading(crit["measurement"])
+            if "resolution" in crit:
+                res = crit["resolution"]
+                item["resolution"] = {k: res[k] for k in ("status", "date") if k in res} if res else None
+            criteria.append(item)
+        row: Row = {k: entry[k] for k in ("month", "state", "monthScore", "closed", "needsReview") if k in entry}
+        row["criteria"] = criteria
+        out.append(row)
+    return out
 
 
 def _small_row(row: Row) -> Row:
     # Do not backfill readiness or acceptance into snapshots predating those fields.
-    fields: tuple[str, ...] = ("id", "title", "readiness", "hasEstimates", "readinessBasis", "awaitingAcceptance", "outcome")
-    fields += ("workReadiness", "workEstimated", "composition", "deliveryMonth", "deliveryStatus", "planned")
+    fields: tuple[str, ...] = ("id", "title", "status", "krKind", "layoutBand", "weight",
+                               "readiness", "hasEstimates", "readinessBasis", "awaitingAcceptance", "outcome")
+    fields += ("workReadiness", "workEstimated", "composition", "deliveryMonth", "deliveryStatus", "planned", "closedMonths")
     brief = {key: row[key] for key in fields if key in row}
     for key in ("summary", "escalation"):
         if key in row:
@@ -53,7 +89,11 @@ def _small_row(row: Row) -> Row:
     if row.get("outcome") and "workReadiness" in row:
         brief["outcome"] = {k: v for k, v in row["outcome"].items()
                             if k not in ("sources", "proposalSources", "customerDecision", "history")}
-    return {**brief, "metrics": [_small_metric(metric) for metric in row["metrics"]]}
+    if "monthSeries" in row and row["monthSeries"] is not None:
+        brief["monthSeries"] = _small_month_series(row["monthSeries"])
+    if "quarterMetrics" in row and row["quarterMetrics"] is not None:
+        brief["quarterMetrics"] = [_small_metric(m) for m in row["quarterMetrics"]]
+    return {**brief, "metrics": [_small_metric(metric) for metric in row.get("metrics", ())]}
 
 
 def _small_result(result: Row) -> Row:

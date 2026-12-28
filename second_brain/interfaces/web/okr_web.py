@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from ...core import api as core
 from ...core import archive_reader, citations
-from ...okr.api import KeyResults
+from ...okr.api import KeyResults, Progress, parse_number
+from ...vault import api as vault_api
 
 
 def periods(root: Path) -> dict[str, Any]:
@@ -62,15 +64,16 @@ def source_page(root: Path, action: str, data: Mapping[str, Any]) -> dict[str, A
 
 
 def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool = False) -> dict[str, Any]:
-    from ...okr.api import Progress
     common = {"id", "revision"}
     kr = KeyResults(root)
     if action == "rename":
-        from ...okr.api import rename
-        _fields(data, common | {"title", "kind"}, ("resultId",))
-        return rename(
-            kr, data["id"], kind=data["kind"], title=data["title"], revision=data["revision"],
-            result_id=data.get("resultId"), actor="manual",
+        _fields(data, common | {"title", "kind"}, ("resultId", "syncFilename"))
+        sync_fn = data.get("syncFilename", False)
+        if type(sync_fn) is not bool:
+            raise ValueError("Проверьте поля операции и версию карточки.")
+        return vault_api.okr_rename(
+            root, data["id"], kind=data["kind"], title=data["title"], revision=data["revision"],
+            result_id=data.get("resultId"), actor="manual", sync_filename=sync_fn, interface="web",
         )
     if action == "initiative":
         from ...okr.api import create_initiative
@@ -80,19 +83,44 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
             request_id=data["requestId"], project=data.get("projectId"),
         )
     if action == "criterion":
-        optional = ("unit", "operator", "target", "primary", "baseline", "weight", "period", "mode", "ratio", "source", "reason")
+        direct = ("unit", "operator", "target", "primary", "baseline", "weight", "period", "mode", "ratio", "proportional", "source", "reason")
+        optional = (*direct, "monthlyTargets", "shortLabel")
         _fields(data, common | {"title", "kind", "requestId"}, optional)
+        kwargs: dict[str, Any] = {k: data[k] for k in direct if k in data}
+        if "monthlyTargets" in data:
+            kwargs["monthly_targets"] = data["monthlyTargets"]
+        if "shortLabel" in data:
+            kwargs["short_label"] = data["shortLabel"]
         return kr.add_criterion(
             data["id"], title=data["title"], kind=data["kind"], revision=data["revision"],
-            request_id=data["requestId"], actor="manual", **{k: data[k] for k in optional if k in data},
+            request_id=data["requestId"], actor="manual", **kwargs,
         )
     if action == "criterion-target":
-        change_fields = ("unit", "period", "mode", "ratio", "source", "reason")
-        _fields(data, common | {"criterionId", "target", "operator"}, change_fields)
-        return kr.set_criterion_target(
+        direct_t = ("unit", "period", "mode", "ratio", "proportional", "source", "reason")
+        optional_t = (*direct_t, "monthlyTargets", "clearMonthTargets", "shortLabel", "weight")
+        _fields(data, common | {"criterionId", "target", "operator"}, optional_t)
+        if "weight" in data and data["weight"] is not None:
+            if type(data["weight"]) is bool:
+                raise ValueError("Вес критерия должен быть от 0 до 1.")
+            w_dec = Decimal(parse_number(data["weight"]))
+            if not 0 <= w_dec <= 1:
+                raise ValueError("Вес критерия должен быть от 0 до 1.")
+        t_kwargs: dict[str, Any] = {k: data[k] for k in direct_t if k in data}
+        if "monthlyTargets" in data:
+            t_kwargs["monthly_targets"] = data["monthlyTargets"]
+        if "clearMonthTargets" in data:
+            t_kwargs["clear_month_targets"] = data["clearMonthTargets"]
+        if "shortLabel" in data:
+            t_kwargs["short_label"] = data["shortLabel"]
+        updated = kr.set_criterion_target(
             data["id"], data["criterionId"], operator=data["operator"], target=data["target"], revision=data["revision"],
-            actor="manual", **{k: data[k] for k in change_fields if k in data},
+            actor="manual", **t_kwargs,
         )
+        if "weight" in data:
+            return kr.set_criterion_weight(
+                data["id"], data["criterionId"], weight=data["weight"], revision=updated["revision"],
+            )
+        return updated
     if action == "criterion-weight":
         _fields(data, common | {"criterionId", "weight"})
         return kr.set_criterion_weight(
@@ -114,13 +142,13 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
             raise ValueError("Проверьте поля операции и версию карточки.")
         span = data["literalSpan"] if "literalSpan" in data else data.get("literal_span")
         if action == "observe":
-            _fields(data, required | {"criterionId"}, ("baseline", "literalSpan", "literal_span"))
+            _fields(data, required | {"criterionId"}, ("baseline", "literalSpan", "literal_span", "displayNote"))
             return kr.observe_criterion(
                 data["id"], data["criterionId"], baseline=data.get("baseline", False),
-                literal_span=span, **{k: data[k] for k in fields},
+                literal_span=span, display_note=data.get("displayNote"), **{k: data[k] for k in fields},
             )
-        _fields(data, required, ("literalSpan", "literal_span"))
-        return kr.measure(data["id"], literal_span=span, **{k: data[k] for k in fields})
+        _fields(data, required, ("literalSpan", "literal_span", "displayNote"))
+        return kr.measure(data["id"], literal_span=span, display_note=data.get("displayNote"), **{k: data[k] for k in fields})
     if action == "weight":
         _fields(data, common | {"weight"}, ("taskId",))
         return Progress(root).set_weight(
@@ -148,10 +176,10 @@ def write(root: Path, action: str, data: Mapping[str, Any], *, gantt_view: bool 
                 raise core.ConflictError("Карточка КР или её план больше недоступны. Обновите карточку.") from error
             if plan_id != data["expectedPlanId"] or data["id"] not in membership(result["body"], root=root, record=result)[0]:
                 raise core.ConflictError("План или состав инициатив КР изменился. Обновите карточку.")
-        return Progress(root).set_readiness(
-            data["id"], value=data["value"], date=data["date"], kind=data["kind"],
+        return vault_api.task_readiness(
+            root, data["id"], value=data["value"], date=data["date"], kind=data["kind"],
             revision=data["revision"], actor="manual", reason=data.get("reason"),
             source=data.get("source"), sources=data.get("sources"), work_event_id=work_event_id,
             owner_confirmed=data.get("ownerConfirmed", False),
-            count=data.get("count"), from_gantt=gantt_view,
+            count=data.get("count"), from_gantt=gantt_view, interface="web",
         )

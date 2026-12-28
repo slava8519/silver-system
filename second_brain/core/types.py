@@ -39,7 +39,16 @@ GROUP_KINDS = ("company", "division", "department", "team", "group")
 TASK_SCALARS = ("project", "task_kind", "start", "baseline", "forecast", "completed", "gantt_reviewed", "resolution")
 CYCLE_SEAL = "brain_cycle_snapshot"
 PLAN_PERIOD_FIELD = "period"
-PLAN_SCALARS: tuple[str, ...] = (CYCLE_SEAL, PLAN_PERIOD_FIELD)
+PLAN_STATUS_FIELD = "status"
+PLAN_START_FIELD = "start"
+PLAN_END_FIELD = "end"
+PLAN_SCALARS: tuple[str, ...] = (
+    CYCLE_SEAL,
+    PLAN_PERIOD_FIELD,
+    PLAN_STATUS_FIELD,
+    PLAN_START_FIELD,
+    PLAN_END_FIELD,
+)
 KR_FIELDS = ("objective", "objective_id", "unit", "target")
 
 ReasonCode = Literal[
@@ -399,6 +408,9 @@ class Record(_RecordRequired, total=False):
     objective_id: str
     unit: str | None
     target: str | None
+    period: str
+    start: str
+    end: str
 
 
 class DirectionRecord(Record, total=False):
@@ -414,7 +426,6 @@ class ProjectRecord(Record, total=False):
 class TaskRecord(Record, total=False):
     project: str
     task_kind: Literal["task", "milestone"]
-    start: str
     baseline: str
     forecast: str
     completed: str
@@ -440,6 +451,8 @@ class StateDocument(_StateDocumentRequired, total=False):
     includedProjects: list[dict[str, Any]]
     projectChanges: list[dict[str, Any]]
     closedSnapshot: dict[str, Any]
+    baselineComposition: dict[str, Any]
+    planOrder: dict[str, Any]
     contextProjects: list[dict[str, Any]]
     weights: dict[str, dict[str, str]]
     measurements: list[dict[str, Any]]

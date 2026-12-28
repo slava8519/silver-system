@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, Inexact, localcontext
 import hashlib
 import json
@@ -549,8 +550,15 @@ def enrich_frozen_contributions(items: Sequence[Mapping[str, Any]], structure: M
             progress["contributions"] = goal_progress(goal["results"])["contributions"]
 
 
-def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) -> None:
+def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any], *, as_of: str | None = None) -> None:
     """Add one readiness per physical task and compute the two levels of edges once."""
+    today = date.today().isoformat()
+    if as_of is not None:
+        if not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
+        cutoff = min(as_of, today)
+    else:
+        cutoff = today
     missing = [task for task in view["items"] if "readiness" not in task]
     if missing:
         task_readings(root, missing)
@@ -573,7 +581,6 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
         results = goal["results"]
         if goal["id"] in departed:
             goal["normalizeResultWeights"] = True
-        goal_metrics: list[dict[str, Any]] = []
         for result in results:
             excluded = excluded_tasks.intersection(result["taskIds"])
             normalize = result.get("normalizeTaskWeights", False)
@@ -587,11 +594,8 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
                 result.setdefault("exclusion", {"kind": "children", "id": result["id"],
                                                 "reason": "Все инициативы исключены из расчёта"})
             result["workProgress"] = {k: result["progress"][k] for k in ("value", "hasEstimates")}
-            own, delegated = owned_criteria(result, on_goal)
-            if not (result.get("outcome") or {}).get("proposalOnly"):
-                apply_result_readiness(result, own, "work")
-            if not result.get("exclusion"):
-                goal_metrics.extend(delegated)
+            own, _ = owned_criteria(result, on_goal)
+            apply_result_readiness(result, own, "work", plan=view, cutoff=cutoff, root=root)
         excluded = {kr["id"] for kr in results if kr.get("exclusion")}
         # Keep the work rollup independent of acceptance or metric-based scoring at either level.
         work = goal_progress([{**r, "progress": r["workProgress"]} for r in results], excluded,
@@ -602,7 +606,7 @@ def enrich_board(root: Path, view: dict[str, Any], structure: dict[str, Any]) ->
             goal["progress"] = retained_progress(goal_progress(results))
             goal.setdefault("exclusion", {"kind": "children", "id": goal["id"],
                                          "reason": "Все ключевые результаты исключены из расчёта"})
-        apply_result_readiness(goal, goal_metrics, "results")
+        apply_result_readiness(goal, [], "results", plan=view, cutoff=cutoff, root=root)
     included = [goal for goal in structure["objectives"] if not goal.get("exclusion")]
     structure["progress"] = mean_progress(included)
     if len(included) < len(structure["objectives"]):

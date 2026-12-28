@@ -130,7 +130,8 @@ class CriteriaTests(unittest.TestCase):
         self.assertEqual(pair["resolution"]["date"], "2026-11-21")
         self.assertEqual(pair["resolution"]["changedAt"], accepted["criteria"][0]["resolution"]["changedAt"])
         self.assertEqual(pair["resolution"]["source"]["path"], proof["path"])
-        self.assertIsNone(pair["resultReadiness"])
+        # Numeric criterion classifies KR as quarterly_metric with accepted resolution readiness "100".
+        self.assertEqual(pair["resultReadiness"], "100")
         (self.root / proof["path"]).unlink()
         second = progress_page(self.service, self.plan["id"], result_id=row["id"], details="criteria",
                                limit=1, offset=first["nextOffset"])

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from pathlib import Path
 from typing import Any, Mapping
 import uuid
@@ -74,12 +76,49 @@ def _receipt(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any
             "revision": record["revision"], "titleLine": record["field_lines"]["title"]}
 
 
-def rename(
-    service: ResultService, identifier: str, *, kind: str, title: str, revision: str, result_id: str | None = None,
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _rename_fingerprint(
+    *,
+    kind: str,
+    target_id: str,
+    title: str,
+    revision: str,
+    result_id: str | None,
+    actor: str,
+    sync_filename: bool,
+) -> str:
+    payload = {
+        "command": "okr.rename",
+        "kind": kind,
+        "targetId": target_id,
+        "title": title,
+        "revision": revision,
+        "resultId": result_id,
+        "actor": actor,
+        "syncFilename": sync_filename,
+    }
+    return _sha256_bytes(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def prepare_rename(
+    service: ResultService,
+    identifier: str,
+    *,
+    kind: str,
+    title: str,
+    revision: str,
+    result_id: str | None = None,
     actor: str = "manual",
+    sync_filename: bool = False,
 ) -> dict[str, Any]:
+    """Validate and stage an OKR card wording rename under caller's write_lock without writing to disk."""
     if actor not in ("manual", "ai"):
         raise ValueError("Укажите автора изменения формулировки.")
+    if type(sync_filename) is not bool:
+        raise ValueError("Параметр sync_filename должен быть логическим значением.")
     title = require_line(title, "новую формулировку")
     valid_revision(revision)
     with storage.write_lock(service.root):
@@ -100,9 +139,41 @@ def rename(
             path, original, record, header = service.planning.find("task", identifier)
         else:
             raise ValueError("Выберите цель, КР или инициативу.")
+        fp = _rename_fingerprint(
+            kind=kind,
+            target_id=record["id"],
+            title=title,
+            revision=revision,
+            result_id=result_id,
+            actor=actor,
+            sync_filename=sync_filename,
+        )
         old = record["title"]
+        if sync_filename and revision != record["revision"]:
+            raise storage.ConflictError("Формулировка или карточка изменилась. Перечитайте её.")
         if old == title:
-            return _receipt(service.root, path, record)
+            receipt = _receipt(service.root, path, record)
+            if sync_filename:
+                receipt["syncFilenameRequested"] = True
+            return {
+                "tx_ops": [],
+                "entries": [],
+                "guards": [],
+                "target_kind": kind,
+                "target_id": record["id"],
+                "summary": {
+                    "action": "okr.rename",
+                    "kind": kind,
+                    "targetTitle": title,
+                    "oldTitle": old,
+                    "actor": actor,
+                    "syncFilename": sync_filename,
+                    "updatedPaths": [],
+                    "entryCount": 0,
+                },
+                "result": receipt,
+                "request_fingerprint": fp,
+            }
         if revision != record["revision"]:
             raise storage.ConflictError("Формулировка или карточка изменилась. Перечитайте её.")
         newline = storage.markdown_newline(record["body"], header)
@@ -122,8 +193,76 @@ def rename(
         updated = storage.patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage.parse_record(path, updated, kinds=(kind,))
         state_store.apply_revision(service.root, saved, state_bytes=s_after)
-        plan_transaction.publish(service.root, [(path, original, updated), (s_path, s_before, s_after, path)])
-        return _receipt(service.root, path, saved)
+        path_rel = path.relative_to(service.root).as_posix()
+        s_rel = s_path.relative_to(service.root).as_posix()
+        tx_ops: list[tuple[Any, ...]] = [(path, original, updated), (s_path, s_before, s_after, path)]
+        entries = [
+            {
+                "rel_path": path_rel,
+                "record_kind": kind,
+                "record_id": record["id"],
+                "action": "update",
+                "before_bytes": original,
+                "after_bytes": updated,
+                "paired_path": None,
+            },
+            {
+                "rel_path": s_rel,
+                "record_kind": kind,
+                "record_id": record["id"],
+                "action": "create" if s_before is None else "update",
+                "before_bytes": s_before,
+                "after_bytes": s_after,
+                "paired_path": path_rel,
+            },
+        ]
+        guards = [
+            {
+                "guard_type": "file_sha256",
+                "target_kind": kind,
+                "target_id": record["id"],
+                "rel_path": rel,
+                "expected": {"sha256": _sha256_bytes(after_bytes), "byteLen": len(after_bytes)},
+            }
+            for rel, after_bytes in ((path_rel, updated), (s_rel, s_after))
+        ]
+        receipt = _receipt(service.root, path, saved)
+        if sync_filename:
+            receipt["syncFilenameRequested"] = True
+        return {
+            "tx_ops": tx_ops,
+            "entries": entries,
+            "guards": guards,
+            "target_kind": kind,
+            "target_id": record["id"],
+            "summary": {
+                "action": "okr.rename",
+                "kind": kind,
+                "targetTitle": title,
+                "oldTitle": old,
+                "actor": actor,
+                "syncFilename": sync_filename,
+                "updatedPaths": [path_rel, s_rel],
+                "entryCount": len(entries),
+            },
+            "result": receipt,
+            "request_fingerprint": fp,
+        }
+
+
+def rename(
+    service: ResultService, identifier: str, *, kind: str, title: str, revision: str, result_id: str | None = None,
+    actor: str = "manual", sync_filename: bool = False,
+) -> dict[str, Any]:
+    with storage.write_lock(service.root):
+        prepared = prepare_rename(
+            service, identifier, kind=kind, title=title, revision=revision,
+            result_id=result_id, actor=actor, sync_filename=sync_filename,
+        )
+        tx_ops = prepared["tx_ops"]
+        if tx_ops:
+            storage.publish_transaction(service.root, tx_ops)
+        return dict(prepared["result"])
 
 
 def create_initiative(

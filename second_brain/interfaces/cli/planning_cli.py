@@ -143,6 +143,41 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         parser.add_argument("title")
         parser.add_argument("--request-id", help="устойчивый ключ одного запроса на создание")
     plan.add_argument("--period", help="период плана в формате YYYY-Q[1-4]")
+    plan.add_argument("--start", metavar="YYYY-MM-DD", help="дата начала периода плана")
+    plan.add_argument("--end", metavar="YYYY-MM-DD", help="дата окончания периода плана")
+    plan.add_argument("--status", choices=("draft", "active"), default=None, help="статус нового плана")
+
+    activate = commands.add_parser("plan-activate", help="утвердить черновик плана и зафиксировать исходный состав")
+    activate.add_argument("plan_id")
+    activate.add_argument("--revision", required=True, help="прочитанная ревизия черновика плана")
+    activate.add_argument("--request-id", required=True, help="устойчивый ключ запроса на активацию")
+    activate.add_argument("--as-of", metavar="YYYY-MM-DD", help="дата активации в формате YYYY-MM-DD")
+
+    rename_plan_p = commands.add_parser("plan-rename", help="переименовать черновой или активный план")
+    rename_plan_p.add_argument("plan_id")
+    rename_plan_p.add_argument("--title", required=True, help="новое название плана")
+    rename_plan_p.add_argument("--period", help="новый период плана YYYY-Q[1-4]")
+    rename_plan_p.add_argument("--revision", help="прочитанная ревизия плана")
+    rename_plan_p.add_argument("--sync-filename", action="store_true", help="переименовать файл карточки плана и обновить ссылки")
+    plan_changes.preview_options(rename_plan_p)
+
+    delete_plan_p = commands.add_parser("plan-delete", help="удалить или архивировать черновик или пустой открытый план")
+    delete_plan_p.add_argument("plan_id")
+    delete_plan_p.add_argument("--revision", required=True, help="прочитанная ревизия плана")
+    delete_plan_p.add_argument("--archive", action="store_true", help="переместить план в Archive/ вместо удаления")
+    plan_changes.preview_options(delete_plan_p)
+
+    carryover_p = commands.add_parser("plan-carryover", help="перенести выбранные цели, КР и незавершённые задачи в следующий квартал")
+    carryover_p.add_argument("source_plan_id")
+    carryover_p.add_argument("--period", required=True, metavar="YYYY-Q[1-4]", help="целевой период нового или чернового плана")
+    carry_target = carryover_p.add_mutually_exclusive_group(required=True)
+    carry_target.add_argument("--title", help="название нового чернового плана")
+    carry_target.add_argument("--target-plan", metavar="ID", help="существующий черновой план для переноса")
+    carryover_p.add_argument("--selection-json", metavar="PATH|-", help="JSON со списком выбранных целей, КР и задач (путь, '-' или строка JSON)")
+    carryover_p.add_argument("--exclude-status", action="append", dest="exclude_statuses", metavar="STATUS",
+                             help="дополнительный или переопределяющий статус исключаемых задач (можно повторять)")
+    carryover_p.add_argument("--request-id", help="идентификатор идемпотентности")
+    plan_changes.preview_options(carryover_p)
     task.add_argument("--project", metavar="ID")
     task.add_argument("--direction", metavar="ID")
     task.add_argument("--due", metavar="YYYY-MM-DD")
@@ -165,7 +200,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 
     tasks = commands.add_parser("task-list", help="найти задачи по названию, направлению или проекту")
     plans = commands.add_parser("plan-list", help="найти планы по названию")
-    plans.add_argument("--status", choices=("active", "closed"), help="отобрать активные или закрытые планы")
+    plans.add_argument("--status", choices=("draft", "active", "closed"), help="отобрать черновики, активные или закрытые планы")
     plans.add_argument("--include-counts", action="store_true", help="посчитать ID задач и показать крупные планы первыми")
     for parser in (tasks, plans):
         parser.add_argument("--match", default="", help="часть названия")
@@ -236,8 +271,8 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     reviewed = commands.add_parser("gantt-reviewed", help="отметить прочитанную версию ручных правок работы или плана")
     reviewed.add_argument("record_id", help="ID задачи или плана из gantt-feedback")
     reviewed.add_argument("token", help="отпечаток ручных правок из gantt-feedback")
-    for parser in (task, plan, tasks, plans, show_task, show_plan, add, move, history, row, edit, pending, reviewed,
-                   dependency, scenario, close):
+    for parser in (task, plan, activate, rename_plan_p, delete_plan_p, carryover_p, tasks, plans, show_task, show_plan, add, move,
+                   history, row, edit, pending, reviewed, dependency, scenario, close):
         parser.set_defaults(planning=True)
 
 
@@ -289,11 +324,55 @@ def _show_plan(root: Path, planning: Planning, args: Namespace) -> dict[str, Any
             "planItemsTotal": len(board["items"])}
 
 
+def _load_selection_json(raw: str | None) -> list[dict[str, Any]] | None:
+    if raw is None:
+        return None
+    text = sys.stdin.read() if raw == "-" else (
+        raw if raw.lstrip().startswith("[") else Path(raw).expanduser().read_text(encoding="utf-8")
+    )
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Укажите корректный JSON выбора переноса в --selection-json.") from exc
+    if not isinstance(parsed, list) or not all(isinstance(x, dict) for x in parsed):
+        raise ValueError("JSON выбора переноса должен быть списком целей.")
+    return [dict(x) for x in parsed]
+
+
+def _plan_lifecycle_command(root: Path, args: Namespace) -> dict[str, Any]:
+    from ...vault import api as vault
+
+    if args.command == "plan-activate":
+        return vault.plan_activate(
+            root, args.plan_id, revision=args.revision, request_id=args.request_id, as_of=args.as_of,
+            actor="ai", interface="cli",
+        )
+    if args.command == "plan-delete":
+        op = vault.archive_okr_card if args.archive else vault.delete_okr_card
+        return op(
+            root, args.plan_id, args.revision, preview=args.preview, token=args.token,
+            actor="ai", interface="cli",
+        )
+    if args.command == "plan-carryover":
+        return vault.plan_carryover(
+            root, args.source_plan_id, period=args.period, title=args.title, target_plan_id=args.target_plan,
+            selection=_load_selection_json(args.selection_json), exclude_task_statuses=args.exclude_statuses,
+            preview=args.preview, token=args.token, request_id=args.request_id, actor="ai", interface="cli",
+        )
+    period_kw: dict[str, Any] = {"period": args.period} if args.period is not None else {}
+    return vault.plan_rename(
+        root, args.plan_id, title=args.title, preview=args.preview, token=args.token,
+        revision=args.revision, sync_filename=args.sync_filename, actor="ai", interface="cli", **period_kw,
+    )
+
+
 def run(root: Path, args: Namespace) -> dict[str, Any]:
     from ...planning.api import Planning
 
     planning = Planning(root)
     command = args.command
+    if command in {"plan-activate", "plan-rename", "plan-delete", "plan-carryover"}:
+        return _plan_lifecycle_command(root, args)
     if command == "plan-remove" or (command == "plan-add" and (args.preview or args.token is not None)):
         return plan_changes.membership(root, args)
     if command in {"resolve-item", "close-cascade"}:
@@ -359,8 +438,15 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         return planning.create_task(args.title, project=args.project, direction=args.direction,
                                     due=args.due, request_id=args.request_id, kind=args.kind)
     if command == "plan-create":
-        plan = planning.create_plan(args.title, period=args.period, request_id=args.request_id)
-        return {key: plan[key] for key in ("id", "title", "path", "revision", "period") if key in plan}
+        plan = planning.create_plan(
+            args.title,
+            period=args.period,
+            start=args.start,
+            end=args.end,
+            status=args.status,
+            request_id=args.request_id,
+        )
+        return {key: plan[key] for key in ("id", "title", "path", "revision", "status", "period", "start", "end") if key in plan}
     if command in ("task-list", "plan-list"):
         rows: Iterable[dict[str, Any]]
         if command == "task-list":
@@ -392,8 +478,11 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if command in {"plan-show", "plan-close"}:
         if command == "plan-close":
             from ...planning.api import Cycles
+            from ...vault import api as vault
             cycles = Cycles(root)
-            plan = cycles.preview(args.plan_id) if args.apply is None else cycles.close(args.plan_id, args.apply)
+            plan = cycles.preview(args.plan_id) if args.apply is None else vault.plan_close(
+                root, args.plan_id, args.apply, actor="ai", interface="cli",
+            )
         else:
             plan = _show_plan(root, planning, args)
         members = (row for row in plan["items"] if args.task is None or row["id"] == args.task)

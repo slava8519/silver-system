@@ -1,11 +1,12 @@
 import {uiText} from "../shared/i18n.js";
-import {membershipButton, planScopeButton, planScopeLabel} from "./gantt-scope.js";
+import {isDraftShowMode, membershipButton, planScopeButton, planScopeLabel, readDraftParam, withDraftParam} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {cardLinks, mountTargetContextSkills} from "./gantt-detail.js";
-import {assignmentEditor, initiativeButton, linkEditor, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
+import {assignmentEditor, initiativeButton, linkEditor, openKrForm, openWeightModal, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {acceptedOn, boardURL, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, readinessLabel, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
-import {evidence} from "./gantt-okr-source.js";
-import {criterionEditor, observationEditor, readinessEditor, relationsEditor, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
+import {criterionRowActions} from "./gantt-okr-criterion-actions.js";
+import {criterionEditor, evidence, krKindClass, krTypeBadge, observationEditor, readinessEditor, relationsEditor, resolveKrKind, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
+export {krKindClass, krTypeBadge, resolveKrKind};
 
 function section(ui, title) {
   const panel = ui.node("section", "okr-detail-section");
@@ -30,6 +31,7 @@ function checkReading(ui, entry, criterion, root) {
     entry.denominator === 0 ? uiText("Нет базы для расчёта") : quantity(entry.value, entry.unit ?? criterion.unit);
   box.append(ui.node("strong", "", value), ui.node("small", "okr-sub", observationDateText(entry.date)));
   if (entry.numerator != null) box.append(ui.node("small", "okr-sub", entry.numerator + " / " + entry.denominator));
+  if (entry.displayNote && !entry.source?.unavailable) box.append(ui.node("small", "okr-sub", entry.displayNote));
   if (entry === criterion.measurement && criterion.status === "interim") box.append(ui.node("small", "okr-sub", uiText("Промежуточный замер")));
   if (entry.source) box.append(evidence(ui, root, entry.source));
   return box;
@@ -60,7 +62,7 @@ function criterionVerdict(criterion) {
   return uiText("Требует сверки");
 }
 
-function criteriaPanel(ui, card, historical, done) {
+function criteriaPanel(ui, card, historical, done, plan = null, draftShowMode = false) {
   const {node} = ui;
   const box = section(ui, uiText("Критерии и измерения"));
   const criteria = card.criteria || [];
@@ -70,37 +72,51 @@ function criteriaPanel(ui, card, historical, done) {
     for (const c of criteria) {
       const tr = body.insertRow();
       const name = node("th","",c.title); name.scope = "row";
+      if (c.shortLabel && c.shortLabel !== c.title) name.append(node("small", "okr-sub", uiText("Подпись") + ": " + c.shortLabel));
       if (c.primary) name.append(node("small", "okr-sub",uiText("Основная метрика")));
+      if (c.weight != null) name.append(node("small", "okr-sub", uiText("Вес") + " · " + fractionPercent(c.weight)));
+      if (c.proportional) name.append(node("small", "metric-proportional", uiText("Пропорционально")));
       if (c.window) name.append(node("small", "okr-sub", c.window));
       if (c.period === "month") name.append(node("small", "okr-sub",
         c.mode === "every" ? uiText("Поддерживать каждый месяц") : uiText("Достичь за один месяц")));
       if (c.period === "test") name.append(node("small", "okr-sub", uiText("По итогам теста")));
       if (c.period === "check") name.append(node("small", "okr-sub", uiText("По итогам проверки")));
+      if (c.monthlyTargets && Object.keys(c.monthlyTargets).length) {
+        name.append(node("small", "okr-sub", Object.entries(c.monthlyTargets).map(([m, v]) => m + ": " + v).join(" · ")));
+      }
+      const critActions = !historical ? criterionRowActions(ui, {plan, result: card, criterion: c, done, historical, draftShowMode}) : null;
+      if (critActions) name.append(critActions);
       tr.append(name);
       cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,{...c,status:null},card.root));
       const thresholdCell = cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
       const basis = c.targetBasis || c.definition;
       if (basis?.reason) thresholdCell.append(node("small", "okr-sub", basis.reason));
       if (basis?.source) thresholdCell.append(evidence(ui, card.root, basis.source));
-      cell(ui,tr,uiText("Последняя проверка"),checkReading(ui,c.measurement,c,card.root));
-      const needsReview = c.resolution?.status === "accepted_by_stakeholder" && !acceptedOn(c);
-      const verdict = cell(ui,tr,uiText("Итог"),node("span", needsReview ? "okr-sub" : c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
-        criterionVerdict(c)));
-      if (c.confirmedWindow) verdict.append(node("small", "okr-sub", c.confirmedWindow));
-      const decision = c.resolution;
-      if (decision?.date) verdict.append(node("small", "okr-sub", observationDateText(decision.date)));
-      if (decision?.reason) verdict.append(node("small", "okr-sub", decision.reason));
-      if (decision?.source) verdict.append(evidence(ui, card.root, decision.source));
+      if (draftShowMode) {
+        cell(ui, tr, uiText("Последняя проверка"), node("span", "okr-sub", uiText("Запланировано")));
+        cell(ui, tr, uiText("Итог"), node("span", "okr-sub", uiText("Запланировано")));
+      } else {
+        cell(ui,tr,uiText("Последняя проверка"),checkReading(ui,c.measurement,c,card.root));
+        const needsReview = c.resolution?.status === "accepted_by_stakeholder" && !acceptedOn(c);
+        const verdict = cell(ui,tr,uiText("Итог"),node("span", needsReview ? "okr-sub" : c.met === true ? "okr-met" : c.met === false ? "okr-unmet" : "okr-sub",
+          criterionVerdict(c)));
+        if (c.confirmedWindow) verdict.append(node("small", "okr-sub", c.confirmedWindow));
+        const decision = c.resolution;
+        if (decision?.date) verdict.append(node("small", "okr-sub", observationDateText(decision.date)));
+        if (decision?.reason) verdict.append(node("small", "okr-sub", decision.reason));
+        if (decision?.source) verdict.append(evidence(ui, card.root, decision.source));
+      }
     }
     box.append(t);
   } else if (!card.unit) box.append(node("p","gantt-context",historical ? uiText("В снимке нет критериев.") : uiText("Критерии пока не заданы.")));
   if (card.unit && !primaryOf(card)) {
     const legacy = node("div","okr-direct-metric");
-    legacy.append(node("strong","",uiText("Метрика КР · ") + card.unit), checkReading(ui,card.measurement,{unit:card.unit},card.root));
+    legacy.append(node("strong","",uiText("Метрика КР · ") + card.unit),
+      draftShowMode ? node("span", "okr-sub", uiText("Запланировано")) : checkReading(ui,card.measurement,{unit:card.unit},card.root));
     box.append(legacy);
   }
   if (!historical) {
-    addControls(ui,box,observationEditor(ui,card,done),criterionEditor(ui,card,done),thresholdEditor(ui,card,done));
+    addControls(ui,box,!draftShowMode && observationEditor(ui,card,done),criterionEditor(ui,card,done),thresholdEditor(ui,card,done));
     const history = node("details","okr-audit");
     const records = [];
     function past(name, rows, c, label) {
@@ -128,7 +144,7 @@ function criteriaPanel(ui, card, historical, done) {
   return box;
 }
 
-export function initiativesPanel(ui, card, rows, plan, historical, options, planURL, done, inline = false) {
+export function initiativesPanel(ui, card, rows, plan, historical, options, planURL, done, inline = false, draftShowMode = false, draftParam = null) {
   const {node, link} = ui;
   const box = section(ui,uiText("Инициативы"));
   if (inline) box.classList.add("okr-inline-panel");
@@ -137,7 +153,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
     tools.append(initiativeButton(ui, card, options.projects || [], () => done(uiText("Инициатива добавлена."), "initiatives")));
     box.append(tools);
   }
-  if (card.progress) {
+  if (card.progress && !draftShowMode) {
     const coverage = node("p","okr-coverage");
     const parts = [];
     const included = card.exclusion ? 0 : rows.filter(row => !row.exclusion).length;
@@ -162,7 +178,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
       const r = body.insertRow();
       const th = node("th"); th.scope = "row";
       if (row.missing) th.textContent = uiText("Карточка недоступна · ") + row.id;
-      else if (plan) th.append(link(row.title,planURL(plan.id,row.id),"text-link"));
+      else if (plan) th.append(link(row.title, withDraftParam(planURL(plan.id, row.id), draftParam), "text-link"));
       else th.append(cardLinks(ui,card.root)(row.title,row.path));
       const exclusion = row.exclusion || card.exclusion;
       if (exclusion) {
@@ -179,7 +195,7 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
       }
       if (row.plans?.length) {
         const plans = node("details","okr-other-plans"); plans.append(node("summary","text-link",uiText("В планах")));
-        for (const p of row.plans) plans.append(link(planName(p),planURL(p.id,row.id),"text-link"));
+        for (const p of row.plans) plans.append(link(planName(p), withDraftParam(planURL(p.id, row.id), draftParam), "text-link"));
         th.append(plans);
       }
       r.append(th);
@@ -188,25 +204,35 @@ export function initiativesPanel(ui, card, rows, plan, historical, options, plan
       for (const note of [weight.baseNote, weight.precisionNote]) {
         if (note) weightCell.append(node("small","okr-sub",note));
       }
-      const state = row.readiness;
-      const actual = cell(ui,r,uiText("Готовность"),readiness(state));
-      if (state) {
-        actual.append(node("small","okr-sub",(state.kind === "estimate" ? uiText("Оценка") : uiText("Факт")) + " · " + observationDateText(state.date)));
-        if (state.reason) {
-          const note = node("details","okr-proof"); note.append(node("summary","text-link",uiText("Основание")),node("p","",state.reason));
-          actual.append(note);
+      if (draftShowMode) {
+        cell(ui, r, uiText("Готовность"), uiText("Запланировано"));
+        cell(ui, r, column, "—");
+      } else {
+        const state = row.readiness;
+        const actual = cell(ui,r,uiText("Готовность"),readiness(state));
+        if (state) {
+          actual.append(node("small","okr-sub",(state.kind === "estimate" ? uiText("Оценка") : uiText("Факт")) + " · " + observationDateText(state.date)));
+          if (state.reason) {
+            const note = node("details","okr-proof"); note.append(node("summary","text-link",uiText("Основание")),node("p","",state.reason));
+            actual.append(note);
+          }
+          if (state.source) actual.append(evidence(ui,card.root,state.source));
         }
-        if (state.source) actual.append(evidence(ui,card.root,state.source));
+        cell(ui,r,column,contributionPoints(card.progress,row.id));
       }
-      cell(ui,r,column,contributionPoints(card.progress,row.id));
     }
     box.append(t);
   } else box.append(node("p","gantt-context",uiText("Связанных инициатив пока нет.")));
   if (!historical) {
     const tasks = options.tasks || [];
     const linkTask = linkEditor(ui,card,tasks,() => done(uiText("Инициатива привязана."),"initiatives"));
-    addControls(ui, box, linkTask, (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),
-      !inline && readinessEditor(ui,rows,done,card.id,plan?.id,card.title), !inline && relationsEditor(ui,card,rows,options,done));
+    const allocBtn = rows.some(r => !r.missing) ? ui.button(uiText("Веса инициатив"), "button button-secondary", e => openWeightModal(ui, {
+      scope: "key_result", ownerId: card.id, title: card.title, revision: card.revision, trigger: e.currentTarget,
+      items: rows.filter(r => !r.missing).map(r => ({id: r.id, title: r.title, weight: card.taskWeights?.[r.id] ?? 0})),
+      onSaved: () => done(uiText("Веса инициатив сохранены."), "initiatives"),
+    })) : null;
+    addControls(ui, box, linkTask, allocBtn, (card.objectiveId || rows.length) && weightEditor(ui,card,rows,done),
+      !inline && !draftShowMode && readinessEditor(ui,rows,done,card.id,plan?.id,card.title), !inline && relationsEditor(ui,card,rows,options,done));
   }
   return box;
 }
@@ -237,18 +263,36 @@ export async function cardPage(ui, view, id, planId, planURL) {
         progress:periodResult.progress, weight:periodResult.weight, taskWeights:periodResult.taskWeights, taskIds:periodResult.taskIds};
     }
     const historical = Boolean(board?.historical);
-    if (!historical) options = await api("plan/okr-options");
+    const draftParam = readDraftParam(location.hash);
+    const draftShowMode = !historical && isDraftShowMode(board ? {...board, plan: board.plan} : card, location.hash);
+    let planView;
+    if (!historical) {
+      [options, planView] = await Promise.all([
+        api("plan/okr-options"),
+        board && !board.metricBindings ? api("plan?id=" + encodeURIComponent(currentPlan)).catch(() => null) : null,
+      ]);
+    }
     if (!view.isConnected || call !== version) return;
     card.taskIds ||= card.tasks.map(row => row.id);
     const physical = new Map((board?.items || options.tasks || []).map(row => [row.id,row]));
     const details = new Map((card.tasks || []).map(row => [row.id,row]));
     const rows = card.taskIds.map(key => ({id:key,...details.get(key),...physical.get(key)}));
-    const plan = board && {...board.plan, objectives:board.objectives, items:board.items};
+    const plan = board && {
+      ...board.plan,
+      objectives: board.objectives,
+      items: board.items,
+      metricBindings: board.metricBindings ?? planView?.metricBindings,
+      ...(planView?.metrics ? {metrics: planView.metrics} : {}),
+    };
     const nav = node("nav","okr-detail-nav work-tools");
-    nav.append(link(plan ? "← " + plan.title : uiText("← Проекты и Гант"),boardURL(currentPlan),"back-link"));
-    if (plan) nav.append(link(uiText("Ветвь КР в Ганте"),planURL(plan.id) + "?" + new URLSearchParams({okr:id}),"text-link"));
+    nav.append(link(plan ? "← " + plan.title : uiText("← Проекты и Гант"), withDraftParam(boardURL(currentPlan), draftParam), "back-link"));
+    if (plan) nav.append(link(uiText("Ветвь КР в Ганте"), withDraftParam(planURL(plan.id) + "?" + new URLSearchParams({okr:id}), draftParam), "text-link"));
     const actions = [];
     if (!historical) {
+      actions.push(ui.button(uiText("Редактировать"), "button button-secondary", e => openKrForm(ui, {
+        plan, objectives: plan?.objectives || [], tasks: options.tasks || [], projects: options.projects || [],
+        result: card, trigger: e.currentTarget, done: () => load(uiText("Ключевой результат обновлён.")),
+      })));
       actions.push(wordingButton(ui, card, "key_result", () => load(uiText("Формулировка КР сохранена."))));
       const scopeAction = planScopeButton(ui, {plan, kind:"key_result", id, title:card.title, exclusion:card.exclusion, refresh:load});
       if (scopeAction) actions.push(scopeAction);
@@ -263,30 +307,35 @@ export async function cardPage(ui, view, id, planId, planURL) {
     }
     const last = primaryOf(card)?.measurement || card.measurement;
     const deadline = card.outcome?.mode === "deadline";
-    if (!deadline && (card.unit || primaryOf(card))) {
+    if (!draftShowMode && !deadline && (card.unit || primaryOf(card))) {
       metric(uiText("Последний замер"), reading(card), last ? observationDateText(last.date) : uiText("Замер ещё не внесён"));
       metric(primaryOf(card) ? uiText("Порог") : uiText("Ориентир"),threshold(card),
         !primaryOf(card) && card.target != null ? uiText("Условие сравнения не задано") : "");
     }
-    if (!deadline && card.criteria?.length) metric(uiText("Проверка критериев"),checkSummary(card),checkOutcome(card));
-    if (card.progress?.readinessBasis) {
-      const state = card.progress.awaitingAcceptance ? uiText("Ожидает приёмки") : readinessLabel(card.progress.readinessBasis);
-      metric(uiText("Готовность результата"), (card.progress.hasEstimates ? "≈" : "") + readiness(card.progress), state);
+    if (!draftShowMode && !deadline && card.criteria?.length) metric(uiText("Проверка критериев"),checkSummary(card),checkOutcome(card));
+    if (draftShowMode) {
+      metric(uiText("Готовность результата"), uiText("Драфт · без текущих %"), uiText("Запланировано"));
+      if (rows.length) metric(uiText("Готовность инициатив"), uiText("Запланировано"));
+    } else {
+      if (card.progress?.readinessBasis) {
+        const state = card.progress.awaitingAcceptance ? uiText("Ожидает приёмки") : readinessLabel(card.progress.readinessBasis);
+        metric(uiText("Готовность результата"), (card.progress.hasEstimates ? "≈" : "") + readiness(card.progress), state);
+      }
+      const work = childrenReadiness(card.progress);
+      if (work) metric(uiText("Готовность инициатив"),readiness(work),work.value != null ?
+        (work.hasEstimates ? uiText("С учётом оценок") : uiText("По фактической готовности")) : uiText("Для расчёта нужны веса и готовность"));
     }
-    const work = childrenReadiness(card.progress);
-    if (work) metric(uiText("Готовность инициатив"),readiness(work),work.value != null ?
-      (work.hasEstimates ? uiText("С учётом оценок") : uiText("По фактической готовности")) : uiText("Для расчёта нужны веса и готовность"));
     if (card.objectiveId) {
       const weight = weightDescription(effectiveWeightLabels(goalProgress), goalProgress, card.id, card.weight);
       const note = [weight.baseNote, weight.precisionNote];
-      if (goalProgress) {
+      if (goalProgress && !draftShowMode) {
         const label = goalProgress.childFormula ? uiText("Вклад в общую готовность КР · ") : uiText("Вклад в готовность цели · ");
         note.push(label + contributionPoints(goalProgress,card.id));
       }
       metric(uiText("Вес КР в цели"), weight.text, note.filter(Boolean).join(" · "));
     }
-    const criteria = criteriaPanel(ui,card,historical,load);
-    const initiatives = initiativesPanel(ui,card,rows,plan,historical,options,planURL,load);
+    const criteria = criteriaPanel(ui, card, historical, load, plan, draftShowMode);
+    const initiatives = initiativesPanel(ui, card, rows, plan, historical, options, planURL, load, false, draftShowMode, draftParam);
     view.replaceChildren(nav,header,status);
     if (card.exclusion) {
       header.classList.add("okr-excluded-head");

@@ -15,15 +15,20 @@ from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 from ...core import state_store, storage
 from ...planning import api as planning
 from ...planning.api import GROUP_FIELDS
-from ...planning import api as cycle_snapshots
 from ...core.markdown_sections import fenced_lines
-from ...okr.api import KR_FIELDS
-from ...core.types import Record
+from ...okr.api import KR_FIELDS, parse_key_result
+from ...core.types import PLAN_SCALARS, Record
 
 
-MANAGED_FOLDERS: tuple[str, ...] = (*storage.KINDS.values(), "Tasks")
-MANAGED_KINDS: dict[str, str] = {**storage.KINDS, "task": "Tasks"}
-ALL_CARD_FOLDERS: tuple[str, ...] = (*MANAGED_FOLDERS, "Plans", "People")
+MANAGED_FOLDERS: tuple[str, ...] = (*storage.KINDS.values(), "Tasks", "Plans")
+MANAGED_KINDS: dict[str, str] = {
+    **storage.KINDS,
+    "task": "Tasks",
+    "plan": "Plans",
+    "objective": "Plans/OKR/Objectives",
+    "key_result": "Plans/OKR",
+}
+ALL_CARD_FOLDERS: tuple[str, ...] = (*MANAGED_FOLDERS, "People")
 EDITABLE_NAVIGATION = ("Settings/Intake", "Settings/Formats", "Home.md", "Start-Here.md")
 # Versioned report templates are reference sources, but their saved contents are immutable.
 NAVIGATION_SOURCES = (*EDITABLE_NAVIGATION, "Settings/Templates")
@@ -40,7 +45,7 @@ LINK_REWRITE_FOLDERS: tuple[str, ...] = (
 ALL_TYPES: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, ()),
     "task": planning.TASK_SCALARS,
-    "plan": (cycle_snapshots.CYCLE_SEAL,),
+    "plan": PLAN_SCALARS,
     "objective": ("plan_id",),
     "key_result": KR_FIELDS,
     "report_issue": storage.REPORT_ISSUE_FIELDS,
@@ -213,9 +218,13 @@ def locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record
         if kind not in MANAGED_KINDS:
             continue
         data = path.read_bytes()
-        optional = planning.TASK_SCALARS if kind == "task" else ()
         try:
-            record, parsed_header = storage.parse_record(path, data, kinds=MANAGED_KINDS, optional_scalars=optional)
+            if kind == "key_result":
+                record, parsed_header = parse_key_result(path, data)
+            else:
+                record, parsed_header = storage.parse_record(
+                    path, data, kinds=MANAGED_KINDS, optional_scalars=ALL_TYPES[kind]
+                )
         except storage.UnmanagedMarkdown:
             continue
         if record["id"] == record_id:
@@ -236,7 +245,7 @@ def locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record
             kind = other[0][2]["type"]
             raise ValueError(
                 f"Операция не поддерживается для карточки типа «{kind}». "
-                "Поддерживаются Directions/, Notes/, Projects/, Tasks/."
+                "Поддерживаются Directions/, Notes/, Projects/, Tasks/, Plans/, Plans/OKR/."
             )
         for r_path in iter_md_files(root, ("Reports",)):
             header = storage.read_header(r_path)
@@ -245,7 +254,7 @@ def locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record
                 kind = scalars.get("type", "report")
                 raise ValueError(
                     f"Операция не поддерживается для карточки типа «{kind}». "
-                    "Поддерживаются Directions/, Notes/, Projects/, Tasks/."
+                    "Поддерживаются Directions/, Notes/, Projects/, Tasks/, Plans/, Plans/OKR/."
                 )
         raise FileNotFoundError(f"Запись не найдена: {record_id}")
     return matches[0]

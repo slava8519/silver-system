@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
 
-from ..core import state_store, storage
+from ..core import op_log, state_store, storage
 from ..inbox import api as inbox_api
 from ..okr import api as okr_api
 from ..planning import api as planning
@@ -252,8 +252,125 @@ def verify_inbox_batch_undo_guards(
     return {"preservedOriginals": sorted(set(preserved)), "originalPreserved": orig_ok}
 
 
-def verify_domain_guards(root: Path, op: Mapping[str, Any], conflicts: list[dict[str, Any]]) -> None:
-    """Verify all stored domain guards for close_with_cascade, draft.commit, and ops.undo."""
+def _check_plan_close_guard(
+    root: Path,
+    op: Mapping[str, Any],
+    plan_svc: planning.Planning,
+    kr_svc: okr_api.KeyResults,
+    expected: Mapping[str, Any],
+    conflicts: list[dict[str, Any]],
+    *,
+    state_home: Path | str | None = None,
+) -> None:
+    plan_id = str(expected.get("planId") or op.get("targetId") or "")
+    affected_list = [str(p) for p in (expected.get("snapshotAffectedPaths") or ())]
+    plan_rel = affected_list[0] if affected_list else None
+    affected_paths = set(affected_list)
+    task_revs = expected.get("snapshotTaskRevisions") or {}
+    kr_revs = expected.get("snapshotKrRevisions") or {}
+    watched_ids = {plan_id, *(str(k) for k in task_revs), *(str(k) for k in kr_revs)}
+
+    raw_seq = int(op.get("seq") or 0)
+    binding, _, _ = op_log.compute_directory_binding(root)
+    db_path = op_log.resolve_op_log_db_path(root, state_home=state_home)
+    if db_path.is_file() and not db_path.is_symlink():
+        conn = op_log.connect_op_log(db_path, readonly=True, expected_binding=binding, allow_binding_mismatch=True)
+        try:
+            undone_ids = {
+                str(r[0])
+                for r in conn.execute("SELECT undoes_op_id FROM operations WHERE status = 'COMMITTED' AND undoes_op_id IS NOT NULL").fetchall()
+                if r[0]
+            }
+            seq_by_id = {
+                str(r[0]): int(r[1])
+                for r in conn.execute("SELECT op_id, seq FROM operations").fetchall()
+            }
+            later_rows = conn.execute(
+                "SELECT op_id, seq, target_id, undoes_op_id FROM operations "
+                "WHERE status = 'COMMITTED' AND seq > ? ORDER BY seq ASC",
+                (raw_seq,),
+            ).fetchall()
+            for l_op_id_raw, _, l_target_id, l_undoes in later_rows:
+                l_op_id = str(l_op_id_raw)
+                if l_op_id in undone_ids:
+                    continue
+                if l_undoes and seq_by_id.get(str(l_undoes), 0) > raw_seq:
+                    continue
+                entry_rows = conn.execute(
+                    "SELECT rel_path, paired_path, record_id FROM entries WHERE op_id = ?",
+                    (l_op_id,),
+                ).fetchall()
+                intersects = str(l_target_id) in watched_ids or any(
+                    (er[0] and str(er[0]) in affected_paths)
+                    or (er[1] and str(er[1]) in affected_paths)
+                    or (er[2] and str(er[2]) in watched_ids)
+                    for er in entry_rows
+                )
+                if intersects:
+                    conflicts.append({
+                        "code": "plan_close_dependent_ops",
+                        "opId": l_op_id,
+                        "relPath": plan_rel,
+                        "message": f"После закрытия плана выполнена операция {l_op_id}. Сначала отмените её.",
+                    })
+        finally:
+            conn.close()
+
+    for tid, exp_rev in task_revs.items():
+        try:
+            t_path, _, t_rec, _ = plan_svc.find("task", str(tid))
+        except (FileNotFoundError, ValueError, storage.ConflictError):
+            conflicts.append({
+                "code": "plan_close_task_drift",
+                "targetId": str(tid),
+                "relPath": plan_rel,
+                "message": f"Связанная задача {tid} из снимка закрытия была удалена или повреждена.",
+            })
+            continue
+        if t_rec["revision"] != exp_rev:
+            conflicts.append({
+                "code": "plan_close_task_drift",
+                "targetId": str(tid),
+                "relPath": t_path.relative_to(root).as_posix(),
+                "message": f"Задача {tid} изменилась после закрытия плана.",
+            })
+    for kr_id, exp_rev in kr_revs.items():
+        try:
+            kr_path, _, kr_rec, _ = kr_svc.find(str(kr_id))
+        except (FileNotFoundError, ValueError, storage.ConflictError):
+            conflicts.append({
+                "code": "plan_close_kr_drift",
+                "targetId": str(kr_id),
+                "relPath": plan_rel,
+                "message": f"Ключевой результат {kr_id} из снимка закрытия был удалён или повреждён.",
+            })
+            continue
+        if kr_rec["revision"] != exp_rev:
+            conflicts.append({
+                "code": "plan_close_kr_drift",
+                "targetId": str(kr_id),
+                "relPath": kr_path.relative_to(root).as_posix(),
+                "message": f"Ключевой результат {kr_id} изменился после закрытия плана.",
+            })
+    _, gantt_reports = state_store.get_domain(root, "plan", plan_id, "ganttReports")
+    cur_count = len(gantt_reports.get("snapshots", [])) if isinstance(gantt_reports, Mapping) else 0
+    if cur_count != int(expected.get("reportSnapshotsCount") or 0):
+        conflicts.append({
+            "code": "plan_close_report_drift",
+            "targetId": plan_id,
+            "relPath": plan_rel,
+            "message": "Количество сохранённых снимков отчёта плана изменилось после закрытия.",
+        })
+
+
+def verify_domain_guards(
+    root: Path,
+    op: Mapping[str, Any],
+    conflicts: list[dict[str, Any]],
+    *,
+    state_home: Path | str | None = None,
+) -> None:
+    """Verify all stored domain guards for close_with_cascade, draft.commit, OKR/plan ops, and ops.undo."""
     guards = op.get("guards") or ()
     plan_svc = planning.Planning(root)
     kr_svc = okr_api.KeyResults(root)
@@ -273,10 +390,15 @@ def verify_domain_guards(root: Path, op: Mapping[str, Any], conflicts: list[dict
         gtype = g.get("guardType")
         exp = g.get("expected")
         if gtype == "plan_state" and isinstance(exp, Mapping):
-            _check_plan_guard(root, plan_svc, exp, affected_task_ids, conflicts)
+            if exp.get("kind") == "plan_close":
+                _check_plan_close_guard(root, op, plan_svc, kr_svc, exp, conflicts, state_home=state_home)
+            elif set(exp.keys()) != {"id", "revision"}:
+                _check_plan_guard(root, plan_svc, exp, affected_task_ids, conflicts)
         elif gtype == "parent_state" and isinstance(exp, Mapping):
             _check_parent_guard(root, plan_svc, exp, affected_task_ids, affected_project_ids, conflicts)
         elif gtype == "objective_state" and isinstance(exp, Mapping):
+            if set(exp.keys()) == {"id", "revision"}:
+                continue
             try:
                 obj = kr_svc.objective(str(exp["id"]))
                 if obj["revision"] != exp.get("revision"):
@@ -284,7 +406,8 @@ def verify_domain_guards(root: Path, op: Mapping[str, Any], conflicts: list[dict
             except (FileNotFoundError, ValueError, storage.ConflictError):
                 conflicts.append({"code": "objective_missing", "relPath": exp.get("path"), "message": "Связанная цель не найдена."})
         elif gtype == "kr_metrics" and isinstance(exp, Mapping):
-            _check_kr_guard(root, kr_svc, exp, affected_kr_ids, op_command, conflicts)
+            if set(exp.keys()) != {"id", "revision"}:
+                _check_kr_guard(root, kr_svc, exp, affected_kr_ids, op_command, conflicts)
         elif gtype == "remaining_open_tasks" and isinstance(exp, list):
             for item in exp:
                 tid = item.get("taskId")

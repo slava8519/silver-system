@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .mcp_compact_metrics import (
+    compact_delivery_metric,
+    compact_kr_v21_fields,
+    compact_reading,
+)
 from .mcp_excerpts import (
     DEFAULT_TEXT_LEN as DEFAULT_TEXT_LEN, SEARCH_SNIPPET_LEN as SEARCH_SNIPPET_LEN,
     clip_text as clip_text, clip_search_snippet as clip_search_snippet,
@@ -251,8 +256,9 @@ def _compact_progress(prog: dict[str, Any] | None) -> dict[str, Any] | None:
         return prog
     out = {
         k: prog[k]
-        for k in ("value", "hasEstimates", "weighted", "coveredWeight", "excludedCount", "cancelledCount",
-                  "readinessBasis", "awaitingAcceptance")
+        for k in ("value", "status", "hasEstimates", "weighted", "coveredWeight", "excludedCount",
+                  "cancelledCount", "readinessBasis", "awaitingAcceptance", "closedMonths",
+                  "childValue", "childHasEstimates")
         if k in prog and prog[k] is not None
     }
     if "missingWeights" in prog:
@@ -263,12 +269,7 @@ def _compact_progress(prog: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _compact_measurement(meas: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(meas, dict):
-        return meas
-    out = {k: meas[k] for k in ("value", "date") if k in meas}
-    if meas.get("source"):
-        out["source"] = compact_source(meas["source"])
-    return out
+    return meas if not isinstance(meas, dict) else compact_reading(meas)
 
 
 def _compact_criterion(crit: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -276,7 +277,9 @@ def _compact_criterion(crit: dict[str, Any] | None) -> dict[str, Any] | None:
         return crit
     out = {
         k: crit[k]
-        for k in ("id", "title", "kind", "primary", "unit", "operator", "target", "weight", "met", "resolution")
+        for k in ("id", "title", "shortLabel", "kind", "primary", "unit", "operator", "target",
+                  "weight", "period", "mode", "ratio", "proportional", "monthlyTargets",
+                  "status", "window", "met", "resolution")
         if k in crit and crit[k] is not None
     }
     if crit.get("baseline") is not None:
@@ -316,7 +319,7 @@ def compact_okr_board(board: Mapping[str, Any]) -> dict[str, Any]:
     plan = board.get("plan") or {}
     compact_plan = {
         k: plan[k]
-        for k in ("id", "title", "path", "historical", "closedAt")
+        for k in ("id", "title", "path", "status", "period", "start", "end", "historical", "closedAt")
         if k in plan and plan[k] is not None
     }
     objectives = []
@@ -325,9 +328,10 @@ def compact_okr_board(board: Mapping[str, Any]) -> dict[str, Any]:
         for res in goal.get("results", ()):
             r_out = {
                 k: res[k]
-                for k in ("id", "title", "path", "unit", "target", "weight", "exclusion", "status", "assessment")
+                for k in ("id", "title", "path", "unit", "target", "exclusion", "status", "assessment")
                 if k in res and res[k] is not None
             }
+            r_out.update(compact_kr_v21_fields(res))
             if res.get("measurement") is not None:
                 r_out["measurement"] = _compact_measurement(res["measurement"])
             if res.get("progress") is not None:
@@ -345,11 +349,13 @@ def compact_okr_board(board: Mapping[str, Any]) -> dict[str, Any]:
             results.append(r_out)
         g_out = {
             k: goal[k]
-            for k in ("id", "title", "direction", "directionTitle", "path", "exclusion")
+            for k in ("id", "title", "direction", "directionTitle", "path", "status", "exclusion")
             if k in goal and goal[k] is not None
         }
         if goal.get("progress") is not None:
             g_out["progress"] = _compact_progress(goal["progress"])
+        if goal.get("metrics"):
+            g_out["metrics"] = [compact_delivery_metric(m) for m in goal["metrics"]]
         g_out["results"] = results
         objectives.append(g_out)
     out = {
@@ -400,7 +406,7 @@ def compact_objective_show(obj: Mapping[str, Any]) -> dict[str, Any]:
     for res in obj.get("keyResults", ()):
         r_out = {
             k: res[k]
-            for k in ("id", "title", "path", "unit", "target", "weight", "tasksTotal", "taskIds", "assessment")
+            for k in ("id", "title", "path", "krKind", "unit", "target", "weight", "tasksTotal", "taskIds", "assessment")
             if k in res and res[k] is not None
         }
         if res.get("measurement") is not None:
@@ -426,7 +432,7 @@ def compact_plan_view(view: Mapping[str, Any]) -> dict[str, Any]:
     """Compact plan_read(view) (often >200 KB raw) by omitting giant nested feeds and duplicate tree."""
     out = {
         k: view[k]
-        for k in ("id", "title", "path", "historical", "closedAt", "hierarchyRecorded")
+        for k in ("id", "title", "path", "status", "period", "start", "end", "historical", "closedAt", "hierarchyRecorded")
         if k in view and view[k] is not None
     }
     out["compact"] = True

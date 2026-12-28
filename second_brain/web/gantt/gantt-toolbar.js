@@ -1,6 +1,6 @@
 import {english, uiText} from "../shared/i18n.js";
-import {dayOf, futureReportStart, namedQuarter, zoomPeriod} from "./gantt-axis.js";
-import {kindPrefix} from "./gantt-tree.js";
+import {dayOf, futureReportStart, planQuarter, zoomPeriod} from "./gantt-axis.js";
+import {openCarryoverModal} from "./gantt-okr-forms.js";
 import {iconSvg, modeSwitch} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
 import {archiveStamp, closedDay, closedStamp, cyclePreview} from "./gantt-cycle.js";
@@ -47,6 +47,11 @@ function quarterTitle(period) {
   return label + " " + first.getUTCFullYear();
 }
 
+function kindPrefix(kind, title) {
+  const head = ["КР", "KR"].includes(kind) ? /^(?:кр|ключевой результат|kr|key result)(?=$|[\s.·:—–№\d-])/iu : /^(?:цель|objective)(?=$|[\s.·:—–№\d-])/iu;
+  return kind && !head.test(title.trim()) ? kind : "";
+}
+
 function okrHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) {
   const {node, button} = ctx.ui;
   const subtitle = node("div", "gantt-okr-subtitle");
@@ -63,7 +68,7 @@ function okrHeading(ctx, {intro, connector, heading, titleLine, headActions, tot
   context.prepend(button(uiText("Карточка плана"), "gantt-tool", ctx.openPlan), total, presentKpi);
   return (plan, scope, period, switcher) => {
     tabs.replaceChildren(switcher);
-    const quarter = namedQuarter(plan.title);
+    const quarter = planQuarter(plan);
     heading.textContent = quarter ? quarterTitle(quarter) : plan.title;
     const results = plan.objectives.flatMap(goal => goal.results.filter(kr => !scope || goal.id === scope || kr.id === scope));
     const numbers = results.map(kr => kr.title.match(/^(?:(?:кр|kr)\s*)?(\d+(?:\.\d+)+)(?=\s|$|[·:])/iu)?.[1]);
@@ -113,6 +118,7 @@ export function createGanttIntro(ctx) {
   } else {
     titleLine.append(heading, total, presentKpi);
   }
+  if (presentControls.draftBadge) titleLine.append(presentControls.draftBadge);
   const context = node("div", "gantt-plan-context");
   context.id = "gantt-plan-context";
   context.hidden = query.get("projects") !== "1" || projectView;
@@ -123,6 +129,7 @@ export function createGanttIntro(ctx) {
   disclosure.setAttribute("aria-controls", context.id);
   disclosure.setAttribute("aria-expanded", String(!context.hidden));
   const headActions = node("div", "gantt-head-actions");
+  if (presentControls.draftButton) headActions.append(presentControls.draftButton);
   headActions.append(presentControls.copyLinkButton, presentControls.printButton, presentControls.presentButton, disclosure);
   connector.append(titleLine, headActions);
 
@@ -166,6 +173,13 @@ export function createGanttIntro(ctx) {
       cyclePreview(ui, ctx.getPlan(), root, close, () => go(chartURL(getSelected())));
     });
     actions.append(close);
+  }
+  if (!projectView && plan.status !== "draft") {
+    const carryBtn = button(uiText("Подготовить следующий квартал"), "button button-secondary", () => {
+      const cur = ctx.getPlan?.() || plan;
+      openCarryoverModal(ui, {plan: cur, trigger: carryBtn, onDone: saved => go(urlFor(saved.targetPlanId || saved.id, null, "", false, getPresenting()))});
+    });
+    actions.append(carryBtn);
   }
 
   intro.append(connector, context);
@@ -294,7 +308,7 @@ export function buildGanttToolbar(ctx) {
       const [base, search] = ctx.chartURL(ctx.getSelected(), ctx.getScope()).split("?");
       const params = new URLSearchParams(search);
       params.set("tab", "report");
-      const start = closed ? null : futureReportStart(plan.title, ctx.today);
+      const start = closed ? null : futureReportStart(plan, ctx.today);
       if (start && !params.has("asOf")) params.set("asOf", start);
       ui.go(base + "?" + params);
     },
@@ -302,6 +316,22 @@ export function buildGanttToolbar(ctx) {
 
   const {filter, scopeRows} = buildScopeSelect(ctx);
   if (filter) mainTools.append(filter);
+  if (!projectView && plan.objectives?.length && typeof ctx.setKrKind === "function") {
+    const kindSel = node("select", "gantt-okr-filter");
+    kindSel.dataset.control = "kr-kind";
+    kindSel.setAttribute("aria-label", uiText("Тип ключевого результата"));
+    for (const [val, label] of [
+      ["", uiText("Все типы")], ["monthly_metric", uiText("Ежемесячные метрики")],
+      ["quarterly_metric", uiText("Квартальные метрики")], ["deadline", uiText("Проектные КР")],
+    ]) kindSel.append(ui.option(val, label));
+    kindSel.value = ctx.getKrKind?.() || "";
+    kindSel.addEventListener("change", () => {
+      if (isDialogOpen()) { kindSel.value = ctx.getKrKind?.() || ""; return; }
+      onUpdateChart(() => { ctx.setKrKind(kindSel.value); }, "kr-kind");
+      history.replaceState(history.state, "", ctx.chartURL(ctx.getSelected(), ctx.getScope()));
+    });
+    mainTools.append(kindSel);
+  }
   if (!closed && !projectView && plan.metrics?.some(m => ["month","quarter"].includes(m.period))) {
     const metric = node("input", "metric-window");
     metric.type = "month";
@@ -342,12 +372,15 @@ export function buildGanttToolbar(ctx) {
     caption.disabled = true;
     addWork.append(caption);
     if (plan.objectives?.some(goal => goal.results.length)) addWork.append(ui.option("initiative", uiText("Инициатива")));
+    if (plan.objectives?.length) addWork.append(ui.option("key_result", uiText("Ключевой результат")));
     addWork.append(ui.option("task", uiText("Привязать задачу к плану")), ui.option("milestone", uiText("Веха")));
+    if (plan.status !== "draft") addWork.append(ui.option("carryover", uiText("Подготовить следующий квартал")));
     addWork.value = "";
     addWork.setAttribute("aria-label", uiText("+ Добавить"));
     addWork.addEventListener("change", () => {
       const type = addWork.value;
       addWork.value = "";
+      if (type === "key_result" && !isBusy() && !isDialogOpen() && !presenting) ctx.onAddKeyResult?.(addWork);
       if (type === "initiative") ctx.onAddInitiative(addWork);
       if (type === "task" && !isBusy() && !isDialogOpen() && !presenting) ctx.onAddTask(addWork, saved => {
         ctx.setScope("");
@@ -357,12 +390,29 @@ export function buildGanttToolbar(ctx) {
         return onRefreshAfterEdit(uiText("Состав плана перечитан."));
       });
       if (type === "milestone") add();
+      if (type === "carryover" && !isBusy() && !isDialogOpen() && !presenting) {
+        openCarryoverModal(ui, {
+          plan,
+          trigger: addWork,
+          onDone: saved => ui.go(ctx.urlFor ? ctx.urlFor(saved.targetPlanId || saved.id, null, "", false, presenting) : "#gantt?id=" + encodeURIComponent(saved.targetPlanId || saved.id)),
+        });
+      }
     });
   } else {
     addWork = button(projectView ? uiText("+ Работа") : uiText("+ Веха"), style, add);
     addWork.setAttribute("aria-label", projectView ? uiText("Добавить работу в проект") : uiText("Добавить веху"));
   }
   if (!closed) mainTools.append(addWork);
+  else if (!projectView) {
+    const carryBtn = button(uiText("Подготовить следующий квартал"), "button button-secondary", () => {
+      openCarryoverModal(ui, {
+        plan,
+        trigger: carryBtn,
+        onDone: saved => ui.go(ctx.urlFor ? ctx.urlFor(saved.targetPlanId || saved.id, null, "", false, presenting) : "#gantt?id=" + encodeURIComponent(saved.targetPlanId || saved.id)),
+      });
+    });
+    mainTools.append(carryBtn);
+  }
 
   const endTools = node("div", "gantt-toolbar-end");
   if (mode === "chart") endTools.append(buildTimeGroup(ctx));

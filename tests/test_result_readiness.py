@@ -26,9 +26,9 @@ class ResultReadiness(unittest.TestCase):
         self.area = storage.read_record(storage.create(self.root, "direction", "ИТ"))["id"]
         self.goal = self.okr.create_objective("Выпуск", plan_id=self.plan, direction=self.area)["id"]
 
-    def result(self, name, weight, readiness, kind="estimate"):
+    def result(self, name, weight, readiness, kind="estimate", *, unit="%", target=100):
         task = self.work.create_task_in_plan(self.plan, name, direction=self.area)
-        result = self.okr.create(name, objective_id=self.goal, task_ids=[task["id"]], unit="%", target=100)
+        result = self.okr.create(name, objective_id=self.goal, task_ids=[task["id"]], unit=unit, target=target)
         edge = self.progress.set_weight(result["id"], task_id=task["id"], weight=1, revision=result["revision"])
         self.progress.set_weight(result["id"], weight=weight, revision=edge["revision"])
         self.progress.set_readiness(task["id"], kind=kind, value=readiness, actor="manual", date="2024-01-21",
@@ -52,22 +52,36 @@ class ResultReadiness(unittest.TestCase):
     def test_delivery_metrics_incomplete_and_local_contributions(self):
         first = self.result("Число", "0.45", 94, "fact")
         second = self.result("Покрытие", "0.3", "52.5")
-        third = self.result("Передача", "0.25", 90)
+        third = self.result("Передача", "0.25", 90, unit=None, target=None)
+        self.choose(first)
+        self.choose(second)
+        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "80.55")
         self.criterion(first, "Запас", 100, primary=True)
         self.criterion(first, "Проверки", 90)
-        self.criterion(second, "Профиль", primary=True)
+        second_primary = self.criterion(second, "Профиль", primary=True)
         self.criterion(second, "Объём", 0)
-        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "80.55")
         self.choose(self.goal)
         self.choose(first, "metric")
         self.choose(second, "metric")
         self.choose(third, confirmed_on_time=True, reason="Принято")
+        planned = self.chart.view(self.plan)
+        planned_rows = {r["id"]: r for r in planned["tree"] if r["kind"] in ("result", "objective")}
+        self.assertIsNone(planned["progress"]["value"])
+        self.assertEqual((planned_rows[second]["readiness"], planned_rows[second]["readinessBasis"],
+                          planned_rows[second]["hasEstimates"], planned_rows[second]["childValue"]),
+                         (None, "metricPlanned", False, "52.5"))
+        obs_note = storage.create(self.root, "note", "Профиль-замер", "Измерено 100%.")
+        self.okr.observe_criterion(
+            second, second_primary, value=100, date="2024-01-22",
+            source={"path": obs_note.relative_to(self.root).as_posix(), "line": storage.read_record(obs_note)["body_start"]},
+            revision=self.okr.show(second)["revision"],
+        )
         table = self.chart.view(self.plan)
         rows = {r["id"]: r for r in table["tree"] if r["kind"] in ("result", "objective")}
-        self.assertEqual(table["progress"]["value"], "83.5")
-        self.assertTrue(table["progress"]["hasEstimates"])
+        self.assertEqual(table["progress"]["value"], "82.75")
+        self.assertFalse(table["progress"]["hasEstimates"])
         self.assertEqual((rows[first]["readiness"], rows[first]["childValue"]), ("95", "94"))
-        self.assertEqual((rows[second]["readiness"], rows[second]["readinessBasis"]), ("52.5", "workEstimate"))
+        self.assertEqual((rows[second]["readiness"], rows[second]["readinessBasis"]), ("50", "metric"))
         self.assertEqual((rows[third]["readiness"], rows[third]["childValue"]), ("100", "90"))
         self.assertFalse(rows[third]["hasEstimates"])
         self.assertTrue(rows[third]["childHasEstimates"])
@@ -78,11 +92,11 @@ class ResultReadiness(unittest.TestCase):
                 self.assertEqual(entry[key], rows[entry["id"]][key])
         page = progress_page(self.okr, self.plan, details="calculation", limit=30)
         scores = {r["resultId"]: r["contribution"] for r in page["items"] if r["rowType"] == "result"}
-        self.assertEqual(scores, {first: "42.75", second: "15.75", third: "25"})
+        self.assertEqual(scores, {first: "42.75", second: "15", third: "25"})
         work, = progress_page(self.okr, self.plan, result_id=third, details="work")["items"]
         self.assertEqual((work["workReadiness"], work["resultReadiness"], work["contribution"]), ("90", "100", "90"))
         self.choose(third)
-        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "81")
+        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "80.25")
 
     def test_goal_measurement_replaces_rollup_only_at_its_level_and_freezes(self):
         key = self.result("Платформа", 1, 25, "fact")
@@ -92,18 +106,23 @@ class ResultReadiness(unittest.TestCase):
         self.choose(self.goal, "metric")
         before = self.chart.view(self.plan)
         self.assertEqual(before["progress"]["value"], "50")
-        self.assertTrue(before["progress"]["hasEstimates"])
+        self.assertFalse(before["progress"]["hasEstimates"])
+        self.assertEqual(before["tree"][1]["childValue"], "25")
         set_metric(self.root, self.plan, key, cid, owner="objective", points=[], revision=before["revision"])
+
         def verify():
             for history in (False, True):
                 chart = self.chart.view(self.plan, include_metrics=history)
-                self.assertEqual(chart["progress"]["value"], "70")
+                self.assertEqual(chart["progress"]["value"], "50")
                 self.assertFalse(chart["progress"]["hasEstimates"])
-                self.assertEqual(chart["tree"][0]["childValue"], "30")
                 self.assertEqual(chart["tree"][1]["childValue"], "25")
             row, = progress_page(self.okr, self.plan, objective_id=self.goal)["items"]
-            self.assertEqual((row["value"], row["childValue"], row["effectiveWeight"]), ("30", "25", "1"))
-            self.assertEqual(GanttReport(self.root).view(self.plan)["objectives"][0]["readiness"], "70")
+            self.assertEqual((row["value"], row["childValue"], row["effectiveWeight"]), ("50", "25", "1"))
+            rep_obj = GanttReport(self.root).view(self.plan)["objectives"][0]
+            self.assertEqual(rep_obj["readiness"], "50")
+            self.assertEqual(len(rep_obj["metrics"]), 1)
+            self.assertEqual((rep_obj["metrics"][0]["id"], rep_obj["metrics"][0]["weight"],
+                              rep_obj["metrics"][0]["measurement"]["value"]), (cid, "0", "70"))
         verify()
         cycles = Cycles(self.root)
         cycles.close(self.plan, cycles.preview(self.plan)["revision"])
@@ -118,7 +137,11 @@ class ResultReadiness(unittest.TestCase):
         self.assertTrue(progress_page(self.okr, self.plan, result_id=key)["progress"]["awaitingAcceptance"])
         self.choose(key, due="2024-02-01", completed="2024-02-10")
         self.assertFalse(progress_page(self.okr, self.plan, result_id=key)["progress"]["awaitingAcceptance"])
-        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "52")
+        pre_excl = self.chart.view(self.plan)
+        self.assertIsNone(pre_excl["progress"]["value"])
+        other_row = next(r for r in pre_excl["tree"] if r["id"] == other)
+        self.assertEqual((other_row["readiness"], other_row["readinessBasis"], other_row["childValue"]),
+                         (None, "metricPlanned", "20"))
         set_scope(self.root, self.plan, "key_result", other, "Позже", self.work.view(self.plan)["revision"])
         self.assertTrue(self.chart.view(self.plan)["tree"][0]["awaitingAcceptance"])
         self.choose(self.goal, confirmed_on_time=True, reason="Есть акт")
@@ -140,20 +163,27 @@ class ResultReadiness(unittest.TestCase):
         self.okr.set_criterion_weight(key, first, weight="0.5", revision=self.okr.show(key)["revision"])
         self.choose(key, "metric")
         self.choose(self.goal, "metric")
-        self.assertEqual(self.chart.view(self.plan)["progress"]["value"], "22")
+        pre_move = self.chart.view(self.plan)
+        self.assertIsNone(pre_move["progress"]["value"])
+        kr_row = next(r for r in pre_move["tree"] if r["id"] == key)
+        self.assertEqual((kr_row["readiness"], kr_row["readinessBasis"], kr_row["childValue"]),
+                         (None, "metricPlanned", "22"))
         set_metric(self.root, self.plan, key, first, owner="objective", points=[],
                    revision=self.chart.view(self.plan)["revision"])
 
         def verify():
             goal, = self.okr.board(self.plan)["objectives"]
             kr, = goal["results"]
-            self.assertEqual((goal["progress"]["value"], kr["progress"]["value"]), ("90", "10"))
+            self.assertEqual((goal["progress"]["value"], kr["progress"]["value"]), (None, None))
+            rep_obj = GanttReport(self.root).view(self.plan)["objectives"][0]
+            self.assertEqual((rep_obj["metrics"][0]["id"], rep_obj["metrics"][0]["weight"],
+                              rep_obj["metrics"][0]["measurement"]["value"]), (first, "0", "90"))
             for mode in ("criteria", "calculation"):
                 page = progress_page(self.okr, self.plan, details=mode, limit=20)
                 pairs = {r["criterionId"]: (r["ownerKey"], r["effectiveWeight"], r["contribution"])
                          for r in page["items"] if "criterionId" in r}
-                self.assertEqual(pairs, {first: ("objective/" + self.goal, "1", "90"),
-                                         second: ("result/" + key, "1", "10")})
+                self.assertEqual(pairs, {first: ("result/" + key, None, None),
+                                         second: ("result/" + key, None, None)})
         verify()
         self.assertTrue(all(c["effectiveWeight"] is None for c in self.okr.show(key)["criteria"]))
         cycles = Cycles(self.root)

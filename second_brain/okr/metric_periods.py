@@ -6,11 +6,19 @@ import calendar
 from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 Row = dict[str, Any]
 PERIOD_FIELDS = ("period", "mode", "ratio")
 DEFINITION_FIELDS = ("unit", "operator", "target", *PERIOD_FIELDS)
+
+
+def effective_target(definition: Mapping[str, Any], window: str | None) -> Any:
+    """Resolve per-month override when present for the observation window."""
+    targets = definition.get("monthlyTargets")
+    if window and isinstance(targets, Mapping) and window in targets:
+        return targets[window]
+    return definition.get("target")
 
 
 def options(kind: str, unit: str | None, target: str | None, *, period: str = "point",
@@ -40,31 +48,40 @@ def observation_fields(criterion: Mapping[str, Any], day: str) -> Row:
     if criterion.get("period", "point") == "point":
         # Traditional point evidence is reusable across different thresholds.
         return {"unit": criterion.get("unit")}
-    return {**{k: criterion[k] for k in DEFINITION_FIELDS},
-            "window": window_key(criterion["period"], day), "version": len(criterion.get("targetHistory", ())) + 1}
+    window = window_key(criterion["period"], day)
+    fields = {k: criterion[k] for k in DEFINITION_FIELDS}
+    fields["target"] = effective_target(criterion, window)
+    return {**fields, "window": window, "version": len(criterion.get("targetHistory", ())) + 1}
 
 
-def definition_at(metric: Row, cutoff: str) -> Row:
+def definition_at(metric: Mapping[str, Any], cutoff: str) -> Row:
     settings: Row = {"period": "point", "mode": "once", "ratio": False}
-    settings.update({k: metric[k] for k in DEFINITION_FIELDS if k in metric})
+    settings.update({k: metric[k] for k in (*DEFINITION_FIELDS, "monthlyTargets", "proportional") if k in metric})
     for change in reversed(metric.get("targetHistory", ())):
         if datetime.fromisoformat(change["changedAt"]).astimezone().date().isoformat() <= cutoff:
             break
-        for key in DEFINITION_FIELDS:
-            old = "from" + key.title()
+        for key in (*DEFINITION_FIELDS, "monthlyTargets", "proportional"):
+            old = "from" + key[0].upper() + key[1:]
             if old in change:
-                settings[key] = change[old]
+                if key == "monthlyTargets" and not change[old]:
+                    settings.pop("monthlyTargets", None)
+                elif key == "proportional" and not change[old]:
+                    settings.pop("proportional", None)
+                else:
+                    settings[key] = change[old]
     return settings
 
 
-def meets_target(row: Row, obs: Row) -> bool | None:
+def meets_target(row: Mapping[str, Any], obs: Mapping[str, Any]) -> bool | None:
     if row["kind"] == "boolean":
         return bool(obs["value"])
-    if row.get("target") is None or not row.get("operator"):
+    obs_window = obs.get("window") or window_key(str(row.get("period", "point")), str(obs["date"]))
+    target_raw = effective_target(row, obs_window)
+    if target_raw is None or not row.get("operator"):
         return None
     with localcontext() as ctx:
         ctx.prec = 600
-        target = Decimal(row["target"])
+        target = Decimal(target_raw)
         value = Decimal(obs["value"])
         if row.get("ratio"):
             value = Decimal(obs["numerator"]) * 100
@@ -72,17 +89,22 @@ def meets_target(row: Row, obs: Row) -> bool | None:
         return {">=": value >= target, "<=": value <= target, "=": value == target}[row["operator"]]
 
 
-def _period_end(period: str, month: str) -> str:
+def period_end(period: str, month: str) -> str:
     year, n = int(month[:4]), int(month[5:])
     if period == "quarter":
         n = (n - 1) // 3 * 3 + 3
     return date(year, n, calendar.monthrange(year, n)[1]).isoformat()
 
 
-def _reading(metric: Row, cutoff: str, month: str, history: list[Row]) -> Row:
+def _period_end(period: str, month: str) -> str:
+    return period_end(period, month)
+
+
+def reading_at(metric: Mapping[str, Any], cutoff: str, month: str, history: Sequence[Mapping[str, Any]]) -> Row:
     definition = definition_at(metric, cutoff)
     period = str(definition["period"])
     window = window_key(period, month)
+    target_m = effective_target(definition, window)
     result = {**definition, "window": window, "measurement": None, "status": "missing", "met": None}
     if month > cutoff[:7]:
         return result
@@ -103,10 +125,14 @@ def _reading(metric: Row, cutoff: str, month: str, history: list[Row]) -> Row:
             return {**result, "status": "unavailable"}
         if obs.get("value") is None:
             return {**result, "measurement": obs, "status": "noBase"}
-        interim = window is not None and cutoff < _period_end(period, month)
+        interim = window is not None and cutoff < period_end(period, month)
         return {**result, "measurement": obs, "status": "interim" if interim else "measured",
-                "met": None if interim else meets_target({**metric, **definition}, obs)}
+                "met": None if interim else meets_target({**metric, **definition, "target": target_m}, obs)}
     return result
+
+
+def _reading(metric: Row, cutoff: str, month: str, history: list[Row]) -> Row:
+    return reading_at(metric, cutoff, month, history)
 
 
 def _calendar_results(
@@ -127,7 +153,9 @@ def _calendar_results(
     for key in months:
         entry = _reading(metric, _period_end("month", key), key, history)
         # A previous definition is evidence, not proof of the new commitment.
-        if any(reading.get(field) != entry.get(field) for field in DEFINITION_FIELDS):
+        if (any(reading.get(field) != entry.get(field) for field in DEFINITION_FIELDS)
+                or (reading.get("monthlyTargets") or None) != (entry.get("monthlyTargets") or None)
+                or bool(reading.get("proportional", False)) != bool(entry.get("proportional", False))):
             outcomes.clear()
             continue
         outcomes.append(entry)

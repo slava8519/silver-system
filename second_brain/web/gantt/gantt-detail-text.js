@@ -8,7 +8,8 @@ export function okrTitle(group, title) {
   return [kindPrefix(group.label, title), title].filter(Boolean).join(" · ");
 }
 
-export function progressCaption(value, estimate) {
+export function progressCaption(value, estimate, draftShowMode = false) {
+  if (draftShowMode) return uiText("Драфт · без текущих %");
   if (value == null) return uiText("Готовность не указана");
   return uiText("Готовность") + " " + (estimate ? "≈" : "") + progressText(value);
 }
@@ -27,7 +28,8 @@ export function inspectorText(ui, className, value, cardPath, markdownLink, opti
   return doc;
 }
 
-export function readinessText(state) {
+export function readinessText(state, draftShowMode = false) {
+  if (draftShowMode) return uiText("Запланировано");
   if (state?.value == null) return uiText("Не указана");
   const basis = {estimate: uiText("Оценка"), fact: uiText("Факт")}[state.kind];
   const author = state.actor === "manual" ? uiText("Вручную") : state.actor === "ai"

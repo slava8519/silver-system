@@ -20,30 +20,16 @@ from ..people.visibility_api import require_shared_sources, resolve_event_source
 from ..work import api as plan_core
 from .contracts import CardEntry, Objective
 from .metric_periods import DEFINITION_FIELDS, options, window_key
+from .okr_evidence import (
+    parse_number as parse_number,
+    protect_evidence_text as protect_evidence_text,
+    validate_display_note,
+)
 
 
 KR_KINDS = {"key_result": "Plans/OKR"}
 OBJECTIVE_KINDS = {"objective": "Plans/OKR/Objectives"}
 KR_LABELS = ("id", "title", "objective", "direction", "unit")
-
-
-def parse_number(value: object) -> str:
-    """Preserve the decimal precision of CLI inputs, including a decimal comma."""
-    if type(value) is float:
-        value = format(Decimal(str(value)), "f")
-    raw = str(value).strip().replace(",", ".").replace("−", "-")
-    if len(raw) > 128 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)", raw):
-        raise ValueError("Укажите конечное десятичное число.")
-    number = Decimal(raw)
-    if not number:
-        return "0"
-    plain = format(number, "f")
-    normalized = plain.rstrip("0").rstrip(".") if "." in plain else plain
-    # A shorthand such as .000…1 can grow by one character on normalization.
-    # Reject it before persistence if the stored value would be unreadable.
-    if len(normalized) > 128:
-        raise ValueError("Укажите число длиной до 128 символов.")
-    return normalized
 
 
 def parse_key_result(
@@ -85,16 +71,22 @@ def measured_date(value: object, *, observed: bool = False) -> str:
     return measured
 
 
-def latest_observation(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
-    """Latest entry effective today; future rows in older journals remain available in history."""
+def latest_observation(
+    rows: Sequence[dict[str, Any]], *, cutoff: str | None = None,
+) -> dict[str, Any] | None:
+    """Latest entry effective on cutoff (<= today); future rows remain in history."""
     today = calendar_date.today().isoformat()
-    return next((row for row in reversed(rows) if row["date"] <= today), None)
+    limit = min(cutoff, today) if cutoff is not None else today
+    return next((row for row in reversed(rows) if row["date"] <= limit), None)
 
 
-def effective_history(rows: Sequence[dict[str, Any]], field: str = "date") -> list[dict[str, Any]]:
-    """Keep the original order of all known entries, including same-day corrections."""
+def effective_history(
+    rows: Sequence[dict[str, Any]], field: str = "date", *, cutoff: str | None = None,
+) -> list[dict[str, Any]]:
+    """Keep the original order of all known entries up to min(cutoff, today)."""
     today = calendar_date.today().isoformat()
-    return [row for row in rows if row[field] <= today]
+    limit = min(cutoff, today) if cutoff is not None else today
+    return [row for row in rows if row[field] <= limit]
 
 
 GROUPED_INTEGER = r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+"
@@ -283,31 +275,6 @@ def observation_reference(
         return {**source, "unavailable": True}
 
 
-def protect_evidence_text(row: dict[str, Any]) -> dict[str, Any]:
-    """Withhold free text that can repeat a restricted original, including the prior version of an edit."""
-    def hidden(ref: Any) -> bool:
-        return bool(isinstance(ref, dict) and ref.get("unavailable")
-                    and isinstance(ref.get("path"), str) and evidence.is_original_path(ref["path"]))
-
-    if any(hidden(ref) for ref in row.get("proposalSources") or ()):
-        row.update(proposedMonth=None, proposalReason="", proposalUnavailable=True)
-    if row.get("dueChanges") and row["dueChanges"][-1].get("evidenceUnavailable"):
-        row["dueReason"] = None
-    if hidden(row.get("source")) or any(hidden(ref) for ref in row.get("sources") or ()):
-        if row.get("customerDecision") is True:
-            row.update(customerDecision=False, evidenceUnavailable=True)
-        for field in ("reason", "dueReason", "text", "blocked", "action"):
-            if row.get(field):
-                row[field] = ""
-        if row.get("field") in ("latest", "brief"):
-            row["after"] = ""
-        for field in ("dateEvidence", "reportedEvidence"):
-            row.pop(field, None)
-    if row.get("field") in ("latest", "brief") and any(hidden(ref) for ref in row.get("beforeSources") or ()):
-        row["before"] = ""
-    return row
-
-
 def visible_snapshot(root: Path, value: Any, *, compact_metrics: bool = False) -> Any:
     """Copy the view, preserving sealed decisions while checking original excerpts at display time."""
     records: dict[Path, Any] = {}
@@ -448,8 +415,12 @@ def ratio_observation(
 
 def measurement_to_state(row: Mapping[str, Any]) -> dict[str, Any]:
     source = {k: v for k, v in row["source"].items() if k != "href"}
-    return {**{k: row[k] for k in ("date", "value", "recordedAt", "version", "window", "numerator", "denominator",
-                                   *DEFINITION_FIELDS) if k in row}, "source": source}
+    keys = ("date", "value", "recordedAt", "version", "window", "numerator", "denominator",
+            "displayNote", *DEFINITION_FIELDS)
+    return {
+        **{k: row[k] for k in keys if k in row and not (k == "displayNote" and row[k] is None)},
+        "source": source,
+    }
 
 
 def read_ledger(
@@ -479,6 +450,8 @@ def read_ledger(
                         mode=item.get("mode", "once"), ratio=item.get("ratio", False))
                 if item.get("window") != window_key(period, date):
                     raise ValueError
+                if "displayNote" in item:
+                    validate_display_note(item["displayNote"])
                 span = item.get("literal_span")
                 if span is None:
                     span = source.get("literal_span")
@@ -532,7 +505,8 @@ def observation_replayed(
         prev_span = previous.get("literal_span")
         if prev_span is None:
             prev_span = previous["source"].get("literal_span")
-        if (all(previous.get(k) == observation.get(k) for k in ("value", "window", "numerator", "denominator", "version"))
+        if (all(previous.get(k) == observation.get(k)
+                for k in ("value", "window", "numerator", "denominator", "version", "displayNote"))
                 and evidence.source_identity(previous["source"]) == cited
                 and prev_span == span):
             return True

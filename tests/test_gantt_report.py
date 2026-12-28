@@ -321,34 +321,30 @@ class GanttReportTests(unittest.TestCase):
 
     def test_goal_progress_uses_gantt_with_its_own_date_and_freezes_in_report(self):
         today = date.today()
-        empty = self.view()
-        self.assertEqual([(g["readiness"], g["hasEstimates"]) for g in empty["objectives"]], [(None, False)])
+        self.outcome("result/" + self.result, "2024-11-02")
+        self.assertEqual([(g["readiness"], g["hasEstimates"]) for g in self.view()["objectives"]], [(None, False)])
         self.readiness(self.result, self.task, "80.555", "estimate")
         _, second = self.direction("Парфюмерия", "Новый аромат")
         other = self.add_task("Пробная партия")
-        kr = self.okr.create("Первые пробы", objective_id=second, unit="раз", task_ids=[other["id"]])
+        kr = self.okr.create("Первые пробы", objective_id=second, task_ids=[other["id"]])
         self.readiness(kr["id"], other, 0, "fact")
-        tree = Gantt(self.root).view(self.plan)["tree"]
-        expected = {r["id"]: (r["readiness"], r["hasEstimates"]) for r in tree if r["kind"] == "objective"}
+        expected = {r["id"]: (r["readiness"], r["hasEstimates"])
+                    for r in Gantt(self.root).view(self.plan)["tree"] if r["kind"] == "objective"}
         draft = self.view()
-        self.assertEqual(draft["asOf"], AS_OF)
-        self.assertEqual(draft["readinessAsOf"], today.isoformat())
+        self.assertEqual((draft["asOf"], draft["readinessAsOf"]), (AS_OF, today.isoformat()))
         self.assertEqual(expected, {self.goal: ("80.555", True), second: ("0", False)})
         self.assertEqual({g["id"]: (g["readiness"], g["hasEstimates"]) for g in draft["objectives"]}, expected)
         saved = self.report.save(self.plan, AS_OF, draft["revision"])
-        path = self.root / saved["snapshots"][0]["path"]
-        text = path.read_text()
-        self.assertIn("Готовность на " + today.strftime("%d.%m.%Y"), text)
-        self.assertIn("## Повысить доступность · ≈80,56%", text)
-        self.assertIn("## Новый аромат · 0%", text)
-        self.assertIn("### Успешные запуски · ≈80,56%", text)
-        self.assertIn("### Первые пробы · 0%", text)
+        text = (self.root / saved["snapshots"][0]["path"]).read_text()
+        for fragment in ("Готовность на " + today.strftime("%d.%m.%Y"), "## Повысить доступность · ≈80,56%",
+                         "## Новый аромат · 0%", "### Успешные запуски · ≈80,56%", "### Первые пробы · 0%"):
+            self.assertIn(fragment, text)
         result = self.cli("--snapshot", saved["snapshotId"], "--result", self.result)["objectives"][0]["results"][0]
         self.assertEqual((result["readiness"], result["hasEstimates"]), ("80.555", True))
         self.readiness(self.result, self.task, 100, "fact")
         self.assertNotEqual(self.view()["revision"], draft["revision"])
         self.assertEqual(self.report.view(self.plan, snapshot_id=saved["snapshotId"]), saved)
-        self.assertEqual(path.read_text(), text)
+        self.assertEqual((self.root / saved["snapshots"][0]["path"]).read_text(), text)
         cycles = Cycles(self.root)
         closed = cycles.close(self.plan, cycles.preview(self.plan)["revision"])
         after = self.view()
@@ -412,13 +408,17 @@ class GanttReportTests(unittest.TestCase):
         self.assertFalse(any(row["awaitingAcceptance"] for row in (goal, *goal["results"])))
         self.assertNotIn("Ожидает приёмки", (self.root / past["snapshots"][0]["path"]).read_text())
 
-    def test_missing_metric_scores_mark_the_fallback_as_estimated_even_with_factual_task_progress(self):
+    def test_missing_metric_scores_do_not_fall_back_to_task_progress(self):
         self.readiness(self.result, self.task, 70, "fact")
         for owner in ("objective/" + self.goal, "result/" + self.result):
             self.outcome(owner, "2024-11-02", mode="metric")
         goal = self.cli("--as-of", AS_OF, "--result", self.result)["objectives"][0]
-        for row, basis in ((goal, "resultsEstimate"), (goal["results"][0], "workEstimate")):
-            self.assertEqual((row["readiness"], row["readinessBasis"], row["hasEstimates"]), ("70", basis, True))
+        res = goal["results"][0]
+        self.assertEqual((goal["readiness"], goal["readinessBasis"], goal["hasEstimates"],
+                          res["readiness"], res["readinessBasis"], res["hasEstimates"]),
+                         (None, None, False, None, "metricPlanned", False))
+        row = next(r for r in Gantt(self.root).view(self.plan)["tree"] if r["id"] == self.result)
+        self.assertEqual((row["readiness"], row["childValue"]), (None, "70"))
 
     def test_legacy_snapshot_without_readiness_does_not_inherit_current_progress(self):
         # A v1 report kept only these fields. Its identity covers these exact bytes.
@@ -573,7 +573,7 @@ class GanttReportTests(unittest.TestCase):
         old = self.report.view(self.plan, snapshot_id=saved["snapshotId"])
         self.assertEqual(self.cells(old), self.cells(draft))
         self.assertEqual(len(old["snapshots"]), 2)
-        self.assertEqual(path.read_text(), text)
+        self.assertEqual((self.root / saved["snapshots"][0]["path"]).read_text(), text)
         path.write_text(text + "\n")
         with self.assertRaises(storage.ConflictError):
             self.report.view(self.plan, snapshot_id=saved["snapshotId"])
@@ -637,8 +637,7 @@ class GanttReportTests(unittest.TestCase):
         work = Planning(root)
         plan = work.create_plan("Delivery")["id"]
         row = work.create_task_in_plan(plan, "Ship release", due="2024-10-12")
-        schedule = Schedule(root)
-        args = row["id"], "forecast", "2024-12-10"
+        schedule, args = Schedule(root), (row["id"], "forecast", "2024-12-10")
         schedule.apply(*args, schedule.preview(*args, actor="manual")["revision"], actor="manual")
         service = GanttReport(root)
         draft = service.view(plan, AS_OF)

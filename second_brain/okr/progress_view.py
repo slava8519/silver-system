@@ -76,13 +76,15 @@ def _level_page(
         members = [tasks.get(key, {"id": key, "missing": True}) for key in selected["taskIds"]]
         weights = selected.get("taskWeights", {})
     progress = (board if level == "plan" else selected).get("progress")
-    output = {k: selected[k] for k in ("id", "title", "path", "exclusion") if k in selected}
+    output = {k: selected[k] for k in ("id", "title", "path", "exclusion", "krKind") if k in selected}
     brief.clip_fields(output, ("title",))
     output.update(historical=board["historical"], progress=_progress(progress))
     rows = brief.page(members, limit, offset)
     items = []
     for member in rows["items"]:
         item = {k: member.get(k) for k in ("id", "title", "path")}
+        if "krKind" in member:
+            item["krKind"] = member["krKind"]
         item["effectiveWeight"] = (progress or {}).get("effectiveWeights", {}).get(member["id"])
         exclusion = member.get("exclusion") or selected.get("exclusion")
         if exclusion:
@@ -95,8 +97,8 @@ def _level_page(
         else:
             p = member.get("progress")
             item.update(value=p["value"] if p else None, hasEstimates=p["hasEstimates"] if p else None)
-            if p and p.get("readinessBasis"):
-                item.update({k: p[k] for k in ("readinessBasis", "childValue", "childHasEstimates", "awaitingAcceptance")
+            if p and (p.get("readinessBasis") or "closedMonths" in p):
+                item.update({k: p[k] for k in ("readinessBasis", "childValue", "childHasEstimates", "awaitingAcceptance", "closedMonths")
                              if k in p})
         brief.clip_fields(item, ("title",))
         items.append(item)
@@ -154,6 +156,8 @@ def _pairs(goals: list[Row], results: list[Row], tasks: dict[str, Row], details:
         for row in rows:
             row.update(objectiveId=result["objectiveId"], resultId=result["id"],
                        resultTitle=result["title"], resultReadiness=progress.get("value"))
+            if "krKind" in result:
+                row["krKind"] = result["krKind"]
             if progress.get("readinessBasis"):
                 row["resultReadinessBasis"] = progress["readinessBasis"]
                 row["workReadiness"] = progress.get("childValue", progress.get("value"))
@@ -192,6 +196,8 @@ def _rollup(member: Row, parent: Row, *, objective: bool) -> Row:
         criteria = member.get("criteria")
         row.update(rowType="result", objectiveId=parent["id"], resultId=identifier, weight=member.get("weight"),
                    criteriaCount=len(criteria) if criteria is not None else None, criteriaMet=member.get("criteriaMet"))
+        if "krKind" in member:
+            row["krKind"] = member["krKind"]
         # Older results may have a numeric target without a comparison rule.
         if not any(c.get("primary") for c in criteria or ()) and (
             member.get("target") is not None or member.get("measurement")
@@ -286,7 +292,7 @@ def _detail_page(
     }
 
 
-def _matched_board(service: KeyResults, match: str) -> Row:
+def _matched_board(service: KeyResults, match: str, *, as_of: str | None = None) -> Row:
     """Match the full display title of active and sealed plans without a status fallback."""
     if not isinstance(match, str) or not match.strip():
         raise ValueError("Provide a non-empty plan title in match.")
@@ -295,7 +301,7 @@ def _matched_board(service: KeyResults, match: str) -> Row:
         hits = [plan for plan in service.planning.plans() if plan["title"].strip().casefold() == title]
         if len(hits) != 1:
             raise ValueError(f"Exact plan title matches: {len(hits)}. List plans and specify plan_id.")
-        board = service.board(hits[0]["id"])
+        board = service.board(hits[0]["id"]) if as_of is None else service.board(hits[0]["id"], as_of=as_of)
         if board["plan"]["revision"] != hits[0]["revision"]:
             raise storage.ConflictError("Plan changed during lookup. Check the title and plan_id.")
         return board
@@ -305,6 +311,7 @@ def progress_page(
     service: KeyResults, plan_id: str | None = None, *, match: str | None = None,
     objective_id: str | None = None, result_id: str | None = None,
     details: str | None = None, limit: int = brief.DEFAULT_LIMIT, offset: int = 0,
+    as_of: str | None = None,
 ) -> Row:
     """Read one live or frozen board. Count the entire chosen scope before paging its links."""
     validate_progress_scope(objective_id, result_id)
@@ -312,14 +319,16 @@ def progress_page(
         raise ValueError("For progress, details must be 'work', 'criteria' or 'calculation'.")
     if type(limit) is not int or type(offset) is not int or not 1 <= limit <= brief.MAX_LIMIT or offset < 0:
         raise ValueError("Укажите от 1 до 100 строк и неотрицательное смещение.")
+    if as_of is not None and not storage.iso_date(as_of):
+        raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
     if match is not None:
         if details != "calculation" or plan_id is not None:
             raise ValueError("Use match only with details='calculation' and without plan_id or id.")
-        board = _matched_board(service, match)
+        board = _matched_board(service, match, as_of=as_of)
     else:
         if not isinstance(plan_id, str) or not plan_id.strip():
             raise ValueError("Provide a non-empty plan_id.")
-        board = service.board(plan_id)
+        board = service.board(plan_id) if as_of is None else service.board(plan_id, as_of=as_of)
     level = "objective" if objective_id else "result" if result_id else "plan"
     selected, goals, results = _select(board, objective_id, result_id)
     if details is None:

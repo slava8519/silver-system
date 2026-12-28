@@ -17,7 +17,8 @@ class ReviewExampleTests(unittest.TestCase):
             self.assertEqual(len(goal["results"]), 2)
             card = next(r for r in goal["results"] if r["id"] == result_id)
             sibling = next(r for r in goal["results"] if r["id"] != result_id)
-            self.assertEqual((card["weight"], card["progress"]["value"]), ("0.3", "50.5"))
+            self.assertEqual((card["weight"], card["progress"]["value"]), ("0.3", None))
+            self.assertEqual((card["progress"]["childValue"], card["progress"]["readinessBasis"]), ("50.5", "metricPlanned"))
             self.assertEqual((sibling["weight"], sibling["progress"]["value"]), ("0.7", None))
             self.assertEqual((goal["progress"]["weightSum"], goal["progress"]["value"]), ("1", None))
 

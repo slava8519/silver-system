@@ -45,6 +45,7 @@ class ProgressPacket(TypedDict, total=False):
     childValue: str | None
     childHasEstimates: bool
     childFormula: str
+    closedMonths: dict[str, int]
 
 
 class PlanService(Protocol):
@@ -68,5 +69,16 @@ class ResultService(Protocol):
         self, path: Path, record: Record, *, detailed: bool, criteria: dict[str, dict[str, Any]] | None = None,
         ledger: list[tuple[None, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]: ...
-    def measure(self, identifier: str, *, value: object, date: str,
-                source: object, revision: str, numerator: object = None, denominator: object = None) -> dict[str, Any]: ...
+    def measure(
+        self,
+        identifier: str,
+        *,
+        value: object,
+        date: str,
+        source: object,
+        revision: str,
+        numerator: object = None,
+        denominator: object = None,
+        literal_span: object = None,
+        display_note: str | None = None,
+    ) -> dict[str, Any]: ...

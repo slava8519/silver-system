@@ -211,10 +211,28 @@ class LifecycleTests(LifecycleFixture):
         self.assertTrue((self.root / "Archive/Notes/Черновик (2).md").is_file())
         self.assertEqual(storage.read_record(archived_file)["id"], note_rec["id"])
 
-        # Unsupported type (plan) raises ValueError.
-        plan = Planning(self.root).create_plan("План")
+        # Unsupported type (team) raises ValueError.
+        team = Teams(self.root).create("Команда", request_id="unsupported-team")
         with self.assertRaises(ValueError):
-            lifecycle.archive_record(self.root, plan["id"], plan["revision"])
+            lifecycle.archive_record(self.root, team["id"], team["revision"])
+
+        # Clean draft plan archives cleanly; active plan with content and closed plan are protected.
+        planning = Planning(self.root)
+        draft_plan = planning.create_plan("Черновой план", status="draft")
+        archived_plan = lifecycle.archive_record(self.root, draft_plan["id"], draft_plan["revision"])
+        self.assertEqual(archived_plan["action"], "archive")
+        self.assertEqual(archived_plan["to"], "Archive/Plans/Черновой план.md")
+        self.assertFalse((self.root / draft_plan["path"]).exists())
+        self.assertTrue((self.root / archived_plan["to"]).is_file())
+
+        active_plan = planning.create_plan("Активный план")
+        task = planning.create_task_in_plan(active_plan["id"], "Обычная задача")
+        with self.assertRaises(storage.ConflictError):
+            lifecycle.archive_record(self.root, active_plan["id"], planning.view(active_plan["id"])["revision"])
+        Cycles(self.root).close(active_plan["id"], Cycles(self.root).preview(active_plan["id"])["revision"])
+        with self.assertRaises(storage.ConflictError):
+            lifecycle.archive_record(self.root, active_plan["id"], planning.view(active_plan["id"])["revision"])
+        self.assertTrue((self.root / task["path"]).exists())
 
     def test_delete_record_preview_blocking_force_and_conflict(self):
         dir_path = storage.create(self.root, "direction", "Парфюмерия")

@@ -14,6 +14,7 @@ from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, reques
 from ...okr import api as okr_api
 from ...planning.api import outline, plan_edit
 from ...projects import api as direction_analytics
+from ...vault import api as vault_api
 
 
 def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
@@ -41,7 +42,7 @@ def okr_board(
     compact: bool,
 ) -> dict[str, Any]:
     plan_id = resolve_plan_id(root, args, "plan_id", "id")
-    board: dict[str, Any] = service.board(plan_id)
+    board: dict[str, Any] = service.board(plan_id, as_of=optional_str(args, "as_of"))
     view = optional_str(args, "view")
     if view is None:
         if compact:
@@ -83,12 +84,13 @@ def okr_show(
     compact: bool,
 ) -> dict[str, Any]:
     section = optional_str(args, "section")
+    as_of = optional_str(args, "as_of")
     target_id = pick_id(args, "id", "result_id")
     try:
-        record: dict[str, Any] = service.show(target_id)
+        record: dict[str, Any] = service.show(target_id, as_of=as_of)
     except FileNotFoundError:
         try:
-            obj: dict[str, Any] = service.show_objective(target_id)
+            obj: dict[str, Any] = service.show_objective(target_id, as_of=as_of)
         except FileNotFoundError:
             raise FileNotFoundError(f"Ключевой результат или цель не найдены: {target_id}") from None
         if section is not None:
@@ -152,6 +154,12 @@ def okr_criterion_show(service: Any, args: dict[str, Any], *, limit: int, offset
     return answer
 
 
+def _pick_month_targets(args: dict[str, Any]) -> Any:
+    if "month_targets" in args and "monthly_targets" in args and args["month_targets"] != args["monthly_targets"]:
+        raise ValueError("Provide either 'month_targets' or 'monthly_targets', not conflicting values.")
+    return args["month_targets"] if "month_targets" in args else args.get("monthly_targets")
+
+
 def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dict[str, Any]:
     if action == "criterion_add":
         baseline = args.get("baseline")
@@ -173,6 +181,9 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
             period=optional_str(args, "period") or "point",
             mode=optional_str(args, "mode") or "once",
             ratio=optional_bool(args, "ratio", False),
+            monthly_targets=_pick_month_targets(args),
+            proportional=optional_bool(args, "proportional", False),
+            short_label=optional_str(args, "short_label"),
             actor=optional_str(args, "actor") or "ai",
             owner_confirmed=optional_bool(args, "owner_confirmed", False),
             source=source,
@@ -187,9 +198,15 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
         source = args.get("source")
         if source is not None and not isinstance(source, dict):
             raise ValueError("Parameter 'source' must be an object with 'path', 'line', and optional 'quote'.")
-        ratio_arg = args.get("ratio")
-        if ratio_arg is not None and type(ratio_arg) is not bool:
-            raise ValueError("Parameter 'ratio' must be a boolean.")
+        for bool_name in ("ratio", "proportional"):
+            if args.get(bool_name) is not None and type(args[bool_name]) is not bool:
+                raise ValueError(f"Parameter '{bool_name}' must be a boolean.")
+        short_kw: dict[str, Any] = {}
+        if "short_label" in args:
+            val = args["short_label"]
+            if val is not None and not isinstance(val, str):
+                raise ValueError("Parameter 'short_label' must be a string or null.")
+            short_kw["short_label"] = val
         targeted: dict[str, Any] = service.set_criterion_target(
             pick_id(args, "id", "result_id"),
             require_str(args, "criterion_id"),
@@ -198,12 +215,16 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
             unit=optional_str(args, "unit"),
             period=optional_str(args, "period"),
             mode=optional_str(args, "mode"),
-            ratio=ratio_arg,
+            ratio=args.get("ratio"),
+            monthly_targets=_pick_month_targets(args),
+            clear_month_targets=optional_bool(args, "clear_month_targets", False),
+            proportional=args.get("proportional"),
             actor=optional_str(args, "actor") or "ai",
             owner_confirmed=optional_bool(args, "owner_confirmed", False),
             source=source,
             reason=optional_str(args, "reason"),
             revision=require_str(args, "revision"),
+            **short_kw,
         )
         return targeted
     if action == "criterion_weight":
@@ -249,6 +270,7 @@ def okr_criterion_action(service: Any, action: str, args: dict[str, Any]) -> dic
         numerator=numerator,
         denominator=denominator,
         literal_span=args.get("literal_span"),
+        display_note=optional_str(args, "display_note"),
     )
     return observed
 
@@ -306,6 +328,7 @@ def _progress(
     page = okr_api.progress_page(
         service, plan_id, match=match, objective_id=objective,
         result_id=result, details=details, limit=limit, offset=offset,
+        as_of=optional_str(args, "as_of"),
     )
     if max_chars is None and (details is None or not compact):
         return page
@@ -313,6 +336,110 @@ def _progress(
         {k: v for k, v in page.items() if k not in ("items", "nextOffset")}, page["items"],
         total=page["total"], offset=offset, requested=len(page["items"]), operation="progress",
         max_chars=max_chars or mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS,
+    )
+
+
+def _okr_lifecycle_action(root: Path, service: okr_api.KeyResults, action: str, args: dict[str, Any]) -> dict[str, Any]:
+    del service
+    actor = optional_str(args, "actor") or "ai"
+    if action == "rename":
+        return vault_api.okr_rename(
+            root, require_str(args, "id"), kind=require_str(args, "kind"), title=require_str(args, "title"),
+            revision=require_str(args, "revision"), result_id=optional_str(args, "result_id"),
+            actor=actor, sync_filename=optional_bool(args, "sync_filename", False), interface="mcp",
+        )
+    if action == "delete":
+        target_id = pick_id(args, "id", "result_id", "objective_id")
+        op = vault_api.archive_okr_card if optional_bool(args, "archive", False) else vault_api.delete_okr_card
+        return op(
+            root, target_id, require_str(args, "revision"),
+            cascade_results=optional_bool(args, "cascade_results", False),
+            reassign_to=optional_str(args, "reassign_to"),
+            preview=optional_bool(args, "preview", False),
+            token=optional_str(args, "token"),
+            actor=actor,
+            interface="mcp",
+        )
+    if action == "move_kr":
+        return vault_api.okr_move(
+            root, pick_id(args, "id", "result_id"), require_str(args, "target_objective_id"),
+            plan_id=optional_str(args, "plan_id"), revision=require_str(args, "revision"),
+            allow_direction_change=optional_bool(args, "allow_direction_change", False),
+            index=int_param(args, "index", None, minimum=0),
+            preview=optional_bool(args, "preview", False),
+            token=optional_str(args, "token"), actor=actor, interface="mcp",
+        )
+    if action == "criterion_rename":
+        kw: dict[str, Any] = {}
+        if "short_label" in args:
+            val = args["short_label"]
+            if val is not None and not isinstance(val, str):
+                raise ValueError("Parameter 'short_label' must be a string or null.")
+            kw["short_label"] = val
+        return vault_api.okr_criterion_rename(
+            root, pick_id(args, "id", "result_id"), require_str(args, "criterion_id"),
+            title=require_str(args, "title"), revision=require_str(args, "revision"),
+            actor=actor, interface="mcp", **kw,
+        )
+    if action == "reorder":
+        return vault_api.okr_order(
+            root,
+            pick_id(args, "id", "plan_id"),
+            objective_order=args.get("objective_order"),
+            objective_id=optional_str(args, "objective_id"),
+            result_order=args.get("result_order"),
+            revision=optional_str(args, "revision"),
+            actor=actor,
+            interface="mcp",
+        )
+    if action == "set_weights":
+        items_arg: Any = args.get("items", ())
+        return vault_api.okr_weights(
+            root,
+            require_str(args, "scope"),
+            pick_id(args, "owner_id", "id"),
+            items_arg,
+            allow_partial=optional_bool(args, "allow_partial", False),
+            revision=optional_str(args, "revision"),
+            preview=optional_bool(args, "preview", False),
+            token=optional_str(args, "token"),
+            actor=actor,
+            interface="mcp",
+        )
+    return vault_api.okr_criterion_delete(
+        root, pick_id(args, "id", "result_id"), require_str(args, "criterion_id"),
+        revision=require_str(args, "revision"), preview=optional_bool(args, "preview", False),
+        token=optional_str(args, "token"), actor=actor, interface="mcp",
+    )
+
+
+def _create_kr(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    kr_kind = optional_str(args, "kr_kind")
+    weight = args.get("weight")
+    context_project_id = optional_str(args, "context_project_id")
+    outcome = args.get("outcome")
+    criteria = args.get("criteria")
+    owner_confirmed = optional_bool(args, "owner_confirmed", False)
+    reason = optional_str(args, "reason") or ""
+    return vault_api.okr_create(
+        root,
+        title=require_str(args, "title"),
+        request_id=optional_str(args, "request_id"),
+        objective_id=optional_str(args, "objective_id"),
+        objective=optional_str(args, "objective"),
+        direction=optional_str(args, "direction"),
+        kr_kind=kr_kind,
+        unit=optional_str(args, "unit"),
+        target=args.get("target"),
+        weight=weight,
+        context_project_id=context_project_id,
+        task_ids=() if args.get("task_ids") is None else args["task_ids"],
+        outcome=outcome,
+        criteria=() if criteria is None else criteria,
+        owner_confirmed=owner_confirmed,
+        reason=reason,
+        actor=optional_str(args, "actor") or "ai",
+        interface="mcp",
     )
 
 
@@ -349,17 +476,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
         )
         return dict(created_obj)
     if action == "create_kr":
-        created_kr: dict[str, Any] = service.create(
-            require_str(args, "title"),
-            objective=optional_str(args, "objective"),
-            objective_id=optional_str(args, "objective_id"),
-            direction=optional_str(args, "direction"),
-            unit=optional_str(args, "unit"),
-            target=args.get("target"),
-            task_ids=args.get("task_ids") or (),
-            request_id=optional_str(args, "request_id"),
-        )
-        return created_kr
+        return _create_kr(root, args)
     if action in ("link", "unlink", "weight"):
         if action == "weight" and "weight" not in args:
             raise ValueError("Parameter 'weight' is required (number or null).")
@@ -387,6 +504,7 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             numerator=numerator,
             denominator=denominator,
             literal_span=args.get("literal_span"),
+            display_note=optional_str(args, "display_note"),
         )
         return measured
     if action == "progress":
@@ -406,17 +524,8 @@ def tool_okr_manage(root: Path, args: dict[str, Any], *, default_compact: bool =
             revision=require_str(args, "revision"),
         )
         return ctx_out
-    if action == "rename":
-        renamed: dict[str, Any] = okr_api.rename(
-            service,
-            require_str(args, "id"),
-            kind=require_str(args, "kind"),
-            title=require_str(args, "title"),
-            revision=require_str(args, "revision"),
-            result_id=optional_str(args, "result_id"),
-            actor=optional_str(args, "actor") or "ai",
-        )
-        return renamed
+    if action in ("rename", "delete", "move_kr", "criterion_rename", "criterion_delete", "reorder", "set_weights"):
+        return _okr_lifecycle_action(root, service, action, args)
     if action == "create_initiative":
         initiative: dict[str, Any] = okr_api.create_initiative(
             service,

@@ -153,10 +153,13 @@ class KeyResultWebTests(unittest.TestCase):
         post("readiness", task, kind="estimate", value="50.5", date="2026-11-23", reason="Ручная оценка",
              resultId=result_id, expectedPlanId=plan)
         read = self.request("/api/plan/okr-board?id=" + plan)
-        self.assertEqual(read["progress"]["value"], "50.5")
+        self.assertIsNone(read["progress"]["value"])
+        self.assertFalse(read["progress"]["hasEstimates"])
+        kr_prog = read["objectives"][0]["results"][0]["progress"]
+        self.assertEqual((kr_prog["readinessBasis"], kr_prog["childValue"], kr_prog["childHasEstimates"]),
+                         ("metricPlanned", "50.5", True))
         live_chart = self.request("/api/plan?id=" + plan)
         self.assertEqual(live_chart["progress"], read["progress"])
-        self.assertTrue(live_chart["progress"]["hasEstimates"])
         self.assertIsNone(read["objectives"][0]["results"][0]["criteriaMet"])
         self.assertEqual(self.request("/api/plan/okr-periods")["items"][0]["results"], 1)
         result = post("observe", self.service.show(result_id), criterionId=number, value=4, date="2026-11-24", source=actual)
@@ -165,6 +168,8 @@ class KeyResultWebTests(unittest.TestCase):
         self.assertTrue(result["criteriaMet"])
         result = post("criterion-target", result, criterionId=number, operator="<=", target=3)
         self.assertFalse(result["criteriaMet"])
+        live_measured = self.request("/api/plan?id=" + plan)
+        self.assertEqual(live_measured["progress"]["value"], "93.75")
         cycle = Cycles(self.root)
         cycle.close(plan, cycle.preview(plan)["revision"])
         active_plan = planning.create_plan("Следующий период")["id"]
@@ -174,8 +179,8 @@ class KeyResultWebTests(unittest.TestCase):
         note.write_text(note.read_text().replace("Вне покрытия 4%.", "Вне покрытия 9%."))
         self.assertTrue(self.service.show(result_id)["measurement"]["source"]["unavailable"])
         old = self.request("/api/plan/okr-board?id=" + plan)
-        self.assertEqual(old["progress"]["value"], "50.5")
-        self.assertEqual(self.request("/api/plan?id=" + plan)["progress"], live_chart["progress"])
+        self.assertEqual(old["progress"]["value"], "93.75")
+        self.assertEqual(self.request("/api/plan?id=" + plan)["progress"], live_measured["progress"])
         self.assertEqual(self.request("/api/plan/task?id=" + task["id"])["readiness"]["value"], "100")
         self.assertFalse(old["objectives"][0]["results"][0]["criteriaMet"])
         self.assertEqual(old["objectives"][0]["results"][0]["criteria"][0]["measurement"]["value"], "4")
@@ -189,6 +194,44 @@ class KeyResultWebTests(unittest.TestCase):
             self.assertEqual(row["criterionId"], original["id"])
             self.assertEqual(row["measurement"]["source"]["line"], original["measurement"]["source"]["line"])
             self.assertEqual(row["criteriaMet"], snapshot["criteriaMet"])
+
+    def test_deadline_kr_weighted_work_freezes_while_unmeasured_metric_kr_stays_planned(self) -> None:
+        area = storage.read_record(storage.create(self.root, "direction", "Работа"))["id"]
+        planning = Planning(self.root)
+        plan = planning.create_plan("Смешанный период")["id"]
+        goal_dl = self.service.create_objective("Этапная цель", plan_id=plan, direction=area)
+        goal_m = self.service.create_objective("Метрическая цель", plan_id=plan, direction=area)
+        task_dl = planning.create_task("Собрать стенд", direction=area)
+        task_m = planning.create_task("Наладить замер", direction=area)
+        kr_dl = self.service.create("Стенд готов", objective_id=goal_dl["id"], task_ids=[task_dl["id"]])
+        kr_m = self.service.create("Задержка", unit="мс", target="50", objective_id=goal_m["id"], task_ids=[task_m["id"]])
+        for kr, task in ((kr_dl, task_dl), (kr_m, task_m)):
+            rev = self.request("/api/plan/okr/weight", data={"id": kr["id"], "weight": "1", "revision": kr["revision"]})["revision"]
+            self.request("/api/plan/okr/weight", data={"id": kr["id"], "taskId": task["id"], "weight": "1", "revision": rev})
+            self.request("/api/plan/okr/readiness", data={
+                "id": task["id"], "resultId": kr["id"], "expectedPlanId": plan,
+                "revision": planning.task(task["id"])["revision"], "date": "2026-11-23",
+                "value": "50.5", "kind": "estimate", "reason": "Оценка владельца",
+            })
+        board = self.request("/api/plan/okr-board?id=" + plan)
+        by_goal = {g["id"]: g for g in board["objectives"]}
+        self.assertEqual(by_goal[goal_dl["id"]]["progress"]["value"], "50.5")
+        self.assertTrue(by_goal[goal_dl["id"]]["progress"]["hasEstimates"])
+        m_prog = by_goal[goal_m["id"]]["results"][0]["progress"]
+        self.assertIsNone(m_prog["value"])
+        self.assertFalse(m_prog["hasEstimates"])
+        self.assertEqual((m_prog["readinessBasis"], m_prog["childValue"], m_prog["childHasEstimates"]),
+                         ("metricPlanned", "50.5", True))
+        self.assertIsNone(board["progress"]["value"])
+        Cycles(self.root).close(plan, Cycles(self.root).preview(plan)["revision"])
+        active = planning.create_plan("Следующий")["id"]
+        planning.add_task(active, task_dl["id"])
+        self.request("/api/plan/okr/readiness", data={
+            "id": task_dl["id"], "revision": planning.task(task_dl["id"])["revision"],
+            "date": "2026-11-25", "value": "100", "kind": "fact", "reason": "Закрыто", "planId": active,
+        })
+        closed_board = self.request("/api/plan/okr-board?id=" + plan)
+        self.assertEqual(next(g for g in closed_board["objectives"] if g["id"] == goal_dl["id"])["progress"]["value"], "50.5")
 
     def test_browser_creates_quarter_and_its_gantt_includes_linked_work_across_projects(self):
         direction = storage.read_record(storage.create(self.root, "direction", "Работа"))["id"]

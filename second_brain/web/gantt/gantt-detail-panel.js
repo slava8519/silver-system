@@ -267,6 +267,7 @@ export function rowInspector(ui, settings) {
   const kind = group?.label || (milestone ? uiText("Веха") : uiText("Задача"));
   const snapshot = readOnly ? uiText(" · снимок плана") : "";
   const dependencies = !group && dependencySection(ui, {...settings, markdownLink, openForm, actions, refresh});
+  const draftShowMode = Boolean(settings.draftShowMode ?? settings.plan?.draftShowMode);
   const selectPane = mountInspector(ui, {
     panel, task, label: kind + snapshot,
     tabLabel: group && !work ? group.label : uiText("Работа"), openCard: hasCard && !readOnly ? markdownLink : null,
@@ -274,7 +275,7 @@ export function rowInspector(ui, settings) {
     okr: work && {
       title: okrTitle(group, task.title) + snapshot, cardActions,
       status: initiative ? memberStatus(ui, task, true)
-        : node("span", "gantt-member-status", progressCaption(group.progress?.value, group.progress?.hasEstimates)),
+        : node("span", "gantt-member-status", progressCaption(group.progress?.value, group.progress?.hasEstimates, draftShowMode)),
     },
     brief, latest, initialPane: settings.pane,
   });

@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from ..core.types import project_status_group as project_status_group
+from ..core.types import (
+    PLAN_END_FIELD as PLAN_END_FIELD,
+    PLAN_PERIOD_FIELD as PLAN_PERIOD_FIELD,
+    PLAN_SCALARS as PLAN_SCALARS,
+    PLAN_START_FIELD as PLAN_START_FIELD,
+    PLAN_STATUS_FIELD as PLAN_STATUS_FIELD,
+    project_status_group as project_status_group,
+)
 from .cycle_snapshots import (
     CYCLE_SEAL as CYCLE_SEAL,
 )
@@ -166,6 +173,7 @@ from .plan_scope_rules import (
     validate_event as validate_event,
 )
 from .plan_tree_core import (
+    KR_KIND_BAND_ORDER as KR_KIND_BAND_ORDER,
     PARENT_MARKER as PARENT_MARKER,
 )
 from .plan_tree_core import (
@@ -191,8 +199,10 @@ from .plan_tree_core import (
     validate_state_parents as validate_state_parents,
 )
 from .records import (
+    PLAN_STATUSES as PLAN_STATUSES,
     PlanCards as PlanCards,
-)
-from .records import (
     PlanStore as PlanStore,
+    validate_period as validate_period,
+    validate_plan_bounds as validate_plan_bounds,
+    validate_plan_status as validate_plan_status,
 )

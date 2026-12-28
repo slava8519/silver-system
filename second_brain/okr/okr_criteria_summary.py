@@ -9,7 +9,7 @@ from typing import Any, Mapping
 
 from ..core import brief, storage
 from .metric_progress import rounded_progress
-from .metric_periods import metric_window
+from .metric_periods import effective_target, metric_window, window_key
 from .okr_core import effective_history, latest_observation, observation_reference, protect_evidence_text, read_ledger
 from .okr_criteria_events import Criteria, read_criteria
 
@@ -48,7 +48,7 @@ def assign_criterion_shares(criteria: list[dict[str, Any]]) -> list[dict[str, An
     return active
 
 
-def _factual_progress(
+def factual_progress(
     criterion: Mapping[str, Any], measure: Mapping[str, Any] | None, baseline: Mapping[str, Any] | None,
 ) -> str | None:
     if not measure or measure.get("value") is None or measure["source"].get("unavailable"):
@@ -57,7 +57,8 @@ def _factual_progress(
         return None
     if criterion["kind"] == "boolean":
         return "100" if measure["value"] is True else "0"
-    target_raw = criterion.get("target")
+    obs_window = measure.get("window") or window_key(str(criterion.get("period", "point")), str(measure["date"]))
+    target_raw = effective_target(criterion, obs_window)
     if target_raw is None:
         return None
     actual = Decimal(measure["value"])
@@ -92,6 +93,12 @@ def _factual_progress(
         return _plain(rounded_progress(ratio, Decimal("0.01"), recurring=ctx.flags[Inexact]))
 
 
+def _factual_progress(
+    criterion: Mapping[str, Any], measure: Mapping[str, Any] | None, baseline: Mapping[str, Any] | None,
+) -> str | None:
+    return factual_progress(criterion, measure, baseline)
+
+
 def _resolve(root: Path, entry: Mapping[str, Any], records: dict[Path, Any]) -> dict[str, Any]:
     src = entry.get("source")
     if src is None:
@@ -102,7 +109,15 @@ def _resolve(root: Path, entry: Mapping[str, Any], records: dict[Path, Any]) -> 
 def summarize(
     root: Path, record: Mapping[str, Any], metric_history: list[dict[str, Any]], detailed: bool,
     *, include_history: bool = False, records: dict[Path, Any] | None = None, criteria: Criteria | None = None,
+    as_of: str | None = None,
 ) -> dict[str, Any]:
+    today = date.today().isoformat()
+    if as_of is not None:
+        if not storage.iso_date(as_of):
+            raise ValueError("Укажите дату среза в формате ГГГГ-ММ-ДД.")
+        cutoff = min(as_of, today)
+    else:
+        cutoff = today
     if records is None:
         records = {}
     if criteria is None:
@@ -124,22 +139,22 @@ def summarize(
                 ordered = sorted(c[key], key=lambda row: row["date"])
                 if not detailed:
                     if include_history or c.get("period") == "month":
-                        ordered = effective_history(ordered)
+                        ordered = effective_history(ordered, cutoff=cutoff)
                     else:
-                        latest = latest_observation(ordered)
+                        latest = latest_observation(ordered, cutoff=cutoff)
                         ordered = [latest] if latest else []
                 c[key] = [_resolve(root, obs, records) for obs in ordered]
         if c["primary"]:
             c["target"] = record.get("target")
             if c["unit"] != record["unit"]:
                 raise storage.ConflictError("Единица основной метрики и её критерия расходятся.")
-        measure = c["measurement"] = latest_observation(c["history"])
-        c["baseline"] = latest_observation(c["baselineHistory"])
+        measure = c["measurement"] = latest_observation(c["history"], cutoff=cutoff)
+        c["baseline"] = latest_observation(c["baselineHistory"], cutoff=cutoff)
         c["met"] = None
         after_baseline = not c["baseline"] or measure and measure["date"] >= c["baseline"]["date"]
         if (c.get("period", "point") != "point"
                 or measure and (measure.get("unit", c["unit"]) != c["unit"] or measure.get("period", "point") != "point")):
-            c = metric_window([c], date.today().isoformat(), keep_proof=True)[0]
+            c = metric_window([c], cutoff, keep_proof=True)[0]
             c["met"] = c["confirmedMet"]
             measure = c["measurement"]
             if c["baseline"] and c["baseline"].get("unit", c["unit"]) != c["unit"]:
@@ -150,16 +165,16 @@ def summarize(
             elif c["target"] is not None:
                 actual, target = Decimal(measure["value"]), Decimal(c["target"])
                 c["met"] = {"<=": actual <= target, ">=": actual >= target, "=": actual == target}[c["operator"]]
-        c["factualProgress"] = _factual_progress(c, measure, c["baseline"])
+        c["factualProgress"] = factual_progress(c, measure, c["baseline"])
         resolutions = c.get("resolutionHistory", [])
         if not detailed:
             if include_history:
-                resolutions = effective_history(resolutions)
+                resolutions = effective_history(resolutions, cutoff=cutoff)
             else:
-                last = latest_observation(resolutions)
+                last = latest_observation(resolutions, cutoff=cutoff)
                 resolutions = [last] if last else []
         res_hist = [_resolve(root, r, records) for r in resolutions]
-        latest_res = latest_observation(res_hist)
+        latest_res = latest_observation(res_hist, cutoff=cutoff)
         if latest_res and latest_res["status"] == "measured":
             c["resolution"] = None
         else:
@@ -174,10 +189,18 @@ def summarize(
             c["effectiveProgress"] = None
         else:
             c["excludedFromCalculation"] = False
-            c["effectiveProgress"] = "100" if c["met"] is True else c["factualProgress"]
-            if c.get("period") in ("month", "quarter") and c["met"] is not True:
-                # A promising running total is not an accepted result, nor does it reverse a missed month.
-                c["effectiveProgress"] = None if c["met"] is None else "0"
+            if c.get("proportional"):
+                if c["met"] is True:
+                    c["effectiveProgress"] = "100"
+                elif c["met"] is False:
+                    c["effectiveProgress"] = c["factualProgress"] if c["factualProgress"] is not None else "0"
+                else:
+                    c["effectiveProgress"] = None
+            else:
+                c["effectiveProgress"] = "100" if c["met"] is True else c["factualProgress"]
+                if c.get("period") in ("month", "quarter") and c["met"] is not True:
+                    # A promising running total is not an accepted result, nor does it reverse a missed month.
+                    c["effectiveProgress"] = None if c["met"] is None else "0"
         if detailed or include_history:
             c["resolutionHistory"] = res_hist
         else:

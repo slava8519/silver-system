@@ -11,6 +11,7 @@ from ...okr import api as okr
 
 from ...core import api as brief
 from ...planning.api import plan_edit
+from ...vault import api as vault
 from .plan_changes import preview_options
 
 
@@ -56,6 +57,7 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
     progress.add_argument("--details", choices=("work", "criteria", "calculation"),
                           help="связи работ, критерии или весь расчёт по уровням")
     progress.add_argument("--match", help="полное название плана вместо ID для --details calculation")
+    progress.add_argument("--as-of", metavar="YYYY-MM-DD", help="дата среза замеров ГГГГ-ММ-ДД")
     _page_arguments(progress)
     progress.set_defaults(limit=None)
     for command in (weight, ready, progress, plan):
@@ -89,7 +91,7 @@ def progress_page(service: okr.Progress, args: Namespace | SimpleNamespace) -> d
     limit = args.limit if args.limit is not None else (20 if details else brief.DEFAULT_LIMIT)
     return okr.progress_page(service.results, args.plan, match=getattr(args, "match", None),
                              objective_id=args.objective, result_id=args.result, details=details,
-                             limit=limit, offset=args.offset)
+                             limit=limit, offset=args.offset, as_of=getattr(args, "as_of", None))
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
@@ -138,8 +140,11 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         source = {"path": args.source, "line": args.line}
         if args.quote is not None:
             source["quote"] = args.quote
-    result = service.set_readiness(args.task, value=args.value, date=args.date, kind=args.kind, revision=args.revision,
-                                   actor=args.actor or "ai", reason=args.reason, source=source,
-                                   sources=parsed_sources, work_event_id=args.work_event_id,
-                                   owner_confirmed=args.owner_confirmed, count=args.count)
-    return {**_short_card(result), "readiness": _readiness(result["readiness"])}
+    result = vault.task_readiness(root, args.task, value=args.value, date=args.date, kind=args.kind,
+                                  revision=args.revision, actor=args.actor or "ai", reason=args.reason,
+                                  source=source, sources=parsed_sources, work_event_id=args.work_event_id,
+                                  owner_confirmed=args.owner_confirmed, count=args.count, interface="cli")
+    out: dict[str, Any] = {**_short_card(result), "readiness": _readiness(result["readiness"])}
+    if "operation" in result:
+        out["operation"] = result["operation"]
+    return out

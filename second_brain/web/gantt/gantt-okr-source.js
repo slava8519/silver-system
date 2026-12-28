@@ -14,16 +14,16 @@ export function evidence(ui, root, source) {
 }
 
 // Select the exact line from the same stored note that the write will verify.
-export function sourcePicker(ui, form, draft) {
+export function sourcePicker(ui, form, draft, {legend = uiText("Источник"), required = true} = {}) {
   const {node, labelled, option, button, api, notice} = ui;
   const group = node("fieldset", "okr-picker okr-proof-picker");
-  group.append(node("legend", "", uiText("Источник")));
+  group.append(node("legend", "", legend));
   form.append(group);
   let currentFile = draft?.files?.selected, currentLine = draft?.lines?.selected;
   function selector(title, searchLabel, getPath, labelOf, matches, onChange) {
     const section = node("div", "okr-proof-step");
     const query = node("input"); query.type = "search";
-    const select = node("select"); select.required = true;
+    const select = node("select"); select.required = required;
     const pages = node("div", "okr-pager"), errors = node("div");
     const placeholder = option("", title);
     select.append(placeholder);

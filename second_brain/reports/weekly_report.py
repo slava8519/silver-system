@@ -17,7 +17,8 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from ..core import brief, storage
-from ..planning.api import CYCLE_SEAL, Planning, closed_metadata, frozen_rows
+from ..core.types import PLAN_SCALARS
+from ..planning.api import Planning, closed_metadata, frozen_rows
 from .report_formats import WEEKLY_COLLECTION
 from .weekly_evidence import (
     Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, build_weekly_evidence, review_period,
@@ -129,7 +130,7 @@ def legacy_snapshot_links(root: Path, issue: Issue, body: str) -> SnapshotLinks:
                 plans[relative] = {}
                 try:
                     path = storage.inside_vault(root, relative)
-                    plan, _ = storage.parse_record(path, path.read_bytes(), kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+                    plan, _ = storage.parse_record(path, path.read_bytes(), kinds=("plan",), optional_scalars=PLAN_SCALARS)
                     meta = closed_metadata(plan)
                     rows = frozen_rows(plan, meta) if meta else []
                 except (OSError, ValueError):
@@ -364,7 +365,7 @@ def _collect_draft_guards(
     plan_path = storage.inside_vault(root, data["planPath"])
     plan_bytes = plan_path.read_bytes()
     plan_sha = _sha256_bytes(plan_bytes)
-    plan_rec, _ = storage.parse_record(plan_path, plan_bytes, kinds=("plan",), optional_scalars=(CYCLE_SEAL,))
+    plan_rec, _ = storage.parse_record(plan_path, plan_bytes, kinds=("plan",), optional_scalars=PLAN_SCALARS)
     base_versions[data["planPath"]] = plan_sha
     guards.append({
         "guard_type": "plan_closed",

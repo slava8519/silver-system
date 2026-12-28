@@ -18,14 +18,15 @@ function numberText(value) {
   return String(value).replace(".", english ? "." : ",");
 }
 
-function appendReportHeading(node, heading, kind, row) {
-  const pending = row.awaitingAcceptance && !row.outcome?.completed && !row.outcome?.confirmedOnTime;
+function appendReportHeading(node, heading, kind, row, draftShowMode = false) {
+  const pending = !draftShowMode && row.awaitingAcceptance && !row.outcome?.completed && !row.outcome?.confirmedOnTime;
   const label = pending ? node("span", "period-pending-label") : heading;
   appendGroupLabel(node, label, kind, row.title);
   if (pending) {
     label.append(node("span", "period-acceptance", uiText("Ожидает приёмки")));
     heading.append(label);
   }
+  if (draftShowMode) return;
   const classes = kind === "objective" ? "period-progress period-objective-progress" : "period-progress period-result-progress";
   const progress = goalProgress(node, row.readiness, row.hasEstimates, classes);
   if (progress) {
@@ -253,17 +254,23 @@ function objectiveFolds(ui, expanded) {
   return {add, finish};
 }
 
-export function reportContent(ui, report, scope, editing, onEdit, {expanded = new Set(), tools = null, onOutcome = null, onReload = null, presenting = false, onFragments = null} = {}) {
+export function reportContent(ui, report, scope, editing, onEdit, {
+  expanded = new Set(), tools = null, onOutcome = null, onReload = null, presenting = false, onFragments = null,
+  draftShowMode = false, draftParam = null, preQuarter = false, krKind = "", orderMode = "plan", onResetKrKind = null,
+} = {}) {
   const {node} = ui;
   const body = node("div", "period-body");
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-label", uiText("Отчёт по месяцам"));
-  const ctx = {editing, onEdit, onOutcome, onReload, asOf: report.asOf};
+  const ctx = {editing, onEdit, onOutcome, onReload, asOf: report.asOf, draftShowMode};
   const folds = scope ? null : objectiveFolds(ui, expanded);
   if (report.formatVersion === 2) {
-    deliveryReport(ui, body, report, scope, folds, {...ctx, presenting, onFragments, monthName:reportMonth,
-      canEdit:!!onOutcome && !presenting && !report.snapshotId && !report.readOnly});
+    deliveryReport(ui, body, report, scope, folds, {
+      ...ctx, presenting, onFragments, monthName:reportMonth,
+      canEdit:!!onOutcome && !presenting && !report.snapshotId && !report.readOnly,
+      draftShowMode, draftParam, preQuarter, krKind, orderMode, onResetKrKind, readinessLabel,
+    });
   } else for (const objective of report.objectives) {
     const results = objective.results.filter(r => !scope || scope === objective.id || scope === r.id);
     if (scope && scope !== objective.id && !results.length) continue;
@@ -274,7 +281,7 @@ export function reportContent(ui, report, scope, editing, onEdit, {expanded = ne
       const title = node("h2");
       appendMetrics(ui, panel, objective, ctx, "objective");
       const label = folds && (results.length || panel.children.length) ? folds.add(objective.id, title, panel) : title;
-      appendReportHeading(node, label, "objective", objective);
+      appendReportHeading(node, label, "objective", objective, draftShowMode);
       head.append(title);
       group.append(head);
     }
@@ -282,7 +289,7 @@ export function reportContent(ui, report, scope, editing, onEdit, {expanded = ne
       const section = node("section", "period-result");
       const title = node("h3", "gantt-result");
       if (result.id === "outside") title.textContent = result.title;
-      else appendReportHeading(node, title, "result", result);
+      else appendReportHeading(node, title, "result", result, draftShowMode);
       const grid = node("div", "period-months");
       section.append(title);
       appendMetrics(ui, section, result, ctx, "result");

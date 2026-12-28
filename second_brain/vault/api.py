@@ -55,8 +55,27 @@ from .lifecycle import promote_to_project as promote_to_project
 from .lifecycle import rename_record as rename_record
 from .lifecycle.attribution import correct_promotion_author as correct_promotion_author
 from .lifecycle.attribution import link_promotion_copy as link_promotion_copy
+from .lifecycle.okr_lifecycle import prepare_okr_removal as prepare_okr_removal
+from .lifecycle.rename_move import sync_card_filename as sync_card_filename
 from .ops_cascade import close_with_cascade as close_with_cascade
 from .ops_draft_commit import commit_draft as commit_draft
+from .ops_okr import archive_okr_card as archive_okr_card
+from .ops_okr import commit_prepared_okr_op as commit_prepared_okr_op
+from .ops_okr import delete_okr_card as delete_okr_card
+from .ops_okr import gantt_outcome as gantt_outcome
+from .ops_okr import okr_create as okr_create
+from .ops_okr import okr_criterion_delete as okr_criterion_delete
+from .ops_okr import okr_criterion_rename as okr_criterion_rename
+from .ops_okr import okr_move as okr_move
+from .ops_okr import okr_order as okr_order
+from .ops_okr import okr_rename as okr_rename
+from .ops_okr import okr_weights as okr_weights
+from .ops_okr import plan_activate as plan_activate
+from .ops_okr import plan_carryover as plan_carryover
+from .ops_okr import plan_close as plan_close
+from .ops_okr import plan_rename as plan_rename
+from .ops_okr import plan_scope as plan_scope
+from .ops_okr import task_readiness as task_readiness
 from .ops_recovery import OpLogOutcomeUnknownError as OpLogOutcomeUnknownError
 from .ops_recovery import OpLogStorageUnavailableError as OpLogStorageUnavailableError
 from .ops_recovery import OpLogVisibilityError as OpLogVisibilityError
@@ -207,11 +226,13 @@ __all__ = [
     "history_preview",
     "history_undo",
     "apply_inbox_draft_chunk",
+    "archive_okr_card",
     "archive_record",
     "check_after_intake",
     "check_vault",
     "close_with_cascade",
     "commit_draft",
+    "commit_prepared_okr_op",
     "context_apply_owner_action",
     "context_candidates",
     "context_check",
@@ -228,11 +249,13 @@ __all__ = [
     "context_verify",
     "correct_promotion_author",
     "create_draft",
+    "delete_okr_card",
     "delete_record",
     "diff_draft",
     "discard_draft",
     "evaluate_egress",
     "find_references",
+    "gantt_outcome",
     "glossary_check",
     "glossary_lookup",
     "glossary_migrate_v1_apply",
@@ -252,6 +275,13 @@ __all__ = [
     "list_egress_audit",
     "list_schedule_runs",
     "merge_people",
+    "okr_create",
+    "okr_criterion_delete",
+    "okr_criterion_rename",
+    "okr_move",
+    "okr_order",
+    "okr_rename",
+    "okr_weights",
     "ops_detach",
     "ops_gc",
     "ops_list",
@@ -260,7 +290,13 @@ __all__ = [
     "ops_undo",
     "overview_attention",
     "pending_drafts_summary",
+    "plan_activate",
+    "plan_carryover",
+    "plan_close",
+    "plan_rename",
+    "plan_scope",
     "prepare_inbox_draft_chunk",
+    "prepare_okr_removal",
     "promote_to_project",
     "prune_drafts",
     "read_schedule_policy",
@@ -273,6 +309,8 @@ __all__ = [
     "show_draft",
     "source_contexts",
     "stage_weekly_review_draft",
+    "sync_card_filename",
+    "task_readiness",
     "validate_draft",
     "write_schedule_policy",
 ]

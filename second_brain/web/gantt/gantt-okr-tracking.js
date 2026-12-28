@@ -1,8 +1,10 @@
 import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
 import {editor, field, resultLink} from "./gantt-okr-forms.js";
-import {sourcePicker} from "./gantt-okr-source.js";
+import {evidence, sourcePicker} from "./gantt-okr-source.js";
 import {symbols} from "./gantt-okr-values.js";
+import {krKindClass, krTypeBadge, resolveKrKind} from "./kr-type-badge.js";
+export {evidence, krKindClass, krTypeBadge, resolveKrKind};
 
 function choice(ui, form, label, name, entries) {
   const select = ui.node("select"); select.name = name; select.required = true;
@@ -123,6 +125,10 @@ export function observationEditor(ui, result, done) {
     counts.append(ui.node("small", "okr-sub", uiText("Выберите строку с обоими числами за один период. Дата замера определяет период.")));
     const verdict = choice(ui, form, uiText("Подтверждённое значение"), "verdict", [["",uiText("Выберите значение")],["true",uiText("Да")],["false",uiText("Нет")]]);
     const date = field(ui, form, uiText("Дата замера или проверки"), "date", "date");
+    const displayNote = field(ui, form, uiText("Пояснение к замеру"), "displayNote");
+    displayNote.required = false;
+    displayNote.maxLength = 60;
+    displayNote.placeholder = uiText("Короткая подпись (до 60 символов)");
     const baseline = tick(ui, form, uiText("Записать как исходную точку"), "baseline");
     function fields() {
       const active = criteria.find(row => row.id === criterion.value);
@@ -140,7 +146,11 @@ export function observationEditor(ui, result, done) {
     const selectedSource = sourcePicker(ui, form);
     return async () => {
       const legacy = criterion.value === "legacy";
-      const payload = {id: result.id, date: date.value, source: selectedSource(), revision: result.revision};
+      const note = displayNote.value.trim();
+      const payload = {
+        id: result.id, date: date.value, source: selectedSource(), revision: result.revision,
+        ...(note && !baseline.checked ? {displayNote: note} : {}),
+      };
       if (!numerator.disabled) {
         payload.numerator = numerator.value.trim();
         payload.denominator = denominator.value.trim();

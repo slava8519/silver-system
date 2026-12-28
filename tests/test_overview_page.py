@@ -249,7 +249,7 @@ class OverviewPageTests(unittest.TestCase):
             self.browser_html("inbox", profile, "inbox-people-back.mjs")
 
     def test_gantt_months_edit_present_and_reopen_snapshot(self):
-        from second_brain.okr.api import KeyResults
+        from second_brain.okr.api import KeyResults, create_kr
         from second_brain.planning.api import GanttReport
         keys = KeyResults(self.root)
         direction = storage.read_record(storage.create(self.root, "direction", "Парфюмерия"))["id"]
@@ -257,9 +257,9 @@ class OverviewPageTests(unittest.TestCase):
         plan = work.create_plan("Коллекция")["id"]
         goal = keys.create_objective("Зимняя серия", plan_id=plan, direction=direction)
         task = work.create_task_in_plan(plan, "Проверить образцы", direction=direction, due="2026-12-24")
-        keys.create("Отобрать образцы", objective_id=goal["id"], target="3", unit="шт.", task_ids=[task["id"]])
+        create_kr(self.root, title="Отобрать образцы", objective_id=goal["id"], kr_kind="deadline", target="3", unit="шт.", task_ids=[task["id"]], reason="Этап")
         other = keys.create_objective("Летняя серия", plan_id=plan, direction=direction)
-        keys.create("Выбрать флаконы", objective_id=other["id"], target="2", unit="шт.")
+        create_kr(self.root, title="Выбрать флаконы", objective_id=other["id"], kr_kind="deadline", target="2", unit="шт.", reason="Этап")
         with chromium() as profile:
             self.browser_html("plan/" + plan + "?tab=report&legacy=1&asOf=2026-11-18", profile, "gantt-months.mjs")
         draft = GanttReport(self.root, legacy=True).view(plan, "2026-11-18")

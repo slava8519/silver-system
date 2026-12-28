@@ -3,6 +3,9 @@ import {createRequest} from "../shared/api.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
 import {previewChange} from "./gantt-edit-preview.js";
+export {krFormTrigger, openKrForm} from "./gantt-kr-form.js";
+export {openCarryoverModal} from "./gantt-carryover-modal.js";
+export {openWeightModal} from "./gantt-weight-modal.js";
 
 // Keep unsaved inputs out of the board's replaceable DOM. The shared
 // editor guards navigation and closes only once the write is acknowledged.
@@ -30,8 +33,36 @@ export function field(ui, form, title, name, type = "text") {
 export function planEditor(ui, done) {
   return editor(ui, uiText("Создать план периода"), uiText("Создать план"), form => {
     const title = field(ui, form, uiText("Название плана или периода"), "title");
+    const period = ui.node("input");
+    period.name = "period";
+    period.type = "text";
+    period.placeholder = "2027-Q1";
+    period.pattern = "^(?!0000)\\d{4}-Q[1-4]$";
+    form.append(ui.labelled(uiText("Квартал (ГГГГ-Q1..Q4, необязательно)"), period));
+    const status = ui.node("select");
+    status.name = "status";
+    status.append(
+      ui.option("active", uiText("Активный (в работе)")),
+      ui.option("draft", uiText("Черновик (сборка и согласование)")),
+    );
+    form.append(ui.labelled(uiText("Статус плана"), status));
+    let statusTouched = false;
+    status.addEventListener("change", () => { statusTouched = true; });
+    period.addEventListener("input", () => {
+      if (statusTouched) return;
+      const m = /^(?!0000)(\d{4})-Q([1-4])$/.exec(period.value.trim());
+      if (!m) return;
+      const qStart = Date.UTC(Number(m[1]), (Number(m[2]) - 1) * 3, 1);
+      if (qStart > Date.now()) status.value = "draft";
+    });
     const create = createRequest(ui.api);
-    return () => create("plan/create", {title: title.value.trim()});
+    return () => {
+      const p = period.value.trim();
+      const payload = {title: title.value.trim()};
+      if (p) payload.period = p;
+      if (p || statusTouched || status.value === "draft") payload.status = status.value;
+      return create("plan/create", payload);
+    };
   }, done);
 }
 
@@ -316,4 +347,112 @@ export function rowActions(ui, label, ...actions) {
   const menu = ui.node("div", "okr-row-menu");
   menu.append(...actions.filter(Boolean)); box.append(summary, menu);
   return box;
+}
+
+export function openOkrMoveModal(ui, {plan, result, objectives = [], done, trigger = null}) {
+  const targets = objectives.filter(o => o.id !== result?.objectiveId);
+  if (!result || !targets.length) return null;
+  actionDialog(ui, uiText("Перенести КР"), result.title, trigger, uiText("Проверить перенос"), form => {
+    const target = ui.node("select");
+    target.name = "targetObjectiveId";
+    target.required = true;
+    target.append(ui.option("", uiText("Выберите цель")));
+    for (const o of targets) target.append(ui.option(o.id, o.title));
+    const allowDir = ui.node("input");
+    allowDir.type = "checkbox";
+    allowDir.name = "allowDirectionChange";
+    const allowWrap = ui.node("label", "okr-tick");
+    allowWrap.append(allowDir, ui.node("span", "", uiText("Разрешить смену направления")));
+    const previewBox = ui.node("div", "gantt-date-preview");
+    form.append(ui.labelled(uiText("Целевая цель"), target), allowWrap, previewBox);
+    const syncDir = () => {
+      const chosen = targets.find(o => o.id === target.value);
+      const diff = Boolean(chosen && result.direction && chosen.direction && chosen.direction !== result.direction);
+      allowWrap.hidden = !diff;
+      if (!diff) allowDir.checked = false;
+    };
+    let token = null;
+    const reset = () => { token = null; previewBox.replaceChildren(); syncDir(); };
+    target.addEventListener("change", reset);
+    allowDir.addEventListener("change", () => { token = null; previewBox.replaceChildren(); });
+    syncDir();
+    return {
+      focus: target,
+      async save() {
+        const base = {
+          id: result.id, planId: plan?.id, targetObjectiveId: target.value, revision: result.revision,
+          ...(allowDir.checked ? {allowDirectionChange: true} : {}),
+        };
+        if (!token) {
+          const preview = await ui.api("plan/okr/move", {...base, preview: true});
+          token = preview.token;
+          previewBox.replaceChildren(
+            ui.node("strong", "", uiText("Предпросмотр переноса")),
+            ui.node("p", "", uiText("Задачи и критерии КР сохранятся.")),
+          );
+          if (preview.warnings?.length) previewBox.append(ui.node("p", "", preview.warnings.join(" · ")));
+          const btn = form.querySelector('button[type="submit"]');
+          if (btn) btn.textContent = uiText("Перенести КР");
+          return null;
+        }
+        return ui.api("plan/okr/move", {...base, token});
+      },
+    };
+  }, done);
+}
+
+export function openOkrDeleteModal(ui, {kind, item, plan, objectives = [], done, trigger = null}) {
+  if (!item) return null;
+  const label = kind === "objective" ? uiText("Удалить цель") : kind === "plan" ? uiText("Удалить план") : uiText("Удалить КР");
+  actionDialog(ui, label, item.title, trigger, uiText("Проверить удаление"), form => {
+    const isNonEmptyObj = kind === "objective" && Boolean(item.results?.length);
+    const otherGoals = objectives.filter(o => o.id !== item.id);
+    const modeSel = ui.node("select");
+    modeSel.name = "deleteMode";
+    const targetGoal = ui.node("select");
+    targetGoal.name = "reassignTo";
+    const targetWrap = ui.labelled(uiText("Перенести КР в цель"), targetGoal);
+    if (isNonEmptyObj) {
+      modeSel.append(ui.option("cascade", uiText("Удалить КР черновика (задачи сохранятся)")));
+      if (otherGoals.length) modeSel.append(ui.option("reassign", uiText("Перенести КР в другую цель")));
+      for (const o of otherGoals) targetGoal.append(ui.option(o.id, o.title));
+      form.append(ui.labelled(uiText("Ключевые результаты цели"), modeSel), targetWrap);
+    }
+    const previewBox = ui.node("div", "gantt-date-preview");
+    previewBox.append(ui.node("p", "", uiText("Задачи в Tasks/ и проекты в Projects/ не удаляются.")));
+    form.append(previewBox);
+    let token = null;
+    const sync = () => {
+      token = null;
+      targetWrap.hidden = targetGoal.disabled = !isNonEmptyObj || modeSel.value !== "reassign";
+    };
+    modeSel.addEventListener("change", sync);
+    targetGoal.addEventListener("change", () => { token = null; });
+    sync();
+    return {
+      focus: isNonEmptyObj ? modeSel : null,
+      async save() {
+        const route = kind === "plan" ? "plan/delete" : "plan/okr/delete";
+        const base = {
+          id: item.id, revision: item.revision || plan?.revision,
+          ...(isNonEmptyObj && modeSel.value === "cascade" ? {cascadeResults: true} : {}),
+          ...(isNonEmptyObj && modeSel.value === "reassign" ? {reassignTo: targetGoal.value} : {}),
+        };
+        if (!token) {
+          const preview = await ui.api(route, {...base, preview: true});
+          token = preview.token;
+          previewBox.replaceChildren(
+            ui.node("strong", "", uiText("Предпросмотр удаления")),
+            ui.node("p", "", preview.keptTasks?.length
+              ? uiText("Задачи сохранятся в Tasks/: ") + preview.keptTasks.length
+              : uiText("Карточка будет удалена без удаления общих задач.")),
+          );
+          const btn = form.querySelector('button[type="submit"]');
+          if (btn) btn.textContent = label;
+          return null;
+        }
+        return ui.api(route, {...base, token});
+      },
+    };
+  }, done);
 }

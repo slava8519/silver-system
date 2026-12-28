@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, cast
 
 from ..core import storage
-from ..core.types import Record
+from ..core.types import PLAN_SCALARS, Record
 from ..okr import api as okr_api
 from ..people import api as people_api
 from ..planning import api as planning
@@ -24,7 +24,7 @@ _FIELDS: dict[str, tuple[str, ...]] = {
     **dict.fromkeys(storage.KINDS, ()),
     "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"), "team": storage.TEAM_OPTIONAL_SCALARS,
     "task": planning.TASK_SCALARS,
-    "plan": (planning.CYCLE_SEAL,), "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
+    "plan": PLAN_SCALARS, "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
     "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
     "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
 }

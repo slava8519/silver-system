@@ -341,3 +341,63 @@ test("gantt-report-content editCell preserves textarea draft, renders 409 confli
   assert.equal(wentTo, "#plan/q4?tab=report");
   assert.equal(doc.activeElement, editBtn);
 });
+
+test("openPlanReport enforces draftShowMode, metricMonth selector bounds, krKind filter, orderMode, and readiness polish", async t => {
+  const {doc, cleanup} = installDOM({initialHref: "http://127.0.0.1:8765/#plan/q1-next?tab=report&draft=1"});
+  let dispose;
+  t.after(() => { dispose?.(); cleanup(); });
+  const calls = [];
+  const data = {
+    id: "q1-next", title: "Q1 2027", period: "2027-Q1", status: "draft", asOf: "2026-12-20",
+    formatVersion: 2,
+    readinessAsOf: "2026-12-20",
+    months: ["2027-01", "2027-02", "2027-03"],
+    metricMonth: "2027-02",
+    revision: "v1",
+    snapshots: [],
+    objectives: [{
+      id: "o1", title: "Цель 1", readiness: "25", weight: 60, planned: true,
+      results: [
+        {id: "kr1", title: "КР 1", krKind: "deadline", weight: 50, readiness: "0", planned: true, deliveryMonth: "2027-01", cells: []},
+        {id: "kr2", title: "КР 2", krKind: "monthly_metric", weight: 50, readiness: "80", planned: true, metrics: [], cells: []},
+      ],
+    }],
+  };
+  const ui = makeUI(doc, {
+    api: async ep => { calls.push(ep); return data; },
+    go: () => {},
+  });
+  const view = ui.node("div");
+  doc.body.append(view);
+  await openPlanReport(ui, view, "q1-next", new URLSearchParams("tab=report&draft=1"), fn => { dispose = fn; });
+
+  const toggle = view.querySelector('.gantt-head-actions [data-control="draft-mode"]');
+  assert.ok(toggle);
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(view.querySelector(".period-readiness-date").hidden, true);
+  assert.equal(view.querySelector(".period-objective-progress"), null);
+  const saveSnap = view.querySelector(".period-actions button.gantt-tool-accent");
+  assert.ok(saveSnap);
+  assert.equal(saveSnap.disabled, true);
+
+  const monthSelect = view.querySelector("select.metric-window");
+  assert.ok(monthSelect);
+  assert.deepEqual(Array.from(monthSelect.options, o => o.value), ["", "2027-01", "2027-02", "2027-03"]);
+  assert.ok(view.querySelector('.period-month[data-month="2027-02"].is-active-month'));
+
+  const krKindSel = view.querySelector('select[data-control="kr-kind"]');
+  assert.ok(krKindSel);
+  const orderSel = view.querySelector("select.gantt-order-mode");
+  assert.ok(orderSel);
+
+  // Active non-draft mode before quarter start shows uniform "Запланировано"
+  const activeData = {
+    ...data,
+    status: "active",
+    objectives: [{...data.objectives[0], readiness: null, results: [{...data.objectives[0].results[0], readiness: null}]}],
+  };
+  const activeBody = reportContent(ui, activeData, "", false, null, {draftShowMode: false, preQuarter: true, monthName: m => m});
+  assert.match(activeBody.textAll(), /Запланировано/);
+  assert.ok(activeBody.querySelector(".kr-weight-badge"));
+  assert.ok(calls.length >= 1);
+});

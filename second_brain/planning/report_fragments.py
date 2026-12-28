@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from ..core import evidence, storage
-from ..okr.api import observation_reference, visible_snapshot
+from ..okr.api import observation_reference, protect_evidence_text, visible_snapshot
 from ..people.visibility_api import require_shared_sources
 from ..work.api import snapshot_digest
 
@@ -157,6 +158,73 @@ def freeze_fragments(root: Path, entries: list[Row]) -> list[Row]:
             for e in entries]
 
 
+def _is_restricted(entry: Any) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    src = entry.get("source")
+    if isinstance(src, Mapping) and src.get("unavailable"):
+        return True
+    sources = entry.get("sources")
+    if isinstance(sources, list) and any(isinstance(s, Mapping) and s.get("unavailable") for s in sources):
+        return True
+    return bool(entry.get("unavailable"))
+
+
+def _redact_metric(metric: Row) -> None:
+    if _is_restricted(metric.get("baseline")):
+        metric["baseline"] = None
+    if _is_restricted(metric.get("resolution")):
+        metric.pop("acceptedOn", None)
+    metric["history"] = [h for h in metric.get("history", []) if not _is_restricted(h)]
+    if any(_is_restricted(h) for h in metric.get("confirmation", [])):
+        metric.update(confirmation=[], confirmedMet=None, confirmedWindow=None)
+    for window in (metric, metric.get("previous") or {}):
+        reading = window.get("measurement") or {}
+        if _is_restricted(reading):
+            protect_evidence_text(reading)
+            window.update(measurement=None, status="unavailable", met=None, confirmedMet=None)
+    for point in metric.get("trend") or ():
+        if isinstance(point, dict) and _is_restricted(point):
+            protect_evidence_text(point)
+            point["unavailable"] = True
+            point["value"] = None
+            point["met"] = None
+            if "displayNote" in point and point["displayNote"] is not None:
+                point["displayNote"] = ""
+
+
+def _redact_month_series(row: Row) -> None:
+    for month_entry in row.get("monthSeries") or ():
+        if not isinstance(month_entry, dict):
+            continue
+        month = str(month_entry.get("month") or "")
+        unavail = False
+        for crit in month_entry.get("criteria") or ():
+            if not isinstance(crit, dict):
+                continue
+            weight = crit.get("weight")
+            pos_weight = weight is None or Decimal(str(weight)) > 0
+            res = crit.get("resolution")
+            if (
+                isinstance(res, Mapping)
+                and (res.get("status") != "accepted_by_stakeholder" or str(res.get("date") or "")[:7] == month)
+                and _is_restricted(res)
+            ):
+                crit["acceptedOn"] = None
+                crit.update(state="unavailable", met=None, score=None)
+                if pos_weight:
+                    unavail = True
+            reading = crit.get("measurement") or {}
+            if _is_restricted(reading):
+                if isinstance(reading, dict):
+                    protect_evidence_text(reading)
+                crit.update(measurement=None, state="unavailable", met=None, score=None)
+                if pos_weight:
+                    unavail = True
+        if unavail:
+            month_entry.update(state="unavailable", monthScore=None, needsReview=True)
+
+
 def visible_edition(root: Path, data: Row) -> Row:
     """Preserve sealed bytes. Only filter what may be shown under current permissions."""
     safe: Row = visible_snapshot(root, data)
@@ -168,24 +236,21 @@ def visible_edition(root: Path, data: Row) -> Row:
                     part.update(text=None, status="stale")
                     part.pop("blocked", None)
                     part.pop("action", None)
+            for metric in goal.get("metrics") or ():
+                _redact_metric(metric)
             for row in goal["results"]:
-                outcome = row.get("outcome") or {}
+                raw_outcome = row.get("outcome")
+                outcome = dict(raw_outcome) if isinstance(raw_outcome, Mapping) else {}
                 if any(ref.get("unavailable") for ref in outcome.get("proposalSources", ())):
                     outcome.update(proposalReason="", proposalUnavailable=True)
                     if row["deliveryStatus"] == "proposed":
+                        if row.get("deliveryMonth") in safe.get("months", ()):
+                            outcome["proposalInQuarter"] = True
                         row.update(deliveryMonth=None, deliveryStatus="unknown")
+                    row["outcome"] = outcome
                 for metric in row["metrics"]:
-                    def restricted(reading: Row) -> bool:
-                        return bool((reading.get("source") or {}).get("unavailable"))
-                    if restricted(metric.get("baseline") or {}):
-                        metric["baseline"] = None
-                    if restricted(metric.get("resolution") or {}):
-                        metric.pop("acceptedOn", None)
-                    metric["history"] = [h for h in metric.get("history", []) if not restricted(h)]
-                    if any(restricted(h) for h in metric.get("confirmation", [])):
-                        metric.update(confirmation=[], confirmedMet=None, confirmedWindow=None)
-                    for window in (metric, metric.get("previous") or {}):
-                        reading = window.get("measurement") or {}
-                        if (reading.get("source") or {}).get("unavailable"):
-                            window.update(measurement=None, status="unavailable", met=None, confirmedMet=None)
+                    _redact_metric(metric)
+                for metric in row.get("quarterMetrics") or ():
+                    _redact_metric(metric)
+                _redact_month_series(row)
     return safe

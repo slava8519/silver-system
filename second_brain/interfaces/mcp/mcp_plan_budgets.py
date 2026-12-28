@@ -6,9 +6,11 @@ from itertools import islice
 from typing import Any, Iterable, Mapping, Sequence
 
 from ...planning.api import filter_plan_scope, outline
-from . import mcp_budgets, mcp_compact
+from . import mcp_budgets, mcp_compact, mcp_compact_metrics
 
 DEFAULT_PLAN_MAX_CHARS = 8800
+clip_text = mcp_compact.clip_text
+compact_project_gantt = mcp_compact.compact_project_gantt
 
 
 def page_budget(compact: bool, max_chars: int | None) -> int | None:
@@ -140,7 +142,7 @@ def _include_readiness(row: dict[str, Any], progress: object) -> None:
         return
     if progress.get("value") is not None:
         row["progress"] = progress["value"]
-    for key in ("readinessBasis", "hasEstimates", "awaitingAcceptance"):
+    for key in ("readinessBasis", "hasEstimates", "awaitingAcceptance", "closedMonths"):
         if progress.get(key):
             row[key] = progress[key]
 
@@ -150,12 +152,14 @@ def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str
     for goal in objectives:
         g_out: dict[str, Any] = {
             k: goal[k]
-            for k in ("id", "direction", "directionTitle", "exclusion")
+            for k in ("id", "direction", "directionTitle", "status", "exclusion")
             if k in goal and goal[k] is not None
         }
         if isinstance(goal.get("title"), str):
             g_out["title"] = mcp_compact.clip_text(goal["title"], 90)
         _include_readiness(g_out, goal.get("progress"))
+        if goal.get("metrics"):
+            g_out["metrics"] = [mcp_compact_metrics.compact_delivery_metric(m) for m in goal["metrics"]]
         results: list[dict[str, Any]] = []
         for res in goal.get("results") or ():
             r_out: dict[str, Any] = {
@@ -165,6 +169,7 @@ def _shrink_objectives(objectives: Sequence[Mapping[str, Any]]) -> list[dict[str
             }
             if isinstance(res.get("title"), str):
                 r_out["title"] = mcp_compact.clip_text(res["title"], 75)
+            r_out.update(mcp_compact_metrics.compact_kr_v21_fields(res))
             _include_readiness(r_out, res.get("progress"))
             if "taskIds" in res and isinstance(res["taskIds"], list):
                 r_out["tasksTotal"] = len(res["taskIds"])

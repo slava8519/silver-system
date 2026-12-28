@@ -19,6 +19,7 @@ from .common import (
     validate_single_line,
     vault_root,
 )
+from .okr_lifecycle import OKR_LIFECYCLE_KINDS, handle_okr_archive_delete
 from .references import find_references
 
 
@@ -69,6 +70,10 @@ def archive_record(
         old_path, old_bytes, record, _ = locate_managed_card(root, record_id)
         if record["revision"] != revision:
             raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        if record["type"] in OKR_LIFECYCLE_KINDS:
+            return handle_okr_archive_delete(
+                root, record_id, revision, mode="archive", force=force, dry_run=dry_run, channel=channel,
+            )
         old_rel = old_path.relative_to(root).as_posix()
         references = find_references(root, record_id)
         if references and not force and not dry_run:
@@ -147,6 +152,10 @@ def delete_record(
         old_path, old_bytes, record, _ = locate_managed_card(root, record_id)
         if record["revision"] != revision:
             raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
+        if record["type"] in OKR_LIFECYCLE_KINDS:
+            return handle_okr_archive_delete(
+                root, record_id, revision, mode="delete", force=force, dry_run=dry_run, channel=channel,
+            )
         old_rel = old_path.relative_to(root).as_posix()
         references = find_references(root, record_id)
         if references and not force and not dry_run:
