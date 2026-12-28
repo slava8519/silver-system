@@ -41,11 +41,11 @@ export function decisionText(row) {
 }
 
 export function monthCaption(row) {
-  if (row?.mode === "monthly_metric" || row?.mode === "quarterly_metric" || row?.mode === "metric") return "";
   const parts = [];
   if (row?.dueMonth) parts.push(uiText("Срок") + " · " + deliveryLabel(row.dueMonth));
   if (row?.proposedMonth) parts.push(uiText("На подтверждении") + " · " + deliveryLabel(row.proposedMonth));
-  if (!parts.length && !row?.due && !row?.completed && !row?.confirmedOnTime) {
+  const isMetric = row?.mode === "monthly_metric" || row?.mode === "quarterly_metric" || row?.mode === "metric";
+  if (!parts.length && !isMetric && !row?.due && !row?.completed && !row?.confirmedOnTime) {
     parts.push(uiText("Требуется определить срок"));
   }
   return parts.join(" · ");

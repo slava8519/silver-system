@@ -243,7 +243,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
       note.dataset.layer = "notes";
       lane.append(note);
     }
-    if (result) renderResultOutcome(ctx, selection, label, lane, value);
+    if (result && !metricDrawn) renderResultOutcome(ctx, selection, label, lane, value);
     rest.append(lane);
   } else if (span) {
     rest.textContent = dateRangeText(span.start, span.end);

@@ -34,6 +34,8 @@
   font: 500 13px/1.35 var(--sans); color: var(--ink);
   text-align: start; font-variant-numeric: tabular-nums;
 }
+.metric-caption.is-draft-caption,
+.gantt-result .metric-caption.is-draft-caption { grid-template-columns: minmax(0, 1fr) auto; }
 .gantt-result .gantt-metric.metric-caption {
   margin-top: 5px; padding: 6px 8px; border-radius: 6px;
   background: color-mix(in srgb,var(--card) 70%,var(--surface-tint));

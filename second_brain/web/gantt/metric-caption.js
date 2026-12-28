@@ -56,12 +56,13 @@ export function metricReading(metric, compact = false) {
 
 // Both views use exactly the same observation and comparison. Reading and
 // acceptance may coexist, and the number of completed tasks is unrelated.
-export function appendCaption(ui, item, metric, parentTitle, {compact = false} = {}) {
+export function appendCaption(ui, item, metric, parentTitle, {compact = false, draftShowMode = false} = {}) {
   const {node} = ui;
   item.classList.add("metric-caption");
   item.dataset.criterion = metric.id;
   item.classList.toggle("is-excluded", !!metric.excluded);
-  const period = periodLabel(metric);
+  item.classList.toggle("is-draft-caption", !!draftShowMode);
+  const period = draftShowMode ? "" : periodLabel(metric);
   const heading = node("span", "gantt-metric-name", metric.shortLabel ||
     (repeatsMetricTitle(metric, parentTitle) ? uiText("Метрика") : metric.title));
   if (period) heading.append(node("span", "gantt-metric-label", " · " + period));
@@ -69,6 +70,11 @@ export function appendCaption(ui, item, metric, parentTitle, {compact = false} =
   item.append(heading);
   const target = compact && metric.kind === "boolean" ? "" : threshold(metric, metric.target);
   if (target) item.append(node("span", "metric-threshold", uiText("Цель ") + target));
+  if (draftShowMode) {
+    item.title = [metric.title, target ? uiText("Цель ") + target : "", uiText("Запланировано")].filter(Boolean).join(" · ");
+    item.setAttribute("aria-label", item.title);
+    return;
+  }
   const fact = node("b", "metric-fact", metricFact(metric));
   const date = metric.measurement?.date;
   if (date && metric.measurement.value != null && !metric.measurement.source?.unavailable) {

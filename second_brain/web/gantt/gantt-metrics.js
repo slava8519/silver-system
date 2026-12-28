@@ -38,7 +38,7 @@ export function renderRowMetrics(ctx, selection, body, title, lead, buildLane, p
       || (ctx.presenting && metric.excluded)) continue;
     const item = ctx.ui.button("", "gantt-metric", event => openMetric(ctx, metric, event.currentTarget));
     item.setAttribute("aria-haspopup", "dialog");
-    appendCaption(ctx.ui, item, metric, title, {compact: isDeadline});
+    appendCaption(ctx.ui, item, metric, title, {compact: isDeadline, draftShowMode: ctx.draftShowMode});
     lead.append(item);
   }
 }

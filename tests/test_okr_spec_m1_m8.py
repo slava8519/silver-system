@@ -383,6 +383,11 @@ class OkrSpecM1ToM8Tests(unittest.TestCase):
         self.assertIn("Not active", en_md)
         self.assertIn("1 of 2 mo.", en_md)
 
+        # Future-quarter draft plan clamps default Gantt metricMonth into the plan quarter
+        future_plan = self.cli("plan-create", "Будущий Q1", "--period", "2099-Q1", "--status", "draft")
+        view = planning_api.Gantt(self.root).view(future_plan["id"])
+        self.assertEqual(view["metricMonth"], "2099-01")
+
 
 if __name__ == "__main__":
     unittest.main()

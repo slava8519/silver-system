@@ -22,7 +22,7 @@ from .dependencies import predecessor_line
 from ..core.evidence import linked_source, require_event_date, verify_sources
 from .gantt_metrics import plan_metrics, metric_window
 from .gantt_outcomes import delivery_context
-from .delivery_projection import decisions_for, placement, work_summary
+from .delivery_projection import decisions_for, placement, plan_day, work_summary
 from .gantt_core import (
     CHANGE_MARKER,
     GANTT_END,
@@ -115,7 +115,7 @@ class Gantt:
                   **({"planOrder": plan_order} if plan_order is not None else {})}
         if include_metrics:
             metrics = plan_metrics(board)
-            month = day[:7] if metric_month is None else metric_month
+            month = (day[:7] if as_of is not None else plan_day(plan, day)[:7]) if metric_month is None else metric_month
             result["metrics"] = metrics if raw_metrics else metric_window(metrics, min(day, today), month)
             result["metricMonth"] = month
         return result

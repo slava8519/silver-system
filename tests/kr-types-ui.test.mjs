@@ -293,6 +293,15 @@ test("readinessLabel, acceptsMetric on objectives, renderOutcomeRow list colSpan
     const lead = doc.createElement("div");
     renderRowMetrics({ui, plan, mode: "chart", closed: false, presenting: false}, "result/r1", tbody, "КР 1", lead, () => doc.createElement("div"));
     assert.doesNotMatch(lead.textAll(), /Цель Да/);
+
+    const draftItem = doc.createElement("button");
+    appendCaption(ui, draftItem, {
+      id: "m2", title: "Стресс-тесты через UI", kind: "numeric", unit: "%", operator: ">=", target: "60",
+      period: "month", window: "2026-12", status: "missing",
+    }, "КР 3.5", {draftShowMode: true});
+    assert.ok(draftItem.classList.contains("is-draft-caption"));
+    assert.match(draftItem.textAll(), /Цель ≥60%/);
+    assert.doesNotMatch(draftItem.textAll(), /Нет замера|2026/);
   } finally {
     cleanup();
   }
