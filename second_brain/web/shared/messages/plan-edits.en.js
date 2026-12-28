@@ -72,7 +72,6 @@ export const planEditMessages = {
   " мес.": " mo.",
   "Закрыто месяцев: ": "Closed months: ",
   "Не в периоде": "Not active",
-  "Начало: ": "Starts: ",
   "Не действует в этом месяце": "Not active this month",
   "Динамика: ": "Trend: ",
   "Подпись не должна превышать 60 символов.": "Note must not exceed 60 characters.",
