@@ -104,7 +104,7 @@ export const reportsMessages = {
   "Открыть задачу": "Open task",
   "Короткая подпись в Ганте": "Short label on the Gantt chart",
   "Карточка плана": "Plan card",
-  "Параметры Ганта": "Gantt options",
+  "Фильтры и действия": "Filters and actions",
   " квартал": " quarter",
   "КР и инициативы": "KRs and initiatives",
   "Черновик восстановлен в этой вкладке.": "Draft restored in this tab.",

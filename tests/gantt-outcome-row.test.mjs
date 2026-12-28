@@ -79,6 +79,14 @@ test("gantt-outcome-row renders result outcomes, objective banners, deliveryLine
     renderResultOutcome(ctx, "result/r1", "КР 1.1", laneContainer, {done: 1, total: 2});
     assert.ok(laneContainer.classList.contains("gantt-result-dated"));
 
+    const metricLead = doc.createElement("div");
+    const metricLane = doc.createElement("div");
+    const metric = outcomeOwner(plan, "result/r2").outcome;
+    Object.assign(metric, {previousDue: "2026-12-15", dueQuarter: "2027-Q1"});
+    renderResultOutcome(ctx, "result/r2", "КР 1.2", metricLane, null, metricLead);
+    assert.match(metricLead.querySelector("button.gantt-outcome").textContent, /15\.12\.2026 → I квартал 2027/);
+    assert.equal(metricLane.children.length, 0);
+
     const monthLane = doc.createElement("div");
     renderResultOutcome(ctx, "result/r3", "КР 1.3", monthLane, {done: 0, total: 1});
     assert.ok(monthLane.querySelector(".delivery-window.is-proposed"));

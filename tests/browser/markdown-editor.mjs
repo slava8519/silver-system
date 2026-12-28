@@ -573,6 +573,7 @@ try {
   await until(marker + ' === "2026-12-01"');
   assert.ok(await evaluate('document.querySelector(".gantt-overview").textContent.includes("Предстоящие сроки не указаны.")'));
   await evaluate("window.clockTime += 86400000");
+  await click("Фильтры и действия");
   await click("О плане");
   await click("Обновить");
   await until(marker + ' === "2026-12-02"');

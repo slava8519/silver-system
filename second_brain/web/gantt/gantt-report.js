@@ -1,7 +1,7 @@
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDate, formatLocalDateTime} from "../shared/date-format.js";
 import {editorDialogOpen, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
-import {modeSwitch} from "./gantt-layers.js";
+import {krKindFilter, modeSwitch, planModes} from "./gantt-layers.js";
 import {announceStatus, createShareControls, syncPresentationButton} from "./gantt-present.js";
 import {openOutcome} from "./gantt-outcome-form.js";
 import {reportContent, reportMonth} from "./gantt-report-content.js";
@@ -31,7 +31,7 @@ function picker(ui, label) {
   return select;
 }
 
-function reportFilters(ctx, tools) {
+function reportFilters(ctx, tools, options) {
   const {ui, data} = ctx;
   const {option, node} = ui;
   const scope = picker(ui, uiText("Цель или КР в отчёте"));
@@ -56,6 +56,7 @@ function reportFilters(ctx, tools) {
     scope.append(option(ctx.scope, move?.title || uiText("Нет данных по выбранной цели или КР")));
   }
   scope.value = ctx.scope;
+  scope.title = scope.selectedOptions?.[0]?.textContent || scope.getAttribute("aria-label");
   scope.addEventListener("change", () => {
     ctx.scope = scope.value;
     ctx.query.delete("task");
@@ -65,31 +66,26 @@ function reportFilters(ctx, tools) {
   });
   if (choices.size > 1 || ctx.scope) tools.append(scope);
   if (data.objectives?.length) {
-    const kindFilter = picker(ui, uiText("Тип ключевого результата"));
-    kindFilter.className = "gantt-okr-filter";
-    kindFilter.dataset.control = "kr-kind";
-    for (const [val, label] of [
-      ["", uiText("Все типы")], ["monthly_metric", uiText("Ежемесячные метрики")],
-      ["quarterly_metric", uiText("Квартальные метрики")], ["deadline", uiText("Проектные КР")],
-    ]) kindFilter.append(option(val, label));
-    kindFilter.value = ctx.krKind || "";
-    kindFilter.addEventListener("change", () => { ctx.krKind = kindFilter.value; draw(ctx); });
-    tools.append(kindFilter);
+    tools.append(krKindFilter(ui, ctx.krKind, select => {
+      ctx.krKind = select.value;
+      draw(ctx);
+      ctx.view.querySelector('[data-control="kr-kind"]')?.focus({preventScroll:true});
+    }));
   }
 
   const asOf = node("input", "period-date");
   asOf.type = "date";
   asOf.setAttribute("aria-label", uiText("Дата отчёта"));
+  asOf.title = uiText("Дата отчёта");
   asOf.value = data.asOf;
   asOf.disabled = data.readOnly || Boolean(data.snapshotId);
   asOf.addEventListener("change", () => {
     if (asOf.value && asOf.validity.valid) read(ctx, asOf.value);
     else asOf.value = data.asOf;
   });
-  tools.append(asOf);
   if (data.formatVersion === 2 && !data.snapshotId) {
     const month = picker(ui, uiText("Месяц замера"));
-    month.className = "period-date metric-window";
+    month.className = "metric-window";
     month.title = uiText("Месяц замера");
     month.append(option("", uiText("По дате отчёта (авто)")));
     for (const m of data.months || []) month.append(option(m, reportMonth(m)));
@@ -105,12 +101,10 @@ function reportFilters(ctx, tools) {
       orderSel.append(option("plan", uiText("Порядок плана")), option("due", uiText("По сроку (due)")));
       orderSel.value = ctx.orderMode || "plan";
       orderSel.addEventListener("change", () => { ctx.orderMode = orderSel.value; draw(ctx); });
-      tools.append(orderSel);
+      options.append(orderSel);
     }
   }
-  if (!data.snapshotId) {
-    tools.append(ui.button(uiText("Обновить"), "gantt-tool", () => read(ctx, data.asOf, "", false, false, data.metricMonth)));
-  }
+  tools.append(asOf);
   if (!data.snapshots?.length && !data.hasLegacyEdits && !ctx.legacy && !data.snapshotId) return !unavailable;
   const snapshots = picker(ui, uiText("Снимки отчёта"));
   snapshots.className = "period-snapshots";
@@ -126,7 +120,8 @@ function reportFilters(ctx, tools) {
     const snapshot = legacy ? "" : snapshots.value;
     read(ctx, snapshot ? "" : data.asOf, snapshot, false, false, null, legacy);
   });
-  tools.append(snapshots);
+  snapshots.title = snapshots.selectedOptions?.[0]?.textContent || snapshots.getAttribute("aria-label");
+  options.append(snapshots);
   return !unavailable;
 }
 
@@ -156,14 +151,9 @@ function reportTools(ctx) {
   const {ui, data} = ctx;
   const controls = ui.node("div", "gantt-toolbar period-tools");
   const main = ui.node("div", "gantt-toolbar-main");
-  main.append(modeSwitch(ui, {
-    label: uiText("Представление плана"), selected: "report", report: true,
-    onSelect: mode => {
-      if (mode !== "report" && !ctx.busy && !editorDialogOpen()) ui.go(reportHash(ctx, mode));
-    },
-  }));
-  const available = reportFilters(ctx, main);
-  controls.append(main);
+  const options = ui.node("div", "period-options");
+  const available = reportFilters(ctx, main, options);
+  controls.append(main, options);
   if (available && !data.readOnly && !data.snapshotId) {
     const actions = ui.node("div", "period-actions");
     const toggle = ui.button(ctx.editing ? uiText("Готово") : uiText("Редактировать"), "gantt-tool", () => {
@@ -231,7 +221,13 @@ function draw(ctx, keepScroll = false) {
     ui, data, draftShowMode: ctx.draftShowMode,
     onToggle: next => { ctx.draftParam = next ? "1" : "0"; draw(ctx, true); },
   });
-  ctx.headActions.replaceChildren(...(draftBtn ? [draftBtn] : []), share.copyLinkButton, share.printButton, share.presentButton);
+  ctx.headActions.replaceChildren();
+  if (!data.snapshotId) {
+    ctx.headActions.append(ui.button(uiText("Обновить"), "gantt-tool period-refresh",
+      () => read(ctx, data.asOf, "", false, false, data.metricMonth)));
+  }
+  if (draftBtn) ctx.headActions.append(draftBtn);
+  ctx.headActions.append(share.copyLinkButton, share.printButton, share.presentButton);
   ctx.draftBadge.hidden = !ctx.draftShowMode;
   if (ctx.draftShowMode) {
     ctx.draftBadge.textContent = ctx.presenting && data.status === "draft"
@@ -244,7 +240,7 @@ function draw(ctx, keepScroll = false) {
     onOutcome:(key, trigger) => editOutcome(ctx, key, trigger),
     onReload:() => read(ctx, data.asOf, "", false, ctx.editing, data.metricMonth),
     onFragments:changes => edit(ctx, changes, true), presenting:ctx.presenting,
-    expanded: ctx.expanded, tools: tools.querySelector(".gantt-toolbar-main"),
+    expanded: ctx.expanded, tools: tools.querySelector(".period-options"),
     draftShowMode: ctx.draftShowMode, draftParam: ctx.draftParam, preQuarter,
     krKind: ctx.krKind, orderMode: ctx.orderMode,
     onResetKrKind: () => { ctx.krKind = ""; draw(ctx); },
@@ -350,12 +346,20 @@ export async function openPlanReport(ui, view, id, query, setDispose) {
   const line = node("div", "gantt-heading");
   const actions = node("div", "gantt-head-actions");
   ctx.headActions = actions;
-  actions.append(share.copyLinkButton, share.printButton, share.presentButton);
   const titleLine = node("div", "gantt-title-line");
-  titleLine.append(heading, stamp, readinessStamp, ctx.draftBadge);
-  line.append(titleLine, actions);
+  const dates = node("div", "period-dates");
+  dates.append(stamp, readinessStamp);
+  titleLine.append(heading, ctx.draftBadge, dates);
+  line.append(titleLine);
+  const tabs = planModes(ui, header, line, actions);
+  tabs.append(modeSwitch(ui, {
+    label: uiText("Представление плана"), selected: "report", report: true,
+    onSelect: mode => {
+      if (mode !== "report" && !ctx.busy && !editorDialogOpen()) ui.go(reportHash(ctx, mode));
+    },
+  }));
   header.append(line);
-  view.classList.add("gantt-workspace", "period-workspace");
+  view.classList.add("gantt-workspace", "gantt-plan-layout", "period-workspace");
   view.append(feedback);
   function cleanup() {
     if (life.signal.aborted) return;

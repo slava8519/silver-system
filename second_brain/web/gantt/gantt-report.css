@@ -1,17 +1,35 @@
 /* Plan report. The editable grid and the printed report share one reading order. */
-.period-workspace { --report-pad: clamp(14px, 1.8vw, 28px); }
-.period-workspace .gantt-heading { flex-wrap: wrap; }
-.period-workspace .gantt-title-line { align-items: baseline; }
-.period-stamp, .period-hint { font: 400 13px/1.45 var(--sans); color: var(--work-moss); }
-.period-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.period-workspace .period-tools { padding-block: 6px 10px; }
+.period-workspace { --report-pad: var(--plan-gutter); }
+.period-stamp, .period-hint { font: 450 13px/1.4 var(--sans); color: var(--muted); }
+.period-actions, .period-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.period-actions { margin-inline-start: auto; }
+.period-options:empty { display: none; }
 .period-tools .period-date {
-  color: var(--ink); background: var(--card); padding: 3px 8px; min-height: 31px; max-width: 100%;
+  color: var(--ink); background: var(--card); padding: 3px 8px; max-width: 100%;
   border: 1px solid var(--work-stroke); border-radius: 7px; font: 500 13px/1.4 var(--sans);
 }
+.period-tools input.period-date { width: 142px; font-variant-numeric: tabular-nums; }
 .period-tools .period-snapshots { max-width: min(230px, 100%); text-overflow: ellipsis; }
-.period-tools .gantt-toolbar-main { flex: 1; }
-.period-tools .gantt-mode-switch button[aria-pressed=true] svg { color: var(--info-fill); }
+.period-tools .period-toggle-all { min-width: 120px; }
+.period-actions [data-control=edit-cells] { min-width: 126px; }
+.period-workspace .period-tools:has(.period-snapshots) .gantt-toolbar-main { flex-basis: 100%; }
+@container plan (max-width: 1270px) {
+  .period-workspace .period-tools .gantt-toolbar-main { flex-basis: 100%; }
+  .period-tools .gantt-okr-filter:first-child { flex-grow: 1; }
+}
+@container plan (max-width: 750px) {
+  .period-workspace .period-tools .gantt-toolbar-main { flex-wrap: wrap; }
+  .period-workspace .period-tools .gantt-toolbar-main > .gantt-okr-filter { flex: 1 1 40%; min-width: 0; }
+  .period-tools .period-options { flex: 1 1 auto; }
+  .period-tools .period-actions { flex: 1 1 100%; }
+  .period-tools .period-actions > button, .period-tools .period-options > :is(select,button) { flex: 1 1 auto; }
+  .period-workspace .period-tools .gantt-toolbar-main > .period-date { flex: 1 1 126px; min-width: 0; }
+  .period-tools .metric-filter { flex: 1 1 205px; }
+}
+@container plan (max-width: 400px) {
+  .period-workspace .period-tools .gantt-toolbar-main > .period-date { flex-basis: 100%; }
+  .period-tools .metric-filter .metric-window { flex: 1; max-width: none; }
+}
 .period-body {
   flex: 1 1 0; min-height: 0; overflow: auto; padding: 0 var(--report-pad) 24px;
   overflow-wrap: anywhere; font-variant-numeric: tabular-nums; scrollbar-gutter: stable;
@@ -24,12 +42,14 @@
   padding: 10px var(--report-pad); break-after: avoid;
 }
 .period-objective-head h2, .period-result h3, .period-objective-toggle {
-  display: flex; align-items: baseline; gap: 5px;
-  font: 620 clamp(15px,1.25vw,19px)/1.4 var(--sans); letter-spacing: -.012em;
+  display: flex; align-items: baseline; gap: 7px; min-width: 0;
+  font: 640 clamp(15px,1.2vw,17px)/1.4 var(--sans); letter-spacing: -.01em;
 }
 .period-objective-head:has(.period-objective-toggle) { padding: 0; }
+.period-objective-head .delivery-neutral { font-size: 12px; }
+.period-objective-head .gantt-tree-kind { font-size: 13px; white-space: nowrap; margin: 0; }
 .period-objective-toggle {
-  width: 100%; padding: 10px var(--report-pad); text-align: start;
+  width: 100%; padding: 10px var(--report-pad) 10px 8px; text-align: start;
   border: 0; background: transparent; overflow-wrap: anywhere;
 }
 .period-progress {
@@ -57,7 +77,7 @@
   background: var(--milestone-bg); margin: 0 calc(-1 * var(--report-pad));
   padding: 0 var(--report-pad) 10px;
 }
-.period-tools .period-toggle-all { white-space: nowrap; }
+
 .period-body .gantt-tree-kind { flex: none; align-self: flex-start; line-height: 1.5; }
 .period-objective + .period-objective { margin-top: 21px; }
 @media screen {
@@ -102,13 +122,22 @@
 .period-reset { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .period-form .gantt-status { padding: 0; max-height: none; }
 .period-hint { margin: 0; }
-body.gantt-present .period-tools { display: none; }
+body.gantt-present .period-workspace :is(.period-tools,.period-refresh,.gantt-okr-modes,.gantt-more-tools) { display: none; }
+body.gantt-present .period-workspace .gantt-heading { grid-template-columns: minmax(0, 1fr) auto; }
+body.gantt-present .period-workspace .gantt-title-line { grid-row: 1; }
 body.gantt-present .period-workspace .gantt-intro { padding: 12px var(--report-pad); }
 body.gantt-present .period-entry { font-size: clamp(15px,1.15vw,20px); }
 body.gantt-present .period-result h3 { font-size: clamp(16px,1.27vw,21px); }
 body.gantt-present .period-result { padding-top: 13px; }
 body.gantt-present .period-months { margin-top: 8px; }
 @container report (max-width: 650px) {
+  .period-objective-head > h2:not(:has(.period-objective-toggle)), .period-objective-toggle {
+    display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 5px;
+  }
+  .period-objective-head .gantt-tree-kind { justify-self: start; }
+  .period-objective-head .gantt-group-label { grid-row: 2; grid-column: 1 / -1; }
+  .period-objective-head :is(.period-progress,.delivery-neutral) { grid-row: 1; grid-column: 3; }
+  .period-objective-head .period-objective-toggle::before { margin-inline-end: 5px; }
   .period-progress { padding-inline-start: 3px; font-size: 14px; }
   .period-pending-label { display: block; }
   .period-acceptance { display: block; padding: 3px 0 0; }
@@ -118,15 +147,6 @@ body.gantt-present .period-months { margin-top: 8px; }
   .period-month-head { padding-block: 6px; }
   .period-entry { display: grid; grid-template-columns: 61px minmax(0,1fr); gap: 7px; }
   .period-entry > b { padding-top: 1px; }
-}
-@media (max-width: 680px) {
-  .period-tools .gantt-mode-switch svg { display: none; }
-  .period-workspace .gantt-intro { padding-block: 8px; }
-  .period-tools .gantt-toolbar-main { flex: 1 0 100%; }
-  .period-workspace .period-tools { max-height: 36%; }
-  .period-tools .gantt-okr-filter { width: auto; max-width: 100%; }
-  .period-tools .period-date { flex: 1; }
-  .period-tools .period-snapshots { max-width: 48%; }
 }
 @media (pointer: coarse) {
   .period-edit, .period-objective-toggle, .period-workspace .period-tools :is(button,input,select) { min-height: 44px; }
@@ -238,15 +258,19 @@ body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
   font: 550 12px/1.4 var(--sans);
 }
 .delivery-band-monthly, .delivery-band-quarterly {
-  margin-top: 12px; padding: 12px 14px; border: 1px solid var(--work-stroke); border-radius: 10px;
+  margin-top: 12px; padding: 14px; border-width: 1px; border-inline-start-width: 4px; border-style: solid; border-radius: 10px;
 }
 .delivery-band-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 12px;
 }
-.delivery-band-head > h3 { flex: 1 1 auto; min-width: 0; }
-.delivery-band-title { font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: break-word; }
+.delivery-band-head > h3 { flex: 1 1 auto; min-width: 0; align-items: start; gap: 9px; }
+.delivery-band-title { font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
 .delivery-band-title:hover { color: var(--info-fill); text-decoration: underline; }
-.delivery-band-summary { display: inline-flex; flex: none; align-items: center; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.delivery-band-summary {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px 10px;
+  flex-wrap: wrap; margin-inline-start: auto; flex: none; max-width: 34%; min-height: 23px;
+}
+.delivery-band-summary:empty { display: none; }
 .delivery-closed-months { font: 600 13px/1.4 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
 .delivery-empty-criteria {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px;
@@ -266,22 +290,22 @@ body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
   .delivery-month-cell + .delivery-month-cell { border-inline-start: 0; border-top: 1px solid var(--work-stroke); }
 }
 .delivery-month-cell-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
   padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--work-stroke);
 }
-.delivery-month-cell-head h4 { font: 620 13px/1.35 var(--sans); }
+.delivery-month-cell-head h4 { font: 620 14px/1.35 var(--sans); }
 .delivery-month-criteria { display: grid; gap: 5px; }
 .delivery-criterion-row {
   display: grid; gap: 3px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px;
   background: var(--surface-subtle); text-align: start; font: 450 13px/1.38 var(--sans); color: var(--ink);
 }
 .delivery-criterion-row.is-planned-row {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; padding: 5px 8px;
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; padding: 5px 8px;
 }
 button.delivery-criterion-row { cursor: pointer; }
 button.delivery-criterion-row:hover { border-color: var(--info-line); background: var(--info-bg); }
-.delivery-criterion-name { font-weight: 550; overflow-wrap: break-word; min-width: 0; }
-.delivery-criterion-threshold { font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
+.delivery-criterion-name { font-weight: 550; overflow-wrap: anywhere; min-width: 0; }
+.delivery-criterion-threshold { font-size: 13px; color: var(--gantt-percent); overflow-wrap: anywhere; }
 .delivery-display-note { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .delivery-measure-cta { font-size: 12px; font-weight: 600; color: var(--info-fill); }
 .delivery-quarter-metrics { display: grid; gap: 10px; margin-top: 10px; }
@@ -290,6 +314,7 @@ button.delivery-criterion-row:hover { border-color: var(--info-line); background
 }
 .delivery-quarter-values { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
 .delivery-quarter-track { height: 8px; border-radius: var(--radius-pill); background: var(--surface-tint); overflow: hidden; }
+.delivery-quarter-track.is-planned { border: 1px dashed var(--kr-quarterly-border); background: var(--kr-quarterly-bg); }
 .delivery-quarter-fill { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--kr-quarterly-accent); }
 .delivery-quarter-trend { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .delivery-month-cell.is-active-month, .period-month.is-active-month {
@@ -307,3 +332,17 @@ button.delivery-criterion-row:hover { border-color: var(--info-line); background
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0;
 }
 .period-tools .gantt-order-mode { max-width: 170px; }
+@container report (max-width: 920px) {
+  .delivery-band-head { flex-direction: column; gap: 8px; }
+  .delivery-band-head > h3 { flex-direction: column; width: 100%; gap: 6px; }
+  .delivery-band-summary { margin: 0; max-width: 100%; justify-content: flex-start; }
+  .delivery-band-summary .period-progress { padding: 0; }
+  .delivery-band-title { width: 100%; }
+  .delivery-grid .period-month { padding-inline: 8px; }
+  .delivery-grid .period-month-head { margin-inline: -8px; padding-inline: 8px; }
+  .delivery-month-cell, .delivery-grid .delivery-card { padding: 9px; }
+}
+@container report (max-width: 480px) {
+  .delivery-band-monthly, .delivery-band-quarterly { padding: 10px; }
+  .delivery-band-head .kr-type-badge { white-space: normal; max-width: 100%; }
+}

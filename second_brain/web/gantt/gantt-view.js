@@ -328,7 +328,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   const life = new AbortController();
   life.signal.addEventListener("abort", () => {
     globalThis.document?.body?.classList?.remove("gantt-present", "gantt-resizing");
-    view.classList?.remove("gantt-layout-side", "has-detail", "gantt-okr-layout");
+    view.classList?.remove("gantt-layout-side", "has-detail", "gantt-okr-layout", "gantt-plan-layout");
   }, {once: true});
   const dispose = () => life.abort();
   setDispose?.(dispose);
@@ -340,6 +340,7 @@ export async function openGanttChart(ui, view, id, selectedId, page, layers, {ok
   const clock = resolvePlanClock(initial, projectView, todayDay);
   const okrLayout = Boolean(!projectView && !clock.closed && initial.objectives?.length);
   view.classList.toggle("gantt-okr-layout", okrLayout);
+  view.classList.toggle("gantt-plan-layout", !projectView);
   const nodes = createChartStage(node);
   const ctx = createChartState({
     ui, view, id, planId, projectView, source, vault, root, layers, dispose, initial,

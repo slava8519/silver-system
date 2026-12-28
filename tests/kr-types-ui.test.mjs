@@ -107,6 +107,7 @@ test("delivery-metric-band renders monthly_metric, quarterly_metric, draftShowMo
     assert.doesNotMatch(draftBand.textAll(), /117к vs 91к\/ч/);
     assert.doesNotMatch(draftBand.textAll(), /1 из 3 мес/);
     assert.match(draftBand.textAll(), /Запланировано/);
+    assert.equal(draftBand.querySelectorAll(".kr-status-chip").length, 1);
 
     const emptyBand = renderMonthlyMetricBand(ui, {id: "empty", title: "Без критериев", krKind: "monthly_metric", monthSeries: []}, {
       report: {id: "p1", months},
@@ -133,6 +134,7 @@ test("delivery-metric-band renders monthly_metric, quarterly_metric, draftShowMo
 
     const qDraftBand = renderQuarterlyMetricBand(ui, quarterlyResult, {report: {id: "p1", months}, draftShowMode: true});
     assert.ok(qDraftBand.querySelector(".delivery-quarter-track.is-planned"));
+    assert.equal(qDraftBand.querySelectorAll(".kr-status-chip").length, 1);
     assert.equal(qDraftBand.querySelector(".delivery-quarter-trend"), null);
 
     const lane = doc.createElement("div");

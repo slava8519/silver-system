@@ -44,14 +44,20 @@ class OkrTypesAndLifecycleBrowserTests(unittest.TestCase):
             )
             src_line = storage.read_record(root / src["path"])["body_start"]
 
-            plan = run_cli_json(root, "plan-create", "OKR Q4 Браузер", "--period", "2026-Q4", "--status", "active", "--request-id", "br-plan")
-            obj_it = run_cli_json(root, "okr-objective-create", "Запустить платформу", "--plan", plan["id"], "--direction", dir_it, "--request-id", "br-obj-it")
+            plan = run_cli_json(
+                root, "plan-create", "OKR Q4 · Подготовка платформы к зимнему сезону и запуск новых сервисов",
+                "--period", "2026-Q4", "--status", "active", "--request-id", "br-plan",
+            )
+            obj_it = run_cli_json(
+                root, "okr-objective-create", "Запустить платформу и обеспечить доступность всех сервисов при пиковой нагрузке",
+                "--plan", plan["id"], "--direction", dir_it, "--request-id", "br-obj-it",
+            )
             obj_life = run_cli_json(root, "okr-objective-create", "Личный баланс", "--plan", plan["id"], "--direction", dir_life, "--request-id", "br-obj-life")
 
             kr_m = run_cli_json(
                 root,
                 "okr-create",
-                "Ежемесячный SLA",
+                "Ежемесячно проверять доступность API по всем регионам и соблюдать согласованный SLA",
                 "--objective-id",
                 obj_it["id"],
                 "--kr-kind",

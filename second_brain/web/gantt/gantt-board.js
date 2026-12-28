@@ -222,8 +222,10 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
   if (mode === "chart") {
     const lane = metricLane();
     const metricDrawn = kind === "result" && renderMetricGanttTrack(ui, lane, owner, period, {draftShowMode: ctx.draftShowMode, months: ctx.planMonths || []});
-    if (metricDrawn && !ctx.draftShowMode && !ctx.closed && !ctx.presenting && typeof ctx.onMeasureKr === "function") {
-      lane.addEventListener("click", e => { e.stopPropagation(); ctx.onMeasureKr(owner, lane); });
+    if (metricDrawn) {
+      if (!ctx.draftShowMode && !ctx.closed && !ctx.presenting && typeof ctx.onMeasureKr === "function") {
+        lane.addEventListener("click", e => { e.stopPropagation(); ctx.onMeasureKr(owner, lane); });
+      }
     } else if (span) {
       const start = Math.max(period.start, dayOf(span.start)), end = Math.min(period.start + period.size, dayOf(span.end) + 1);
       lane.title = (planned ? "" : uiText("Диапазон известных дат работ · ")) + dateRangeText(span.start, span.end);
@@ -243,7 +245,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
       note.dataset.layer = "notes";
       lane.append(note);
     }
-    if (result && !metricDrawn) renderResultOutcome(ctx, selection, label, lane, value);
+    if (result) renderResultOutcome(ctx, selection, label, lane, value, metricDrawn ? title : null);
     rest.append(lane);
   } else if (span) {
     rest.textContent = dateRangeText(span.start, span.end);

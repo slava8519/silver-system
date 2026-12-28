@@ -43,6 +43,7 @@ async function until(command, expression, label, timeoutMs = 15000) {
 }
 
 async function setViewport(command, width, height = 900) {
+  await command("Emulation.setTouchEmulationEnabled", {enabled: width < 650});
   await command("Emulation.setDeviceMetricsOverride", {
     width,
     height,
@@ -50,6 +51,102 @@ async function setViewport(command, width, height = 900) {
     mobile: width < 650,
   });
   await evaluate(command, `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+}
+
+function measurePlanHeader() {
+  const intro = document.querySelector(".gantt-intro");
+  const tools = document.querySelector(".gantt-toolbar");
+  const tabs = [...document.querySelectorAll(".gantt-mode-switch button")];
+  const rect = el => {
+    const {x, y, width, height} = el.getBoundingClientRect();
+    return [x, y, width, height].map(Math.round);
+  };
+  const positions = tabs.map(rect);
+  const more = intro.querySelector(".gantt-more-tools");
+  if (more?.offsetWidth && more.getAttribute("aria-expanded") === "false") more.click();
+
+  const controls = [...tools.querySelectorAll("button,input,select")].filter(el => el.offsetWidth);
+  const actions = [...intro.querySelectorAll(".gantt-head-actions :is(a,button)")].filter(el => el.offsetWidth);
+  const all = [...tabs, ...actions, ...controls];
+  const clipped = [intro, tools, ...all].filter(el => {
+    const {left, top, right, bottom} = el.getBoundingClientRect();
+    const obscured = el.matches("button,a,select,input") &&
+      !el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    return obscured || left < -1 || top < -1 || right > document.documentElement.clientWidth + 1 ||
+      bottom > innerHeight + 1 || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+  }).map(el => el.dataset.control || el.className || el.textContent);
+  // The time group draws one shared border around its controls.
+  const heights = all.map(el => (el.closest(".gantt-time-group") || el).offsetHeight);
+  return {
+    modes: tabs.map(el => el.dataset.control),
+    positions, expandedPositions: tabs.map(rect), heights, clipped,
+    filters: controls.filter(el => el.matches(".gantt-okr-filter,.metric-window")).length,
+  };
+}
+
+async function checkDraftRows(command, mode, width) {
+  if (mode === "chart") {
+    const {overflow, months} = await evaluate(command, `(() => {
+      const board = document.querySelector(".gantt-board");
+      const planned = [...board.querySelectorAll(".gantt-percent.is-planned")].filter(cell => cell.offsetWidth);
+      return {
+        overflow: [board, ...planned].map(el => el.scrollWidth - el.clientWidth),
+        months: [...board.querySelectorAll(".gantt-axis-month b")].filter(el =>
+          el.checkVisibility({visibilityProperty: true}) && el.scrollWidth <= el.clientWidth + 1).length,
+      };
+    })()`);
+    assert.equal(months, 3, `Clipped quarter labels at ${width}px`);
+    assert.ok(overflow.length > 1, `No planned cells at ${width}px`);
+    assert.ok(overflow.every(px => px <= 1), `Chart or planned status overflow at ${width}px (${overflow})`);
+  } else {
+    const layout = await evaluate(command, `(() => {
+      const head = document.querySelector(".delivery-band-monthly .delivery-band-head");
+      head.closest(".period-objective").querySelector(".period-objective-toggle[aria-expanded=false]")?.click();
+      const body = head.closest(".period-body");
+      const title = head.querySelector(".delivery-band-title").getBoundingClientRect();
+      const summary = head.querySelector(".delivery-band-summary").getBoundingClientRect();
+      return {
+        overflow: body.scrollWidth - body.clientWidth,
+        titleWidth: title.width, headWidth: head.getBoundingClientRect().width, summaryWidth: summary.width,
+        overlap: title.left < summary.right && summary.left < title.right &&
+          title.top < summary.bottom && summary.top < title.bottom,
+      };
+    })()`);
+    assert.ok(layout.overflow <= 1, `Report overflow at ${width}px`);
+    assert.ok(layout.titleWidth > 0 && layout.summaryWidth > 0, `Missing metric title or summary at ${width}px`);
+    assert.equal(layout.overlap, false, `Metric title covers its summary at ${width}px`);
+    if (width < 650) assert.ok(layout.titleWidth >= layout.headWidth * 0.75,
+      `Narrow metric title at ${width}px: ${JSON.stringify(layout)}`);
+  }
+}
+
+async function checkPlanHeader(command) {
+  await until(command, `Boolean(document.querySelector(".gantt-board"))`, "draft chart");
+  for (const width of [1666, 1280, 582, 481, 390]) {
+    await setViewport(command, width);
+    // Measure the full desktop, then the smaller workspace with its sidebar.
+    if (width > 1200) await evaluate(command, `document.querySelector(".section-picker").click()`);
+    if (width === 1280) await fillInput(command, ".gantt-okr-filter[data-control=scope]", payload.objItId);
+    let positions;
+    for (const [mode, next] of [["chart", "report"], ["report", "chart"], ["chart", null]]) {
+      const label = `${mode} at ${width}px`;
+      await until(command, `Boolean(document.querySelector(".gantt-mode-switch [data-control='${mode}'][aria-pressed='true']"))`, label);
+      await assertViewportWidth(command, width);
+      const header = await evaluate(command, `(${measurePlanHeader})()`);
+      assert.deepEqual(header.modes, ["chart", "list", "report"], label);
+      assert.ok(header.positions.every(([, , w, h]) => w > 0 && h > 0), `Hidden tabs: ${label}`);
+      positions ??= header.positions;
+      assert.deepEqual(header.positions, positions, `Tabs moved after switching: ${label}`);
+      assert.deepEqual(header.expandedPositions, positions, `Tabs moved after expanding: ${label}`);
+      assert.deepEqual(header.clipped, [], `Clipped controls: ${label}`);
+      assert.equal(header.filters, 3, `Missing filters: ${label}`);
+      assert.ok(header.heights.every(height => height === positions[0][3]),
+        `Uneven toolbar: ${label} (${header.heights})`);
+      await checkDraftRows(command, mode, width);
+      if (next) await evaluate(command, `document.querySelector(".gantt-mode-switch [data-control='${next}']").click()`);
+    }
+    if (width === 1280) await fillInput(command, ".gantt-okr-filter[data-control=scope]", "");
+  }
 }
 
 async function fillInput(command, selector, value) {
@@ -110,8 +207,11 @@ async function pickSource(command, queryText) {
 const {command, diagnostics, close} = await connectPage(portArg);
 
 try {
+  const planUrl = `${baseUrl}/#plan/${encodeURIComponent(payload.planId)}`;
+  await command("Page.navigate", {url: `${planUrl}?draft=1`});
+  await checkPlanHeader(command);
   await setViewport(command, 1366, 900);
-  await command("Page.navigate", {url: `${baseUrl}/#plan/${encodeURIComponent(payload.planId)}?tab=report&asOf=${encodeURIComponent(payload.asOf)}`});
+  await command("Page.navigate", {url: `${planUrl}?tab=report&asOf=${encodeURIComponent(payload.asOf)}`});
 
   // 1. Report 4-level layout & responsive stacking.
   await until(command, `Boolean(document.querySelector(".delivery-band-monthly.kr-kind-monthly_metric") && document.querySelector(".delivery-band-quarterly.kr-kind-quarterly_metric") && document.querySelector(".period-month[data-month='2026-12'] .delivery-card.kr-kind-deadline"))`, "4-level report render");
@@ -205,15 +305,22 @@ try {
   await until(command, `document.querySelector(".gantt-head-actions [data-control='draft-mode']")?.getAttribute("aria-pressed") === "false"`, "draft mode toggled off");
 
   // 4. 8-column Table (Тип column) & krKind filter.
-  await command("Page.navigate", {url: `${baseUrl}/#plan/${encodeURIComponent(payload.planId)}?tab=list`});
+  await command("Page.navigate", {url: `${planUrl}?tab=list`});
   await until(command, `document.querySelectorAll(".gantt-list-grid thead th").length === 8`, "8-column table render");
   const tableCheck = await evaluate(command, `({
     headers: [...document.querySelectorAll(".gantt-list-grid thead th")].map(th => th.textContent.trim()),
     totalRows: document.querySelectorAll(".gantt-list-grid tbody tr").length,
+    badgeOverflow: [...document.querySelectorAll(".gantt-list-grid .kr-type-badge")].map(b =>
+      Math.round(b.getBoundingClientRect().right - b.closest("td").getBoundingClientRect().right)),
+    percentOverflow: [...document.querySelectorAll(".gantt-list-grid td.gantt-percent")].map(c => c.scrollWidth - c.clientWidth),
   })`);
   assert.equal(tableCheck.headers.length, 8);
   assert.equal(tableCheck.headers[1], "Тип");
   assert.ok(tableCheck.totalRows >= 4);
+  assert.ok(tableCheck.badgeOverflow.length > 0 && tableCheck.badgeOverflow.every(px => px <= 1),
+    `Table badge overflow: ${tableCheck.badgeOverflow}`);
+  assert.ok(tableCheck.percentOverflow.every(px => px <= 1),
+    `Table percent overflow: ${tableCheck.percentOverflow}`);
 
   await evaluate(command, `(() => {
     const sel = document.querySelector("[data-control='kr-kind']");
@@ -342,7 +449,7 @@ try {
   await until(command, `!document.querySelector("dialog[open]") && !(document.querySelector("table.okr-criteria-table")?.textContent || "").includes("Переименованный критерий")`, "criterion deleted");
 
   // 7. Carryover modal -> next quarter draft.
-  await command("Page.navigate", {url: `${baseUrl}/#plan/${encodeURIComponent(payload.planId)}`});
+  await command("Page.navigate", {url: planUrl});
   await until(command, `Boolean(document.querySelector(".gantt-context-toggle"))`, "gantt context toggle");
   await evaluate(command, `document.querySelector(".gantt-context-toggle")?.click()`);
   await until(command, `Boolean([...document.querySelectorAll("#gantt-plan-context button")].find(b => b.textContent.includes("Подготовить следующий квартал")))`, "carryover button visible");

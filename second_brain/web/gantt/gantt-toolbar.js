@@ -1,7 +1,7 @@
 import {english, uiText} from "../shared/i18n.js";
 import {dayOf, futureReportStart, planQuarter, zoomPeriod} from "./gantt-axis.js";
 import {openCarryoverModal} from "./gantt-okr-forms.js";
-import {iconSvg, modeSwitch} from "./gantt-layers.js";
+import {iconSvg, krKindFilter, modeSwitch, planModes} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
 import {archiveStamp, closedDay, closedStamp, cyclePreview} from "./gantt-cycle.js";
 import {planProjects} from "./project-participation.js";
@@ -52,19 +52,12 @@ function kindPrefix(kind, title) {
   return kind && !head.test(title.trim()) ? kind : "";
 }
 
-function okrHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) {
+function planHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) {
   const {node, button} = ctx.ui;
+  const tabs = planModes(ctx.ui, intro, connector, headActions);
+  if (!ctx.okrLayout) return (_plan, _scope, _period, switcher) => tabs.replaceChildren(switcher);
   const subtitle = node("div", "gantt-okr-subtitle");
-  const tabs = node("div", "gantt-okr-modes");
-  const more = button("•••", "gantt-more-tools", () => {
-    const open = intro.classList.toggle("gantt-tools-open");
-    more.setAttribute("aria-expanded", String(open));
-  });
-  more.title = uiText("Параметры Ганта");
-  more.setAttribute("aria-label", more.title);
-  more.setAttribute("aria-expanded", "false");
   titleLine.append(subtitle);
-  connector.append(tabs, more, headActions);
   context.prepend(button(uiText("Карточка плана"), "gantt-tool", ctx.openPlan), total, presentKpi);
   return (plan, scope, period, switcher) => {
     tabs.replaceChildren(switcher);
@@ -130,8 +123,10 @@ export function createGanttIntro(ctx) {
   disclosure.setAttribute("aria-expanded", String(!context.hidden));
   const headActions = node("div", "gantt-head-actions");
   if (presentControls.draftButton) headActions.append(presentControls.draftButton);
-  headActions.append(presentControls.copyLinkButton, presentControls.printButton, presentControls.presentButton, disclosure);
-  connector.append(titleLine, headActions);
+  headActions.append(presentControls.copyLinkButton, presentControls.printButton, presentControls.presentButton);
+  headActions.prepend(disclosure);
+  connector.append(titleLine);
+  if (projectView) connector.append(headActions);
 
   const projectFacts = node("p", "gantt-project-facts");
   const projectUpdates = node("details", "gantt-project-updates");
@@ -183,7 +178,7 @@ export function createGanttIntro(ctx) {
   }
 
   intro.append(connector, context);
-  const updateHeader = ctx.okrLayout ? okrHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) : null;
+  const updateHeader = projectView ? null : planHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context});
   return {intro, heading, total, presentKpi, projectFacts, projectUpdates, cycleDate, cycleStatus, updateHeader};
 }
 
@@ -275,6 +270,7 @@ export function buildTimeGroup(ctx) {
   ]) zoom.append(option(value, title));
   zoom.dataset.control = "window"; zoom.setAttribute("aria-label", uiText("Окно шкалы"));
   zoom.value = period.zoom || "fit";
+  zoom.title = zoom.selectedOptions?.[0]?.textContent || zoom.getAttribute("aria-label");
   zoom.addEventListener("change", () => onUpdateChart(() => setPeriod(zoomPeriod(zoom.value, period, fit, today)), "window"));
   const travel = (title, label, id, fn) => {
     const b = button(title, "", () => onUpdateChart(fn, id));
@@ -317,20 +313,11 @@ export function buildGanttToolbar(ctx) {
   const {filter, scopeRows} = buildScopeSelect(ctx);
   if (filter) mainTools.append(filter);
   if (!projectView && plan.objectives?.length && typeof ctx.setKrKind === "function") {
-    const kindSel = node("select", "gantt-okr-filter");
-    kindSel.dataset.control = "kr-kind";
-    kindSel.setAttribute("aria-label", uiText("Тип ключевого результата"));
-    for (const [val, label] of [
-      ["", uiText("Все типы")], ["monthly_metric", uiText("Ежемесячные метрики")],
-      ["quarterly_metric", uiText("Квартальные метрики")], ["deadline", uiText("Проектные КР")],
-    ]) kindSel.append(ui.option(val, label));
-    kindSel.value = ctx.getKrKind?.() || "";
-    kindSel.addEventListener("change", () => {
+    mainTools.append(krKindFilter(ui, ctx.getKrKind?.(), kindSel => {
       if (isDialogOpen()) { kindSel.value = ctx.getKrKind?.() || ""; return; }
       onUpdateChart(() => { ctx.setKrKind(kindSel.value); }, "kr-kind");
       history.replaceState(history.state, "", ctx.chartURL(ctx.getSelected(), ctx.getScope()));
-    });
-    mainTools.append(kindSel);
+    }));
   }
   if (!closed && !projectView && plan.metrics?.some(m => ["month","quarter"].includes(m.period))) {
     const metric = node("input", "metric-window");

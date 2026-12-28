@@ -78,10 +78,20 @@ function outcomeControl(ctx, key, title, classes) {
 }
 
 // Use the result's existing cells in both layouts, even if it has no initiatives.
-export function renderResultOutcome(ctx, key, title, container, progress) {
+export function renderResultOutcome(ctx, key, title, container, progress, metricLead = null) {
   const {plan, ui, period} = ctx;
   const owner = outcomeOwner(plan, key);
   const row = owner.outcome;
+  // The measurement track owns the lane. Keep rescheduled dates beside the
+  // result instead. Month captions already have a separate control there.
+  if (metricLead) {
+    if (!owner.exclusion && dueMoved(row) && !monthCaption(row)) {
+      const move = outcomeControl(ctx, key, title, "delivery-month gantt-outcome");
+      move.textContent = uiText("Перенос") + " · " + agreedDates(row, null);
+      metricLead.append(move);
+    }
+    return;
+  }
   const waiting = row.mode === "deadline" && !owner.exclusion &&
     plan.tree?.find(item => item.key === key)?.awaitingAcceptance;
   const parts = outcomeParts({...row, awaitingAcceptance:waiting}, null, owner.exclusion ? null : progress);

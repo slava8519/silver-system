@@ -4,7 +4,9 @@
 
 Run `second-brain --vault "$VAULT" work --port 0` and select **Projects and Gantt → Plans → Plan Gantt** in the local dashboard. Select any row to inspect its source (with `obsidian://` links for Obsidian Desktop), switch to presentation mode, or edit its card directly. [Open a working vault](guide.en.md#open-a-working-vault)
 
-In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. In the chart, select **About the plan** beside its name to switch plans, inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
+In **Projects and Gantt**, the **Plans** filter shows plans and periods. **Open Gantt** applies this filter. Search the catalog by plan name, choose an area or create a plan. To switch plans in the chart, select the plan name or quarter. Select **About the plan** to inspect participating projects and links, refresh the data or close the cycle. The equivalent project action is **About the project**.
+
+The **Gantt**, **Table** and **Report** tabs stay in the plan header. In a narrow window, select the sliders button **Filters and actions** next to the tabs. In Gantt, this reveals the filters, scale, add menu and view settings. In the report, you can choose the date, collapse objectives and start editing. Select the button again to make more room for rows.
 
 **Off-plan projects** (`#offplan-gantt`) shows a shared chart without requiring a plan. Include standalone tasks if needed. Open **Suggestions** (`#offplan-gantt?tab=suggestions`) to review potential projects or links to a key result. [Project activity](guide.en.md#project-activity)
 
@@ -87,7 +89,7 @@ Plans and plan-specific groups can also have their own summaries and events. Ask
 
 ### Choose what to display
 
-When a plan defines an explicit `period` (`YYYY-Q1..Q4`) or an active OKR plan is named “OKR Q4 2026” or “IV квартал 2026”, the chart opens on October, November and December of that year (the monthly report reads the quarter strictly from the explicit `period` field, falling back to today when absent). Choose **Entire plan** to see dates outside the quarter. In narrow windows, **•••** opens the scale, filters, add menu and settings. Open the plan card under **About the plan**.
+When a plan defines an explicit `period` (`YYYY-Q1..Q4`) or an active OKR plan is named “OKR Q4 2026” or “IV квартал 2026”, the chart opens on October, November and December of that year (the monthly report reads the quarter strictly from the explicit `period` field, falling back to today when absent). Choose **Entire plan** to see dates outside the quarter. Open the plan card under **About the plan**.
 
 Choosing **Quarter** shows the current calendar quarter. For example, on 15 December the timeline runs from 1 October through 31 December. The arrows move by whole quarters. Select **Today** or press **T** to return to the current quarter. Closed plans use the snapshot or closing date as their reference.
 

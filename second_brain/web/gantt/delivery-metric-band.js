@@ -137,8 +137,8 @@ export function renderMonthlyMetricBand(ui, result, ctx = {}) {
       grid.append(cell);
       continue;
     }
-    cellHead.append(node("h4", "", monthTitle),
-      statusChip(ui, ctx.draftShowMode ? "future" : entry.state));
+    cellHead.append(node("h4", "", monthTitle));
+    if (!ctx.draftShowMode) cellHead.append(statusChip(ui, entry.state));
     cell.append(cellHead);
     const list = node("div", "delivery-month-criteria");
     for (const crit of entry.criteria || []) {
@@ -181,7 +181,6 @@ export function renderQuarterlyMetricBand(ui, result, ctx = {}) {
     const tgtText = metric.target != null ? threshold(metric, metric.target) : "";
     if (ctx.draftShowMode) {
       if (tgtText) values.append(node("span", "delivery-criterion-threshold", uiText("Цель ") + tgtText));
-      values.append(statusChip(ui, "future"));
     } else {
       const factText = metric.measurement?.source?.unavailable ? uiText("Нет доступа")
         : metric.measurement?.value != null ? formatValue(metric, metric.measurement.value) : uiText("Нет замера");

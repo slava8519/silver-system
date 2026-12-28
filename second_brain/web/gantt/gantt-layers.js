@@ -10,6 +10,36 @@ const keys = new Set([...defaultLayerKeys, ...Object.keys(timelineDates), "proje
 
 export const iconSvg = svgIcon;
 
+// Keep navigation outside the filters, including when a small screen hides them.
+export function planModes(ui, intro, heading, actions) {
+  const tabs = ui.node("div", "gantt-okr-modes");
+  const more = ui.button("", "gantt-tool gantt-more-tools", () => {
+    const open = intro.classList.toggle("gantt-tools-open");
+    more.setAttribute("aria-expanded", String(open));
+  });
+  more.append(icon("sliders", 16), ui.node("span", "", uiText("Фильтры и действия")));
+  more.title = uiText("Фильтры и действия");
+  more.setAttribute("aria-label", more.title);
+  more.setAttribute("aria-expanded", "false");
+  intro.classList.add("gantt-plan-intro");
+  heading.append(tabs, more, actions);
+  return tabs;
+}
+
+export function krKindFilter(ui, value, onChange) {
+  const select = ui.node("select", "gantt-okr-filter");
+  select.dataset.control = "kr-kind";
+  select.setAttribute("aria-label", uiText("Тип ключевого результата"));
+  for (const [kind, label] of [
+    ["", uiText("Все типы")], ["monthly_metric", uiText("Ежемесячные метрики")],
+    ["quarterly_metric", uiText("Квартальные метрики")], ["deadline", uiText("Проектные КР")],
+  ]) select.append(ui.option(kind, label));
+  select.value = value || "";
+  select.title = select.selectedOptions?.[0]?.textContent || select.getAttribute("aria-label");
+  select.addEventListener("change", () => onChange(select));
+  return select;
+}
+
 export function readLayers() {
   const saved = readJsonStorage(storageKey, null);
   if (Array.isArray(saved)) return new Set(saved.filter(key => keys.has(key)));
