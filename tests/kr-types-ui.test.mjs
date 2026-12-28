@@ -143,6 +143,31 @@ test("delivery-metric-band renders monthly_metric, quarterly_metric, draftShowMo
     const qLane = doc.createElement("div");
     assert.equal(renderMetricGanttTrack(ui, qLane, quarterlyResult, period, {months, draftShowMode: true}), true);
     assert.equal(qLane.querySelectorAll(".gantt-metric-segment.kr-kind-quarterly_metric.is-planned").length, 1);
+
+    // Partial-quarter monthly metric starting in Feb: Jan is inactive, totalQuarter=2, Gantt draws only 2 segments
+    const twoMonthResult = {
+      id: "kr35",
+      title: "КР 3.5 · Метрики фев–мар",
+      krKind: "monthly_metric",
+      weight: "0.3",
+      outcome: {mode: "monthly_metric", start: "2027-02-01"},
+      closedMonths: {met: 1, totalClosed: 1, totalQuarter: 2},
+      monthSeries: [
+        {month: "2027-01", state: "inactive", monthScore: null, criteria: []},
+        {month: "2027-02", state: "met", monthScore: "100", criteria: [{id: "m1", title: "Доля", shortLabel: "Стресс-тесты через UI", kind: "numeric", unit: "%", operator: ">=", target: "60", met: true, measurement: {value: "65", date: "2027-02-26"}}]},
+        {month: "2027-03", state: "future", monthScore: null, criteria: [{id: "m1", title: "Доля", shortLabel: "Стресс-тесты через UI", kind: "numeric", unit: "%", operator: ">=", target: "60"}]},
+      ],
+    };
+    const twoMonthBand = renderMonthlyMetricBand(ui, twoMonthResult, {report: {id: "p1", months}, asOf: "2027-02-28"});
+    assert.match(twoMonthBand.querySelector(".delivery-closed-months").textContent, /1 из 2 мес\./);
+    assert.equal(twoMonthBand.querySelectorAll(".delivery-month-cell.is-inactive-month").length, 1);
+    assert.match(twoMonthBand.querySelector(".delivery-month-cell.is-inactive-month").textAll(), /Не в периоде/);
+    const twoMonthDraft = renderMonthlyMetricBand(ui, twoMonthResult, {report: {id: "p1", months}, draftShowMode: true});
+    assert.ok(twoMonthDraft.querySelector(".delivery-criterion-row.is-planned-row"));
+    assert.equal(twoMonthDraft.querySelectorAll(".delivery-month-cell.is-inactive-month").length, 1);
+    const twoMonthLane = doc.createElement("div");
+    assert.equal(renderMetricGanttTrack(ui, twoMonthLane, twoMonthResult, period, {months, draftShowMode: true}), true);
+    assert.equal(twoMonthLane.querySelectorAll(".gantt-metric-segment.kr-kind-monthly_metric").length, 2);
   } finally {
     cleanup();
   }

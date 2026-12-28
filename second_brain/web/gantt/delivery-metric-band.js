@@ -70,7 +70,7 @@ function renderCriterionRow(ui, result, entry, crit, interactive, ctx) {
   const targetText = crit.target != null ? threshold(crit, crit.target) : "";
   if (targetText) row.append(node("span", "delivery-criterion-threshold", uiText("Цель ") + targetText));
   if (ctx.draftShowMode) {
-    row.append(node("span", "delivery-criterion-planned", uiText("Запланировано")));
+    row.classList.add("is-planned-row");
     return row;
   }
   const reading = crit.measurement;
@@ -85,8 +85,11 @@ function renderCriterionRow(ui, result, entry, crit, interactive, ctx) {
     const chipState = entry.state === "interim" ? "interim" : crit.met === true ? "met" : crit.met === false ? "missed" : "interim";
     row.append(node("b", "", val), statusChip(ui, chipState));
     if (reading.displayNote) row.append(node("span", "delivery-display-note", reading.displayNote));
+  } else if (entry.state === "future" || !entry.state) {
+    if (interactive) row.append(node("span", "delivery-measure-cta", uiText("+ Ввести замер")));
+    else row.classList.add("is-planned-row");
   } else {
-    row.append(statusChip(ui, entry.state || "future"));
+    row.append(statusChip(ui, entry.state));
     if (interactive) row.append(node("span", "delivery-measure-cta", uiText("+ Ввести замер")));
   }
   return row;
@@ -97,8 +100,9 @@ export function renderMonthlyMetricBand(ui, result, ctx = {}) {
   const card = node("section", "period-result delivery-card delivery-band-monthly kr-kind-monthly_metric");
   card.dataset.result = result.id;
   const closed = result.closedMonths || {met: 0, totalClosed: 0, totalQuarter: 3};
-  const closedBadge = node("span", "delivery-closed-months", closed.met + uiText(" из 3 мес."));
-  closedBadge.title = uiText("Закрыто месяцев: ") + closed.totalClosed + uiText(" из 3");
+  const totalQ = closed.totalQuarter || 3;
+  const closedBadge = node("span", "delivery-closed-months", closed.met + uiText(" из ") + totalQ + uiText(" мес."));
+  closedBadge.title = uiText("Закрыто месяцев: ") + closed.totalClosed + uiText(" из ") + totalQ;
   const fallbackChip = result.readiness == null ? statusChip(ui, closed.totalClosed === 0 ? "future" : "unavailable") : null;
   card.append(bandHeader(ui, result, "monthly_metric", ctx, [closedBadge, fallbackChip]));
 
@@ -111,6 +115,9 @@ export function renderMonthlyMetricBand(ui, result, ctx = {}) {
   const byMonth = new Map(series.map(item => [item.month, item]));
   const grid = node("div", "delivery-month-series");
   const months = ctx.report?.months?.length ? ctx.report.months : series.map(item => item.month);
+  const startMonth = result.outcome?.start?.slice(0, 7)
+    || series.find(item => item.state !== "inactive")?.month
+    || null;
   const interactive = !ctx.draftShowMode && !ctx.presenting && !ctx.readOnly &&
     !ctx.report?.readOnly && !ctx.report?.snapshotId && typeof ctx.onMeasure === "function";
   for (const month of months) {
@@ -119,7 +126,18 @@ export function renderMonthlyMetricBand(ui, result, ctx = {}) {
     cell.dataset.month = month;
     if (month === ctx.asOf?.slice(0, 7)) cell.setAttribute("aria-current", "date");
     const cellHead = node("div", "delivery-month-cell-head");
-    cellHead.append(node("h4", "", ctx.monthName ? ctx.monthName(month) : deliveryLabel(month)),
+    const monthTitle = ctx.monthName ? ctx.monthName(month) : deliveryLabel(month);
+    if (entry.state === "inactive") {
+      cell.classList.add("is-inactive-month");
+      cellHead.append(node("h4", "", monthTitle), node("span", "delivery-month-inactive-tag", uiText("Не в периоде")));
+      const note = startMonth && startMonth > month
+        ? uiText("Старт с ") + (ctx.monthName ? ctx.monthName(startMonth) : deliveryLabel(startMonth))
+        : uiText("Не действует в этом месяце");
+      cell.append(cellHead, node("p", "delivery-month-inactive", note));
+      grid.append(cell);
+      continue;
+    }
+    cellHead.append(node("h4", "", monthTitle),
       statusChip(ui, ctx.draftShowMode ? "future" : entry.state));
     cell.append(cellHead);
     const list = node("div", "delivery-month-criteria");
@@ -203,8 +221,11 @@ export function renderMetricGanttTrack(ui, lane, result, period, {draftShowMode 
   if (kind === "deadline" || !period || !months.length) return false;
   const winEnd = period.start + period.size;
   if (kind === "monthly_metric") {
+    const startMonth = result?.outcome?.start?.slice(0, 7) || null;
+    const inactive = new Set((result?.monthSeries || []).filter(m => m.state === "inactive").map(m => m.month));
     let drawn = false;
     for (const month of months) {
+      if ((startMonth && month < startMonth) || inactive.has(month)) continue;
       const bounds = monthBounds(month);
       if (!bounds) continue;
       const left = Math.max(period.start, bounds.start);

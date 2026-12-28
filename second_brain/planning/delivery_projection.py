@@ -180,7 +180,8 @@ def delivery_report(
             row["metrics"] = kr_metrics
             goal_kr_metrics.append(kr_metrics)
             if kr_kind == "monthly_metric":
-                closed_months, month_series = build_month_series(kr, kr_raw, months, cutoff)
+                kr_with_outcome = {**kr, "outcome": row_outcome} if row_outcome is not None else kr
+                closed_months, month_series = build_month_series(kr_with_outcome, kr_raw, months, cutoff)
                 row["closedMonths"] = closed_months
                 row["monthSeries"] = month_series
                 row["briefBasis"] = snapshot_digest([month_series,

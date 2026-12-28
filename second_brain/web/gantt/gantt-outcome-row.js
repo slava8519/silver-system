@@ -20,7 +20,7 @@ export function deliveryLine(ctx, key, title, lead) {
     return;
   }
   if (!owner || !key.startsWith("result/") || owner.exclusion) return;
-  if (owner.planned) lead.append(ctx.ui.node("span", "delivery-neutral", uiText("Запланировано")));
+  if (owner.planned && !ctx.draftShowMode) lead.append(ctx.ui.node("span", "delivery-neutral", uiText("Запланировано")));
   const caption = monthCaption(owner.outcome);
   if (!caption) return;
   const control = outcomeControl(ctx, key, title, "delivery-month");

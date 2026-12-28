@@ -33,7 +33,9 @@ export function renderRowMetrics(ctx, selection, body, title, lead, buildLane, p
   const owner = outcomeOwner(ctx.plan, selection);
   const isDeadline = (owner?.krKind || owner?.outcome?.mode) === "deadline";
   for (const metric of ctx.plan.metrics || []) {
-    if ((metric.resultId ? "result/" + metric.resultId : metric.ownerKey) !== selection || (ctx.presenting && metric.excluded)) continue;
+    if ((metric.resultId ? "result/" + metric.resultId : metric.ownerKey) !== selection
+      || metric.resolution?.status === "cancelled"
+      || (ctx.presenting && metric.excluded)) continue;
     const item = ctx.ui.button("", "gantt-metric", event => openMetric(ctx, metric, event.currentTarget));
     item.setAttribute("aria-haspopup", "dialog");
     appendCaption(ctx.ui, item, metric, title, {compact: isDeadline});

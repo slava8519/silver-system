@@ -341,6 +341,18 @@ def _evaluate_closed_month(
     }, exact
 
 
+def _kr_start_month(kr: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(kr, Mapping):
+        return None
+    outcome = kr.get("outcome")
+    raw_start = outcome.get("start") if isinstance(outcome, Mapping) else None
+    if raw_start is None:
+        raw_start = kr.get("start")
+    if isinstance(raw_start, str) and storage.iso_date(raw_start) is not None:
+        return raw_start[:7]
+    return None
+
+
 def evaluate_monthly_metric(
     kr: Mapping[str, Any],
     criteria: Sequence[Mapping[str, Any]],
@@ -348,13 +360,19 @@ def evaluate_monthly_metric(
     quarter_months: Sequence[str],
     cutoff: str,
 ) -> dict[str, Any]:
-    """Classify and score a monthly_metric KR across the 3 months of its quarter."""
-    del kr
+    """Classify and score a monthly_metric KR across the active months of its quarter."""
+    start_month = _kr_start_month(kr)
     real_criteria = [c for c in criteria if isinstance(c, Mapping) and c.get("id")]
     month_series: list[dict[str, Any]] = []
     closed_exact: list[Decimal] = []
     any_closed_missing_score = False
     for month in quarter_months:
+        if start_month is not None and month < start_month:
+            month_series.append({
+                "month": month, "state": "inactive", "monthScore": None,
+                "closed": False, "needsReview": False, "criteria": [],
+            })
+            continue
         end_m = period_end("month", month)
         if month > cutoff[:7]:
             month_series.append(_evaluate_future_month(real_criteria, month, cutoff))
@@ -368,12 +386,14 @@ def evaluate_monthly_metric(
             else:
                 closed_exact.append(exact)
 
-    closed = [m for m in month_series if m["closed"]]
+    active_months = [m for m in month_series if m["state"] != "inactive"]
+    active_total = len(active_months) if active_months else len(quarter_months)
+    closed = [m for m in active_months if m["closed"]]
     k = len(closed)
     closed_months = {
         "met": sum(1 for m in closed if m["state"] == "met"),
         "totalClosed": k,
-        "totalQuarter": len(quarter_months),
+        "totalQuarter": active_total,
     }
     if k == 0 or any_closed_missing_score:
         return {
@@ -397,8 +417,8 @@ def evaluate_monthly_metric(
     return {
         "value": value_str,
         "status": "complete",
-        "hasEstimates": k < len(quarter_months),
-        "readinessBasis": "monthlyMetricInterim" if k < len(quarter_months) else "metric",
+        "hasEstimates": k < active_total,
+        "readinessBasis": "monthlyMetricInterim" if k < active_total else "metric",
         "closedMonths": closed_months,
         "monthSeries": month_series,
         "needsReview": any(m["needsReview"] for m in month_series),

@@ -56,6 +56,7 @@ button.metric-caption .gantt-metric-name, summary.metric-caption .gantt-metric-n
   display: block; margin: 4px 0 0; font: 500 13px/1.4 var(--sans); color: var(--muted); letter-spacing: normal;
 }
 .delivery-neutral { flex: 0 0 auto; margin: 0 0 0 auto; padding-inline-start: 4px; }
+.gantt-group .delivery-neutral { margin: 2px 8px 6px 28px; padding-inline-start: 0; font-size: 12px; }
 .gantt-group .delivery-month, .gantt-group .delivery-composition { margin-inline: 8px; }
 .gantt-group .delivery-composition:last-child { margin-bottom: 7px; }
 .gantt-group .delivery-month:last-child { margin-bottom: 5px; }

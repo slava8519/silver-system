@@ -105,6 +105,7 @@ def _month_state_label(state: str, en: bool) -> str:
         "missing": ("Нет замера", "No reading"),
         "interim": ("Идёт · предварительно", "Interim"),
         "future": ("Запланировано", "Planned"),
+        "inactive": ("Не в периоде", "Not active"),
         "unavailable": ("Нет доступа", "Unavailable"),
         "stale": ("Устарело", "Stale"),
         "incompatible": ("Несопоставимо", "Incompatible"),

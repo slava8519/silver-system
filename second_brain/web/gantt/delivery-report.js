@@ -195,7 +195,8 @@ function addCard(ui, parent, result, goal, deadlineList, ctx) {
   }
   if (due.children.length) card.append(due);
   for (const metric of result.metrics || []) {
-    if (!ctx.presenting || !metric.excluded) reading(ui, card, metric, result.title, ctx.presenting, ctx.draftShowMode);
+    if (metric.resolution?.status === "cancelled" || (ctx.presenting && metric.excluded)) continue;
+    reading(ui, card, metric, result.title, ctx.presenting, ctx.draftShowMode);
   }
   appendKrEditActions(ui, card, goal, result, deadlineList, ctx);
   parent.append(card);

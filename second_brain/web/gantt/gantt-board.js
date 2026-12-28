@@ -78,6 +78,7 @@ function renderPercentageCell(ctx, tr, value, estimated, context = "", row = nul
   cell.className = "gantt-percent";
   if (draftShowMode) {
     cell.textContent = planned ? uiText("Запланировано") : "—";
+    if (planned) cell.classList.add("is-planned");
     cell.setAttribute("aria-label", cell.textContent);
     return cell;
   }
@@ -198,7 +199,11 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
     if (kind === "result") tr.insertCell().append(krTypeBadge(ui, owner || {krKind: "deadline"}, owner?.weight, {showWeight: false}));
     else title.colSpan = 2;
   }
-  const plannedRow = Boolean(owner?.planned || (kind === "result" && resolveKrKind(owner) !== "deadline"));
+  const plannedRow = Boolean(
+    owner?.planned
+    || (kind === "result" && !exclusion && !owner?.outcome?.completed && !owner?.outcome?.confirmedOnTime
+      && (ctx.draftShowMode || resolveKrKind(owner) !== "deadline")),
+  );
   renderPercentageCell(ctx, tr, value, estimated, basis ? readinessLabel(basis) : "", null, null, plannedRow);
   const commitment = kind === "result" || kind === "objective" ? outcomeOwner(plan, selection)?.outcome : null;
   const result = kind === "result" ? commitment : null;

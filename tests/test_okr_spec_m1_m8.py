@@ -341,6 +341,48 @@ class OkrSpecM1ToM8Tests(unittest.TestCase):
         self.assertEqual(len(safe.splitlines()), len(raw.splitlines()))
         self.assertNotIn("Секретная заметка", safe)
 
+    def test_monthly_metric_with_mid_quarter_start_marks_prior_months_inactive(self) -> None:
+        from second_brain.okr.monthly_metrics import evaluate_monthly_metric
+        from second_brain.planning.delivery_markdown import delivery_lines
+
+        kr = {"id": "kr-feb-mar", "outcome": {"mode": "monthly_metric", "start": "2027-02-01"}}
+        criteria = [{
+            "id": "c1", "title": "Доля стресс-тестов", "shortLabel": "Стресс-тесты через UI",
+            "kind": "numeric", "unit": "%", "operator": ">=", "target": "60",
+            "period": "month", "mode": "every", "ratio": False, "primary": True,
+            "history": [{
+                "date": "2027-02-26", "value": "70", "unit": "%", "period": "month",
+                "window": "2027-02", "ratio": False,
+                "source": {"path": "Notes/R.md", "line": 1},
+            }],
+        }]
+        res = evaluate_monthly_metric(kr, criteria, quarter_months=["2027-01", "2027-02", "2027-03"], cutoff="2027-02-28")
+        self.assertEqual([m["state"] for m in res["monthSeries"]], ["inactive", "met", "future"])
+        self.assertEqual(res["monthSeries"][0]["criteria"], [])
+        self.assertEqual(res["closedMonths"], {"met": 1, "totalClosed": 1, "totalQuarter": 2})
+        self.assertEqual(res["value"], "100")
+        self.assertEqual(res["readinessBasis"], "monthlyMetricInterim")
+
+        # Markdown export marks inactive month cleanly in RU and EN
+        report = {
+            "id": "p1", "title": "OKR Q1 2027", "status": "draft", "period": "2027-Q1",
+            "asOf": "2027-02-28", "months": ["2027-01", "2027-02", "2027-03"], "decisions": [],
+            "objectives": [{
+                "id": "o1", "title": "Цель 3", "results": [{
+                    "id": "kr-feb-mar", "title": "КР 3.5", "krKind": "monthly_metric",
+                    "layoutBand": "monthly_metrics", "weight": "0.3", "readiness": "100",
+                    "hasEstimates": True, "closedMonths": res["closedMonths"],
+                    "monthSeries": res["monthSeries"],
+                }],
+            }],
+        }
+        ru_md = "\n".join(delivery_lines(report, en=False))
+        en_md = "\n".join(delivery_lines(report, en=True))
+        self.assertIn("Не в периоде", ru_md)
+        self.assertIn("1 из 2 мес.", ru_md)
+        self.assertIn("Not active", en_md)
+        self.assertIn("1 of 2 mo.", en_md)
+
 
 if __name__ == "__main__":
     unittest.main()
