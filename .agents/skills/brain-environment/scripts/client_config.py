@@ -36,7 +36,7 @@ def _load(raw: bytes, key: str) -> dict[str, Any]:
     if not raw:
         return {}
     text = raw.decode("utf-8")
-    if key == "mcp_servers":
+    if key in ("mcp_servers", "agents"):
         if tomllib is None:
             raise ValueError("Codex TOML requires Python 3.11+ with tomllib")
         root = tomllib.loads(text)
@@ -49,6 +49,29 @@ def _load(raw: bytes, key: str) -> dict[str, Any]:
     if not all(name and isinstance(value, dict) for name, value in root.get(key, {}).items()):
         raise ValueError("Invalid MCP server entry")
     return root
+
+
+def load_toml_strict(raw: bytes) -> dict[str, Any]:
+    """Parse TOML bytes with tomllib on Python 3.11+."""
+    if tomllib is None:
+        raise ValueError("Codex TOML requires Python 3.11+ with tomllib")
+    if not raw:
+        return {}
+    loaded = tomllib.loads(raw.decode("utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError("Invalid TOML configuration")
+    return loaded
+
+
+def section_entries(client: str, raw: bytes, section: str) -> dict[str, dict]:
+    """Return entries under one TOML table section (e.g. mcp_servers or agents)."""
+    if client != "codex" or section not in ("mcp_servers", "agents"):
+        raise ValueError("Unsupported section")
+    try:
+        records: dict[str, dict] = _load(raw, section).get(section, {})
+        return records
+    except (ValueError, TypeError, RecursionError, OverflowError):
+        raise ValueError("Malformed or ambiguous TOML configuration") from None
 
 
 def servers(client: str, raw: bytes) -> dict[str, dict]:
@@ -160,13 +183,13 @@ def _toml_lines(text: str) -> Iterator[tuple[str, bool, str]]:
         yield line, header, comment
 
 
-def _toml_edit(text: str, name: str, entry: dict | None, exists: bool) -> str:
+def _toml_edit(text: str, name: str, entry: dict | None, exists: bool, *, section: str = "mcp_servers") -> str:
     if tomllib is None:
         raise ValueError("Codex TOML requires Python 3.11+ with tomllib")
     newline = "\r\n" if "\r\n" in text else "\n"
     block = ""
     if entry is not None:
-        rows = [f"[mcp_servers.{_toml_key(name)}]"]
+        rows = [f"[{section}.{_toml_key(name)}]"]
         rows.extend(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in entry.items())
         block = newline.join(rows) + newline
     if not exists:
@@ -176,7 +199,7 @@ def _toml_edit(text: str, name: str, entry: dict | None, exists: bool) -> str:
     matched = selected = False
     for line, header, comment in _toml_lines(text):
         if header:
-            table = tomllib.loads(line).get("mcp_servers")
+            table = tomllib.loads(line).get(section)
             selected = isinstance(table, dict) and name in table
             if selected and not matched:
                 output.append(block)
@@ -199,6 +222,36 @@ def _equal(left: Any, right: Any) -> bool:
     return bool(left == right)
 
 
+def replace_section(client: str, raw: bytes, section: str, name: str, entry: dict | None) -> bytes:
+    """Replace or remove one TOML table under a specific section, preserving all other settings."""
+    if client != "codex" or section not in ("mcp_servers", "agents"):
+        raise ValueError("Unsupported section")
+    if not isinstance(name, str) or not name.strip() or (entry is not None and not isinstance(entry, dict)):
+        raise ValueError("Expected an entry name and a complete entry or None")
+    try:
+        expected = load_toml_strict(raw)
+        if not isinstance(expected.get(section, {}), dict):
+            raise ValueError("Invalid TOML section")
+        records = expected.setdefault(section, {})
+        if _equal(records.get(name), entry):
+            return raw
+        text = raw.decode("utf-8")
+        result = _toml_edit(text, name, entry, name in records, section=section)
+        encoded = result.encode("utf-8")
+        checked = load_toml_strict(encoded)
+        if entry is None:
+            del records[name]
+            if not records and section not in checked:
+                del expected[section]
+        else:
+            records[name] = entry
+        if not _equal(expected, checked):
+            raise ValueError("Unrelated settings changed")
+        return encoded
+    except (ValueError, TypeError, RecursionError, OverflowError, IndexError, KeyError):
+        raise ValueError("Cannot safely edit this TOML configuration or entry") from None
+
+
 def replace(client: str, raw: bytes, name: str, entry: dict | None) -> bytes:
     """Replace one complete native server entry, or remove it with None. No-op edits retain every byte."""
     key = _key(client)
@@ -211,7 +264,7 @@ def replace(client: str, raw: bytes, name: str, entry: dict | None) -> bytes:
             return raw
         text = raw.decode("utf-8")
         if client == "codex":
-            result = _toml_edit(text, name, entry, name in records)
+            result = _toml_edit(text, name, entry, name in records, section="mcp_servers")
         else:
             result = _json_edit(text, name, entry)
         encoded = result.encode("utf-8")

@@ -36,6 +36,7 @@ _TOOLS = {
     "trace": (2, 15, 256, 1800, 0, 0, 0),
     "code": (1, 15, 128, 0, 0, 0, 60),
     "metadata": (1, 15, 64, 0, 0, 0, 0),
+    "records": (2, 15, 128, 2678400, 100, 0, 0),
 }
 
 
@@ -56,7 +57,7 @@ def defaults(preset: str = VERSION) -> dict[str, object]:
             "preset": VERSION,
             "sessionUnits": SESSION_UNITS,
             "groups": {key: group_limits(key) for key in _GROUPS},
-            "tools": {key: tool_limits(key) for key in _TOOLS},
+            "tools": {key: tool_limits(key) for key in _TOOLS if key != "records"},
         }
     if preset == VERSION_V2:
         return {
@@ -73,7 +74,7 @@ def defaults(preset: str = VERSION) -> dict[str, object]:
                 "maxDepth": 32,
                 "maxDecodedBytesFactor": 4,
             },
-            "supportedKinds": ["metadata", "code", "trace", "metrics", "logs"],
+            "supportedKinds": ["metadata", "code", "trace", "metrics", "logs", "records"],
             "supportedQueryModes": ["none", "templates", "builder"],
         }
     raise ValueError("policy")

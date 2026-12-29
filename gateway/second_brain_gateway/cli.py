@@ -17,15 +17,21 @@ from second_brain.gateway import api
 from . import wire
 from .builder import self_check_builder, validate_shop_lab_labels
 from .bundle import Bundle, Json, installed, pin, read, read_only_conflict, write_new
+from .client_plan import PolicyRefusalError, build_client_plan
 from .defaults import VERSION, VERSION_V2, defaults
 from .draft import draft
+from .launch import parse_session_units, validate_serve_argv
 from .policy import Profile, RuleV2, compact, digest
 from .redaction import compile_custom_key_pattern
 from .runtime import Runtime, clean
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="second-brain-gateway", description="Scoped reads from external MCP servers.")
+    root = argparse.ArgumentParser(
+        prog="second-brain-gateway",
+        description="Scoped reads from external MCP servers.",
+        allow_abbrev=False,
+    )
     commands = root.add_subparsers(dest="action", required=True)
     for name, help_text in {
         "defaults": "Show starting bounds. No sources or grants.",
@@ -41,7 +47,7 @@ def parser() -> argparse.ArgumentParser:
         "pause": "Stop admission for a route.",
         "resume": "Reopen admission for a route.",
     }.items():
-        sub = commands.add_parser(name, help=help_text)
+        sub = commands.add_parser(name, help=help_text, allow_abbrev=False)
         if name == "defaults":
             sub.add_argument("--preset", choices=(VERSION, VERSION_V2), default=VERSION)
         if name == "draft":
@@ -65,6 +71,14 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--environment", required=True)
         if name == "client":
             sub.add_argument("--replace", action="store_true")
+            sub.add_argument("--mode", choices=("separate", "subagent"), default="separate")
+            sub.add_argument("--client", choices=("claude", "codex", "antigravity"), default=None)
+            sub.add_argument("--name", default=None)
+            sub.add_argument("--agent-name", default=None)
+            sub.add_argument("--session-units", type=str, default=None)
+            sub.add_argument("--allow-unverified-subagent", action="store_true")
+        if name == "serve":
+            sub.add_argument("--session-units", type=str, default=None)
         if name in {"client", "serve", "activate"}:
             sub.add_argument("--revision", required=True, help="Reviewed lock SHA-256")
         if name in {"status", "activate", "pause", "resume"}:
@@ -162,22 +176,8 @@ def cases(bundle: Bundle, environment: str, data: Json) -> Json:
 
 
 def changes(home: Path, bundle: Bundle, environment: str, replace: bool) -> Json:
-    tools = bundle.exposed(environment)
-    # Pass references required by this scope only. Never copy a token into client configuration.
-    variables = set()
-    for entry in tools:
-        route = bundle.route(environment, entry["name"])
-        server = bundle.profile.sources[route.source].server
-        variables.update(server.get("env", {}).values())
-        if "bearerEnv" in server:
-            variables.add(server["bearerEnv"])
-    change: Json = {"op": "replace" if replace else "add", "name": "second-brain-gateway",
-                    "command": str(Path(sys.executable).absolute()),
-                    "args": ["-I", "-m", "second_brain_gateway", "serve", "--home", str(home.absolute()),
-                             "--revision", bundle.revision, "--environment", environment]}
-    if variables:
-        change["env_vars"] = sorted(variables)
-    return {"changes": [change]}
+    plan, _ = build_client_plan(home, bundle, environment, replace=replace)
+    return plan
 
 
 async def inspect(server: Json) -> Json:
@@ -230,14 +230,18 @@ def _lint_profile(data: Json, profile: Profile) -> Json:
                     self_check_builder(rule.queryBuilder)
                     if is_shop_lab:
                         validate_shop_lab_labels(rule.queryBuilder.fixedLabels)
-                limits[f"{src_name}__{tool_name}"] = {
+                limit_entry: Json = {
                     "kind": rule.kind,
                     "queryMode": rule.queryMode,
                     "responseFormat": rule.responseFormat,
                     "windowSeconds": rule.window.seconds if rule.window else 0,
+                    "baselineWindowSeconds": rule.baselineWindow.seconds if rule.baselineWindow else 0,
                     "maxRows": rule.rows.maximum if rule.rows else rule.lines.count if rule.lines else 0,
                     "maxBytes": rule.maxBytes,
                 }
+                if rule.kind == "metrics" and rule.queryMode == "templates" and rule.stepField is None:
+                    limit_entry["stepReviewRequired"] = True
+                limits[f"{src_name}__{tool_name}"] = limit_entry
     summary: Json = {"ok": True, "config": digest(data), "sources": len(profile.sources)}
     if profile.policyVersion:
         summary["policyVersion"] = profile.policyVersion
@@ -288,15 +292,29 @@ async def execute(args: argparse.Namespace) -> Json | None:
         return {"revision": report["revision"], "paused": action == "pause"}
     bundle = installed(args.home, args.revision)
     if action == "client":
-        change = changes(args.home, bundle, args.environment, args.replace)
-        write_new(args.out, change)
-        return {"server": "second-brain-gateway", "tools": len(bundle.exposed(args.environment))}
-    instance = Runtime(args.home, bundle, args.environment)
+        plan, summary = build_client_plan(
+            args.home,
+            bundle,
+            args.environment,
+            replace=args.replace,
+            mode=args.mode,
+            client=args.client,
+            name=args.name,
+            agent_name=args.agent_name,
+            session_units=args.session_units,
+            allow_unverified_subagent=args.allow_unverified_subagent,
+        )
+        write_new(args.out, plan)
+        return summary
+    units = parse_session_units(args.session_units) if args.session_units is not None else None
+    instance = Runtime(args.home, bundle, args.environment, session_units=units)
     await instance.serve()
     return None
 
 
 def _error(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, PolicyRefusalError):
+        return exc.payload
     if isinstance(exc, ValidationError):
         return {"error": "policy", "issues": [
             {"field": ".".join(map(str, item["loc"])), "code": item["type"]}
@@ -310,9 +328,12 @@ def _error(exc: Exception) -> dict[str, Any]:
     return {"error": str(exc) if type(exc) is ValueError and str(exc) in public else "gateway_failed"}
 
 
-def main() -> None:
-    args = parser().parse_args()
+def main(argv: list[str] | None = None) -> None:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        if raw_argv[:1] == ["serve"]:
+            validate_serve_argv(raw_argv[1:])
+        args = parser().parse_args(raw_argv)
         result = asyncio.run(execute(args))
         if result is not None:
             print(compact(result))

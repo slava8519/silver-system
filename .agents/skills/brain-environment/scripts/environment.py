@@ -2,69 +2,56 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
-import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
-import stat
 import sys
-import tempfile
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import urlsplit
 
 # Isolated Python (-I) does not include the installed skill directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog
+import client_adapters
+from client_adapters import (
+    GATEWAY_NAME_RE,
+    HEX64_RE,
+    MAX_MAIN_CONFIG_BYTES,
+    Refused,
+    TOOL_RE,
+    VARIABLE_RE,
+    digest,
+    gateway_details,
+    read_checked_bytes,
+    require,
+    snapshot,
+    unique_pairs,
+)
 import client_config
-
-
-class Refused(ValueError):
-    """Fixed diagnostic only. Never include a path, payload or a parser exception."""
-
+import recovery
+from recovery import locked, write_new
 
 PROJECT = {"codex": ".codex/config.toml", "claude": ".mcp.json", "antigravity": ".agents/mcp_config.json"}
-IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,128}")
+IDENTIFIER = TOOL_RE
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
-HEX = re.compile(r"[a-f0-9]{64}")
+TOOL = TOOL_RE
+HEX = HEX64_RE
 GATEWAY = "second-brain-gateway"
-SERVE = ["-I", "-m", "second_brain_gateway", "serve"]
-
-
-def require(ok: Any, reason: str) -> None:
-    if not ok:
-        raise Refused(reason)
-
-
-def digest(*values: Any) -> str:
-    data = json.dumps(values, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
-
-
-def unique(rows: list[tuple[str, Any]]) -> dict[str, Any]:
-    obj = dict(rows)
-    require(len(obj) == len(rows), "duplicate_json_key")
-    return obj
+SERVE = client_adapters.SERVE
+unique = unique_pairs
 
 
 def read_bytes(path: Path) -> bytes | None:
-    require(not path.is_symlink() and path.resolve() == path, "unsafe_path")
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "expected_regular_unlinked_file")
-    return path.read_bytes()
+    return read_checked_bytes(path, max_bytes=MAX_MAIN_CONFIG_BYTES)
 
 
 def document(path: Path) -> dict[str, Any]:
     data = read_bytes(path.parent.resolve() / path.name)
     if not data:
         raise Refused("empty_input")
-    obj = json.loads(data, object_pairs_hook=unique)
+    obj = json.loads(data, object_pairs_hook=unique_pairs)
     if not isinstance(obj, dict):
         raise Refused("expected_json_object")
     return obj
@@ -130,7 +117,7 @@ def working_directory(client: str, value: Any) -> str:
     return value
 
 
-def build_entry(client: str, op: dict[str, Any], project: bool) -> dict[str, Any]:
+def build_entry(client: str, op: dict[str, Any], project: bool, allow_antigravity_env: bool = False) -> dict[str, Any]:
     """Translate a complete, non-secret connection. Reject unsupported policy conversions."""
     entry: dict[str, Any] = {}
     common = {"name", "op", "tools"}
@@ -168,6 +155,8 @@ def build_entry(client: str, op: dict[str, Any], project: bool) -> dict[str, Any
                 entry["env_vars"] = names
             elif client == "claude" and project:
                 entry["env"] = {name: "${" + name + "}" for name in names}
+            elif client == "antigravity" and project and allow_antigravity_env:
+                entry["env"] = {name: "${" + name + "}" for name in names}
             else:
                 raise Refused("use_client_authentication_for_this_scope")
     if "tools" in op:
@@ -186,24 +175,28 @@ def server_summary(client: str, path: Path, name: str, entry: dict) -> dict[str,
                 revision=digest(client, str(path), name, entry))
 
 
-def edit(client: str, old: dict | None, item: dict[str, Any], project: bool) -> dict | None:
+def edit(client: str, old: dict | None, item: dict[str, Any], project: bool,
+         allow_antigravity_env: bool = False) -> dict | None:
     op = item["op"]
     require(op in ("add", "replace", "enable", "disable", "remove"), "unknown_action")
     if op in ("add", "replace"):
-        entry = build_entry(client, item, project)
+        entry = build_entry(client, item, project, allow_antigravity_env=allow_antigravity_env)
         if op == "add":
             require(old is None or old == entry, "server_exists_use_replace")
         else:
             if old is None:
                 raise Refused("unknown_server")
-            # Never silently drop a custom policy or forward an old secret to a new host.
             managed = {"url", "serverUrl", "type", "command", "args", "env_vars", "bearer_token_env_var", "cwd",
                        "enabled_tools", "enabledTools", "enabled", "disabled"}
             if client == "claude" and project:
                 if isinstance(old.get("headers"), dict) and list(old["headers"]) == ["Authorization"] and re.fullmatch(
                         r"Bearer \$\{[A-Za-z_][A-Za-z_0-9]*\}", old["headers"]["Authorization"]):
                     managed.add("headers")
-                if isinstance(old.get("env"), dict) and all(VARIABLE.fullmatch(k) and v == "${" + k + "}"
+                if isinstance(old.get("env"), dict) and all(VARIABLE_RE.fullmatch(k) and v == "${" + k + "}"
+                                                          for k, v in old["env"].items()):
+                    managed.add("env")
+            elif client == "antigravity" and project:
+                if isinstance(old.get("env"), dict) and all(VARIABLE_RE.fullmatch(k) and v == "${" + k + "}"
                                                           for k, v in old["env"].items()):
                     managed.add("env")
             require(old.keys() <= managed, "unmanaged_settings_use_native_client")
@@ -220,164 +213,64 @@ def edit(client: str, old: dict | None, item: dict[str, Any], project: bool) -> 
     return dict(old, enabled=op == "enable") if client == "codex" else dict(old, disabled=op == "disable")
 
 
-def gateway_details(name: str, entry: dict) -> dict[str, Any]:
-    """Accept only external profiles generated by Gateway, including when re-enabling a server."""
-    command, argv = entry.get("command"), entry.get("args", [])
-    if name != GATEWAY:
-        # A renamed or wrapped legacy launch must not slip through as an unrelated MCP.
-        tokens = [command, *argv] if isinstance(argv, list) else [command]
-        require(not any(isinstance(arg, str) and Path(arg).name.removesuffix(".exe") in
-                        (GATEWAY, "second_brain_gateway") for arg in tokens), "expected_gateway_name")
-        return {}
-    if not (isinstance(command, str) and Path(command).is_absolute() and isinstance(argv, list)
-            and all(isinstance(s, str) for s in argv) and argv[:4] == SERVE):
-        raise Refused("expected_gateway_command")
-    require(Path(command).is_file() and os.access(command, os.X_OK), "gateway_python_unavailable")
-    options = dict(zip(argv[4::2], argv[5::2]))
-    require(len(argv) == 10 and options.keys() == {"--environment", "--revision", "--home"}
-            and HEX.fullmatch(options["--revision"]) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", options["--environment"]),
-            "expected_external_gateway_profile")
-    home = Path(options["--home"])
-    require(home.is_absolute(), "expected_private_gateway_home")
-    # Bind approval to the reviewed state directory, even if a symlink is retargeted.
-    resolved = home.resolve()
-    identity = resolved.stat() if resolved.exists() else None
-    if identity:
-        require(stat.S_ISDIR(identity.st_mode), "expected_private_gateway_home")
-    return dict(profile=options["--environment"], lockRevision=options["--revision"],
-                homeRevision=digest(str(resolved), (identity.st_dev, identity.st_ino) if identity else None))
-
-
-def preview(args: argparse.Namespace, path: Path, raw: bytes | None) -> tuple[bytes | None, list[dict]]:
-    spec = document(args.spec)
-    items = spec.get("changes")
-    if set(spec) != {"changes"} or not isinstance(items, list) or not items:
-        raise Refused("expected_changes")
-    seen: set[str] = set()
-    rows = []
-    data = raw or b""
-    for item in items:
-        require(isinstance(item, dict) and isinstance(item.get("name"), str)
-                and IDENTIFIER.fullmatch(item["name"]), "invalid_server_name")
-        name = item["name"]
-        require(name not in seen, "duplicate_change")
-        seen.add(name)
-        old = client_config.servers(args.client, data).get(name)
-        entry = edit(args.client, old, item, args.project is not None)
-        new_data = client_config.replace(args.client, data, name, entry)
-        rows.append(dict(name=name, op=item["op"], changed=data != new_data,
-                         before=server_summary(args.client, path, name, old) if old is not None else None,
-                         after=server_summary(args.client, path, name, entry) if entry is not None else None))
-        if entry is not None and item["op"] != "disable":
-            rows[-1].update(gateway_details(name, entry))
-        data = new_data
-    return (raw if data == (raw or b"") else data), rows
-
-
-def snapshot(data: bytes | None) -> str:
-    return "absent" if data is None else hashlib.sha256(data).hexdigest()
-
-
-def write_new(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-
-
-@contextmanager
-def locked(directory: Path, path: Path) -> Iterator[None]:
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require(directory.resolve() == directory and directory.is_dir(), "unsafe_backup_directory")
-    if os.name == "posix":
-        info = directory.stat()
-        require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0, "private_backup_directory_required")
-    lock = directory / (digest(str(path)) + ".lock")
-    require(not lock.is_symlink(), "unsafe_configuration_lock")
-    fd = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
-    try:
-        info = os.fstat(fd)
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and (
-            os.name != "posix" or (info.st_uid == os.getuid() and not info.st_mode & 0o077)),
-            "unsafe_configuration_lock")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                if not info.st_size:
-                    os.write(fd, b"0")
-                os.lseek(fd, 0, os.SEEK_SET)
-                getattr(msvcrt, "locking")(fd, getattr(msvcrt, "LK_NBLCK"), 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise Refused("configuration_locked") from None
-        yield
-    finally:
-        # Keep the inode stable for concurrent clients. The OS releases on exit.
-        os.close(fd)
-
-
-def commit(path: Path, before: bytes | None, after: bytes | None, state: Path) -> str:
-    """Compare again under a per-file lock. Other clients need not honour our lock."""
-    receipt = digest("undo", str(path), snapshot(before), snapshot(after))
-    with locked(state, path):
-        require(read_bytes(path) == before, "configuration_changed")
-        backup = state / (receipt + ".bak")
-        content = b"0" if before is None else b"1" + before
-        previous = read_bytes(backup)
-        if previous is None:
-            write_new(backup, content)
-        else:
-            require(previous == content, "backup_changed")
-        if after is None:
-            require(read_bytes(path) == before, "configuration_changed")
-            path.unlink()
-        else:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            require(path.parent.resolve() == path.parent, "unsafe_path")
-            fd, filename = tempfile.mkstemp(dir=path.parent, prefix=".brain-")
-            tmp = Path(filename)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(after)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                require(read_bytes(path) == before, "configuration_changed")
-                os.replace(tmp, path)
-            finally:
-                tmp.unlink(missing_ok=True)
-        require(read_bytes(path) == after, "write_verification_failed_check_client")
-    return receipt
-
-
 def changes(args: argparse.Namespace, path: Path, raw: bytes | None) -> dict[str, Any]:
     state = state_dir(args)
+    project_root = args.project.expanduser().resolve() if args.project is not None else None
+    recovered: dict[str, Any] | None = None
+    if args.plan is not None and state.exists():
+        with locked(state, path):
+            recovered = recovery.recover_scope(state, args.client, str(path), root=project_root)
+            if recovered is not None:
+                raw = read_bytes(path)
+                require(raw != b"" or args.client == "codex", "existing_json_file_is_empty")
+    elif args.plan is None and state.exists():
+        recovery.check_incomplete_journal_conflict(state, args.client, str(path), root=project_root)
+
     if args.action == "rollback":
-        require(HEX.fullmatch(args.receipt), "invalid_receipt")
-        content = read_bytes(state / (args.receipt + ".bak"))
-        if not content or (content != b"0" and content[:1] != b"1"):
-            raise Refused("backup_unavailable")
-        result = content[1:] if content[:1] == b"1" else None
-        require(args.receipt == digest("undo", str(path), snapshot(result), snapshot(raw)),
-                "wrong_scope_changed_backup_or_stale_rollback")
-        was = client_config.servers(args.client, raw or b"")
-        now = client_config.servers(args.client, result or b"")
-        rows = [dict(name=name, op="restore") for name in sorted(was.keys() | now.keys())
-                if was.get(name) != now.get(name)]
-    else:
-        result, rows = preview(args, path, raw)
-    plan = digest("plan", args.client, str(path), snapshot(raw), snapshot(result), rows)
-    response = dict(changes=rows, plan=plan, changed=raw != result, applied=False)
+        if recovered is not None and recovered.get("direction") == "rollback":
+            mutations, rows = recovery.recovered_rollback_preview(
+                args.client, str(path), state, args.receipt, path, project_root, recovered,
+            )
+            plan = recovery.plan_digest(args.client, str(path), state, mutations, rows, {"rollback": args.receipt})
+            require(args.plan == plan, "stale_or_wrong_plan")
+            return dict(changes=rows, plan=plan, changed=False, applied=True, recovered=True,
+                        receipt=args.receipt, reloadRequired=True)
+        mutations, rows, _ = recovery.rollback_preview(
+            args.client, str(path), state, args.receipt, path, raw, project_root,
+        )
+        plan = recovery.plan_digest(args.client, str(path), state, mutations, rows, {"rollback": args.receipt})
+        changed = any(m.before != m.after for m in mutations)
+        response: dict[str, Any] = dict(changes=rows, plan=plan, changed=changed, applied=False)
+        if args.plan is not None:
+            require(args.plan == plan, "stale_or_wrong_plan")
+            if changed:
+                receipt = recovery.commit_mutations(
+                    args.client, str(path), mutations, state, root=project_root, is_rollback=True,
+                )
+                response.update(applied=True, receipt=receipt, reloadRequired=True)
+        return response
+
+    spec = document(args.spec)
+    mutations, rows, plan_meta = recovery.build_extended_mutations(
+        args.client, project_root, path, raw, spec, edit,
+    )
+    plan = recovery.plan_digest(args.client, str(path), state, mutations, rows, plan_meta)
+    changed = any(m.before != m.after for m in mutations)
+    response = dict(changes=rows, plan=plan, changed=changed, applied=False)
+    if set(spec) != {"changes"}:
+        if plan_meta.get("mode"):
+            response["mode"] = plan_meta["mode"]
+        if plan_meta.get("isolation"):
+            response["isolation"] = plan_meta["isolation"]
+        if plan_meta.get("warnings"):
+            response["warnings"] = plan_meta["warnings"]
     if args.plan is not None:
         require(args.plan == plan, "stale_or_wrong_plan")
-        if raw != result:
-            receipt = commit(path, raw, result, state)
+        if changed:
+            closing = recovery.is_closing_operation(rows)
+            receipt = recovery.commit_mutations(
+                args.client, str(path), mutations, state, root=project_root, closing=closing,
+            )
             response.update(applied=True, receipt=receipt, reloadRequired=True)
     return response
 
@@ -448,8 +341,9 @@ def discover(args: argparse.Namespace, path: Path, servers: dict) -> dict[str, A
     names = entry.get("env_vars", [])
     if "env" in entry:
         env = entry["env"]
-        require(args.client == "claude" and args.project and isinstance(env, dict)
-                and all(v == "${" + k + "}" for k, v in env.items()), "use_client_catalog_for_custom_environment")
+        require(args.client in ("claude", "antigravity") and args.project and isinstance(env, dict)
+                and all(VARIABLE_RE.fullmatch(k) and v == "${" + k + "}" for k, v in env.items()),
+                "use_client_catalog_for_custom_environment")
         names = list(env)
     if names:
         names = strings(names, VARIABLE)
@@ -470,6 +364,221 @@ def discover(args: argparse.Namespace, path: Path, servers: dict) -> dict[str, A
     return dict(toolCount=len(page["tools"]), revision=summary["revision"], source=args.source)
 
 
+def _list_claude_agents(project_root: Path, bindings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int]:
+    agents_dir = project_root / ".claude" / "agents"
+    if not agents_dir.exists() and not agents_dir.is_symlink():
+        return bindings, 0, 0
+    if agents_dir.is_symlink() or not agents_dir.is_dir():
+        return bindings + [{"revisionState": "unknown", "state": "unchecked", "scope": "agent"}], 0, 1
+    files = sorted(agents_dir.iterdir(), key=lambda p: p.name)
+    if len(files) > client_adapters.MAX_ARTIFACTS:
+        return bindings + [{"revisionState": "unknown", "state": "unchecked", "scope": "agent"}], 0, 1
+    valid = bad = 0
+    out = list(bindings)
+    for item in files:
+        if not item.name.endswith(".md"):
+            continue
+        try:
+            raw = read_checked_bytes(item, max_bytes=client_adapters.MAX_ARTIFACT_BYTES, root=project_root)
+            require(raw is not None, "unsafe_path")
+            assert raw is not None
+            info = client_adapters.validate_claude_agent_md(f".claude/agents/{item.name}", raw)
+            out.append({"name": info["server"], "environment": info["environment"],
+                        "revisionState": "unknown", "state": "gateway", "scope": "agent"})
+            valid += 1
+        except Refused:
+            out.append({"revisionState": "unknown", "state": "unchecked", "scope": "agent"})
+            bad += 1
+    return out, valid, bad
+
+
+def _codex_roles_ok(project_root: Path, agents: dict[str, dict[str, Any]]) -> bool:
+    agents_dir = project_root / ".codex" / "agents"
+    if agents_dir.is_symlink() or (agents_dir.exists() and not agents_dir.is_dir()):
+        return False
+    seen_files = sorted(p for p in agents_dir.iterdir() if p.name.endswith(".toml")) if agents_dir.is_dir() else []
+    if len(seen_files) > client_adapters.MAX_ARTIFACTS:
+        return False
+    for name, cfg in agents.items():
+        if not client_adapters.AGENT_NAME_RE.fullmatch(name) or name.lower() in client_adapters.FORBIDDEN_AGENTS or not isinstance(cfg, dict):
+            return False
+        ref = cfg.get("config_file")
+        if ref is not None:
+            if not isinstance(ref, str) or ref != f"agents/{name}.toml":
+                return False
+            try:
+                raw = read_checked_bytes(project_root / ".codex" / ref, max_bytes=client_adapters.MAX_ARTIFACT_BYTES, root=project_root)
+                require(raw is not None, "unsafe_path")
+                assert raw is not None
+                client_adapters.validate_codex_agent_toml(f".codex/{ref}", raw)
+            except Refused:
+                return False
+        elif not isinstance(cfg.get("developer_instructions"), str):
+            return False
+    for item in seen_files:
+        try:
+            raw = read_checked_bytes(item, max_bytes=client_adapters.MAX_ARTIFACT_BYTES, root=project_root)
+            require(raw is not None, "unsafe_path")
+            assert raw is not None
+            client_adapters.validate_codex_agent_toml(f".codex/agents/{item.name}", raw)
+        except Refused:
+            return False
+    return bool(agents or seen_files)
+
+
+def _antigravity_hooks_ok(project_root: Path, servers: dict[str, dict[str, Any]], bindings: list[dict[str, Any]]) -> bool:
+    try:
+        raw_hooks = read_checked_bytes(project_root / ".agents" / "hooks.json",
+                                       max_bytes=client_adapters.MAX_ARTIFACT_BYTES, root=project_root)
+        doc = json.loads(raw_hooks.decode("utf-8"), object_pairs_hook=unique_pairs) if raw_hooks else None
+        pre = doc.get("hooks", {}).get("PreToolUse", []) if isinstance(doc, dict) else None
+        if not isinstance(pre, list) or not bindings:
+            return False
+    except (Refused, ValueError, UnicodeDecodeError):
+        return False
+    for b in bindings:
+        srv = b.get("name")
+        if not isinstance(srv, str) or srv not in servers:
+            return False
+        tools = servers[srv].get("enabledTools")
+        if not isinstance(tools, list) or not tools or not all(isinstance(t, str) and TOOL.fullmatch(t) for t in tools):
+            return False
+        escaped = re.escape(srv)
+        valid_matchers = {
+            f"^(?:call_mcp_tool|mcp_{escaped}_.*)$",
+            f"^(?:call_mcp_tool|mcp__?{escaped}__?.*)$",
+            f"^(?:call_mcp_tool|mcp_{srv}_.*)$",
+        }
+        matched = False
+        for entry in pre:
+            if type(entry) is not dict or entry.get("matcher") not in valid_matchers or type(entry.get("hooks")) is not list:
+                continue
+            for h in entry["hooks"]:
+                cmd = h.get("command") if type(h) is dict and h.get("type") == "command" else None
+                m = re.fullmatch(r"(.+?) -I \.agents/hooks/([a-z0-9][a-z0-9-]{0,62})\.py", cmd) if type(cmd) is str else None
+                if not m or not Path(m.group(1)).is_absolute() or m.group(2).lower() in client_adapters.FORBIDDEN_AGENTS:
+                    continue
+                try:
+                    raw_py = read_checked_bytes(project_root / ".agents/hooks" / f"{m.group(2)}.py",
+                                                max_bytes=client_adapters.MAX_ARTIFACT_BYTES, root=project_root)
+                except Refused:
+                    return False
+                if raw_py == client_adapters.render_antigravity_hook(srv, m.group(2), tools):
+                    matched = True
+                    break
+            if matched:
+                break
+        if not matched:
+            return False
+    return True
+
+
+def _is_direct_entry(name: str, entry: dict[str, Any]) -> bool:
+    args, command = entry.get("args", []), entry.get("command", "")
+    if type(args) is not list or type(command) is not str or any(type(a) is not str for a in args):
+        return False
+    binary = Path(command).name.removesuffix(".exe")
+    launcher = binary == "uv" and (args[:1] == ["run"] or args[:2] == ["tool", "run"])
+    return bool(name == "second-brain" or binary == "second-brain-mcp" or "second_brain.mcp_server" in args
+                or (launcher and ("second-brain-mcp" in args or ("second-brain" in args and "mcp" in args)))
+                or ((binary == "second-brain" or "second_brain" in args) and "mcp" in args))
+
+
+def _safe_binding(name: str, entry: dict[str, Any], scope_label: str) -> dict[str, Any] | None:
+    if not enabled(entry):
+        return None
+    command, argv = entry.get("command"), entry.get("args", [])
+    tokens = [command, *argv] if isinstance(argv, list) else [command]
+    valid_name = bool(GATEWAY_NAME_RE.fullmatch(name))
+    if not valid_name and not any(client_adapters.is_gateway_token(t) for t in tokens):
+        return None
+    if isinstance(argv, list) and any(isinstance(a, str) and (a == "--vault" or a.startswith("--vault=")) for a in argv):
+        row: dict[str, Any] = {"revisionState": "unknown", "state": "legacy", "scope": scope_label}
+        return dict(row, name=name) if valid_name else row
+    try:
+        details = gateway_details(name, entry, allow_native=True)
+        return {"name": name, "environment": details["profile"], "revisionState": "unknown",
+                "state": "gateway", "scope": scope_label}
+    except Refused:
+        row = {"revisionState": "unknown", "state": "unchecked", "scope": scope_label}
+        return dict(row, name=name) if valid_name else row
+
+
+def inspect_client_list(client: str, project_root: Path | None, main_raw: bytes | None,
+                        servers: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    scope_label = "project" if project_root is not None else "user"
+    bindings: list[dict[str, Any]] = []
+    has_direct = False
+    for name in sorted(servers):
+        entry = servers[name]
+        if _is_direct_entry(name, entry) and enabled(entry):
+            has_direct = True
+        b = _safe_binding(name, entry, scope_label)
+        if b is not None:
+            bindings.append(b)
+    env_counts: dict[str, int] = {}
+    for b in bindings:
+        if "environment" in b and b["state"] == "gateway":
+            env_counts[b["environment"]] = env_counts.get(b["environment"], 0) + 1
+    for b in bindings:
+        if b.get("environment") and env_counts.get(b["environment"], 0) > 1:
+            b["state"] = "unchecked"
+    if project_root is None:
+        return {"isolation": "none", "bindings": bindings, "warnings": ["files_only"] if bindings else []}
+    vault = client_adapters.is_vault_root(project_root)
+    warnings_set: set[str] = set()
+    if client == "claude":
+        bindings, valid, bad = _list_claude_agents(project_root, bindings)
+        if not bindings:
+            return {"isolation": "none", "bindings": [], "warnings": []}
+        warnings_set.add("files_only")
+        has_root = any(b["scope"] == "project" for b in bindings)
+        has_valid_root = any(b["scope"] == "project" and b["state"] == "gateway" for b in bindings)
+        if has_direct or (valid and has_root):
+            isolation = "mixed"
+            warnings_set.add("unprotected_main_window")
+        elif bad or (not valid and (vault or not has_valid_root)):
+            isolation = "none"
+            warnings_set.add("unprotected_main_window")
+        else:
+            isolation = "isolated_subagent" if valid else "separate_project"
+        return {"isolation": isolation, "bindings": bindings, "warnings": sorted(warnings_set)}
+    if not bindings:
+        return {"isolation": "none", "bindings": [], "warnings": []}
+    warnings_set.add("files_only")
+    if has_direct:
+        warnings_set.add("unprotected_main_window")
+        return {"isolation": "mixed", "bindings": bindings, "warnings": sorted(warnings_set)}
+    all_gateway = all(b["state"] == "gateway" for b in bindings)
+    if client == "codex":
+        agents = client_config.section_entries("codex", main_raw or b"", "agents")
+        has_files = (project_root / ".codex" / "agents").exists() or (project_root / ".codex" / "agents").is_symlink()
+        if not agents and not has_files:
+            ok = all_gateway and not vault
+            isolation = "separate_project" if ok else "none"
+            if not ok:
+                warnings_set.add("unprotected_main_window")
+        else:
+            warnings_set.add("shared_parent_permissions")
+            ok = _codex_roles_ok(project_root, agents) and not vault and all_gateway
+            isolation = "role_subagent" if ok else "none"
+            if not ok:
+                warnings_set.add("unprotected_main_window")
+        return {"isolation": isolation, "bindings": bindings, "warnings": sorted(warnings_set)}
+    ag = project_root / ".agents"
+    has_sub = any(p.exists() or p.is_symlink() for p in (ag / "hooks.json", ag / "hooks", ag / "subagents"))
+    if not has_sub:
+        ok = all_gateway and not vault
+        isolation = "separate_project" if ok else "none"
+        if not ok:
+            warnings_set.add("unprotected_main_window")
+    else:
+        ok = _antigravity_hooks_ok(project_root, servers, bindings) and not vault and all_gateway
+        isolation = "shared_workspace_subagent" if ok else "none"
+        warnings_set.update(("shared_parent_permissions", "hook_fallback_risk") if ok else ("unprotected_main_window",))
+    return {"isolation": isolation, "bindings": bindings, "warnings": sorted(warnings_set)}
+
+
 def execute(args: argparse.Namespace) -> dict[str, Any]:
     path = target(args)
     if args.client == "codex" and sys.version_info < (3, 11):
@@ -477,8 +586,13 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     raw = read_bytes(path)
     require(raw != b"" or args.client == "codex", "existing_json_file_is_empty")
     servers = client_config.servers(args.client, raw or b"")
+    project_root = args.project.expanduser().resolve() if args.project is not None else None
     if args.action == "list":
-        details = dict(servers=[server_summary(args.client, path, key, servers[key]) for key in sorted(servers)])
+        diag = inspect_client_list(args.client, project_root, raw, servers)
+        details: dict[str, Any] = dict(
+            servers=[server_summary(args.client, path, key, servers[key]) for key in sorted(servers)],
+            **diag,
+        )
     elif args.action == "check":
         details = check_profile(args, path, servers)
     elif args.action == "discover":
@@ -495,7 +609,7 @@ def main() -> int:
     scope.add_argument("--project", type=Path)
     scope.add_argument("--user", action="store_true")
     commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("list")
+    commands.add_parser("list", allow_abbrev=False)
     for name in ("plan", "apply"):
         edit_cmd = commands.add_parser(name, allow_abbrev=False)
         edit_cmd.add_argument("spec", type=Path)
@@ -505,7 +619,7 @@ def main() -> int:
     rollback = commands.add_parser("rollback", allow_abbrev=False)
     rollback.add_argument("receipt")
     rollback.add_argument("--plan", help="Without the preview digest only show the rollback plan")
-    check = commands.add_parser("check")
+    check = commands.add_parser("check", allow_abbrev=False)
     check.add_argument("profile", type=Path)
     check.add_argument("catalog", type=Path)
     check.add_argument("--environment", required=True)

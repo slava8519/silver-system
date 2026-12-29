@@ -168,4 +168,38 @@
 .gateway-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 var(--mono); margin: 0; }
 .gateway-preview:empty { display: none; }
 .gateway-preview:not(:empty) { padding: 12px; border-radius: var(--radius-md); background: var(--surface-tint); }
-.gateway-checks { display: grid; gap: 6px; font-size: 14px; }
+.gateway-checks { display: grid; gap: 10px; font-size: 14px; }
+.gateway-install-status {
+  margin: 0; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--work-stroke);
+  background: var(--surface-subtle); font-size: 13px;
+}
+.gateway-install-status.is-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+.gateway-install-status.is-warn, .gateway-install-status.is-missing {
+  background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn);
+}
+.gateway-client-list { display: grid; gap: 10px; }
+.gateway-client-card {
+  display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--work-stroke); background: var(--surface-subtle);
+}
+.gateway-client-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.gateway-client-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.gateway-pill {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: var(--radius-pill);
+  font-size: 12px; font-weight: 550; border: 1px solid var(--work-stroke); background: var(--surface-tint); color: var(--ink);
+}
+.gateway-pill.is-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+.gateway-pill.is-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+.gateway-pill.is-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+.gateway-pill.is-muted { color: var(--muted); }
+.gateway-client-status, .gateway-verification-note, .gateway-bindings-label { font-size: 13px; }
+.gateway-bindings-group { display: grid; gap: 4px; margin-top: 2px; }
+.gateway-bindings, .gateway-client-warnings { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.gateway-binding-row {
+  display: grid; gap: 2px; padding: 7px 9px; border-radius: var(--radius-sm);
+  background: var(--card); border: 1px solid var(--border-subtle); font-size: 13px;
+}
+.gateway-binding-id { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.gateway-binding-id code { font: 550 12px/1.4 var(--mono); color: var(--work-ink); }
+.gateway-binding-meta { font-size: 12px; }
+.gateway-client-warnings li { font-size: 13px; }

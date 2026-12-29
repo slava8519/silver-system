@@ -4,29 +4,7 @@ import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {icon} from "../shared/icons.js";
 import {preparePlan} from "./actions.js";
 import {copyText} from "../shared/clipboard.js";
-
-const labels = new Map([
-  ["direct", uiText("Есть прямое подключение к Second Brain. Для локального CLI оно не требуется.")],
-  ["legacy", uiText("Старый профиль с доступом к хранилищу. Нужен отдельный профиль внешних источников.")],
-  ["stale", uiText("Устаревшая ревизия. Сверьте профиль внешних источников.")],
-  ["gateway", uiText("Ревизия Gateway совпадает")],
-  ["absent", uiText("В проекте нет подключения Gateway. Для локальной работы достаточно CLI.")],
-  ["unchecked", uiText("Нужна ручная проверка")]
-]);
-
-function checks(result) {
-  const block = node("section", "gateway-checks");
-  block.append(node("p", result.onPath ? "" : "gateway-warning", result.onPath
-    ? uiText("Команда Gateway доступна в PATH панели. Доступ к внешним источникам проверяется отдельно.")
-    : uiText("В PATH панели нет команды Gateway. Для внешних MCP проверьте путь или установите Gateway в окружение Python 3.11+.")));
-  for (const [client, state] of Object.entries(result.project)) {
-    const row = node("p", ["stale", "direct", "legacy"].includes(state) ? "gateway-warning" : "");
-    row.append(node("strong", "", client + " · "), labels.get(state));
-    block.append(row);
-  }
-  block.append(node("p", "muted", uiText("Проверены только файлы проекта в хранилище. Отдельно сверьте серверы, плагины и права в клиенте для расследований.")));
-  return block;
-}
+import {renderDiagnostics} from "./diagnostics.js";
 
 async function setup(trigger, context) {
   if (editorDialogOpen()) return;
@@ -51,7 +29,7 @@ async function setup(trigger, context) {
   const session = openEditorDialog({title:uiText("Проверить установку"), content, trigger, size:"compact", initialFocus:close});
   try {
     const result = await context.api("gateway?inspect=1", undefined, context.vault.binding);
-    summary.replaceChildren(checks(result));
+    summary.replaceChildren(renderDiagnostics(result));
   } catch (reason) {
     summary.replaceChildren(notice(reason.message));
   }

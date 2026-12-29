@@ -7,7 +7,7 @@ const keyPattern = "[a-z][a-z0-9\\-]{0,31}";
 const keyRegex = new RegExp("^" + keyPattern + "$");
 
 export function validSourceKey(value) {
-  return typeof value === "string" && keyRegex.test(value) && !/^second-?brain(?:-mcp|-gateway)?$/.test(value);
+  return typeof value === "string" && keyRegex.test(value) && !/^(?:second-?brain(?:-mcp|-gateway(?:-[a-z0-9-]+)?)?)$/.test(value);
 }
 
 const bounds = [

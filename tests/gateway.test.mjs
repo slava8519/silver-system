@@ -4,7 +4,7 @@ import {installDOM} from "./helpers/dom-fake.mjs";
 import {connectionsFor, gatewayPage} from "../second_brain/web/gateway/dashboard.js";
 import {access, journal, permissions} from "../second_brain/web/gateway/status.js";
 import {editorDialogOpen, leaveEditor} from "../second_brain/web/shared/editor-dialog.js";
-import {gatewayPlan} from "../second_brain/web/gateway/actions.js";
+import {gatewayPlan, validSourceKey} from "../second_brain/web/gateway/actions.js";
 import {parentView} from "../second_brain/web/app/workspace-navigation.js";
 
 const sources = ["metrics", "logs", "code"].map(id => ({
@@ -149,5 +149,26 @@ test("pause confirms its scope, handles a stale revision and never retries the m
   } finally {
     if (editorDialogOpen()) leaveEditor(() => {});
     cleanup();
+  }
+});
+
+test("validSourceKey rejects second-brain-gateway and suffixed second-brain-gateway-<slug> names", () => {
+  for (const rejected of [
+    "",
+    "second-brain",
+    "secondbrain",
+    "second-brain-mcp",
+    "secondbrain-mcp",
+    "second-brain-gateway",
+    "secondbrain-gateway",
+    "second-brain-gateway-catalog",
+    "second-brain-gateway-a1-b2",
+    "secondbrain-gateway-test",
+  ]) {
+    assert.equal(validSourceKey(rejected), false, `Expected rejection for ${rejected}`);
+    assert.equal(gatewayPlan({key:rejected, task:"add", category:"metrics"}), "");
+  }
+  for (const accepted of ["orders-logs", "metrics-2", "gateway-proxy", "second-brain-docs"]) {
+    assert.equal(validSourceKey(accepted), true, `Expected acceptance for ${accepted}`);
   }
 });

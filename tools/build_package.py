@@ -25,7 +25,8 @@ SKILLS = {
     "brain-chat-intake": "",
     "brain-environment": """
         references/clients.md references/context.md references/profile.md
-        scripts/environment.py scripts/client_config.py scripts/catalog.py
+        scripts/environment.py scripts/client_config.py scripts/client_adapters.py
+        scripts/recovery.py scripts/catalog.py
     """,
     "brain-gateway": "references/rules.md",
     "brain-intake": "references/queue.md",

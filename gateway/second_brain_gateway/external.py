@@ -5,7 +5,10 @@ import re
 from pathlib import Path
 
 # These identify the product, independently of its tool list or any particular schema.
-_PRODUCT = re.compile(r"second[-_ ]?brain(?:[-_. ](?:mcp|gateway|mcp_server|interfaces\.mcp\.mcp_server|__main__))?(?:\.exe|\.py)?", re.I)
+_PRODUCT = re.compile(
+    r"second[-_ ]?brain(?:[-_. ](?:mcp|gateway(?:-[a-z0-9-]+)?|mcp_server|interfaces\.mcp\.mcp_server|__main__))?(?:\.exe|\.py)?",
+    re.I,
+)
 
 
 def check_identity(name: str) -> None:
@@ -30,5 +33,5 @@ def check_route(source: str, target: str, fields: set[str]) -> None:
     # A generic record_get on a third-party service is still a valid external operation.
     if target == "record_get" and (source == "brain" or "source_key" in fields):
         raise ValueError("local_source")
-    if any(_PRODUCT.fullmatch(part) for part in target.split("__")[:-1]):
+    if any(_PRODUCT.fullmatch(part) for part in target.split("__")):
         raise ValueError("local_source")

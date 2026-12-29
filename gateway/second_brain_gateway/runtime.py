@@ -5,6 +5,7 @@ import asyncio
 from collections import OrderedDict
 import json
 from pathlib import Path
+import secrets
 from time import monotonic
 from typing import Any
 
@@ -12,6 +13,7 @@ from second_brain.gateway import api
 
 from . import wire
 from .bundle import Bundle, Json
+from .launch import parse_session_units
 from .policy import Rule, compact, digest
 from .policy_v2 import RuleV2
 from .redaction import (
@@ -81,15 +83,41 @@ def _clean_v1(reply: Json, rule: Rule) -> Json:
     return {"content": content}
 
 
-def _clean_v2(reply: Json, rule: RuleV2, initial_bytes: int) -> Json:
+def _detect_incomplete_records(payload: Any, threshold: int) -> bool:
+    if isinstance(payload, list):
+        return len(payload) >= threshold
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("incomplete") is True or payload.get("hasMore") is True or payload.get("has_more") is True:
+        return True
+    for key in ("nextCursor", "next_cursor", "nextPageToken"):
+        val = payload.get(key)
+        if isinstance(val, str) and val != "":
+            return True
+    if payload.get("incomplete") is False or payload.get("hasMore") is False or payload.get("has_more") is False:
+        return False
+    if any(k in payload and payload[k] in (None, "") for k in ("nextCursor", "next_cursor", "nextPageToken")):
+        return False
+    for key in ("items", "records", "results", "data"):
+        if isinstance(payload.get(key), list):
+            return len(payload[key]) >= threshold
+    top_lists = [v for v in payload.values() if isinstance(v, list)]
+    if len(top_lists) == 1:
+        return len(top_lists[0]) >= threshold
+    return False
+
+
+def _clean_v2(reply: Json, rule: RuleV2, initial_bytes: int, *, requested_rows: int | None = None) -> Json:
     budget = DecodeBudget(remaining=rule.redactText.maxDecodedBytes or 4 * rule.maxBytes)
     budget.consume(initial_bytes, error="redaction")
+    cleaned_payload: Any = None
     if rule.responseFormat == "json":
         if "structuredContent" in reply:
             sc = reply["structuredContent"]
             if not isinstance(sc, dict):
                 raise ValueError("redaction")
             cleaned, counts = clean_json_v2(sc, rule, budget)
+            cleaned_payload = cleaned
             result: Json = {"structuredContent": cleaned, "content": [{"type": "text", "text": compact(cleaned)}]}
         else:
             raw_content = reply.get("content")
@@ -104,6 +132,7 @@ def _clean_v2(reply: Json, rule: RuleV2, initial_bytes: int) -> Json:
             if not isinstance(parsed, (dict, list)):
                 raise ValueError("redaction")
             cleaned, counts = clean_json_v2(parsed, rule, budget)
+            cleaned_payload = cleaned
             result = {"content": [{"type": "text", "text": compact(cleaned)}]}
     else:
         if "structuredContent" in reply:
@@ -118,10 +147,20 @@ def _clean_v2(reply: Json, rule: RuleV2, initial_bytes: int) -> Json:
     nonzero = {key: val for key, val in counts.items() if val > 0}
     if nonzero:
         result["_meta"] = {"second-brain/redactions": nonzero}
+    if rule.kind == "records" and rule.responseFormat == "json" and rule.rows is not None:
+        threshold = requested_rows if requested_rows is not None else rule.rows.maximum
+        if _detect_incomplete_records(cleaned_payload, threshold):
+            result.setdefault("_meta", {})["second-brain/incomplete"] = True
     return result
 
 
-def clean(reply: Json, rule: Rule | RuleV2) -> Json:
+def clean(
+    reply: Json,
+    rule: Rule | RuleV2,
+    *,
+    requested_rows: int | None = None,
+    forbidden_secrets: set[str] | None = None,
+) -> Json:
     if not isinstance(reply, dict):
         raise ValueError("redaction")
     if reply.get("isError"):
@@ -131,11 +170,17 @@ def clean(reply: Json, rule: Rule | RuleV2) -> Json:
         raw_bytes = compact(reply).encode("utf-8")
     except (UnicodeEncodeError, ValueError, TypeError, OverflowError):
         raise ValueError("redaction") from None
+    if forbidden_secrets and any(secret.encode("utf-8") in raw_bytes for secret in forbidden_secrets if secret):
+        raise ValueError("upstream")
     if len(raw_bytes) > rule.maxBytes:
         raise ValueError("response_size")
     _validate_content_blocks(reply)
 
-    result = _clean_v2(reply, rule, len(raw_bytes)) if isinstance(rule, RuleV2) else _clean_v1(reply, rule)
+    result = (
+        _clean_v2(reply, rule, len(raw_bytes), requested_rows=requested_rows)
+        if isinstance(rule, RuleV2)
+        else _clean_v1(reply, rule)
+    )
 
     try:
         out_bytes = compact(result).encode("utf-8")
@@ -161,13 +206,35 @@ def refusal(reason: str, detail: str | None = None) -> Json:
 
 
 class Runtime:
-    def __init__(self, home: Path, bundle: Bundle, environment: str) -> None:
+    def __init__(
+        self,
+        home: Path,
+        bundle: Bundle,
+        environment: str,
+        *,
+        session_units: int | None = None,
+    ) -> None:
         self.home = home
         self.bundle = bundle
         self.environment = environment
         self.tools = bundle.exposed(environment)
-        self.remaining = bundle.profile.sessionUnits
+        eff = bundle.profile.effective_session_units(environment)
+        min_cost = bundle.profile.min_session_units(environment)
+        if session_units is not None:
+            if type(session_units) is not int:
+                raise ValueError("policy")
+            units = parse_session_units(session_units)
+            if units < min_cost or (eff is not None and units > eff):
+                raise ValueError("policy")
+            self.remaining: int | None = units
+        else:
+            self.remaining = eff
         self.cache: OrderedDict[str, tuple[float, Json]] = OrderedDict()
+        self._session_ids: dict[str, str] = {
+            source: secrets.token_hex(16)
+            for source, spec in bundle.profile.sources.items()
+            if "sessionHeader" in spec.server
+        }
 
     async def serve(self) -> None:
         await wire.serve(self.tools, self.invoke)
@@ -221,9 +288,25 @@ class Runtime:
                     outcome, reason = "ok", "cached"
             else:
                 server = self.bundle.profile.sources[source].server
+                session_id = self._session_ids.get(source) if "sessionHeader" in server else None
                 async with asyncio.timeout(rule.timeout):
-                    reply = await wire.call(server, self.bundle.catalog[name], prepared.upstream_args)
-                result = clean(reply, rule)
+                    if session_id is not None:
+                        reply = await wire.call(
+                            server, self.bundle.catalog[name], prepared.upstream_args, session_id=session_id,
+                        )
+                    else:
+                        reply = await wire.call(server, self.bundle.catalog[name], prepared.upstream_args)
+                req_rows = (
+                    prepared.upstream_args.get(rule.rows.field)
+                    if isinstance(rule, RuleV2) and rule.kind == "records" and rule.rows is not None
+                    else None
+                )
+                result = clean(
+                    reply,
+                    rule,
+                    requested_rows=req_rows if type(req_rows) is int else None,
+                    forbidden_secrets=wire.active_secrets(server, session_id),
+                )
                 if rule.cacheSeconds:
                     self.cache[cache_key] = (monotonic() + rule.cacheSeconds, result)
                     self.cache.move_to_end(cache_key)

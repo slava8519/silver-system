@@ -18,7 +18,7 @@ from second_brain.gateway import api
 from . import wire
 from .builder import PolicyError
 from .external import check_route
-from .policy import Profile, compact, digest
+from .policy import Profile, RuleV2, compact, digest
 from .routes import Route, external_routes
 
 Json = dict[str, Any]
@@ -231,11 +231,31 @@ def installed(home: Path, revision: str) -> Bundle:
     return Bundle(data)
 
 
+def _check_pin_metrics_step(rule: RuleV2) -> None:
+    if rule.kind != "metrics" or rule.stepField is not None:
+        return
+    scope = set(rule.scopeFields)
+    int_fields = [k for k, opts in rule.values.items() if k not in scope and all(type(v) is int for v in opts)]
+    if rule.queryMode == "none":
+        has_step_name = any("step" in k.casefold() for k in (*rule.values, *rule.tokens, *(b.field for b in rule.integers)))
+        if rule.integers or has_step_name:
+            raise ValueError("policy")
+        return
+    if rule.queryMode == "templates":
+        single_bound = len(rule.integers) == 1 and not int_fields
+        single_val = len(rule.integers) == 0 and len(int_fields) == 1
+        if not (single_bound or single_val):
+            raise ValueError("policy")
+
+
 async def pin(config: Json) -> Bundle:
     config = deepcopy(config)
     profile = Profile.model_validate(config)
     for source, spec in profile.sources.items():
         wire.validate_server(spec.server)
+        for rule in spec.tools.values():
+            if isinstance(rule, RuleV2):
+                _check_pin_metrics_step(rule)
         if "command" in spec.server and "cwd" not in spec.server:
             config["sources"][source]["server"]["cwd"] = str(Path.cwd().resolve())
     profile = Profile.model_validate(config)

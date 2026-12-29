@@ -30,6 +30,8 @@ _SKILLS_INVENTORY = {
         "references/profile.md",
         "scripts/environment.py",
         "scripts/client_config.py",
+        "scripts/client_adapters.py",
+        "scripts/recovery.py",
         "scripts/catalog.py",
     ),
     "brain-gateway": ("references/rules.md",),

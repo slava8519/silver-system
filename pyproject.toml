@@ -99,6 +99,8 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-environment/scripts" = [
     ".agents/skills/brain-environment/scripts/environment.py",
     ".agents/skills/brain-environment/scripts/client_config.py",
+    ".agents/skills/brain-environment/scripts/client_adapters.py",
+    ".agents/skills/brain-environment/scripts/recovery.py",
     ".agents/skills/brain-environment/scripts/catalog.py",
 ]
 "share/second-brain/skills/brain-gateway" = [".agents/skills/brain-gateway/SKILL.md"]

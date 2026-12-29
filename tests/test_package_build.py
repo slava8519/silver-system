@@ -248,7 +248,8 @@ class PackageBuildTests(unittest.TestCase):
                 environment = ".agents/skills/brain-environment/"
                 self.assertEqual({name[len(environment):] for name in files if name.startswith(environment)}, {
                     "SKILL.md", "references/clients.md", "references/context.md", "references/profile.md",
-                    "scripts/environment.py", "scripts/client_config.py", "scripts/catalog.py",
+                    "scripts/environment.py", "scripts/client_config.py", "scripts/client_adapters.py",
+                    "scripts/recovery.py", "scripts/catalog.py",
                 })
                 self.assertIn(".agents/skills/brain-update/scripts/compare.py", files)
 

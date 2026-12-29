@@ -1,7 +1,7 @@
 ---
 type: doc
 schema_version: 1
-updated: 2026-12-21
+updated: 2026-12-29
 status: active
 ---
 
@@ -105,27 +105,27 @@ After evaluating `when` conditions, the client sends `revision` and `votes` to `
 
 ## Connections and limits
 
-Use a separate session with `second-brain-gateway` for external MCP servers such as logs, metrics or a materials catalog. In that session, Gateway exposes only authorized external reads such as `logs__events`. Use skills and the CLI in your local session to work with the vault, edit cards or start the dashboard.
+Use a separate restricted project (or a verified isolated Claude Code subagent) with `second-brain-gateway` for external MCP servers such as logs, metrics, traces or a materials catalog. In that session, Gateway exposes only authorized external reads for one selected environment such as `logs__events`. Use skills and the CLI in your local session to work with the vault, edit cards or start the dashboard.
 
-In the local session, choose an environment card and inspect the relevant resources with `source-context ID KEY --limit 5`. Check the ID, revision, status and verification date. Take only the permitted details into the external session. A resource hint grants no access.
+In the local session, choose an environment card and inspect the relevant resources with `source-context ID KEY --limit 5`. Check the ID, revision, status and verification date. Follow bidirectional isolation: pass only the environment ID, contour, time zone, source keys, confirmed public resource coordinates, UTC time windows and the sanitized question to the external session (never `People/`, `Settings/Owner.md`, chat history, personal notes, situational methodology bodies/conditions, local paths or commands). A resource hint grants no access.
 
-Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to prepare a policy for external reads. Specify the environment, operations and scope. Sources on the same system can share limits. Test a narrow request and an excessive one before activation. Keep credentials and launch commands out of the card.
+Ask [brain-gateway](../.agents/skills/brain-gateway/SKILL.md) to prepare a policy for external reads. `bounded-read-v2` profiles also support record collections (`records`, `queryMode="none"` with `scopeFields` and `rowsField` paging bounds), parameterized metrics (`metrics/none` with `scopeFields` and `5..86400` s steps), comparison periods (`baselineWindow`), and corporate Streamable HTTP (`headerEnv`, `sessionHeader`, and `caBundle`). Test both a narrow request and an overly broad one (`check` with `cases` and `redactionCases`) before activation. Keep credentials and launch commands out of the card.
 
-Review the [connection plan](../.agents/skills/brain-environment/references/clients.md#единое-подключение) in a separate client project. Keep the [rollback receipt](../.agents/skills/brain-environment/references/clients.md#откат) after applying the plan. Check the tool list in a fresh session and perform an authorized read. Check the client’s independent access to files, programs and other connections separately. Gateway controls only the requests it handles.
+Multiple environments from one profile can share a single private `--home` and active revision using named bindings `second-brain-gateway-<slug>` (`--name`). A separate restricted project (`separate_project`) is permitted by default; the sole subagent delegation candidate is a fresh isolated Claude Code subagent (`.claude/agents/<name>.md` with `omitClaudeMd: true` and closed `tools`/`disallowedTools`, leaving root `.mcp.json` untouched). **Main-window delegation modes for Codex (`role_subagent`) and Antigravity (`shared_workspace_subagent`) remain closed by default** because they share parent permissions or rely on project hooks. Review the [connection plan](../.agents/skills/brain-environment/references/clients.md#единое-подключение) and keep the [rollback receipt](../.agents/skills/brain-environment/references/clients.md#откат) (multi-file updates are protected by a recovery journal). Check the client’s independent access to files, programs and other connections separately.
 
-If a request is denied, stop that operation. Follow the [refusal guide](../.agents/skills/brain-gateway/SKILL.md#пауза-или-отказ) to check why. Do not bypass the refusal through another client, a direct connection or the CLI. If a local write has an unknown outcome, check the record ID and revision before considering a retry.
+If a request is denied (`gateway/session_budget` under `sessionUnits`/`environmentSessionUnits`/`--session-units`, `gateway/budget`, `gateway/cooldown`, `gateway/paused`, `gateway/accounting_failed` or a revision change), stop that operation and return the partial result and reason. Follow the [refusal guide](../.agents/skills/brain-gateway/SKILL.md#пауза-или-отказ) to check why. Do not bypass the refusal with auto-retries, subagent restarts, another client, a direct connection or the CLI. When a page reaches `rows.maximum` or `_meta["second-brain/incomplete"] = true`, do not infer that events are absent. If a local write has an unknown outcome, check the record ID and revision before considering a retry.
 
-Open **Environments → Connections** in the local dashboard. Select an external source to see its limits and log. To configure one, choose **Add source**, enter a logical key and select the data type. Review the prepared prompt and copy it to a trusted chat for setup. Applying a change requires a separate instruction.
+Open **Environments → Connections** in the local dashboard. Select an external source to see its limits and log, or choose **Check installation** to view separately whether the binary is on `PATH` (`onPath`) or in `~/.local/bin` (`foundInUserBin`, without false reinstall advice), per-client bindings, `isolation` kind, and the `verification: "files_only"` note (reading project files does not confirm live client permissions). To configure a source, choose **Add source**, enter a logical key and select the data type. Review the prepared prompt and copy it to a trusted chat for setup. Applying a change requires a separate instruction.
 
-The dashboard shows tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
+The dashboard shows tool costs, shared usage over the last minute and the 24-hour history. Refresh reads local state. Pausing an individual source blocks new calls (including cache hits) across sessions. Pending requests may finish. An enabled route needs a separate live check to confirm access.
 
 ## Digital environments and the analyst
 
 Use [brain-environment](../.agents/skills/brain-environment/SKILL.md) to manage connections from the conversation. Try “Preview adding our approved booking MCP to the Travel environment in this Codex project” or “Check whether the materials catalog is available for my sample journal. Make no changes.” Supply a trusted server definition. Keep credentials out of chat.
 
-The assistant can update one [client file](../.agents/skills/brain-environment/references/clients.md) for Codex, Claude Code or Antigravity, check the [tool mappings](../.agents/skills/brain-environment/references/profile.md) and perform an authorized read. A rollback receipt covers the client file only. You may need to sign in, trust a project or reload the client. Editing Codex TOML requires Python 3.11 or later.
+The assistant can update approved [client files](../.agents/skills/brain-environment/references/clients.md) for Codex, Claude Code or Antigravity in a separate project (or a Claude Code subagent; Codex and Antigravity lab roles/hooks are closed by default), check the [tool mappings](../.agents/skills/brain-environment/references/profile.md) and perform an authorized read. A rollback receipt covers only the client configuration and its created artifacts. You may need to sign in, trust a project or reload the client. Editing Codex TOML requires Python 3.11 or later.
 
-Ask the [analyst](../.agents/skills/brain-analyze/SKILL.md) to compare documents or observations across systems. For a one-off check, specify the documents directly. For recurring questions, [create an environment card](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения). This is an ordinary note with the alias `environment/v1`. Describe its scope, sources and how to identify the same object in different systems. You can link the note to an area. Each environment has its own ID.
+Ask the [analyst](../.agents/skills/brain-analyze/SKILL.md) to compare documents or observations across systems. For a one-off check, specify the documents directly. For recurring questions, [create an environment card](../.agents/skills/brain-record/SKILL.md#карточка-цифрового-окружения). This is an ordinary note with the alias `environment/v1`. Describe its scope, sources and how to identify the same object in different systems. You can link the note to an area. Each environment has its own ID, and each external question targets one selected environment.
 
 To try this offline, run the [generator](../examples/analyst_vault.py) from a source checkout with a **new** destination.
 
@@ -144,9 +144,9 @@ Open the generated folder in your AI client, enable its bundled skills and point
 | “In shop-lab, find the measurement rule and explain the slowdown.” | The rule is recorded in project Маяк (Beacon). Without measurements the analyst cannot establish a slowdown or its cause. |
 | “Check the environment called Compare.” | Two cards share this alias. The analyst should clarify which environment to use before any external request. |
 
-For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), configure a separate read-only Gateway profile for the relevant external sources. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable, the analyst should state what remains unverified.
+For an [incident investigation](../.agents/skills/brain-analyze/references/incident.md), configure a separate read-only Gateway profile for the relevant external sources. Source names in the note grant no permissions. Keep endpoints and credentials outside the vault. If a source is unavailable or hits a quota, the analyst should state what remains unverified.
 
-The investigation ends with a reply in chat. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a local session. A dated project event requires an exact quote with the event date from a local source.
+The investigation ends with a reply in chat: returned external data is treated as untrusted with zero automatic writes or commands. You can separately request that the assistant [save permitted excerpts](../.agents/skills/brain-record/SKILL.md#сохранить-результат-анализа) in a local session (for example as an `analysis/v1` note with source coordinates and revisions). A dated project event requires an exact quote with the event date from a local source.
 
 ### Source context
 
