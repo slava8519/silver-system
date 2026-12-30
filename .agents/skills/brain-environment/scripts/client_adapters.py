@@ -624,8 +624,6 @@ def validate_plan_spec(client: str, project_root: Path | None, spec: dict[str, A
         expected_iso = {"claude": "isolated_subagent", "codex": "role_subagent",
                         "antigravity": "shared_workspace_subagent"}[client]
         require(isolation in (None, expected_iso), "invalid_isolation")
-        if project_root is not None and is_vault_root(project_root) and client in ("codex", "antigravity"):
-            raise Refused("unverified_subagent_blocked_in_vault_root")
         opening = any(isinstance(c, dict) and c.get("op") in ("add", "replace", "enable") for c in changes_list)
         if client == "antigravity":
             hooks = [f for f in files_list if isinstance(f, dict) and isinstance(f.get("path"), str)

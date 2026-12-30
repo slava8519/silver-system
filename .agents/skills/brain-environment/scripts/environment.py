@@ -560,7 +560,7 @@ def inspect_client_list(client: str, project_root: Path | None, main_raw: bytes 
                 warnings_set.add("unprotected_main_window")
         else:
             warnings_set.add("shared_parent_permissions")
-            ok = _codex_roles_ok(project_root, agents) and not vault and all_gateway
+            ok = _codex_roles_ok(project_root, agents) and all_gateway
             isolation = "role_subagent" if ok else "none"
             if not ok:
                 warnings_set.add("unprotected_main_window")
@@ -573,7 +573,7 @@ def inspect_client_list(client: str, project_root: Path | None, main_raw: bytes 
         if not ok:
             warnings_set.add("unprotected_main_window")
     else:
-        ok = _antigravity_hooks_ok(project_root, servers, bindings) and not vault and all_gateway
+        ok = _antigravity_hooks_ok(project_root, servers, bindings) and all_gateway
         isolation = "shared_workspace_subagent" if ok else "none"
         warnings_set.update(("shared_parent_permissions", "hook_fallback_risk") if ok else ("unprotected_main_window",))
     return {"isolation": isolation, "bindings": bindings, "warnings": sorted(warnings_set)}

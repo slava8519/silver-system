@@ -96,15 +96,18 @@ class R32ClientPlanTests(unittest.TestCase):
         self.assertEqual(ag_sep["changes"][0]["tools"], ["src__read"])
         client_adapters.validate_plan_spec("antigravity", self.project, ag_sep)
 
-    def test_unverified_subagents_refused_by_default_and_never_write_out(self) -> None:
-        for client_name in ("codex", "antigravity"):
-            with self.assertRaises(PolicyRefusalError) as ctx:
-                build_client_plan(self.home, self.bundle, "Catalog_TEST", mode="subagent", client=client_name)
-            self.assertEqual(ctx.exception.payload, {
-                "error": "policy",
-                "reason": "unverified_client_isolation",
-                "supportedAlternative": "separate",
-            })
+    def test_codex_and_antigravity_subagents_allowed_by_default_with_explicit_warnings(self) -> None:
+        expected = {
+            "codex": ("role_subagent", {"shared_parent_permissions", "files_only", "unverified_client"}),
+            "antigravity": ("shared_workspace_subagent", {"shared_parent_permissions", "hook_fallback_risk", "files_only", "unverified_client"}),
+        }
+        for client_name, (iso, exp_warnings) in expected.items():
+            plan, summary = build_client_plan(self.home, self.bundle, "Catalog_TEST", mode="subagent", client=client_name)
+            self.assertEqual(plan["isolation"], iso)
+            self.assertEqual(summary["isolation"], iso)
+            self.assertEqual(set(plan["warnings"]), exp_warnings)
+            self.assertEqual(set(summary["warnings"]), exp_warnings)
+
             out = self.root / f"{client_name}.json"
             env = {**os.environ, "PYTHONSAFEPATH": "1",
                    "PYTHONPATH": f"{ROOT}{os.pathsep}{ROOT / 'gateway'}"}
@@ -115,9 +118,11 @@ class R32ClientPlanTests(unittest.TestCase):
                  "--out", str(out)],
                 capture_output=True, text=True, env=env, timeout=10,
             )
-            self.assertEqual(proc.returncode, 2)
-            self.assertEqual(json.loads(proc.stderr), ctx.exception.payload)
-            self.assertFalse(out.exists())
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(out.is_file())
+            cli_sum = json.loads(proc.stdout)
+            self.assertEqual(cli_sum["isolation"], iso)
+            self.assertEqual(set(cli_sum["warnings"]), exp_warnings)
 
     def test_claude_codex_and_antigravity_subagent_plans_match_adapters_and_inspect(self) -> None:
         # 1. Claude subagent
@@ -137,10 +142,9 @@ class R32ClientPlanTests(unittest.TestCase):
         fm = client_parsers.parse_yaml_frontmatter(f_claude["content"])
         self.assertTrue(fm["omitClaudeMd"])
 
-        # 2. Codex subagent (with --allow-unverified-subagent)
+        # 2. Codex subagent (allowed by default; --allow-unverified-subagent remains accepted)
         codex_plan, codex_sum = build_client_plan(
             self.home, self.bundle, "Catalog_TEST", mode="subagent", client="codex",
-            allow_unverified_subagent=True,
         )
         self.assertEqual(codex_plan["isolation"], "role_subagent")
         self.assertEqual(codex_sum["agentName"], "gateway-catalog-test")
@@ -150,7 +154,7 @@ class R32ClientPlanTests(unittest.TestCase):
         parsed_toml = client_adapters.validate_codex_agent_toml(f_codex["path"], f_codex["content"].encode("utf-8"))
         self.assertEqual(parsed_toml["name"], "gateway-catalog-test")
 
-        # 3. Antigravity subagent (with --allow-unverified-subagent)
+        # 3. Antigravity subagent (allowed by default; --allow-unverified-subagent remains accepted)
         ag_plan, ag_sum = build_client_plan(
             self.home, self.bundle, "-qa", mode="subagent", client="antigravity",
             allow_unverified_subagent=True,

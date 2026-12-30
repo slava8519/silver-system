@@ -271,28 +271,23 @@ class GatewayAcceptanceE2ETests(unittest.TestCase):
     def test_s10_codex_role_subagent_and_refusals(self) -> None:
         if sys.version_info < (3, 11):
             self.assertEqual(self._env_cli("codex", "list", refuse=True)["error"], "codex_requires_python_3_11_or_later")
-        # Default subagent without --allow-unverified-subagent refused
-        ref_out = self.root / "codex_ref.json"
-        ref = self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
-                       "--environment", "Catalog_TEST", "--mode", "subagent", "--client", "codex", "--out", str(ref_out), refuse=True)
-        self.assertEqual(ref["reason"], "unverified_client_isolation")
-        self.assertFalse(ref_out.exists())
-
         plan_file = self.root / "codex_lab.json"
-        self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
-                 "--environment", "Catalog_TEST", "--mode", "subagent", "--client", "codex",
-                 "--allow-unverified-subagent", "--out", str(plan_file))
+        summary = self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
+                           "--environment", "Catalog_TEST", "--mode", "subagent", "--client", "codex",
+                           "--out", str(plan_file))
+        self.assertEqual(summary["isolation"], "role_subagent")
+        self.assertIn("shared_parent_permissions", summary["warnings"])
         codex_dir = self.project / ".codex"
         codex_dir.mkdir()
         initial_toml = b'# foreign\n[features]\nkeep_me = true\n'
         (codex_dir / "config.toml").write_bytes(initial_toml)
 
-        # Refuse --user and refuse vault root
+        # Refuse --user; allow vault root with explicit warnings at owner's discretion
         self._env_cli("codex", "plan", str(plan_file), user=True, refuse=True, py=self.gw_py)
-        self.assertEqual(
-            self._env_cli("codex", "plan", str(plan_file), project=self.vault, refuse=True, py=self.gw_py)["error"],
-            "unverified_subagent_blocked_in_vault_root",
-        )
+        vault_preview = self._env_cli("codex", "plan", str(plan_file), project=self.vault, py=self.gw_py)
+        self.assertTrue(vault_preview["changed"])
+        self.assertEqual(vault_preview["isolation"], "role_subagent")
+        self.assertIn("shared_parent_permissions", vault_preview["warnings"])
 
         applied = self._apply_plan("codex", plan_file, py=self.gw_py)
         cfg_txt = (codex_dir / "config.toml").read_text(encoding="utf-8")
@@ -309,11 +304,6 @@ class GatewayAcceptanceE2ETests(unittest.TestCase):
         self.assertFalse((codex_dir / "agents/gateway-catalog-test.toml").exists())
 
     def test_s11_antigravity_subagent_hook_and_refusals(self) -> None:
-        ref = self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
-                       "--environment=-qa", "--mode", "subagent", "--client", "antigravity",
-                       "--out", str(self.root / "ag_ref.json"), refuse=True)
-        self.assertEqual(ref["reason"], "unverified_client_isolation")
-
         # Regular separate antigravity plan omits env_vars; direct env_vars plan refused
         sep_file = self.root / "ag_sep.json"
         self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
@@ -321,9 +311,16 @@ class GatewayAcceptanceE2ETests(unittest.TestCase):
         self.assertNotIn("env_vars", json.loads(sep_file.read_text(encoding="utf-8"))["changes"][0])
 
         lab_file = self.root / "ag_lab.json"
-        self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
-                 "--environment=-qa", "--mode", "subagent", "--client", "antigravity",
-                 "--allow-unverified-subagent", "--out", str(lab_file))
+        summary = self._gw("client", "--home", str(self.proj_home), "--revision", self.rev,
+                           "--environment=-qa", "--mode", "subagent", "--client", "antigravity",
+                           "--out", str(lab_file))
+        self.assertEqual(summary["isolation"], "shared_workspace_subagent")
+        self.assertIn("hook_fallback_risk", summary["warnings"])
+        # Refuse --user; allow vault root preview with warnings
+        self._env_cli("antigravity", "plan", str(lab_file), user=True, refuse=True)
+        vault_preview = self._env_cli("antigravity", "plan", str(lab_file), project=self.vault)
+        self.assertTrue(vault_preview["changed"])
+        self.assertEqual(vault_preview["isolation"], "shared_workspace_subagent")
         ag_dir = self.project / ".agents"
         ag_dir.mkdir()
         foreign = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "echo foreign", "timeout": 5}]}

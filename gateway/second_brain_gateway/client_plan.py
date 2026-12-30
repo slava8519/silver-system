@@ -263,12 +263,6 @@ def build_client_plan(
     if mode == "subagent":
         if client not in {"claude", "codex", "antigravity"}:
             raise ValueError("policy")
-        if client in {"codex", "antigravity"} and not allow_unverified_subagent:
-            raise PolicyRefusalError({
-                "error": "policy",
-                "reason": "unverified_client_isolation",
-                "supportedAlternative": "separate",
-            })
     elif client is not None and client not in {"claude", "codex", "antigravity"}:
         raise ValueError("policy")
 

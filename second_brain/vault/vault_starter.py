@@ -17,7 +17,7 @@ _START_EN = (
     'For target-scoped situational skills, use `personalization context` (`candidates` -> `resolve`, `verify` before dependent writes); for local terms/aliases, use `glossary lookup --stdin` or `glossary search` (`dataOnly: true`) per brain-personalize (`references/context-skills.md`), unless skipped.\n\n'
     'Never read `People/*.md` or `Settings/Owner.md` directly. Use people, person, person-review and owner-context for the owner and team. Keep personal=false unless the owner explicitly requests personal context.\n\n'
     'Check revisions, previews and results. Preview record-rename and record-delete without --apply. Verify uncertain writes without repeating them. Never attribute AI changes to a human. Start the dashboard with work --port 0 --open-browser. Keep the owner link private.\n\n'
-    'Use Gateway only for external MCP servers in a separate session or verified isolated subagent without local file/write access; keep private data and methodologies local, and never bypass denials or session quotas. See brain-gateway.\n'
+    'Use Gateway only for external MCP servers in a separate session or configured subagent without local file/write access; keep private data and methodologies local, and never bypass denials or session quotas. See brain-gateway.\n'
 )
 _START_RU = (
     '# Второй мозг\n\n'
@@ -31,7 +31,7 @@ _START_RU = (
     'Для ситуативных навыков цели — `personalization context` (`candidates` -> `resolve`, перед записью `verify`, `references/context-skills.md`), если не отключено; для терминов/алиасов — `glossary lookup --stdin` или `glossary search` (brain-personalize, `dataOnly: true`).\n\n'
     'Не читай `People/*.md` и `Settings/Owner.md` напрямую. Используй people, person, person-review и owner-context для владельца и команды. По умолчанию personal=false. Личные наблюдения — лишь по явной просьбе.\n\n'
     'Проверяй ревизию, предпросмотр и результат. Для record-rename и record-delete — сначала без --apply. При неясном исходе сверь запись без повтора. Не выдавай действие ИИ за ручное. Панель: work --port 0 --open-browser. Ссылку владельца не публикуй.\n\n'
-    'Gateway — лишь для внешних MCP в отдельном сеансе или проверенном субагенте без локальной записи; не передавай личное и методики, не обходи отказ/квоты. См. brain-gateway.\n'
+    'Gateway — лишь для внешних MCP в отдельном сеансе или настроенном субагенте без локальной записи; не передавай личное и методики, не обходи отказ/квоты. См. brain-gateway.\n'
 )
 
 
@@ -51,6 +51,8 @@ _LEGACY_STARTERS = (
     (3489, "ce2ae1fc4cd100d4f31b1dd34052f0d07b71dbf8d205d1e52b5505b14d7662e2", _START_EN),
     (4462, "78da7048fc93fa1160d83ec0d3c66f9d9dd81f88933a52dfe94fc8d6ccd96c70", _START_RU),
     (3585, "804c26fc7ed7367d1268c485cc80fcd9ba35c44c15b26bbeb17b5391311cea76", _START_EN),
+    (4580, "e6270f80f4b4923d7f88f5d23d62ea0a75c5a54dfc7774447a511dea52ad0798", _START_RU),
+    (3684, "dd68de7793e94f022fe392a082aa13b6bf13aaee35af064f56efbdf56ae98ac2", _START_EN),
 )
 
 

@@ -248,14 +248,23 @@ class EnvironmentSubagentsTests(unittest.TestCase):
         self.spec.write_text(json.dumps(doubled), encoding="utf-8")
         self.cli("codex", "plan", str(self.spec), refuse=True)
 
-        # Refuse role_subagent on Second Brain vault root
+        # Allow role_subagent on Second Brain vault root at owner's discretion with explicit warnings
         vault = self.root / "vault"
         vault.mkdir()
         (vault / "Home.md").write_text("# Home\n", encoding="utf-8")
         (vault / "Settings").mkdir()
         self.spec.write_text(json.dumps(spec_obj), encoding="utf-8")
-        self.assertEqual(self.cli("codex", "plan", str(self.spec), project=vault, refuse=True)["error"],
-                         "unverified_subagent_blocked_in_vault_root")
+        vault_plan = self.cli("codex", "plan", str(self.spec), project=vault)
+        self.assertTrue(vault_plan["changed"])
+        self.assertEqual(vault_plan["isolation"], "role_subagent")
+        self.assertIn("shared_parent_permissions", vault_plan["warnings"])
+        vault_applied = self.cli("codex", "apply", str(self.spec), "--plan", vault_plan["plan"], project=vault)
+        vault_listed = self.cli("codex", "list", project=vault)
+        self.assertEqual(vault_listed["isolation"], "role_subagent")
+        self.assertIn("shared_parent_permissions", vault_listed["warnings"])
+        v_undo = self.cli("codex", "rollback", vault_applied["receipt"], project=vault)
+        self.cli("codex", "rollback", vault_applied["receipt"], "--plan", v_undo["plan"], project=vault)
+        self.assertFalse((vault / ".codex/agents/gateway-qa.toml").exists())
 
         # Byte-exact rollback
         undo = self.cli("codex", "rollback", applied["receipt"])
@@ -309,13 +318,22 @@ class EnvironmentSubagentsTests(unittest.TestCase):
         self.spec.write_text(json.dumps(direct_hooks), encoding="utf-8")
         self.cli("antigravity", "plan", str(self.spec), refuse=True)
 
-        # Apply valid lab subagent plan (and verify vault root refusal)
+        # Allow shared_workspace_subagent on Second Brain vault root at owner's discretion with explicit warnings
         vault = self.root / "vault-ag"
         (vault / ".agents").mkdir(parents=True)
         (vault / ".agents/second-brain-manifest.json").write_text("{}", encoding="utf-8")
         self.spec.write_text(json.dumps(spec_obj), encoding="utf-8")
-        self.assertEqual(self.cli("antigravity", "plan", str(self.spec), project=vault, refuse=True)["error"],
-                         "unverified_subagent_blocked_in_vault_root")
+        vault_plan = self.cli("antigravity", "plan", str(self.spec), project=vault)
+        self.assertTrue(vault_plan["changed"])
+        self.assertEqual(vault_plan["isolation"], "shared_workspace_subagent")
+        self.assertIn("hook_fallback_risk", vault_plan["warnings"])
+        vault_applied = self.cli("antigravity", "apply", str(self.spec), "--plan", vault_plan["plan"], project=vault)
+        vault_listed = self.cli("antigravity", "list", project=vault)
+        self.assertEqual(vault_listed["isolation"], "shared_workspace_subagent")
+        self.assertIn("hook_fallback_risk", vault_listed["warnings"])
+        v_undo = self.cli("antigravity", "rollback", vault_applied["receipt"], project=vault)
+        self.cli("antigravity", "rollback", vault_applied["receipt"], "--plan", v_undo["plan"], project=vault)
+        self.assertFalse((vault / ".agents/hooks/gateway-qa.py").exists())
 
         _, applied = self._plan_apply("antigravity", spec_obj)
         cfg = json.loads((ag_dir / "mcp_config.json").read_text(encoding="utf-8"))
