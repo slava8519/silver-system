@@ -75,7 +75,7 @@ class ContextSkillsAuditCLISkillsTests(unittest.TestCase):
     def test_d08_help_epilogs_have_one_line_json_templates_and_dict_votes(self) -> None:
         ctx_parser, subparsers = _find_context_subparsers()
         self.assertEqual(ctx_parser.formatter_class, argparse.RawDescriptionHelpFormatter)
-        self.assertEqual(set(subparsers), set(SUBCOMMANDS))
+        self.assertEqual(set(subparsers), set(SUBCOMMANDS) | {"packs"})
 
         for name in SUBCOMMANDS:
             sub = subparsers[name]
@@ -245,7 +245,7 @@ class ContextSkillsAuditCLISkillsTests(unittest.TestCase):
         for label, text in (("brain-personalize", pers_text), ("context-skills.md", ref_text)):
             self.assertIn("unclear", text, label)
             self.assertIn("condition", text, label)
-            self.assertIn("предпосылк", text.lower(), label)
+            self.assertIn("premise", text.lower(), label)
             self.assertIn("yes", text, label)
             # Ensure no hardcoded domain-specific guidance leaked into D09 wording
             for domain_word in ("парфюм", "аромат", "флакон", "релиз в магазин", "поездка к озеру"):

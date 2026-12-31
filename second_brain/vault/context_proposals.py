@@ -9,8 +9,6 @@ from ..core import storage
 from ..personalization import api as personalization_api
 from . import context_targets
 
-_AUDIENCE_VALUES = frozenset({"owner", "third_party", "unknown"})
-
 
 def _vault_root(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
@@ -49,7 +47,7 @@ def _parse_common(payload: Any, required: frozenset[str], optional: frozenset[st
     if required - keys or keys - (required | optional):
         raise ValueError("invalid_fields")
     audience = payload["audience"]
-    if not isinstance(audience, str) or audience not in _AUDIENCE_VALUES:
+    if not isinstance(audience, str) or audience not in personalization_api.AUDIENCE_VALUES:
         raise ValueError("invalid_fields")
     without_p = payload.get("withoutPersonalization", False)
     if type(without_p) is not bool:
@@ -138,7 +136,7 @@ def context_propose(
         frozenset({"audience", "change", "revision", "requestId"}),
         frozenset({"withoutPersonalization"}),
     )
-    if channel != "cli":
+    if channel not in personalization_api.PROPOSAL_CHANNELS:
         raise ValueError("invalid_fields")
     vault_root = _vault_root(root)
     with storage.write_lock(vault_root):

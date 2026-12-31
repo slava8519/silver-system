@@ -5,6 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from ....core import api as storage
+from ...record_access import (
+    DEFAULT_COMPACT_RECORD_MAX_CHARS,
+    MAX_BUDGET_CHARS,
+    MAX_SECTION_LEN,
+    MIN_BUDGET_CHARS,
+)
+from .mcp_tools_common import compact_option
 
 
 def tool_record_get() -> dict[str, Any]:
@@ -13,7 +20,8 @@ def tool_record_get() -> dict[str, Any]:
         "description": (
             "Read a direction, note or project by ID or list matching cards. For report issues use "
             "report_read (list, show, source), for tasks use plan_read. For a compact source lookup, use the exact "
-            "environment/v1 note ID with source_key and optional limit and offset only. Follow nextOffset."
+            "environment/v1 note ID with source_key and optional limit and offset only. Follow nextOffset. "
+            "Set compact=true (with optional max_chars, section, or line_start/line_end) for a bounded card slice with section outline."
         ),
         "inputSchema": {
             "type": "object",
@@ -28,6 +36,28 @@ def tool_record_get() -> dict[str, Any]:
                     ),
                 },
                 "brief": {"type": "boolean", "default": False},
+                "compact": compact_option("return compact metadata, section outline, and a bounded body slice."),
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": MIN_BUDGET_CHARS,
+                    "maximum": MAX_BUDGET_CHARS,
+                    "description": (
+                        f"UTF-8 byte limit for compact/sliced record_get "
+                        f"(default {DEFAULT_COMPACT_RECORD_MAX_CHARS} when compact=true). Resume with line_start=nextStart."
+                    ),
+                },
+                "line_start": {
+                    "type": "integer", "minimum": 1,
+                    "description": "1-based file line number to start reading body slice (requires id; mutually exclusive with section).",
+                },
+                "line_end": {
+                    "type": "integer", "minimum": 1,
+                    "description": "1-based file line number (inclusive) to end body slice. Requires line_start.",
+                },
+                "section": {
+                    "type": "string", "minLength": 1, "maxLength": MAX_SECTION_LEN,
+                    "description": "Heading title of a single section to read (requires id; mutually exclusive with line_start/line_end).",
+                },
                 "type": {"type": "string", "enum": list(storage.KINDS)},
                 "direction": {"type": "string"},
                 "match": {"type": "string"},

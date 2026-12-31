@@ -13,6 +13,7 @@ from ...core import api as core
 from ...search import api as search
 from ...vault import api as vault
 from . import draft_cli
+from .stdin_json import read_stdin_json_object
 from ..record_access import full_record, verify_citations
 
 
@@ -115,6 +116,14 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
         help="идентификатор закрытого плана для weekly-review",
     )
     sched.add_argument("--links", action="store_true", help="проверить локальные ссылки в health-check")
+    bundle = commands.add_parser(
+        "context-bundle",
+        aliases=["handoff"],
+        help="собрать read-only контекстный пакет (handoff) для цели по JSON из stdin",
+        allow_abbrev=False,
+    )
+    bundle.set_defaults(vault_action=True)
+    bundle.add_argument("--stdin", action="store_true", required=True, help="прочитать один JSON-объект из stdin")
 
 
 def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
@@ -249,4 +258,8 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             next_step=args.next_step, close_desk_items=not args.keep_desk, dry_run=not args.apply,
             request_id=args.request_id,
         )
+    if args.command in ("context-bundle", "handoff"):
+        if not getattr(args, "stdin", False):
+            raise ValueError("invalid_fields")
+        return vault.build_context_bundle(root, read_stdin_json_object())
     raise ValueError("Неизвестная команда хранилища.")

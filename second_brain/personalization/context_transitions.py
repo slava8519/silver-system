@@ -13,6 +13,7 @@ from .context_lifecycle import (
 )
 from .context_model import (
     CONTEXT_SCHEMA_VERSION,
+    MAX_PACK_ITEMS,
     context_digest,
     validate_binding_fields,
     validate_body,
@@ -436,6 +437,62 @@ def _unwrap_change(
     return payload
 
 
+def _apply_save_pack(
+    book: ContextBook,
+    payload: Mapping[str, Any],
+    *,
+    scope_fingerprint: str | None,
+    reserved: Mapping[str, str],
+    scope_resolver: ScopeResolver | None,
+    channel: str,
+) -> dict[str, Any]:
+    _check_payload_keys(payload, frozenset({"action", "items"}))
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or not (1 <= len(raw_items) <= MAX_PACK_ITEMS):
+        raise ValueError("invalid_fields")
+    prepared: list[tuple[dict[str, Any], dict[str, Any], str, str | None, str | None]] = []
+    seen_reserved: set[str] = set()
+    first_target: Mapping[str, Any] | None = None
+    for idx, entry in enumerate(raw_items):
+        if not isinstance(entry, Mapping) or set(entry.keys()) != {"skill", "binding"}:
+            raise ValueError("invalid_fields")
+        norm_skill = validate_skill_fields(entry["skill"], allow_id=False, allow_revision=False)
+        norm_binding = validate_binding_fields(
+            entry["binding"], require_skill_id=False, allow_id=False, allow_revision=False,
+            now=book.now, require_future=True,
+        )
+        if first_target is None:
+            first_target = norm_binding["target"]
+        if scope_resolver is not None:
+            try:
+                resolved = scope_resolver(norm_binding["target"])
+            except ValueError as exc:
+                raise ValueError("invalid_scope") from exc
+            if not isinstance(resolved, Mapping) or not isinstance(resolved.get("scopeFingerprint"), str):
+                raise ValueError("invalid_scope")
+            item_fp = str(resolved["scopeFingerprint"])
+        elif scope_fingerprint is not None and norm_binding["target"] == first_target:
+            item_fp = scope_fingerprint
+        else:
+            raise ValueError("invalid_scope")
+        new_sid, new_bid = reserved.get(f"skillId:{idx}"), reserved.get(f"bindingId:{idx}")
+        for rid in (new_sid, new_bid):
+            if rid is not None:
+                if rid in seen_reserved:
+                    raise ValueError("conflict")
+                seen_reserved.add(rid)
+        prepared.append((norm_skill, norm_binding, item_fp, new_sid, new_bid))
+    affected: list[dict[str, Any]] = []
+    for norm_skill, norm_binding, item_fp, new_sid, new_bid in prepared:
+        sk_item, bd_item = save_pair(
+            book, skill_data=norm_skill, binding_data=norm_binding,
+            scope_fingerprint=item_fp, new_skill_id=new_sid, new_binding_id=new_bid, channel=channel,
+        )
+        affected.append({"kind": "context_skill", "id": sk_item["id"], "version": sk_item["version"]})
+        affected.append({"kind": "context_binding", "id": bd_item["id"], "version": bd_item["version"]})
+    return {"status": "active", "changed": bool(book.changes), "affected": affected, "revision": book.revision()}
+
+
 def apply_owner_action(
     book: ContextBook,
     payload: Mapping[str, Any],
@@ -497,6 +554,11 @@ def apply_owner_action(
             {"kind": "context_skill", "id": sk_item["id"], "version": sk_item["version"]},
             {"kind": "context_binding", "id": bd_item["id"], "version": bd_item["version"]},
         ], "revision": book.revision()}
+    if action == "save_pack":
+        return _apply_save_pack(
+            book, payload, scope_fingerprint=scope_fingerprint, reserved=reserved,
+            scope_resolver=scope_resolver, channel=channel,
+        )
     if action == "fork":
         _check_payload_keys(payload, frozenset({"action", "id", "skill"}))
         sk_item, bd_item = fork_binding(

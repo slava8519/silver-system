@@ -154,6 +154,22 @@
 .ctx-conflict-choices button[aria-pressed="true"] {
   border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text);
 }
+.ctx-pack-controls { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: end; }
+.ctx-pack-controls > .work-field { flex: 1 1 11rem; }
+.ctx-packs-list, .ctx-pack-skills { display: grid; gap: 10px; min-width: 0; }
+.ctx-pack-card {
+  display: grid; gap: 10px; padding: 14px 16px; min-width: 0;
+  border: 1px solid var(--work-stroke); border-radius: var(--radius-lg); background: var(--card);
+}
+.ctx-pack-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: start; justify-content: space-between; }
+.ctx-pack-skill {
+  display: grid; gap: 6px; padding: 10px 12px; min-width: 0;
+  border: 1px solid var(--work-stroke); border-radius: var(--radius-md); background: var(--surface-subtle);
+}
+.ctx-pack-skill-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.ctx-pack-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ctx-pack-details { display: grid; gap: 8px; min-width: 0; }
+.ctx-pack-details summary { width: fit-content; color: var(--forest); font-weight: 550; cursor: pointer; }
 
 /* Tabular Glossary UI */
 .gl-legacy-banner {

@@ -9,9 +9,11 @@ import uuid
 from ..core import storage
 from .context_cards import serialize_context_card
 from .context_model import (
+    AUDIENCE_VALUES,
     CONTEXT_SCHEMA_VERSION,
     MAX_OPEN_PROPOSALS,
     MAX_RECEIPTS,
+    PROPOSAL_CHANNELS,
     RETENTION_DAYS,
     context_digest,
     normalize_group_key,
@@ -41,9 +43,53 @@ def _is_fresh_retention(book: ContextBook, at: str) -> bool:
 
 
 def _check_channel_access(audience: Any, without_personalization: Any) -> bool:
-    if audience not in ("owner", "third_party", "unknown") or type(without_personalization) is not bool:
+    if audience not in AUDIENCE_VALUES or type(without_personalization) is not bool:
         raise ValueError("invalid_fields")
     return audience == "owner" and not without_personalization
+
+
+def count_open_proposals(book: ContextBook) -> int:
+    """Count open agent proposals currently occupying the owner review queue."""
+    return sum(
+        1 for item in book.items.values()
+        if item["kind"] == "context_proposal"
+        and item["status"] == "proposed"
+        and item["origin"] == "agent_proposal"
+    )
+
+
+def count_active_receipts(book: ContextBook) -> int:
+    """Count receipts that remain active after retention pruning (without mutating book)."""
+    return sum(
+        1 for row in book.control["receipts"].values()
+        if not (row.get("status") in ("accepted", "rejected") and not _is_fresh_retention(book, row["createdAt"]))
+    )
+
+
+def find_matching_open_proposal(
+    book: ContextBook,
+    norm_change: Mapping[str, Any],
+    evidence_fp: str,
+    base_revision: str | None = None,
+) -> str | None:
+    """Find an identical open agent proposal that has not been flagged for review."""
+    for pid, p_item in book.items.items():
+        if (
+            p_item["kind"] != "context_proposal"
+            or p_item["status"] != "proposed"
+            or p_item["origin"] != "agent_proposal"
+            or pid in book.review
+        ):
+            continue
+        p_card = book.cards.get(pid)
+        if (
+            p_card is not None
+            and p_card.get("change") == norm_change
+            and p_item.get("evidenceFingerprint") == evidence_fp
+            and p_item.get("baseRevision") == base_revision
+        ):
+            return pid
+    return None
 
 
 def _resolve_target_evidence(
@@ -307,8 +353,9 @@ def propose_change(
     """Submit an agent proposal idempotently into Settings/Workflows/Context/Proposals."""
     if not _check_channel_access(audience, without_personalization):
         return {"status": "disabled"}
-    if channel != "cli":
+    if channel not in PROPOSAL_CHANNELS:
         raise ValueError("invalid_fields")
+    persisted_channel = "cli" if channel == "mcp" else channel
     req_id = validate_uuidv4(request_id)
     rev = validate_hex64(revision)
     if book.fatal:
@@ -343,35 +390,14 @@ def propose_change(
     if len(book.control["receipts"]) >= MAX_RECEIPTS:
         raise ValueError("queue_full")
 
-    matching_id: str | None = None
-    for pid, p_item in book.items.items():
-        if (
-            p_item["kind"] != "context_proposal"
-            or p_item["status"] != "proposed"
-            or p_item["origin"] != "agent_proposal"
-            or pid in book.review
-        ):
-            continue
-        p_card = book.cards.get(pid)
-        if (
-            p_card is not None
-            and p_card.get("change") == norm_change
-            and p_item.get("evidenceFingerprint") == evidence_fp
-            and p_item.get("baseRevision") == base_revision
-        ):
-            matching_id = pid
-            break
+    matching_id = find_matching_open_proposal(book, norm_change, evidence_fp, base_revision)
 
     if matching_id is not None:
         pid = matching_id
         ctrl_path = storage.inside_vault(book.root, CONTEXT_CONTROL_PATH)
         book.changes.setdefault(ctrl_path, b"")
     else:
-        open_count = sum(
-            1 for i in book.items.values()
-            if i["kind"] == "context_proposal" and i["status"] == "proposed" and i["origin"] == "agent_proposal"
-        )
-        if open_count >= MAX_OPEN_PROPOSALS:
+        if count_open_proposals(book) >= MAX_OPEN_PROPOSALS:
             raise ValueError("queue_full")
         pid = str(uuid.uuid4())
         card = {"type": "context_proposal", "schema_version": CONTEXT_SCHEMA_VERSION, "id": pid, "change": norm_change}
@@ -384,7 +410,7 @@ def propose_change(
             "createdAt": book.now,
             "origin": "agent_proposal",
             "digest": context_digest(md_bytes),
-            "events": [{"action": "propose", "at": book.now, "channel": channel}],
+            "events": [{"action": "propose", "at": book.now, "channel": persisted_channel}],
             "evidenceFingerprint": evidence_fp,
             "referencedIds": _extract_referenced_ids(norm_change),
             "requestId": req_id,

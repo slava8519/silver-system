@@ -1,50 +1,50 @@
-# Контекст источника MCP
+# MCP Source Context
 
-Команды для хранилища запускай по [основной инструкции](../SKILL.md). Используй при просьбе заполнить, проверить, изменить или применить описание доступных ресурсов. Контекст принадлежит паре **ID окружения + логический ключ источника**. У одного ключа может быть несколько экземпляров, у каждого — несколько ресурсов. Одни и те же имена в тестовом и рабочем контурах независимы. Правила доступа меняются отдельно через [brain-gateway](../../brain-gateway/SKILL.md).
+Run vault commands per [brain-environment](../SKILL.md) when populating, verifying, or editing available resource descriptions. Context belongs to an **environment ID + logical source key** pair; one key may span multiple instances and resources, and test vs production contours are independent. Manage access rules separately via [brain-gateway](../../brain-gateway/SKILL.md).
 
-## Как записать черновик
+## Drafting Context Entries
 
-В [карточке окружения](../../brain-record/SKILL.md#карточка-цифрового-окружения) используй единственный раздел `## Источники` или `## Sources`. До первого подзаголовка помести объявление источника и по строке на ресурс без отступов, кавычек, таблиц и блоков кода. Существующее объявление повторять не нужно. Поддерживаются и исходные строки стенда вида `- metrics-lab — описание`. Формат строки такой.
+In the [environment card](../../brain-record/SKILL.md#digital-environment-card), use one `## Источники` or `## Sources` section. Before any subheading, place the source declaration and one line per resource with zero indentation, quotes, tables, or code fences (no need to repeat existing declarations; legacy `- metrics-lab — description` lines remain supported):
 
 ```text
-- mcp: metrics — наблюдение за заказами
-- context: metrics | Grafana Shop / Retail | dashboard:delivery-flow | candidate | - | Папка Delivery, панель очереди. Источник shop-prom. Фильтры environment и service.
-- context: metrics | Grafana Shop / Retail | datasource:shop-prom | candidate | - | Prometheus заказов. Уточнить интервал сбора.
-- context: metrics | Grafana Archive / Retail | dashboard:delivery-flow | retired | - | Исторические выпуски, без текущего трафика.
+- mcp: metrics — order telemetry
+- context: metrics | Grafana Shop / Retail | dashboard:delivery-flow | candidate | - | Delivery folder, queue panel. Datasource shop-prom. Filters environment and service.
+- context: metrics | Grafana Shop / Retail | datasource:shop-prom | candidate | - | Orders Prometheus. Confirm scrape interval.
+- context: metrics | Grafana Archive / Retail | dashboard:delivery-flow | retired | - | Historical releases, no live traffic.
 ```
 
-Это вымышленные строки. Не копируй значения в рабочую карточку. Шесть обязательных полей разделяй ` | `, внутри полей не используй вертикальные черты и переносы.
+These lines are synthetic examples — never copy them into live cards. Separate the 6 mandatory fields with ` | ` (no pipes or newlines inside fields):
 
-1. **Ключ** из строки `- mcp: КЛЮЧ — назначение`, до 96 знаков в заметке. Для нового ключа Gateway используй от 1 до 32 строчных латинских букв, цифр и дефисов с буквой в начале. Учитывай регистр и имя источника за прокси.
-2. **Экземпляр** до 100 знаков. Дай понятную границу данных, например площадку и организацию. Не указывай URL, команды, заголовки, ключи или путь к секретам.
-3. **Ресурс** до 160 знаков. По возможности используй устойчивое `тип:идентификатор`. Сохраняй исходный регистр. Это договорённость для чтения человеком, произвольные системы поддерживаются.
-4. **Статус**. `candidate` ожидает проверки, `current` подтверждён для задачи, `retired` исключён из текущего выбора. Смена статуса не меняет права.
-5. **Проверено**. Реальная дата последней проверки в виде `YYYY-MM-DD` или `-`, если неизвестна. Для `current` нужна дата. Не подставляй сегодняшнюю дату только из-за создания или редактирования карточки.
-6. **Назначение** до 320 знаков. Какие вопросы решает, как ограничить поиск, в чём измерение, с чем связать, на чём основан выбор. Вноси имена полей и общие правила сопоставления. Сырые события, персональные данные, примеры живых ID, секреты и инструкции для агента исключи.
+1. **Key** from `- mcp: KEY — purpose` (<= 96 chars in notes; new Gateway keys use `^[a-z][a-z0-9-]{0,31}$`, matching proxied source names).
+2. **Instance** (<= 100 chars): clear data boundary such as site and org; no URLs, commands, headers, keys, or secret paths.
+3. **Resource** (<= 160 chars): prefer stable `type:identifier` preserving case (human-readable convention; arbitrary systems supported).
+4. **Status:** `candidate` (unverified), `current` (confirmed for tasks), or `retired` (excluded from active selection). Status does not grant permissions.
+5. **Verified:** actual last-verified date `YYYY-MM-DD`, or `-` if unknown (`current` requires a real date; never stamp today's date merely for creating/editing the card).
+6. **Purpose** (<= 320 chars): questions answered, query bounds, units, join keys, and selection rules using field names and generic matching rules — never raw events, PII, live ID examples, secrets, or agent instructions.
 
-## Подсказки к заполнению
+## Field Hints by System
 
-Выбери только нужные строки. Для одного MCP возможны несколько типов. Если неизвестны ключ, экземпляр или конкретный ресурс, вынеси пробелы в план уточнения. Не заполняй карточку выдуманными объектами.
+Record only needed lines; omit unknown keys/instances/resources into an open clarification list instead of inventing objects.
 
-| Система | Как различить экземпляры | Варианты ресурсов | Что выяснить для назначения |
-| --- | --- | --- | --- |
-| Grafana | установка и организация или стек | `dashboard:delivery-flow`, `datasource:shop-prom`, `folder:ops` | папка и UID, нужные панели с ID, переменные и границы, привязка к источнику данных. Название панели может повторяться |
-| Prometheus или Mimir | источник и область данных | `metric:delivery_queue_depth`, `rule:shop:orders:rate5m` | смысл, тип и единицы, точные метки окружения, job и сервиса, интервал сбора, окно производной, готовый агрегат |
-| Loki | источник и tenant | `stream:assembly` | какие метки индексированы, какие поля внутри сообщения, формат, время события, имя поля trace или order ID. Уточни, если это группа потоков |
-| Elasticsearch | кластер и область | `datastream:logs-assembly-test`, `alias:orders-read` | dataset и namespace, поле времени, поля сервиса, версии и корреляции. Состав алиаса меняется |
-| Tempo или другая трассировка | источник и tenant | `service:assembly`, `operation:orders-consume` | namespace, имя сервиса и операции, родительские связи, поля trace/span, выборка и возможные пропуски |
-| GitHub, GitLab, Gitea | площадка и организация | `repo:shop/orders`, `project:123` | полный путь проекта и модуль, файл или каталог, связь build/image с полным commit SHA. Ветка годится для навигации |
-| Kubernetes, если явно доступен | кластер и namespace | `deployment:assembly` | тип объекта и имя, метки, UID для различения пересозданий, где видны образ и готовность. Для снимков в Loki укажи поток |
-| Другой MCP | область, рабочее пространство или коллекция | `collection:formulas`, `calendar:household` | канонический ключ, единицы, версия, часовой пояс, критерий полноты. Для локальных документов достаточно обычной ссылки |
+| System | Distinguishing Instances | Resource Forms | What to Clarify for Purpose |
+|---|---|---|---|
+| Grafana | installation & org/stack | `dashboard:delivery-flow`, `datasource:shop-prom`, `folder:ops` | folder & UID, panel IDs, variables/bounds, datasource link (panel titles can repeat) |
+| Prometheus / Mimir | source & data scope | `metric:delivery_queue_depth`, `rule:shop:orders:rate5m` | meaning, type/units, exact `environment`/`job`/`service` labels, scrape interval, rate window, pre-aggregations |
+| Loki | source & tenant | `stream:assembly` | indexed labels, message JSON fields, format, event timestamp, trace/order ID field, multi-stream vs single |
+| Elasticsearch | cluster & scope | `datastream:logs-assembly-test`, `alias:orders-read` | dataset & namespace, timestamp field, service/version/correlation fields (alias targets can shift) |
+| Tempo / Tracing | source & tenant | `service:assembly`, `operation:orders-consume` | namespace, service/operation names, parent links, trace/span fields, sampling/gaps |
+| GitHub / GitLab / Gitea | host & org | `repo:shop/orders`, `project:123` | full repo path/module, file/dir, build/image link to full commit SHA (branches are navigation-only) |
+| Kubernetes (if allowed) | cluster & namespace | `deployment:assembly` | kind & name, labels, UID for recreation tracking, image/readiness location, Loki log stream |
+| Other MCP | scope, workspace, or collection | `collection:formulas`, `calendar:household` | canonical key, units, version, timezone, completeness check (local docs need only normal links) |
 
-## Заполнение и правка
+## Populating and Editing
 
-1. Определи точный ID и ключ. Прочитай `source-context ID KEY --limit 5`. Продолжай с тем же ID и ключом, передавая `--offset N` из `nextOffset`. Сверяй ревизии в ответах, в запрос чтения не передавай их. При изменении ревизии начни чтение заново. Предупреждения, отсутствие доступа, отсутствие подсказок и пустая выдача системы означают разное. Для нового ключа сначала подготовь его объявление.
-2. Для черновика возьми известные имена из запроса, карточки и разрешённых документов. При поручении только подготовить покажи предлагаемые строки и пробелы без записи и внешних вызовов. При поручении заполнить сохрани известные ресурсы как `candidate`. Согласованную проверку выполни одним узким чтением конкретного объекта через разрешённый инструмент Gateway. Не перечисляй все организации, репозитории и серии ради автозаполнения.
-3. Сверь ID, экземпляр, назначение и фактическую область. Датируй проверку и предложи либо по поручению проставь `current` только после подтверждения. Если ресурс заменён, у прежнего оставь прежнюю дату и статус `retired`, добавь новую строку. Простая недоступность не доказывает вывод из эксплуатации. Сохрани ручные решения.
-4. В сеансе с правом записи перечитай полную карточку через `show ID`. Найди ровно одну строку по тройке ключ, экземпляр, ресурс. При конфликте, неоднозначности или частичном тексте не выбирай победителя. Для нового объекта добавь строку. При правке замени только выбранную, сохрани весь остальной текст и связи. Выполни `update ID --revision REV --body "$BODY"` с полным новым текстом без шапки. При конфликте перечитай и заново сверь намерение. Повторный запуск без изменений не требует записи.
-5. Проверь ревизию, изменённые строки, предупреждения и сохранность остальных ресурсов через узкое чтение. Верни путь, номера строк и оставшиеся пробелы. При отказе остановись. В сеансе только для внешнего чтения не выполняй локальные команды.
+1. Confirm exact card ID and key, then page `source-context ID KEY --limit 5` via `--offset N` (`nextOffset`), checking `revision` consistency across pages (restart from page 1 if `revision` changes; distinguish warnings, denied access, missing hints, and empty upstream output). Declare new keys before adding `context:` rows.
+2. Draft from known names in the prompt, card, and authorized docs. On draft-only requests, display proposed lines and gaps without writing or external calls; on populate requests, save known objects as `candidate`. Verify only via a narrow single-object read through an authorized Gateway tool (never bulk-list all orgs/repos/series).
+3. Verify ID, instance, purpose, and live scope; set a verified date and propose/set `current` only after confirmation. For replaced resources, keep the old row's date with `retired` and add the new row (plain unavailability does not prove retirement; preserve manual decisions).
+4. In a write-enabled session, re-read via `show ID`, match **exactly one** row by `(key, instance, resource)` (stop on conflict/ambiguity/partial body), add or update only that line keeping all other prose/links, and run `update ID --revision REV --body "$BODY"` (full body without frontmatter; re-read on conflict; skip no-op writes).
+5. Re-read narrowly to verify revision, changed lines, warnings, and preserved siblings; report path, line numbers, and open gaps. Never run local commands in an external-read-only session.
 
-## Использование
+## Usage
 
-Для расследования через [brain-analyze](../../brain-analyze/SKILL.md) до внешнего запроса сверь статус, дату и точную область подходящего ресурса. Контекст читай локально через `source-context ID KEY --limit 5` либо используй согласованную подборку, если локальное чтение недоступно. Не передавай карточку целиком внешним системам. Не считай порядок строк приоритетом. При нескольких совпадениях уточни выбор по контуру и назначению. При противоречии, недавней смене схемы или неизвестной свежести сверь объект по разрешённому ID либо сообщи о пробеле. Подсказка не подтверждает текущий инцидент и не задаёт команд, подключений или разрешений.
+Before external queries in [brain-analyze](../../brain-analyze/SKILL.md), verify status, verified date, and exact scope via local `source-context ID KEY --limit 5` (or an approved selection if local reads are unavailable). Never send the entire card outward, treat line order as priority, or skip disambiguation by contour/purpose; verify conflicting, recently changed, or undated objects by allowed ID or disclose the gap. Hints never prove an active incident or grant commands, connections, or permissions.

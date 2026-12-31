@@ -6,6 +6,7 @@ from second_brain.core import storage
 
 EXPECTED_TOOLS = [
     "vault_overview",
+    "context_bundle",
     "vault_search",
     "read_lines",
     "record_get",

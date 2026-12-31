@@ -5,8 +5,9 @@ Layer 0 module: pure Python stdlib with zero imports from other second_brain mod
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Iterator
+from typing import Any, Iterator
 import unicodedata
 
 
@@ -59,3 +60,8 @@ def require_line(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip() or value.splitlines() != [value] or "\0" in value:
         raise ValueError(f"Укажите {label} одной строкой.")
     return value.strip()
+
+
+def json_utf8_bytes(payload: Any, *, allow_nan: bool = False) -> int:
+    """Return exact UTF-8 byte length of compact JSON serialization."""
+    return len(json.dumps(payload, allow_nan=allow_nan, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))

@@ -3,58 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
-import sys
 from typing import Any
 
+from ...personalization import api as personalization_api
 from ...vault import api as vault_api
-
-_MAX_STDIN_BYTES = 65536
-
-
-def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("invalid_fields")
-        out[key] = value
-    return out
-
-
-def _reject_non_finite(_token: str) -> Any:
-    raise ValueError("invalid_fields")
-
-
-def _read_stdin_json_object() -> dict[str, Any]:
-    buffer = getattr(sys.stdin, "buffer", None)
-    if buffer is not None:
-        raw = buffer.read(_MAX_STDIN_BYTES + 1)
-        if not isinstance(raw, (bytes, bytearray)):
-            raise ValueError("invalid_fields")
-        raw_bytes = bytes(raw)
-    else:
-        raw_text = sys.stdin.read(_MAX_STDIN_BYTES + 1)
-        if not isinstance(raw_text, str):
-            raise ValueError("invalid_fields")
-        raw_bytes = raw_text.encode("utf-8")
-    if len(raw_bytes) > _MAX_STDIN_BYTES:
-        raise ValueError("payload_too_large")
-    try:
-        text = raw_bytes.decode("utf-8", errors="strict")
-    except UnicodeDecodeError:
-        raise ValueError("invalid_fields") from None
-    try:
-        parsed = json.loads(
-            text,
-            object_pairs_hook=_no_duplicate_pairs,
-            parse_constant=_reject_non_finite,
-        )
-    except ValueError:
-        raise ValueError("invalid_fields") from None
-    if not isinstance(parsed, dict):
-        raise ValueError("invalid_fields")
-    return parsed
+from .stdin_json import read_stdin_json_object
 
 
 _EPILOGS: dict[str, str] = {
@@ -134,7 +88,52 @@ _SCHEMA_HINTS: dict[str, str] = {
         "audience in (owner, third_party, unknown); requestId=uuidv4"
     ),
     "check": "expected empty JSON object {}",
+    "packs": (
+        "packs list | packs preview/propose with --target-kind, optional --target-id/--source-key/--template-version, "
+        "--coverage subtree|self, and exclusive --pack <id> or --skills <id1,id2>"
+    ),
 }
+
+
+def _add_packs_target_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--target-kind", required=True, help="тип целевого объекта (vault, direction, project, ...)")
+    parser.add_argument("--target-id", default=None, help="ID целевого объекта (для всех кроме vault)")
+    parser.add_argument("--source-key", default=None, help="ключ источника MCP (только для target-kind=source)")
+    parser.add_argument("--template-version", type=int, default=None, help="версия шаблона (только для target-kind=report_template)")
+    parser.add_argument(
+        "--coverage",
+        choices=personalization_api.COVERAGE_VALUES,
+        default="subtree",
+        help="область действия привязок (по умолчанию subtree)",
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument(
+        "--pack",
+        dest="pack_id",
+        default=None,
+        help=f"ID стартового пакета ({', '.join(personalization_api.STARTER_PACK_IDS)})",
+    )
+    group.add_argument("--skills", default=None, help="список ID навыков из стартовых пакетов через запятую")
+
+
+def _register_packs_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    packs_parser = sub.add_parser(
+        "packs",
+        help="каталог, предпросмотр и предложение стартовых пакетов ситуативных навыков",
+        allow_abbrev=False,
+    )
+    packs_sub = packs_parser.add_subparsers(dest="packs_action", required=True)
+    list_cmd = packs_sub.add_parser("list", help="показать доступные стартовые пакеты и навыки", allow_abbrev=False)
+    list_cmd.add_argument(
+        "--lang",
+        choices=personalization_api.STARTER_PACK_LANGUAGES,
+        default=None,
+        help="язык витрины пакетов (ru или en)",
+    )
+    prev_cmd = packs_sub.add_parser("preview", help="предпросмотр привязок и ёмкости очереди без записи", allow_abbrev=False)
+    _add_packs_target_args(prev_cmd)
+    prop_cmd = packs_sub.add_parser("propose", help="передать предложения стартового пакета в Proposals/ для веб-одобрения", allow_abbrev=False)
+    _add_packs_target_args(prop_cmd)
 
 
 def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -163,18 +162,43 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
             epilog=_EPILOGS[action],
         )
         cmd.add_argument("--stdin", action="store_true", required=True, help="прочитать один JSON-объект из stdin")
+    _register_packs_subcommands(sub)
+
+
+def _run_packs(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    packs_action = getattr(args, "packs_action", None)
+    if packs_action == "list":
+        return vault_api.context_starter_packs(root, language=getattr(args, "lang", None))
+    if packs_action not in ("preview", "propose"):
+        raise ValueError("invalid_fields")
+    raw_skills = getattr(args, "skills", None)
+    skill_ids = [s.strip() for s in raw_skills.split(",")] if isinstance(raw_skills, str) else None
+    kwargs: dict[str, Any] = {
+        "target_kind": getattr(args, "target_kind", None),
+        "target_id": getattr(args, "target_id", None),
+        "source_key": getattr(args, "source_key", None),
+        "template_version": getattr(args, "template_version", None),
+        "coverage": getattr(args, "coverage", "subtree"),
+        "pack_id": getattr(args, "pack_id", None),
+        "skill_ids": skill_ids,
+    }
+    if packs_action == "preview":
+        return vault_api.context_packs_preview(root, **kwargs)
+    return vault_api.context_packs_propose(root, channel="cli", **kwargs)
 
 
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Execute a `personalization context` CLI subcommand."""
     action = getattr(args, "context_action", None)
     try:
+        if action == "packs":
+            return _run_packs(root, args)
         if (
             action not in ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
             or not getattr(args, "stdin", False)
         ):
             raise ValueError("invalid_fields")
-        data = _read_stdin_json_object()
+        data = read_stdin_json_object()
         if action == "check":
             if data:
                 raise ValueError("invalid_fields")
@@ -192,6 +216,11 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         return vault_api.context_receipt(root, data)
     except ValueError as exc:
         code = str(exc)
+        if code == "queue_full":
+            raise ValueError(
+                f"queue_full: open proposals limit ({personalization_api.MAX_OPEN_PROPOSALS}) reached; "
+                f"process Inbox or install directly in Web UI ({personalization_api.CONTEXT_WEB_SECTION_HASH})"
+            ) from None
         if code == "invalid_decisions":
             raise ValueError(f"invalid_decisions: {_INVALID_DECISIONS_HINT}") from None
         if code == "invalid_fields":

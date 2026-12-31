@@ -177,7 +177,7 @@ second-brain-gateway client --environment ENV --revision REV --out PLAN
 
 #### Процедура изменения
 
-Расширить [environment.py](../.agents/skills/brain-environment/scripts/environment.py) и [client_config.py](../.agents/skills/brain-environment/scripts/client_config.py) с сохранением [двух шагов отката](../.agents/skills/brain-environment/references/clients.md#откат).
+Расширить [environment.py](../.agents/skills/brain-environment/scripts/environment.py) и [client_config.py](../.agents/skills/brain-environment/scripts/client_config.py) с сохранением [двух шагов отката](../.agents/skills/brain-environment/references/clients.md#rollback).
 
 1. **Предпросмотр.** `plan SPEC` проверяет выбранные клиент и корень, конечный набор разрешений и все исходные версии. `changed` вычислять по всему набору. Хеш `plan` связывает клиент, корень, область, доверенный каталог состояния, ревизию профиля, пути, операции, шаблоны, исходные и итоговые байты или отсутствие. Повтор идентичного `add` безвреден. Не заменять неуправляемые файлы и не включать отключённые записи.
 2. **Защита файлов.** Основной конфиг определяет клиент. Дополнительные пути разрешены только из таблицы и только своему адаптеру. Проверять сегменты от доверенного корня при чтении, записи и откате. Запретить абсолютные пути артефактов, `..`, симлинки и выход из корня. Существующий файл должен быть обычным с `nlink == 1`. Для TOML и JSON (включая `.agents/hooks.json`) сохранить посторонние секции, чужие хуки и ручные настройки, проверить итог повторным разбором. Общий хук и его запись в `.agents/hooks.json` не удалять, пока остаётся хотя бы одна другая привязка Gateway.

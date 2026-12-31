@@ -1,37 +1,37 @@
-# Итог и закрытие цикла
+# Summary and Cycle Closing
 
-## Закрытие периода
+## Closing a Period
 
-1. Найди план через `plan-list --match "название" --limit 5`. Для предпросмотра вызови `plan-close ПЛАН --limit 5` (**планы со статусом `draft` отклоняются** с `ConflictError` — сначала выполни `plan-activate` или `plan-delete`). При `truncated=true` продолжай через `--offset`. Сверь все работы, вехи, даты и `revision`. Пустой факт означает, что дата выполнения ещё не записана. Если просили только показать итог, остановись здесь.
-2. По просьбе закрыть цикл вызови `plan-close ПЛАН --apply РЕВ` с ревизией предпросмотра. Закрывается весь план, включая строки за пределами показанной страницы. При конфликте повтори предпросмотр и сверь изменения с намерением владельца. Проверь `status="closed"`, `closedAt` и ID операции в журнале `ops`.
-3. Для прошлого периода используй `plan-show ПЛАН --task РАБОТА`. Укажи `path` плана и `snapshotLine` строки. Для сравнения с сегодняшними датами прочитай отдельно `task-schedule РАБОТА` и укажи текущие путь и строку поля.
-4. Для следующего цикла создай `plan-create "название" --period YYYY-Q[1-4] --status draft --request-id КЛЮЧ` либо перенеси незавершённое через `plan-carryover` ниже.
+1. Find the plan via `plan-list --match "title" --limit 5` and preview `plan-close PLAN --limit 5` (**`draft` plans are rejected** with `ConflictError` — run `plan-activate` or `plan-delete` first). Continue `truncated=true` via `--offset`, checking all tasks, milestones, dates, and `revision` (empty `completed` means no completion date is recorded). Stop here if only a summary was requested.
+2. When instructed to close the cycle, run `plan-close PLAN --apply REV` using the preview revision (closes the entire plan, including rows beyond the previewed page). Re-preview on conflict against owner intent; verify `status="closed"`, `closedAt`, and `ops` ID.
+3. For a past period query `plan-show PLAN --task TASK`, citing plan `path` and `snapshotLine`; compare against live dates via `task-schedule TASK` citing current path and field line.
+4. For the next cycle create `plan-create "title" --period YYYY-Q[1-4] --status draft --request-id KEY` or transfer unfinished work via `plan-carryover` below.
 
-## Перенос квартала
+## Quarter Carryover
 
-`plan-carryover ИСТОЧНИК --period YYYY-Q[1-4] (--title "Новый план" | --target-plan ЧЕРНОВИК) [--selection-json PATH|-] [--exclude-status СТАТУС] [--request-id КЛЮЧ] [--preview|--token ТОКЕН]` переносит выбранные цели, КР и незавершённые задачи из `closed` или `active` плана в новый (или существующий) `draft`-план.
+`plan-carryover SOURCE --period YYYY-Q[1-4] (--title "New Plan" | --target-plan DRAFT) [--selection-json PATH|-] [--exclude-status STATUS] [--request-id KEY] [--preview|--token TOKEN]` copies selected objectives, KRs, and unfinished tasks from a `closed` or `active` plan into a new or existing `draft` plan:
 
-- Разрешает выбирать даже `excluded`-цели и КР источника (в целевом `draft` `exclusion` снимается).
-- Завершённые задачи отсеиваются по совокупности признаков (`completed`, `terminalState`, `resolution`, `statusGroup`, `status`, нахождение в `Archive/`).
-- Исходный план (`CYCLE_SEAL`, `SNAPSHOT_*`, история) не изменяется; перенесённые задачи в `Tasks/*.md` сохраняют прежние ID; определения критериев копируются чистыми — без замеров, оценок готовности и резолюций; в целевом плане заполняется `planOrder`. Сначала проверь `--preview`, затем подтверди через `--token ТОКЕН`.
+- Allows selecting even `excluded` source objectives/KRs (`exclusion` is cleared in the target `draft`).
+- Filters out completed tasks using `completed`, `terminalState`, `resolution`, `statusGroup`, `status`, and `Archive/` location.
+- Leaves the source plan (`CYCLE_SEAL`, `SNAPSHOT_*`, history) untouched; carried tasks in `Tasks/*.md` keep their IDs; criterion definitions copy cleanly without measurements, readiness estimates, or resolutions; target `planOrder` is populated. Always inspect `--preview` before confirming with `--token TOKEN`.
 
-## Приёмка, отмена и каскадное закрытие
+## Acceptance, Cancellation, and Cascade Close
 
-Определи границы решения. Для одной карточки возьми свежую `revision` из `gantt-row ЗАДАЧА`, `show ПРОЕКТ --brief` или `okr-show КР`. Эти три команды **сразу записывают** решение по указанной ревизии без каскада.
+Define decision scope first. For a single card fetch fresh `revision` from `gantt-row TASK`, `show PROJECT --brief`, or `okr-show KR`; these three commands **write immediately** without cascading:
 
-- `resolve-item task ЗАДАЧА --revision РЕВ --resolution СТАТУС --date ДАТА`
-- `resolve-item project ПРОЕКТ --revision РЕВ --resolution СТАТУС --date ДАТА`
-- `okr-criterion-resolve КР КРИТЕРИЙ --revision РЕВ_КР --resolution СТАТУС --date ДАТА`
+- `resolve-item task TASK --revision REV --resolution STATUS --date DATE`
+- `resolve-item project PROJECT --revision REV --resolution STATUS --date DATE`
+- `okr-criterion-resolve KR CRITERION --revision KR_REV --resolution STATUS --date DATE`
 
-Укажи реальную дату решения в формате `YYYY-MM-DD` и основание через `--source ПУТЬ --line N --quote "цитата"`. Для `accepted_by_stakeholder` нужны и источник решения заказчика, и `--reason "причина"`. Приёмка даёт 100% с сохранением прежних замеров и оценок. Для `cancelled` сохраняются фактические данные, строка исключается из расчёта. Проверь перераспределение весов и [итоги OKR](../SKILL.md#как-пересчитать-okr). Для `measured` проверь выполнение работы по факту, а у критерия — возврат к оценке по замерам. Если для отмены или закрытия по факту нет источника, передай `--reason "слова владельца" --owner-confirmed` только после явного подтверждения.
+Pass actual decision date (`YYYY-MM-DD`) and evidence via `--source PATH --line N --quote "quote"`. `accepted_by_stakeholder` requires both stakeholder evidence and `--reason "reason"` (yields 100% while preserving prior measurements/estimates). `cancelled` preserves factual data and excludes the row from calculation — check weight redistribution and [OKR totals](../SKILL.md#how-to-recalculate-okr). For `measured`, verify factual completion (or return to measurement scoring for criteria). Without a source for cancellation/factual completion, pass `--reason "owner words" --owner-confirmed` only after explicit confirmation.
 
-Для совместного закрытия сначала получи предпросмотр. Например, `close-cascade project ПРОЕКТ --revision РЕВ --resolution measured --date ДАТА --source ПУТЬ --line N --quote "цитата"`. Поддерживаются также `task` и `key_result`. В каскад по умолчанию входят связанные работы, подзадачи, применимые проекты и критерии. `--task ID` **добавляет** работы к исходному набору. Проверь влияние `--no-tasks`, `--no-project` или `--no-criteria` по предпросмотру. `--force-project` требует явного решения о закрытии связанного проекта с другими открытыми работами.
+For joint closing, preview first, e.g., `close-cascade project PROJECT --revision REV --resolution measured --date DATE --source PATH --line N --quote "quote"` (`task` and `key_result` are also supported). By default the cascade includes linked tasks, subtasks, applicable projects, and criteria (`--task ID` **adds** tasks; inspect `--no-tasks`, `--no-project`, `--no-criteria` on preview; `--force-project` requires explicit decision to close a project with other open tasks).
 
-Покажи владельцу состав изменения, уже закрытые и пропущенные строки, предупреждения и последствия. После подтверждения повтори команду с `--apply <cascadeRevision>` и устойчивым `--request-id <ID>`. Сохрани ревизию цели и аргументы решения. Изменение состава или версий требует нового просмотра и согласия. Сверь `projectsUpdated`, `tasksUpdated`, `criteriaResolved`, `operation` (`opId`, `status`, `requestId`) и строки в Ганте. При неизвестном результате записи или статусе `applied_pending_history` не повторяй команду с новым ключом — проверь карточки и `ops list` / `ops recover`. Для КР закрытого плана доступны прежние итоги. Действующие работы закрывай в их текущем контексте.
+Show affected items, already-closed/skipped rows, warnings, and consequences; after confirmation re-run with `--apply <cascadeRevision>` and stable `--request-id <ID>` preserving target revision and decision arguments (scope/version changes require a new preview and approval). Verify `projectsUpdated`, `tasksUpdated`, `criteriaResolved`, `operation` (`opId`, `status`, `requestId`), and Gantt rows. On unknown outcome or `applied_pending_history`, never retry with a new key — inspect cards and run `ops list` / `ops recover`. Closed-plan KRs keep prior totals; close active tasks in their current context.
 
-Для возврата каскадного закрытия, OKR/план-мутаций (`okr.create`, `okr.delete`, `okr.rename`, `okr.move`, `okr.order`, `okr.weights`, `okr.criterion_rename`, `okr.criterion_delete`, `plan.scope`, `plan.activate`, `plan.rename`, `plan.delete`, `plan.carryover`, `gantt.outcome`, `task.readiness`) и закрытия цикла (`plan.close`):
-1. Возьми `operation.opId` из ответа или найди нужную операцию в `ops list` / `ops show <op_id>`.
-2. Получи предпросмотр `ops undo <op_id>` (`canUndo`, `previewRevision`, `conflicts`, `entryCount`). Для `plan.close` предпросмотр проверяет доменный гард: при более поздних операциях в `op_log` по плану/затронутым карточкам или внешнем сдвиге ревизий и числа снимков `conflicts` перечислит блокирующие `op_id` (откатывай цепочку сверху вниз); если конфликтов нет, откат снимет `CYCLE_SEAL`, `## Итог цикла`, `SNAPSHOT_*` и вернёт `status="active"`.
-3. Применяй только при `canUndo=true` через `ops undo <op_id> --apply <previewRevision> --request-id <ID>`. При конфликте (изменились файлы, появились входящие ссылки, новые открытые подзадачи, замеры КР или закрыт план) покажи `conflicts` без принудительного обхода; личные операции (`People/`) отменяются только в авторизованной панели (`#ops`).
-4. При статусе `applied_pending_history` не повторяй команду с новым ключом — проверь карточки и выполни сверку через `ops recover`.
-5. Чтобы вернуть отменённую операцию обратно, передай в `ops undo` ID подтверждённой обратной операции (`ops.undo`): сначала предпросмотр `ops undo <undo_op_id>`, затем `ops undo <undo_op_id> --apply <previewRevision> --request-id <ID>`.
+To undo cascade close, OKR/plan mutations (`okr.create`, `okr.delete`, `okr.rename`, `okr.move`, `okr.order`, `okr.weights`, `okr.criterion_rename`, `okr.criterion_delete`, `plan.scope`, `plan.activate`, `plan.rename`, `plan.delete`, `plan.carryover`, `gantt.outcome`, `task.readiness`), or cycle close (`plan.close`):
+1. Take `operation.opId` from the response or locate via `ops list` / `ops show <op_id>`.
+2. Preview `ops undo <op_id>` (`canUndo`, `previewRevision`, `conflicts`, `entryCount`). For `plan.close`, preview runs a domain guard: if later `op_log` entries touch the plan/cards or revisions/snapshot counts drifted externally, `conflicts` lists blocking `op_id`s (undo top-down); when clean, undo strips `CYCLE_SEAL`, `## Итог цикла`, and `SNAPSHOT_*` and restores `status="active"`.
+3. Apply only when `canUndo=true` via `ops undo <op_id> --apply <previewRevision> --request-id <ID>`. On conflicts (edited files, incoming links, new open subtasks, KR measurements, or closed plan), show `conflicts` without forcing; personal operations (`People/`) can be undone only in the authorized dashboard (`#ops`).
+4. On `applied_pending_history`, never retry with a new key — check cards and reconcile via `ops recover`.
+5. To redo an undone operation (`ops.undo`), preview `ops undo <undo_op_id>` and then `--apply <previewRevision> --request-id <ID>`.

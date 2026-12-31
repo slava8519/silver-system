@@ -79,6 +79,7 @@ export const contextActions = {
   save_skill: uiText("Сохранить навык"),
   save_binding: uiText("Сохранить связь"),
   save_pair: uiText("Создать навык и связь"),
+  save_pack: uiText("Установить стартовый пакет"),
   fork: uiText("Создать копию для карточки"),
   pause: uiText("Приостановить"),
   resume: uiText("Возобновить"),
@@ -365,6 +366,7 @@ export function consequenceText(mode, opts = {}) {
 
 export const contextEditorTitles = {
   save_pair: () => uiText("Создать навык для карточки"),
+  save_pack: () => uiText("Установить стартовый пакет"),
   save_skill: opts => opts.skill ? uiText("Изменить навык во всех местах") : uiText("Новый ситуативный навык"),
   save_binding: opts => opts.binding ? uiText("Изменить связь") : uiText("Привязать существующий навык"),
   fork: () => uiText("Создать копию навыка для карточки"),

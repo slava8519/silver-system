@@ -7,10 +7,17 @@ from typing import Any, Callable, Mapping, Sequence
 
 from ..core import storage
 from ..core.storage import ConflictError as ConflictError
+from .context_bundle import DEFAULT_MAX_BYTES as CONTEXT_BUNDLE_DEFAULT_MAX_BYTES
+from .context_bundle import MAX_MAX_BYTES as CONTEXT_BUNDLE_MAX_MAX_BYTES
+from .context_bundle import MIN_MAX_BYTES as CONTEXT_BUNDLE_MIN_MAX_BYTES
+from .context_bundle import build_context_bundle as build_context_bundle
 from .context_proposals import context_preview as context_preview
 from .context_proposals import context_propose as context_propose
 from .context_proposals import context_receipt as context_receipt
 from .context_owner_preview import context_owner_preview as context_owner_preview
+from .context_owner_views import context_packs_preview as context_packs_preview
+from .context_owner_views import context_packs_propose as context_packs_propose
+from .context_owner_views import context_starter_packs as context_starter_packs
 from .context_skills import context_apply_owner_action as context_apply_owner_action
 from .context_skills import context_candidates as context_candidates
 from .context_skills import context_check as context_check
@@ -218,6 +225,9 @@ __all__ = [
     "ContextScopeError",
     "OpLogOutcomeUnknownError",
     "OpLogStorageUnavailableError",
+    "CONTEXT_BUNDLE_DEFAULT_MAX_BYTES",
+    "CONTEXT_BUNDLE_MAX_MAX_BYTES",
+    "CONTEXT_BUNDLE_MIN_MAX_BYTES",
     "OpLogVisibilityError",
     "VaultVisibilityPolicy",
     "Workspace",
@@ -228,6 +238,7 @@ __all__ = [
     "apply_inbox_draft_chunk",
     "archive_okr_card",
     "archive_record",
+    "build_context_bundle",
     "check_after_intake",
     "check_vault",
     "close_with_cascade",
@@ -241,10 +252,13 @@ __all__ = [
     "context_owner_preview",
     "context_owner_proposals",
     "context_owner_view",
+    "context_packs_preview",
+    "context_packs_propose",
     "context_preview",
     "context_propose",
     "context_receipt",
     "context_resolve",
+    "context_starter_packs",
     "context_target_chain",
     "context_verify",
     "correct_promotion_author",

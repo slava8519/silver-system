@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
+from ...core import api as core
+from ..record_access import (
+    DEFAULT_COMPACT_RECORD_MAX_CHARS,
+    MAX_BUDGET_CHARS as MAX_BUDGET_CHARS,
+    MIN_BUDGET_CHARS as MIN_BUDGET_CHARS,
+)
 from . import mcp_compact
 
 DEFAULT_SEARCH_MAX_CHARS = 8500
-DEFAULT_READ_LINES_MAX_CHARS = 9000
-MIN_BUDGET_CHARS = 1000
-MAX_BUDGET_CHARS = 40000
+DEFAULT_READ_LINES_MAX_CHARS = DEFAULT_COMPACT_RECORD_MAX_CHARS
 _ORG_SYNC_LIST_KEYS = (
     "createUnits",
     "updateUnits",
@@ -23,7 +26,7 @@ _ORG_SYNC_LIST_KEYS = (
 
 def json_utf8_bytes(payload: Any) -> int:
     """Measure exact UTF-8 byte length matching mcp_server compact JSON serialization."""
-    return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return core.json_utf8_bytes(payload, allow_nan=True)
 
 
 def _adaptive_snippet_len(hit_count: int) -> int:

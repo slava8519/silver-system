@@ -4,7 +4,9 @@ import {
   buildTargetLabel, contextCoverages, contextMatches, contextPurposes, describeContextError,
   formatContextDateTime, formatOperationsLabel, formatSnapshotSummary, mergeTargetTitles, targetKey,
 } from "./context-labels.js";
-import {renderContextDiff} from "./context-preview.js";
+import {renderContextDiff, renderContextPreview} from "./context-preview.js";
+
+export const CONFLICT_CODES = new Set(["stale_revision", "review_required", "conflict"]);
 
 const SKILL_FIELDS = ["title", "body"];
 const BINDING_FIELDS = ["skillId", "target", "coverage", "operations", "purpose", "match", "condition", "group", "order", "validUntil"];
@@ -249,4 +251,76 @@ export async function refreshConflictRevision({
     },
   });
   return {ok: true, mergeResult};
+}
+
+export function showContextActionError({previewBox, invalidate, error, onRefreshConflict}) {
+  invalidate(false);
+  previewBox.replaceChildren(notice(describeContextError(error)));
+  const code = error?.payload?.code || error?.payload?.error || error?.code || (error?.status === 409 ? "conflict" : "");
+  if (!CONFLICT_CODES.has(code)) return;
+  const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
+    refreshBtn.disabled = true;
+    try {
+      await onRefreshConflict();
+    } catch (err) {
+      if (previewBox.isConnected) previewBox.replaceChildren(notice(describeContextError(err)));
+    }
+  });
+  previewBox.append(refreshBtn);
+}
+
+export async function runContextPreview({
+  st, ctx, mode, opts = {}, host, previewBox, buildPayload, syncButtons, invalidate, onError, isBlocked = () => false,
+}) {
+  if (isBlocked() || st.previewing || st.applying) return;
+  const payload = buildPayload();
+  if (!payload) return;
+  const seqAtStart = st.editSeq, myPreview = ++st.previewSeq;
+  const payloadKey = JSON.stringify(payload);
+  st.previewing = true;
+  invalidate(false);
+  previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
+  try {
+    const res = await ctx.request("preview", {payload, revision: st.activeRevision});
+    if (!host.isConnected || myPreview !== st.previewSeq) return;
+    if (seqAtStart !== st.editSeq || JSON.stringify(buildPayload()) !== payloadKey) {
+      st.reviewed = null;
+      previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменения» снова.")));
+      return;
+    }
+    if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
+    st.activeRevision = res.revision || st.activeRevision;
+    st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.activeRevision, token: res.token};
+    renderContextPreview(previewBox, mode, res, ctx.targetTitles, opts);
+  } catch (error) {
+    if (host.isConnected && myPreview === st.previewSeq && seqAtStart === st.editSeq) onError(error);
+  } finally {
+    if (myPreview === st.previewSeq) { st.previewing = false; if (host.isConnected) syncButtons(); }
+  }
+}
+
+export async function runContextApply({
+  st, ctx, mode, host, session, buildPayload, syncButtons, invalidate, onError, onApplied = null, isBlocked = () => false, event = null,
+}) {
+  if (isBlocked() || st.previewing || st.applying || !st.reviewed || (event && event.isTrusted === false)) return;
+  if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildPayload()) !== st.reviewed.payloadKey) {
+    invalidate(false);
+    return;
+  }
+  st.applying = true;
+  syncButtons();
+  try {
+    const result = await ctx.request("apply", {
+      payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token,
+    });
+    if (result?.revision) ctx.revision = result.revision;
+    onApplied?.(result);
+    await ctx.refresh?.(mode, result);
+    session.close();
+  } catch (error) {
+    if (host.isConnected) onError(error);
+  } finally {
+    st.applying = false;
+    if (host.isConnected) syncButtons();
+  }
 }

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....personalization import api as personalization_api
 from ....search import api as search
+from ....vault import api as vault_api
 from .mcp_tools_common import WEB_VIEWS, compact_option
+from .mcp_tools_personalization import context_selection_properties
 
 
 def tool_vault_overview() -> dict[str, Any]:
@@ -410,6 +413,49 @@ def tool_draft_manage() -> dict[str, Any]:
                 "diff_offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
+        },
+    }
+
+
+def tool_context_bundle() -> dict[str, Any]:
+    min_b = vault_api.CONTEXT_BUNDLE_MIN_MAX_BYTES
+    max_b = vault_api.CONTEXT_BUNDLE_MAX_MAX_BYTES
+    def_b = vault_api.CONTEXT_BUNDLE_DEFAULT_MAX_BYTES
+    sel = context_selection_properties(for_bundle=True)
+    return {
+        "name": "context_bundle",
+        "description": (
+            "Assemble a read-only, privacy-filtered, byte-budgeted handoff bundle for a vault target "
+            f"(all {len(personalization_api.TARGET_KINDS)} TargetKinds) and operation. Never reads People/*.md or Settings/Owner.md, and never "
+            "evaluates 'when' conditions automatically unless votes and selection_revision are provided. "
+            f"Respects max_bytes ({min_b}..{max_b}, default {def_b}) by tail-trimming verifiedContext and setting budgetTruncated."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": sel["target"],
+                "operation": sel["operation"],
+                "purpose": sel["purpose"],
+                "audience": sel["audience"],
+                "without_personalization": sel["without_personalization"],
+                "include_glossary": {"type": "boolean", "default": False},
+                "skip_skill_ids": sel["skip_skill_ids"],
+                "votes": sel["votes"],
+                "selection_revision": sel["selection_revision"],
+                "max_bytes": {
+                    "type": "integer",
+                    "minimum": min_b,
+                    "maximum": max_b,
+                    "default": def_b,
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "minimum": min_b,
+                    "maximum": max_b,
+                },
+            },
+            "required": ["target", "operation"],
+            "additionalProperties": False,
         },
     }
 

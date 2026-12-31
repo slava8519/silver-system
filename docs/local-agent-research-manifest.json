@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "status": "proposed",
+  "as_of": "2026-12-30",
+  "base_commit": "3e2cc74",
+  "hardware": {
+    "chip": "Apple M5 Pro",
+    "cpu_cores": 18,
+    "gpu_cores": 20,
+    "unified_memory_bytes": 51539607552,
+    "observed_macos": "27.3"
+  },
+  "models": [
+    {
+      "id": "Q4",
+      "phase": "screen",
+      "repo": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+      "revision": "d1223e32c3fcd2bcd984824c7ec2f5d7bd55921e",
+      "files_bytes": 35244932089,
+      "runtime_candidate": "oMLX",
+      "options": {"ssd_ngram_offload": true, "reasoning_effort": "high"}
+    },
+    {
+      "id": "MG",
+      "phase": "screen",
+      "repo": "meta-models/Muse-Glimmer-1.5-30B-ExecuTorch",
+      "revision": "ed9c6baa6d7c9c0ab48071af339c9e48a17a6ef8",
+      "path_prefix": "metal-int4-text/",
+      "files_bytes": 16252466528,
+      "runtime_candidate": "muse-inference",
+      "options": {"reasoning_effort": "high"}
+    },
+    {
+      "id": "IK",
+      "phase": "screen",
+      "repo": "thinkingmachines/Inkling-2-Mini",
+      "revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c",
+      "files_bytes": 20191645983,
+      "runtime_candidate": "Splash"
+    },
+    {
+      "id": "QD",
+      "phase": "screen",
+      "repo": "mlx-community/Qwen3.8-27B-4bit",
+      "revision": "b935172e4bb5dcd0543774a34748fb92422e3027",
+      "files_bytes": 16074310928,
+      "runtime_candidate": "MLX-LM",
+      "options": {"reasoning_effort": "medium"}
+    },
+    {
+      "id": "QA",
+      "phase": "replication",
+      "repo": "Bill09219/Qwen4-35B-A3B-QAT-5.2bit-MLX",
+      "revision": "c59bf7a445f587055220ff15dd635c455c4c0049",
+      "files_bytes": 37026426169,
+      "runtime_candidate": "Splash"
+    },
+    {
+      "id": "FL",
+      "phase": "reserve",
+      "repo": "nativ-community/flint-v1.1-4bit",
+      "revision": "f3eaf78e2eec3fad41d4520c0f555c0fb047c68c",
+      "files_bytes": 22404437374,
+      "runtime_candidate": "MLX-VLM"
+    },
+    {
+      "id": "QC",
+      "phase": "reserve",
+      "repo": "mlx-community/Qwen3.6-35B-A3B-4bit",
+      "revision": "38740b847e4cb78f352aba30aa41c76e08e6eb46",
+      "files_bytes": 20429169263,
+      "runtime_candidate": "MLX-LM"
+    }
+  ],
+  "rca": {
+    "memory": ["M1", "M2", "M3", "M4", "M5", "M6"],
+    "operations": ["O1", "O2", "O3", "O4", "O5", "O6"],
+    "screening": ["M1", "M2", "M5", "O1", "O4", "O6"],
+    "secondary_effort": {"Q4": "low", "MG": "medium", "QD": "low", "IK": "minimum_if_supported"},
+    "primary_language": "ru",
+    "development_variants_per_family": 1,
+    "test_variants_per_family": 3,
+    "test_repeats_per_variant": 2,
+    "limits_per_incident": {
+      "wall_seconds": 600,
+      "context_per_request_tokens": 32768,
+      "output_reserve_per_request_tokens": 4096,
+      "input_tokens_across_roles": 262144,
+      "generated_tokens_across_roles": 16384,
+      "model_calls_across_roles": 32,
+      "tool_attempts_across_roles": 56,
+      "successful_tool_text_bytes_across_roles": 614400,
+      "max_active_model_requests": 2
+    },
+    "targets": {
+      "first_supported_finding_median_seconds": 60,
+      "correct_by_seconds": 180,
+      "correct_by_deadline_fraction": 0.75,
+      "minimum_pass_fraction": 0.85,
+      "minimum_pass_fraction_per_group": 0.8,
+      "minimum_relative_penalized_time_gain": 0.3,
+      "maximum_critical_errors": 0,
+      "noninferiority_margin_fraction": 0.05
+    }
+  },
+  "secondary_code_track": {
+    "families": ["D1", "D2", "D3", "D4"],
+    "test_variants_per_family": 2,
+    "test_repeats_per_variant": 1
+  }
+}

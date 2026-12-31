@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ...vault import api as vault_api
+from . import web_language
 
 
 class _ContextPanel(Protocol):
@@ -70,7 +71,8 @@ _DETAIL_KEYS = frozenset({"id", "version"})
 _PROPOSAL_KEYS = frozenset({"offset", "limit"})
 _PREVIEW_KEYS = frozenset({"payload", "revision"})
 _APPLY_KEYS = frozenset({"payload", "revision", "token"})
-_CONTEXT_ROUTES = frozenset({"view", "detail", "proposals", "candidates", "resolve", "preview", "apply"})
+_PACKS_KEYS = frozenset({"lang"})
+_CONTEXT_ROUTES = frozenset({"view", "detail", "proposals", "candidates", "resolve", "preview", "apply", "packs"})
 
 
 def _has_cyrillic(text: str) -> bool:
@@ -173,6 +175,13 @@ def _dispatch_context_route(
         if result.get("changed", True):
             panel.clear_context_tokens()
         return 200, result
+    if route == "packs":
+        if set(data.keys()) - _PACKS_KEYS:
+            raise ValueError("invalid_fields")
+        lang = data.get("lang")
+        if lang is not None and lang not in web_language.LANGUAGES:
+            raise ValueError("invalid_fields")
+        return 200, vault_api.context_starter_packs(root, language=lang)
     raise ValueError("invalid_fields")
 
 

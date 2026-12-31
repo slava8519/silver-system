@@ -46,7 +46,7 @@ from second_brain.__main__ import command_line, run
 parser = command_line()
 def cli(*args):
     return run(parser.parse_args(["--vault", sys.argv[1], "--json", *args]))
-assert cli("init", "--with-skills")["skills"]["skillsCount"] == 16
+assert cli("init", "--with-skills")["skills"]["skillsCount"] == 18
 project = cli("create", "project", "Rollout")
 assert cli("show", project["id"])["title"] == "Rollout"
 assert cli("plan-list")["items"] == []

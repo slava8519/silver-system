@@ -23,7 +23,7 @@ else:
     from context_skills_fixture import FIXED_NOW, build_context_skills_vault
 
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
-_CONTEXT_ENDPOINTS = ("view", "detail", "proposals", "candidates", "resolve", "preview", "apply")
+_CONTEXT_ENDPOINTS = ("view", "detail", "proposals", "candidates", "resolve", "preview", "apply", "packs")
 
 
 def _fixed_clock(moment_utc: str) -> type[datetime]:
@@ -595,6 +595,45 @@ class ContextSkillsWebTest(unittest.TestCase):
         self.assertEqual(self.request("proposals", expected=409)["error"], "incompatible")
         self.assertEqual(self.request("view", expected=409)["error"], "incompatible")
         ctrl_path.write_bytes(orig_ctrl)
+
+    def test_packs_endpoint_and_save_pack_preview_apply_roundtrip(self) -> None:
+        self.assertEqual(self.request("packs", {"bad": 1}, expected=400)["error"], "invalid_fields")
+        self.assertEqual(self.request("packs", {"lang": "de"}, expected=400)["error"], "invalid_fields")
+        ru_packs = self.request("packs", {"lang": "ru"})
+        en_packs = self.request("packs", {"lang": "en"})
+        self.assertEqual((ru_packs["totalPacks"], ru_packs["totalSkills"]), (3, 11))
+        self.assertNotEqual(ru_packs["packs"][0]["title"], en_packs["packs"][0]["title"])
+        self.assertFalse((self.root / "Settings/Workflows/Context").exists())
+
+        first_three = [
+            {
+                "skill": {"title": s["title"], "body": s["body"]},
+                "binding": {
+                    "target": self.fx["targets"]["P"], "coverage": "subtree",
+                    "operations": s["operations"], "purpose": "owner", "match": "when",
+                    "condition": s["condition"], "group": s["group"],
+                },
+            }
+            for s in en_packs["packs"][0]["skills"]
+        ]
+        prev = self.preview({"action": "save_pack", "items": first_three}, language="en")
+        self.assertTrue(prev["_preview"]["firstApproval"])
+        self.assertFalse((self.root / "Settings/Workflows/Context").exists())
+        applied = self.request("apply", {"payload": prev["payload"], "revision": prev["revision"], "token": prev["token"]})
+        self.assertTrue(applied["changed"])
+        self.assertEqual(len(applied["affected"]), 6)
+
+        # Broader rule warning when installing same group onto child project Q with direction-level rule.
+        pair_it = self._pair_payload(
+            self.fx["targets"]["IT"], title="Direction rule", body="Broader.", group="dev-planning",
+        )
+        pair_it["binding"]["operations"] = ["*"]
+        self.apply_action(pair_it)
+        prev_shadow = self.preview({
+            "action": "save_pack",
+            "items": [{**first_three[0], "binding": {**first_three[0]["binding"], "target": self.fx["targets"]["Q"]}}],
+        }, language="en")
+        self.assertTrue(any("broader" in m.lower() for m in _warning_texts(prev_shadow["_preview"].get("warnings", []))))
 
 
 if __name__ == "__main__":

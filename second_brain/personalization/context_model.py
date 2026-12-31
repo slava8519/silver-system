@@ -48,13 +48,17 @@ _TARGET_KIND_SET: frozenset[str] = frozenset(TARGET_KINDS)
 
 COVERAGE_VALUES: tuple[str, ...] = ("self", "subtree")
 PURPOSE_VALUES: tuple[str, ...] = ("owner", "deliverable")
+AUDIENCE_VALUES: tuple[str, ...] = ("owner", "third_party", "unknown")
+VOTE_VALUES: tuple[str, ...] = ("yes", "no", "unclear")
 MATCH_VALUES: tuple[str, ...] = ("always", "when")
 LIFECYCLE_STATUSES: tuple[str, ...] = ("active", "paused", "revoked")
 PROPOSAL_STATUSES: tuple[str, ...] = ("proposed", "accepted", "rejected")
 PROPOSAL_ACTIONS: tuple[str, ...] = ("save_skill", "save_binding", "save_pair")
 ORIGIN_VALUES: tuple[str, ...] = ("owner_entry", "agent_proposal", "owner_fork")
 CHANNEL_VALUES: tuple[str, ...] = ("owner_web", "cli")
+PROPOSAL_CHANNELS: tuple[str, ...] = ("cli", "mcp")
 RECORD_KINDS: tuple[str, ...] = ("context_skill", "context_binding", "context_proposal")
+CONTEXT_WEB_SECTION_HASH = "#personalization?section=context"
 
 CONTEXT_ISSUE_CODES: tuple[str, ...] = (
     "context.missing_pair",
@@ -78,12 +82,15 @@ PAGE_MAX_BYTES = 4096
 RESOLVE_MAX_SKILLS = 4
 RESOLVE_MAX_BYTES = 40960
 MAX_OPEN_PROPOSALS = 20
+MAX_PACK_ITEMS = 32
 MAX_RECEIPTS = 10000
 RETENTION_DAYS = 30
 
 UUIDV4_LOWER_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 UUIDV4_ANY_RE = re.compile(UUIDV4_LOWER_RE.pattern, re.IGNORECASE)
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+UUIDV4_PATTERN = UUIDV4_LOWER_RE.pattern
+HEX64_PATTERN = HEX64_RE.pattern
 STRICT_UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 _BODY_FORBIDDEN_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")

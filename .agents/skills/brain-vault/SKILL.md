@@ -1,69 +1,69 @@
 ---
 name: brain-vault
-description: Проверить целостность второго мозга, переходы по локальным ссылкам, связи карточек и оригиналы после разбора Inbox или по требованию. Сверить сводки с новыми решениями, обновить сводки и истории, подготовить хранилище, открыть или перезапустить веб-оболочку, пересобрать поисковый индекс.
+description: Verify Second Brain integrity, local links, card relations, and originals after Inbox triage or on request; reconcile briefs with new decisions, update briefs/history, initialize/open the web dashboard, and rebuild the search index. Проверить целостность второго мозга, ссылки, связи и оригиналы, сверить и обновить сводки и истории, открыть веб-оболочку и пересобрать поисковый индекс.
 ---
 
-Используй `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json` и команду ниже. При неоднозначности уточни хранилище. Пути внутри него относительны к корню.
+Use `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`) with vault-relative paths; clarify the vault only if ambiguous. Respond in the owner's language.
 
-Для проверки без сохранения снимка запусти `check --limit 5`. Для диагностики ссылок добавь `--links`. Для сверки цитат передай `verify-citations` JSON-массив через stdin, например `[{"path":"Notes/Study.md","line":4,"quote":"проба"}]`. Для чтения нескольких диапазонов — `read-batch --numbered` с массивом `[{"path":"Notes/Study.md","start":3,"end":5}]`. Сверь каждый результат.
+Run `check --limit 5` for a read-only check without saving a snapshot, add `--links` for navigation diagnostics, pass a JSON array on stdin to `verify-citations` (e.g., `[{"path":"Notes/Study.md","line":4,"quote":"sample"}]`) to check quotes, or run `read-batch --numbered` (`[{"path":"Notes/Study.md","start":3,"end":5}]`) for multi-range reads, verifying every result.
 
-- Для архива истории начни с [предпросмотра по кварталам](../brain-record/SKILL.md#квартальный-архив-проекта).
-- Для восстановления поискового индекса запусти `rebuild`.
-- Для пустой папки см. [первый запуск](../brain-start/SKILL.md). Установку навыков в готовом хранилище выполняет `install-skills`.
+- For history archiving start with [quarterly project archive](../brain-record/SKILL.md#quarterly-project-archive).
+- Rebuild the search index via `rebuild`.
+- For an empty folder see [first start](../brain-start/SKILL.md); install/update skills in an existing vault via `install-skills`.
 
-## Локальная панель
+## Local Dashboard
 
-По просьбе владельца запусти `work --port 0 --open-browser --lang ru` в отдельном терминале, для английского интерфейса укажи `--lang en`. Браузер получит одноразовую ссылку, в выводе останется обычный адрес. Если браузер не открылся, владелец может запустить `work --port 0` в личном терминале. Ссылку владельца не публикуй. Оставь процесс запущенным. Для перезапуска останови только свой процесс и открой новый адрес. Для работы CLI и Obsidian панель необязательна.
+When asked, launch `work --port 0 --open-browser --lang ru` in a separate terminal (pass `--lang en` for English UI). The browser opens a one-time owner URL while stdout prints the regular address (if the browser fails to open, the owner can run `work --port 0` in their own terminal). Never publish the owner token URL; leave the process running; to restart, stop only your own process and open the new URL. The dashboard is optional for CLI and Obsidian workflows.
 
-## Проверить хранилище
+## Check the Vault
 
-Для сохранения снимка запусти `check --snapshot new --limit 5` (без `--snapshot` команда `check --limit 5` проверяет текущие файлы без записи снимка; навигацию проверяет отдельная команда `check --links` без `--snapshot`). В панели доступен раздел **Обзор → Проверить хранилище**.
+Save a snapshot via `check --snapshot new --limit 5` (`check --limit 5` without `--snapshot` checks live files without saving; `check --links` without `--snapshot` checks navigation). Also available in the UI under **Overview → Check Vault**.
 
-Приведи время завершения из `checkedAt`, статус, счётчики из `checked` и общее число замечаний из `issues.total`. При наличии замечаний укажи путь, строку (`line: 0` относится к файлу или папке целиком) и причину первого замечания; при `incomplete` отметь, что часть данных прочитать не удалось. Следующую страницу открой через `check --snapshot ID --limit 5 --offset 5` — страницы с одним `snapshot` относятся к одному проходу. При `snapshotWarning` или `snapshotReadError` сообщи предупреждение и при необходимости запусти свежий проход с `snapshot="new"`. (CLI возвращает 0 при `ok` и 1 при `issues` / `incomplete`.)
+Report completion time `checkedAt`, status, `checked` counts, and `issues.total`. On issues, state path, line (`line: 0` = whole file/folder), and cause of the first issue; on `incomplete`, note unread portions. Page through the same snapshot via `check --snapshot ID --limit 5 --offset 5`; on `snapshotWarning` or `snapshotReadError`, report the warning and re-run with `snapshot="new"` if needed (CLI exits 0 on `ok`, 1 on `issues`/`incomplete`).
 
-Охват выпусков показывают `checked.reportIssues`, `reportSources`, `unavailableReportSources` и `skippedReports`. При ненулевом `skippedReports` перечисли ограничения. Если видишь `transaction.pending`, сообщи об ожидающем восстановления изменении. Не удаляй журнал. При `report.evidence` сверь выпуск и его основания по [правилам работы с отчётами](../brain-report/SKILL.md#сохранить-черновик-и-утвердить-выпуск).
+Report coverage shows `checked.reportIssues`, `reportSources`, `unavailableReportSources`, and `skippedReports` (list caveats if non-zero). If `transaction.pending` is present, report the pending recovery change without deleting the log. On `report.evidence`, inspect the issue and its sources per [report approval rules](../brain-report/SKILL.md#save-draft-and-approve-issue).
 
-Поле `sync` при `scope="vault"` отражает сверку связанных файлов состояния (`Settings/State/` и `Archive/State/`): уникальные группы расхождений `anomalies` (`conflicts` / `state.sync_conflict`, `damaged` / `state.structure`, `orphans` / `state.orphan`, `drift` / `state.pair_drift`), отдельные предупреждения `uncertain` (`state.uncertain`) и признак полноты `complete` (при `complete=false` проверь `incompleteFields` и не считай отсутствие проблем доказанным). В `overview --attention` поле `lastCheck.sync` показывает сводку последнего снимка без повторного обхода архива.
+For `scope="vault"`, `sync` checks linked state files (`Settings/State/` and `Archive/State/`): unique anomaly groups (`conflicts`/`state.sync_conflict`, `damaged`/`state.structure`, `orphans`/`state.orphan`, `drift`/`state.pair_drift`), `uncertain` warnings (`state.uncertain`), and `complete` (`complete=false`: check `incompleteFields` and never claim a clean state). In `overview --attention`, `lastCheck.sync` shows the latest snapshot summary without re-scanning archives.
 
-Для проверки по внешнему расписанию (`launchd`, без встроенного демона и автоустановки при обновлении) используется `schedule-run --job health-check [--dry-run]`: команда читает одобренные параметры планировщика, при `--dry-run` проверяет без снимка и резервации, а при запуске выполняет `check --snapshot new`, сохраняя только снимок в локальном кеше и безопасную сводку (`job`, `status`, `snapshot`, код 1 при `issues` или `incomplete`). [Настройка расписания на macOS](../../../docs/macos-setup.md)
+Scheduled external health checks (`launchd`, no built-in daemon or auto-install on upgrade) use `schedule-run --job health-check [--dry-run]`: reads approved scheduler settings (`--dry-run` checks without snapshot or lock), and on run executes `check --snapshot new` saving only the cached snapshot and safe summary (`job`, `status`, `snapshot`; exit 1 on `issues`/`incomplete`). [macOS schedule setup](../../../docs/macos-setup.md)
 
-## Локальный журнал операций и восстановление
+## Local Operation Log and Recovery
 
-Для просмотра локального журнала используй `ops`:
-- `ops list [--limit N] [--offset N]` — последние операции (`limit` от 1 до 100, по умолчанию 20) и счётчики незавершённых намерений; CLI работает строго с `personal=false`, без флага `--personal`.
-- `ops show <op_id> [--diff] [--limit N] [--offset N]` — безопасные метаданные, условия проверки (`guards`), доступность отмены и постраничное текстовое сравнение (по 16 КиБ UTF-8); личные фрагменты `People/` скрыты и доступны только в авторизованной панели (`#ops`).
-- `ops undo <op_id>` — сначала **предпросмотр** (`canUndo`, `previewRevision`, `conflicts`, `entryCount`, `originalPreserved`). Для применения передай оба ключа: `ops undo <op_id> --apply <previewRevision> --request-id <ID>`. Принудительного флага `--force` нет; при конфликте покажи причины из `conflicts`. Чтобы вернуть отменённую операцию, передай `ops undo` ID подтверждённой обратной операции (`ops.undo`).
-- `ops recover` (предпросмотр) и `ops recover --apply` — безопасная дофиксация доказанных `PREPARED`-намерений и уборка собственных меток без отката чужих правок; незавершённые инциденты `INCOMPLETE` не гасятся автоматически и разрешаются владельцем вручную (`ops recover --resolution keep_current --incident-id <ID> [--op-id <OP_ID>] --apply <previewRevision>` или в `#ops`).
-- `ops detach [--apply]` — отсоединение старой локальной базы `operations.sqlite3` после восстановления хранилища из резервной копии в ту же папку (с переносом старой базы в архив, без удаления).
-- `ops gc [--apply <previewRevision>] [--keep-days N] [--keep-count N]` — предпросмотр и безопасная очистка устаревших версий вне защищённого окна и активных цепочек отмены.
+Inspect the local operation log via `ops`:
+- `ops list [--limit N] [--offset N]` — recent operations (`limit` 1–100, default 20) and pending-intent counts (strictly `personal=false`, no `--personal` flag).
+- `ops show <op_id> [--diff] [--limit N] [--offset N]` — safe metadata, guards, undo availability, and paged text diff (16 KiB UTF-8 chunks; `People/` private fragments stay hidden outside authorized `#ops` UI).
+- `ops undo <op_id>` — **preview** first (`canUndo`, `previewRevision`, `conflicts`, `entryCount`, `originalPreserved`), then apply with both keys: `ops undo <op_id> --apply <previewRevision> --request-id <ID>` (no `--force`; report `conflicts` on conflict; pass an `ops.undo` ID to redo).
+- `ops recover` (preview) and `ops recover --apply` — safely finalize proven `PREPARED` intents and clean own markers without reverting others' edits (`INCOMPLETE` incidents are resolved manually by the owner via `ops recover --resolution keep_current --incident-id <ID> [--op-id <OP_ID>] --apply <previewRevision>` or `#ops`).
+- `ops detach [--apply]` — detach stale `operations.sqlite3` after restoring a vault from backup into the same folder (moves old DB to archive without deleting).
+- `ops gc [--apply <previewRevision>] [--keep-days N] [--keep-count N]` — preview and prune stale versions outside the retention window and active undo chains.
 
-После квартального архивирования полный `check` сверяет файлы кварталов с контрольными суммами в проектах и служебные указатели ссылок. При `project.archive` сверяй архивный файл и карточку проекта с состоянием до переноса; прежние цитаты проверяй через `read ПУТЬ N N` или `report-source ID --index N`. [Архивирование проектов](../brain-record/SKILL.md#квартальный-архив-проекта)
+After quarterly archiving, a full `check` verifies quarter files against project checksums and link pointers; on `project.archive`, reconcile archive file and project card against pre-move state and check old quotes via `read PATH N N` or `report-source ID --index N` ([project archiving](../brain-record/SKILL.md#quarterly-project-archive)).
 
-После записи Inbox поле `check` в квитанции относится к указанному источнику; для оценки всего хранилища вызывай `check`. [Обход входящих](../brain-intake/references/queue.md)
+In Inbox receipts, `check` covers only that source; run `check` for the whole vault ([Inbox queue](../brain-intake/references/queue.md)).
 
-## Проверить переходы
+## Check Links
 
-Запусти отдельную проверку с `check --links`. Она читает общедоступные карточки, указатели и каталоги и пропускает личные профили. Приведи дату, `checked`, `issueCounts`, путь и строку замечания. Категории `link.missing`, `link.ambiguous` и `link.anchor` означают отсутствие адреса, неоднозначное назначение и отсутствие раздела или блока. При `link.moved` открой назначение `redirect`, подтверждённое по ID строки закрытого плана. При `link.identity` сверь ID вручную. Примеры с заполнителями учитываются отдельно в `examples`. На каждой странице с `offset` запускается новый проход.
+Run `check --links` separately (scans public cards, pointers, and folders while skipping private profiles). Report date, `checked`, `issueCounts`, path, and line. `link.missing`, `link.ambiguous`, and `link.anchor` denote missing target, ambiguous target, and missing heading/block; on `link.moved`, open the `redirect` target confirmed by closed-plan line ID; verify `link.identity` manually; placeholder examples count separately under `examples`. Each `--offset` page runs a fresh scan.
 
-Перед переименованием или удалением используй [предпросмотр карточки](../brain-record/SKILL.md) и `find-references ID`. Для архива вызови `record-archive ID --revision REV` без `--apply`. Покажи затронутые ссылки. Сохрани подписи и якоря. Не меняй тексты закрытых снимков, выпусков и оригиналов при исправлении навигации. Отдельно проверь целостность хранилища и цитаты обычной проверкой.
+Before renaming or deleting use [card preview](../brain-record/SKILL.md) and `find-references ID` (or `record-archive ID --revision REV` without `--apply`), showing affected links and keeping captions/anchors intact without editing closed snapshots, issues, or originals. Verify vault integrity and quotes separately via `check`.
 
-## Восстановить разобранные материалы
+## Recover Processed Materials
 
-Для пропущенных историй, дат, атрибуции и старых открытых элементов `triage` используй [сверку входящих](../brain-intake/references/queue.md#восстановление-разобранного) с предпросмотром и квитанцией (`inbox-history`, обратимо через `history_undo`). Ветка `kind="triage"` различает происхождение по исходному журналу: шаг с `actions[i].kind == "triage"` остаётся явным вопросом владельца (`owner_question`) и не закрывается автоматически, а сбой шага (`actions[i].kind != "triage"`) восстанавливается как `triageKind="technical"` с `reasonCode` и `retryable` или безопасно закрывается при `close=true` и подтверждённых основаниях. Сопоставь события с оригиналами, предыдущими решениями и актуальными карточками. Сравни доступность ссылок выпусков до и после. Общий проход по сводкам не заменяет проверку архива.
+For missed history, dates, attribution, or stale open `triage` items use [Inbox recovery](../brain-intake/references/queue.md#recovering-processed-items) (`inbox-history`, reversible via `history_undo`). Branch `kind="triage"` inspects the job log: steps with `actions[i].kind == "triage"` remain explicit `owner_question`s and never auto-close, while failed steps (`actions[i].kind != "triage"`) classify as `triageKind="technical"` with `reasonCode` and `retryable` or close safely with `close=true` + evidence. Reconcile events with originals, prior decisions, and live cards, comparing report link availability before/after (reconciling briefs never replaces archive checks).
 
-## Сверить сводки с новыми решениями
+## Reconcile Briefs with New Decisions
 
-Если просят найти расхождения, работай на чтение. Для выбранных проектов или направлений начни с `project-updates ID --limit 3`. Сопоставь «Коротко» с решениями по датам событий и первоисточникам. По поручению исправь [однозначно устаревшие сводки](../brain-record/references/projects.md#коротко-и-события-проекта) по ревизии. Отдельно укажи, что осталось без изменений и почему.
+Use read-only mode when asked only to find discrepancies: check `project-updates ID --limit 3` for selected projects/directions, comparing `## Коротко` against dated events and primary sources. On instruction, fix [clearly outdated briefs](../brain-record/references/projects.md#brief-and-project-events) by revision, noting unchanged items and why.
 
-Если поручено разобрать и [новые материалы](../brain-intake/references/queue.md), спорную строку оставь в `triage` с конкретным вопросом. Остальные подтверждённые части обработай в том же `inbox-apply`. Сверь `inbox-triage`. Если при порученной актуализации противоречат друг другу уже сохранённые карточки, оставь [вопрос с двумя строками](../brain-intake/references/queue.md#сверка-двух-карточек) через `inbox-triage --ask`. Сохрани прежнее решение. Не создавай фиктивное поступление. Остальные однозначные правки выполни.
+If [new Inbox items](../brain-intake/references/queue.md) are also being triaged, route disputed lines to `triage` with a clear question while applying confirmed lines in the same `inbox-apply` and checking `inbox-triage`. When two already-saved cards conflict during an update, leave a [two-card question](../brain-intake/references/queue.md#reconciling-two-cards) via `inbox-triage --ask` preserving prior decisions without fabricating an arrival, and apply remaining unambiguous edits.
 
-## Обнови все сводки и истории
+## Reconcile All Briefs and History
 
-Только по поручению обновить всё запусти `refresh-all`. Команда сразу записывает изменения по всему хранилищу. `--limit` и `--offset` ограничивают лишь список замечаний, каждый вызов запускает новый проход. Пустой `issues` не гарантирует согласованности по смыслу. Новые Входящие остаются в очереди.
+Run `refresh-all` only when instructed to update everything (writes vault-wide immediately; `--limit`/`--offset` page only the issue list while every call re-runs the pass; zero `issues` does not guarantee semantic consistency; untriaged Inbox stays queued).
 
-Для проектов пересборка опирается строго на явные события, квитанции разбора, квартальные архивы, поля карточки, правила направлений и структурированное состояние — свободный текст обычных заметок и несвязанных строк в решения не извлекается. Для работ, включая вехи и задачи вне планов, учитываются события, завершение и датированные замеры готовности. Для людей сохраняется история правок общих фактов. Закрытые планы, выпуски и ручные формулировки сохраняются.
+For projects, `refresh-all` relies strictly on explicit events, triage receipts, quarterly archives, card fields, direction rules, and structured state (free prose in ordinary notes is never extracted). For tasks (including milestones and unplanned tasks), it uses events, completions, and dated readiness entries; for people, shared-fact edit history; closed plans, report issues, and manual wording remain untouched.
 
-Сообщи `changedCards` из `totalCards`, число добавленных событий, обновлённых сводок и зафиксированных правок фактов о людях (подробности в `cards` и `details`). Если задан `example`, проверь карточку по его ID и приведи ссылку. При `issues.total` укажи карточку и причину из `issues.items`. Для проверки повторного запуска сравни счётчики и ревизии карточек.
+Report `changedCards` out of `totalCards`, added events, updated briefs, and logged person-fact edits (`cards` and `details` for specifics; inspect `example` ID and link if given; report card and cause from `issues.items` if `issues.total > 0`; compare counts and revisions to verify idempotency).
 
-- Точечная проверка и правка: [события проекта](../brain-record/SKILL.md#коротко-и-события-проекта), [строка Ганта](../brain-plan/references/gantt.md#сводка-и-правки), [история человека](../brain-person/SKILL.md).
-- Сводки открытых планов, целей и КР обрабатываются [построчно по источникам](../brain-plan/references/gantt.md#сводки-и-истории-строк-плана), а проценты Ганта — [по оценке готовности работ](../brain-plan/references/readiness-estimates.md).
+- Targeted checks/edits: [project events](../brain-record/SKILL.md#brief-and-project-events), [Gantt row](../brain-plan/references/gantt.md#summary-and-feedback-queue), [person history](../brain-person/SKILL.md).
+- Open plans, objectives, and KRs: [row-by-row from sources](../brain-plan/references/gantt.md#gantt-row-briefs-and-history) and [task readiness estimates](../brain-plan/references/readiness-estimates.md).

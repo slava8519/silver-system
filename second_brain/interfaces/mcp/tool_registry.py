@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 from . import (
     mcp_inbox_tools,
@@ -113,12 +113,46 @@ def _okr_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     return mcp_planning.tool_okr_manage(root, args)
 
 
-def _call_vault_glossary(fn_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
-    fn = getattr(vault_api, fn_name)
-    return cast("dict[str, Any]", fn(*args, **kwargs))
+def _context_selection_revision(args: dict[str, Any]) -> Any:
+    if "selection_revision" in args and "revision" in args:
+        if type(args["selection_revision"]) is not type(args["revision"]) or args["selection_revision"] != args["revision"]:
+            raise ValueError("invalid_fields")
+    return args["selection_revision"] if "selection_revision" in args else args.get("revision")
 
 
-def _glossary_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+def _build_context_selection_payload(args: dict[str, Any], *, require_votes: bool) -> dict[str, Any]:
+    allowed = {
+        "action", "target", "operation", "audience", "purpose",
+        "without_personalization", "skip_skill_ids", "selection_revision", "revision",
+        "votes" if require_votes else "offset",
+    }
+    rev = _context_selection_revision(args)
+    if args.keys() - allowed or "target" not in args or "operation" not in args:
+        raise ValueError("invalid_fields")
+    if require_votes and (rev is None or "votes" not in args):
+        raise ValueError("invalid_fields")
+    payload: dict[str, Any] = {
+        "target": args["target"],
+        "operation": args["operation"],
+        "audience": args["audience"] if "audience" in args else "owner",
+        "purpose": args["purpose"] if "purpose" in args else "owner",
+    }
+    if "without_personalization" in args:
+        payload["withoutPersonalization"] = args["without_personalization"]
+    if "skip_skill_ids" in args:
+        payload["skipSkillIds"] = args["skip_skill_ids"]
+    if require_votes:
+        payload["revision"] = rev
+        payload["votes"] = args["votes"]
+    else:
+        if "offset" in args:
+            payload["offset"] = args["offset"]
+        if rev is not None:
+            payload["revision"] = rev
+    return payload
+
+
+def _personalization_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
     if action == "lookup":
         if args.keys() - {"action", "terms", "direction_id", "project_id", "include_proposed"} or not isinstance(args.get("terms"), list):
@@ -127,35 +161,67 @@ def _glossary_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         for src, dst in (("direction_id", "directionId"), ("project_id", "projectId"), ("include_proposed", "includeProposed")):
             if args.get(src) is not None:
                 payload[dst] = args[src]
-        return _call_vault_glossary("glossary_lookup", root, payload)
+        return vault_api.glossary_lookup(root, payload)
     if action == "search":
         if args.keys() - {"action", "query", "scope", "scope_id", "status", "limit", "offset"}:
             raise ValueError("invalid_fields")
         keymap = (("query", "query"), ("scope", "scope"), ("scope_id", "scopeId"), ("status", "status"), ("limit", "limit"), ("offset", "offset"))
-        return _call_vault_glossary("glossary_search", root, {dst: args[src] for src, dst in keymap if args.get(src) is not None})
+        return vault_api.glossary_search(root, {dst: args[src] for src, dst in keymap if args.get(src) is not None})
     if action == "preview":
         if args.keys() - {"action", "audience", "change"} or not isinstance(args.get("change"), dict):
             raise ValueError("invalid_fields")
-        return _call_vault_glossary("glossary_preview", root, {"audience": require_str(args, "audience"), "change": args["change"]})
+        return vault_api.glossary_preview(root, {"audience": require_str(args, "audience"), "change": args["change"]})
     if action == "receipt":
         if args.keys() - {"action", "audience", "request_id"}:
             raise ValueError("invalid_fields")
-        return _call_vault_glossary("glossary_receipt", root, {"audience": args.get("audience") or "owner", "requestId": require_str(args, "request_id")})
+        return vault_api.glossary_receipt(root, {"audience": args.get("audience") or "owner", "requestId": require_str(args, "request_id")})
+    if action == "context_candidates":
+        return vault_api.context_candidates(root, _build_context_selection_payload(args, require_votes=False))
+    if action == "context_resolve":
+        return vault_api.context_resolve(root, _build_context_selection_payload(args, require_votes=True))
+    if action == "context_verify":
+        return vault_api.context_verify(root, _build_context_selection_payload(args, require_votes=True))
+    if action == "context_preview":
+        if args.keys() - {"action", "audience", "change", "lookup", "without_personalization"}:
+            raise ValueError("invalid_fields")
+        payload = {"audience": args["audience"] if "audience" in args else "owner"}
+        for src, dst in (("change", "change"), ("lookup", "lookup"), ("without_personalization", "withoutPersonalization")):
+            if src in args:
+                payload[dst] = args[src]
+        return vault_api.context_preview(root, payload)
+    if action == "context_receipt":
+        if args.keys() - {"action", "audience", "request_id", "without_personalization"}:
+            raise ValueError("invalid_fields")
+        payload = {
+            "audience": args["audience"] if "audience" in args else "owner",
+            "requestId": require_str(args, "request_id"),
+        }
+        if "without_personalization" in args:
+            payload["withoutPersonalization"] = args["without_personalization"]
+        return vault_api.context_receipt(root, payload)
     raise ValueError("invalid_fields")
 
 
-def _glossary_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
-    if require_str(args, "action") != "propose" or args.keys() - {"action", "audience", "revision", "request_id", "change"}:
+def _personalization_manage(root: Path, args: dict[str, Any]) -> dict[str, Any]:
+    action = require_str(args, "action")
+    if action not in ("propose", "context_propose"):
         raise ValueError("invalid_fields")
-    if not isinstance(args.get("change"), dict):
+    allowed = {"action", "audience", "revision", "request_id", "change"}
+    if action == "context_propose":
+        allowed.add("without_personalization")
+    if args.keys() - allowed or not isinstance(args.get("change"), dict):
         raise ValueError("invalid_fields")
-    payload = {
+    payload: dict[str, Any] = {
         "audience": require_str(args, "audience"),
         "revision": require_str(args, "revision"),
         "requestId": require_str(args, "request_id"),
         "change": args["change"],
     }
-    return _call_vault_glossary("glossary_propose", root, payload, channel="mcp")
+    if action == "context_propose":
+        if "without_personalization" in args:
+            payload["withoutPersonalization"] = args["without_personalization"]
+        return vault_api.context_propose(root, payload, channel="mcp")
+    return vault_api.glossary_propose(root, payload, channel="mcp")
 
 
 def build_tool_handlers(
@@ -168,6 +234,7 @@ def build_tool_handlers(
 ) -> dict[str, Callable[[dict[str, Any]], Any]]:
     handlers: dict[str, Callable[[dict[str, Any]], Any]] = {
         "vault_overview": lambda args: tool_vault_overview(root, args, server_diagnostics=server_diagnostics),
+        "context_bundle": lambda args: vault_api.build_context_bundle(root, args),
         "vault_search": lambda args: mcp_vault_tools.tool_vault_search(root, args),
         "read_lines": lambda args: mcp_vault_tools.tool_read_lines(root, args, lang=effective_lang()),
         "record_get": lambda args: tool_record_get(root, args),
@@ -198,8 +265,8 @@ def build_tool_handlers(
             effective_lang=effective_lang(),
         ),
         "open_web": open_web,
-        "personalization_read": lambda args: _glossary_read(root, args),
-        "personalization_manage": lambda args: _glossary_manage(root, args),
+        "personalization_read": lambda args: _personalization_read(root, args),
+        "personalization_manage": lambda args: _personalization_manage(root, args),
         "ops_undo": lambda args: mcp_ops_tools.tool_ops_undo(root, args),
         "draft_manage": lambda args: mcp_ops_tools.tool_draft_manage(root, args),
     }

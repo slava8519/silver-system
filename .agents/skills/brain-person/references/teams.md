@@ -1,20 +1,20 @@
-# Группы людей и команда владельца
+# People Groups and Owner Team
 
-Для команд ниже используй `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json`, если `second-brain` нет в `PATH`. Разреши относительный путь от рабочего каталога. При неоднозначности уточни хранилище. Соблюдай [приватность и границы запроса](../SKILL.md). Все карточки получай через профильные команды.
+Run commands with `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`). Resolve relative paths from the working directory; clarify the vault only if ambiguous. Follow [privacy and scope rules](../SKILL.md); fetch all cards strictly via profile commands.
 
-## Контекст владельца и подбор исполнителя
+## Owner Context and Assignee Selection
 
-- Для «я» и «моя команда» вызови `owner-context --limit 20`. Поля `owner`, `team`, `orgPath`, `manager` и `subTeams` показывают выбранные карточки и место команды в иерархии. Укажи основание выбора ссылкой на `path` со строкой `ownerLine` или `teamLine`. У участников `members[].line` указывает строку в `team.path`, а `members[].path` ведёт к карточке человека. При `missing` сообщи, что карточка по ID недоступна. При `truncated` дочитай через `--offset N` по числу уже полученных участников.
-- При подборе исполнителя проверь общие факты участников через `person MEMBER_ID` и при необходимости `--direction ID`. Подтверди роль через `evidence MEMBER_ID FACT_ID` (`path` и `start` из оригинала). Если подтверждения на первой странице нет, дочитай следующие страницы состава и фактов. Полный протокол открывай по отдельной просьбе через `original SOURCE_ID --start N --limit 10`. Доступность и назначение требуют собственных оснований. Если выбор `owner` или `team` нужен и не задан, уточни его у владельца.
-- За пределами команды используй `org-tree`, `org-chain ID` и `people --team-id ID --subtree` по [правилам работы с оргструктурой](org-structure.md).
+- For "I" and "my team" run `owner-context --limit 20` (`owner`, `team`, `orgPath`, `manager`, and `subTeams` show selected cards and team hierarchy). Cite selection evidence using `path` and `ownerLine` or `teamLine` (for members, `members[].line` points into `team.path` and `members[].path` points to the person card; report `missing` if a card ID is unavailable; page `truncated` via `--offset N` by returned count).
+- When selecting an assignee, check shared facts via `person MEMBER_ID` (optionally `--direction ID`) and verify roles via `evidence MEMBER_ID FACT_ID` (`path` and `start` in original), paging remaining member/fact pages if absent on page 1. Open full transcripts only on separate request via `original SOURCE_ID --start N --limit 10`. Availability and assignment require separate evidence; ask the owner if `owner` or `team` is needed and unset.
+- Outside the team use `org-tree`, `org-chain ID`, and `people --team-id ID --subtree` per [org structure rules](org-structure.md).
 
-## Управление людьми, группами и выбором владельца
+## Managing People, Groups, and Owner Choice
 
-- До создания проверь дубликаты через `people --match "имя" --status all --limit 10`. Используй один ID во всех группах. Тёзок различай по ID и подтверждённым сведениям. Для новой карточки используй `person-create "имя" --request-id КЛЮЧ`. Ближний круг — `--placement root`, справочник — `--placement directory`.
-- Для правки профиля прочитай `person ID` и передай в `person-update ID --revision REV` только изменяемые поля. Для создания и правки доступны `--role`, `--focus`, `--contacts`, `--manager ID`, `--status active|inactive`, `--alias` и `--external-id`. Для снятия руководителя используй `--clear-manager`. При передаче алиасов укажи все сохраняемые значения отдельными `--alias`.
-- Найди группу через `team-list --match "название" --limit 10` или `team-list --person ID`, фильтры можно объединять. Создай группу через `team-create "название" --request-id КЛЮЧ`. Для каждого создания выбери уникальный ключ и сохрани его для сверки.
-- Для изменения группы прочитай `team-show TEAM_ID --limit 10`. Дочитай участников с `--offset N`. После каждого изменения сверяй новую ревизию.
-  - Добавляй участника через `team-member TEAM_ID PERSON_ID --add --revision REV`, для исключения замени `--add` на `--remove`.
-  - Обновляй группу через `team-update TEAM_ID --revision REV`. При создании и обновлении доступны `--parent ID`, `--lead ID`, `--group-kind`, `--summary`, `--status active|archived`, `--alias` и `--external-id`. Повторяй `--lead` и `--alias` для полного списка. Для снятия используй `--clear-parent`, `--clear-leads` или `--clear-summary`.
-  - Переименуй через `team-rename TEAM_ID "новое название" --revision REV`. Сверь результат через `team-show TEAM_ID`, а для выбранной команды также через `owner-context` по `teamLine`. Устаревший текст ссылки из прежней версии можно исправить переименованием в текущее имя.
-- Чтобы задать выбор владельца и команды, прочитай `owner-context`, затем передай в `owner-context --revision REV` только изменяемые поля `--owner ID`, `--team ID`, `--clear-owner`, `--clear-team`. Выбор команды и добавление участника — отдельные действия. При конфликте перечитай актуальную версию. При неизвестном исходе не повторяй запись автоматически.
+- Check duplicates before creating: `people --match "name" --status all --limit 10` (reuse one ID across all groups; distinguish namesakes by ID and confirmed facts). Create via `person-create "name" --request-id KEY` (`--placement root` for inner circle, `--placement directory` for directory).
+- Edit profiles by reading `person ID` and passing only changed fields to `person-update ID --revision REV` (supported on create/update: `--role`, `--focus`, `--contacts`, `--manager ID`, `--status active|inactive`, `--alias`, `--external-id`; `--clear-manager` to clear; pass all retained `--alias` values when updating aliases).
+- Find groups via `team-list --match "title" --limit 10` or `team-list --person ID` (combinable); create via `team-create "title" --request-id KEY` with a unique key per creation.
+- To modify a group, read `team-show TEAM_ID --limit 10` (page members via `--offset N`) and verify the new revision after every change:
+  - Add/remove member: `team-member TEAM_ID PERSON_ID --add --revision REV` (or `--remove`).
+  - Update fields: `team-update TEAM_ID --revision REV` (`--parent ID`, `--lead ID`, `--group-kind`, `--summary`, `--status active|archived`, `--alias`, `--external-id`; repeat `--lead` and `--alias` for full lists; `--clear-parent`, `--clear-leads`, `--clear-summary` to clear).
+  - Rename: `team-rename TEAM_ID "new title" --revision REV`, verifying via `team-show TEAM_ID` (and `owner-context` `teamLine` for the owner's team; fix stale link text from prior versions by renaming to the current name).
+- Set owner/team selection by reading `owner-context` and passing only changed flags to `owner-context --revision REV` (`--owner ID`, `--team ID`, `--clear-owner`, `--clear-team`; selecting a team and adding a member are separate actions). Re-read on conflict; never auto-retry unclear writes.

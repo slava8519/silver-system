@@ -90,6 +90,14 @@ second_brain = ["web-messages.en.json", "web/**"]
     ".agents/skills/brain-ask/references/evidence.md",
 ]
 "share/second-brain/skills/brain-chat-intake" = [".agents/skills/brain-chat-intake/SKILL.md"]
+"share/second-brain/skills/brain-delegate" = [".agents/skills/brain-delegate/SKILL.md"]
+"share/second-brain/skills/brain-delegate/references" = [
+    ".agents/skills/brain-delegate/references/handoff.md",
+]
+"share/second-brain/skills/brain-dev" = [".agents/skills/brain-dev/SKILL.md"]
+"share/second-brain/skills/brain-dev/references" = [
+    ".agents/skills/brain-dev/references/dev-loop.md",
+]
 "share/second-brain/skills/brain-environment" = [".agents/skills/brain-environment/SKILL.md"]
 "share/second-brain/skills/brain-environment/references" = [
     ".agents/skills/brain-environment/references/clients.md",

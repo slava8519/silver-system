@@ -61,7 +61,7 @@ For a known task and an explicit new date, the preview shows the old due date in
 
 **Projects and Gantt → Project Gantt** shows all work with the project’s ID. The year-long workshop example has four items from February to December, with two selected for a quarterly KR. Changing a task’s forecast updates both active views. Closed plans have their own snapshots. [Example project](guide.en.md#project-activity)
 
-**Plan projects** shows explicit project membership, selected work counts and projects linked as KR context. You can include a project with no tasks yet. Select an existing task to add it by ID. Removing explicit project membership keeps the work in the plan and preserves separate KR links. Ask Codex to review the plan’s manual edits to reconcile changes made in the browser. [Skill commands](../.agents/skills/brain-plan/references/gantt.md#сводка-и-правки)
+**Plan projects** shows explicit project membership, selected work counts and projects linked as KR context. You can include a project with no tasks yet. Select an existing task to add it by ID. Removing explicit project membership keeps the work in the plan and preserves separate KR links. Ask Codex to review the plan’s manual edits to reconcile changes made in the browser. [Skill commands](../.agents/skills/brain-plan/references/gantt.md#summary-and-feedback-queue)
 
 **+ Work** adds a task or milestone to a project. Agree the project’s own start and due date on its card. **Entire project** fits those dates and the actual span of work, including forecasts beyond the deadline. **Year** shows January to December. The arrows move between years.
 
@@ -85,7 +85,7 @@ On the **Work item** tab, expand **Included work items** to open a task. For a K
 
 **Summary** shows the selected row’s own summary. **History** lists its entries with dates, authors and sources. Expand **Events from nested work items** separately to open a related task.
 
-Plans and plan-specific groups can also have their own summaries and events. Ask Codex to **update the quarter’s objective and KR summaries and histories from the meeting record**. The assistant checks each row’s sources and saves confirmed changes on that row’s card. The result, completed work, next steps, blockers, risks, dates and decisions can be read separately. Edit a summary, add an event or correct an entry in the panel. Closed plans preserve the journals as they stood at closure. [How Codex maintains a row’s journal](../.agents/skills/brain-plan/references/gantt.md#сводки-и-истории-строк-плана)
+Plans and plan-specific groups can also have their own summaries and events. Ask Codex to **update the quarter’s objective and KR summaries and histories from the meeting record**. The assistant checks each row’s sources and saves confirmed changes on that row’s card. The result, completed work, next steps, blockers, risks, dates and decisions can be read separately. Edit a summary, add an event or correct an entry in the panel. Closed plans preserve the journals as they stood at closure. [How Codex maintains a row’s journal](../.agents/skills/brain-plan/references/gantt.md#gantt-row-briefs-and-history)
 
 ### Choose what to display
 
@@ -120,7 +120,7 @@ If access to the original changes, progress readings, acceptance decisions and m
 
 When several messages concern the same task ID, the assistant reviews their results together and records the latest justified estimate. The journal orders same-day results. A second source can corroborate an event without changing progress again. A recorded measurement stands until the next measurement. Silence never resets progress. Estimating ≈0% on an empty row without evidence of a start requires an explicit `allow_zero_without_data: true` boolean setting in the area rules and a dated line on the task’s own project.
 
-For a quarterly review, `plan-readiness ID --review-on YYYY-MM-DD --limit 20` pages through recorded progress across the plan. Add `--candidates` for selected review items. Each gives a reason, such as missing progress, an elapsed forecast or a card event later than the estimate. Review new meeting notes and transcripts separately. [Select work and read its evidence](../.agents/skills/brain-plan/references/readiness-estimates.md#найти-что-изменилось)
+For a quarterly review, `plan-readiness ID --review-on YYYY-MM-DD --limit 20` pages through recorded progress across the plan. Add `--candidates` for selected review items. Each gives a reason, such as missing progress, an elapsed forecast or a card event later than the estimate. Review new meeting notes and transcripts separately. [Select work and read its evidence](../.agents/skills/brain-plan/references/readiness-estimates.md#finding-what-changed)
 
 With **View → Status labels and symbols** enabled, a check mark identifies confirmed completion. ↗ means the forecast is later than the due date or baseline. An exclamation mark appears when the agreed date or forecast has passed without recorded completion. Closed plans compare against their snapshot date.
 
@@ -140,7 +140,7 @@ Expand a KR and its initiatives to see individual work items with their own date
 
 **Metrics** appear below the KR title in the left cell. The timeline shows intervals and deadlines. A KR can have any number of criteria, including none. In the KR details open the criteria and readings. Each metric has a comparison, target, unit and reporting period. Examples include a quarterly count, minimum throughput or maximum response time during a load test, and a yes/no check. Expand a label to inspect the date, evidence and history.
 
-For a monthly ratio, use the same population and calendar month for both counts. For example, at least 60% of all runs must take place entirely through the UI without manual steps in one calendar month. Meeting a target once and maintaining it every month of a quarter are separate rules. A reading before period end is interim. The previous month appears separately. Missing data, zero, a negative answer and a zero denominator are distinct. [Recording measurements](../.agents/skills/brain-plan/references/okr-progress.md#замеры-за-период)
+For a monthly ratio, use the same population and calendar month for both counts. For example, at least 60% of all runs must take place entirely through the UI without manual steps in one calendar month. Meeting a target once and maintaining it every month of a quarter are separate rules. A reading before period end is interim. The previous month appears separately. Missing data, zero, a negative answer and a zero denominator are distinct. [Recording measurements](../.agents/skills/brain-plan/references/okr-progress.md#period-measurements)
 
 ### Result type and deadline
 
@@ -162,7 +162,7 @@ Open **Report** beside Gantt. Opening and refreshing read the plan without writi
 
 **Edit** shows the short briefing above the table and any issue beneath it. The agent updates these two pieces separately, with evidence. To qualify for escalation review, a confirmed unresolved problem must be outside the team’s control, affect an agreed deadline and require a specific external action. Check the impact again after a move. An unchecked state makes no claim about the absence of problems. Manual wording is protected. Nothing is sent automatically. Customer decisions are shown separately using the recorded change and evidence.
 
-Presentation and print hide editing controls. **Save snapshot** stores the complete read-only edition in `Reports/Gantt/`. Earlier editions and wording remain available. Use `gantt-report PLAN --legacy` for previous cells and `--snapshot ID` to open an edition. If you see `gantt.source_unavailable`, check the cited line. When access is withdrawn the application hides restricted content while the local file stays unchanged. [Agent procedure](../.agents/skills/brain-plan/references/gantt.md#помесячный-отчёт)
+Presentation and print hide editing controls. **Save snapshot** stores the complete read-only edition in `Reports/Gantt/`. Earlier editions and wording remain available. Use `gantt-report PLAN --legacy` for previous cells and `--snapshot ID` to open an edition. If you see `gantt.source_unavailable`, check the cited line. When access is withdrawn the application hides restricted content while the local file stays unchanged. [Agent procedure](../.agents/skills/brain-plan/references/gantt.md#monthly-report)
 
 ### Defer a row to the next quarter
 

@@ -1,30 +1,30 @@
-# Серия и её формат
+# Series and Formats
 
-Для команд ниже используй `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json`, если `second-brain` нет в `PATH`. Разреши относительный путь от рабочего каталога. При неоднозначности уточни хранилище. Для разового выпуска достаточно шаблона. Серия объединяет выпуски одной редакционной линии. Выбирай её по ID, даже если рядом есть отчёт с похожим названием.
+Run commands with `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`) with vault-relative paths; clarify the vault only if ambiguous. One-off issues need only a template; a series groups issues of one editorial line (select by ID even if another report has a similar title).
 
-- Создай серию через `report-series-create "Заголовок" --template ID --cadence weekly --start YYYY-MM-DD --request-id КЛЮЧ`.
-- Прочитай серию и список выпусков через `report-series-show SERIES_ID` и `report-list --series SERIES_ID --limit 5`.
+- Create series: `report-series-create "Title" --template ID --cadence weekly --start YYYY-MM-DD --request-id KEY`.
+- Read series and issues: `report-series-show SERIES_ID` and `report-list --series SERIES_ID --limit 5`.
 
-Дата начала задаёт первый день первого периода. Доступны `daily`, `weekly`, `biweekly`, `monthly`, `quarterly`, `yearly`. Очередной выпуск готовят по команде владельца. Календарь серии задаёт период для следующей подготовки.
+Start date sets day 1 of period 1 (`daily`, `weekly`, `biweekly`, `monthly`, `quarterly`, `yearly`). Issues are prepared on owner command; the series calendar determines the next window.
 
-## Папки выпусков
+## Issue Folders
 
-Проверь `collection` в ответе по серии. Новые выпуски с `--series ID` сохраняются в `Reports/Collections/<collection>/`. По умолчанию это `Series-<ID серии>`. Владелец может задать имя папки в поле `collection` шапки Markdown серии в `Settings/Formats/ReportSeries/`, например `TeamDigest`. Предложи уникальное английское имя длиной до 96 символов. Начни с буквы, далее допустимы буквы, цифры, дефис и подчёркивание. После правки перечитай серию. Папка `WeeklyReviews` отведена недельным обзорам закрытых планов.
+Check `collection` in the series response: new `--series ID` issues save into `Reports/Collections/<collection>/` (default `Series-<series_id>`). The owner can set `collection` in the series Markdown frontmatter under `Settings/Formats/ReportSeries/` (e.g., `TeamDigest` — suggest a unique ASCII name <= 96 chars starting with a letter, using letters/digits/`-`/`_`, then re-read the series). `WeeklyReviews` is reserved for closed-plan weekly reviews.
 
-Разовые выпуски без серии сохраняются в `Reports/`. Используй возвращённый `path` и ID выпуска. Изменение папки в настройках серии действует только для новых выпусков. Архивные выпуски и их относительные ссылки требуют отдельного переноса.
+One-off issues without a series save into `Reports/` (use returned `path` and ID). Changing `collection` affects only new issues; archived issues and their relative links require separate migration.
 
-## Готовить по расписанию
+## Scheduled Preparation
 
-Для периодической подготовки используй планировщик клиента. В поручении укажи выбранное хранилище (и путь к программе для CLI), ID серии, часовой пояс, время запуска и ожидаемый результат — черновик для просмотра или сохранённый выпуск. Перед запуском расписания сверь первый период с намерением владельца. Создание серии само по себе задаёт только календарь периодов.
+For recurring runs use the client scheduler, specifying vault path (and CLI path), series ID, timezone, run time, and target state (draft for review vs finalized issue), confirming period 1 against owner intent (creating a series sets the calendar only).
 
-При запуске получи текущую локальную дату в заданном часовом поясе. Вызов `report-series-list --due-on YYYY-MM-DD` возвращает серии, у которых последний день очередного периода наступил или прошёл (если нужны только полностью прошедшие дни, передай вчерашнюю дату). Для одной серии удобнее `report-series-show SERIES_ID` со сравнением `nextEnd` с той же границей. У подготовки к будущей встрече дату разговора укажи отдельно от периода фактуры.
+At runtime get today's local date in the target timezone. `report-series-list --due-on YYYY-MM-DD` returns series whose period end date has arrived or passed (pass yesterday's date if only fully elapsed days count); for one series compare `nextEnd` in `report-series-show SERIES_ID` against the same cutoff. For upcoming meeting prep state the meeting date separately from the evidence window.
 
-Для каждого запрошенного периода пройди подготовку и приёмку выпуска, используя `--request-id` из ID серии и дат. После сохранения перечитай серию или первую страницу списка — сохранённый период уже учтён. После перерыва обработай пропущенные периоды в разрешённом диапазоне. Если готовить нечего, заверши проверку. Если данных недостаточно, укажи, чего именно не хватает, и останови попытку, чтобы повторить её после появления записей.
+Prepare and review each due period using a `--request-id` derived from series ID + dates, then re-read the series or page 1 of issues (after gaps process missed periods within the allowed range; exit cleanly if nothing is due, or report exact missing data and stop to retry once records arrive).
 
-## Создать или уточнить шаблон
+## Create or Refine a Template
 
-Прочитай `report-template-show ID`. Для формата из примера выясни, какие требования владелец закрепил постоянно, а какие детали относились лишь к одному выпуску. Если дана действующая инструкция к формату, сохрани обязательные рубрики, условия их появления, лексику, вложенность, правила чисел и порядок тем. Правила автора — в `guidance`, читателей — в `audience`, заготовку выпуска — в `body`. Проверь, как текст будет выглядеть при вставке в целевой канал.
+Read `report-template-show ID`. From a sample report distinguish permanent format rules from single-issue details; if an active format guide is supplied, preserve required headings, conditional rules, vocabulary, nesting, number formatting, and topic order. Author rules go into `guidance`, readers into `audience`, and skeleton into `body` (checking how it pastes into the delivery channel).
 
-Для нового шаблона передай Markdown на stdin `report-template-save "Название" --audience "Читатели" --guidance "Правила" --body-file - --request-id КЛЮЧ`. Для новой версии существующего шаблона добавь `--id ID --revision REV` из только что прочитанной карточки. Сохрани прежние правила, которых правка не касается. При конфликте перечитай новую версию и перенеси согласованное изменение. Сравнить две редакции можно через `report-template-show ID --version N`, а проверить версию шаблона старого выпуска через `report-show ISSUE_ID --brief`.
+Create via stdin Markdown: `report-template-save "Title" --audience "Readers" --guidance "Rules" --body-file - --request-id KEY`. For a new version of an existing template add `--id ID --revision REV` from a fresh read, preserving unaffected rules (re-read and merge on conflict). Compare versions via `report-template-show ID --version N`; inspect an old issue's template version via `report-show ISSUE_ID --brief`.
 
-Правку формулировки одного текста учитывай в пределах этого выпуска. Если владелец изменил правило для будущих выпусков, сохрани новую версию шаблона. Если исправил исходный факт, найди первоисточник и внеси правку через соответствующий навык карточки или планирования.
+Apply single-issue wording tweaks only to that issue; save a new template version when the owner changes future rules; fix underlying facts in their primary records via the record or planning skill.

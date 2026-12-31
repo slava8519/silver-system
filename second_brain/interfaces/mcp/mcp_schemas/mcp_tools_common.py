@@ -73,6 +73,12 @@ SERVER_INSTRUCTIONS = (
     "To open or restart the local Web UI in the system browser, call "
     "open_web(open_browser=true) or open_web(restart=true, open_browser=true) "
     "instead of shell commands or an embedded webview browser. "
+    "For context-limited or local models, use context_bundle for a privacy-filtered, byte-budgeted "
+    "handoff (with optional votes/selection_revision) and use record_get(compact=true, max_chars=...) "
+    "or section/line slicing instead of unbounded full-card dumps. Use personalization_read "
+    "(context_candidates, context_resolve, context_verify) for local situational skills; never pass "
+    "situational skill texts/conditions to external Gateway sessions. Keep the prompt prefix stable "
+    "(system -> sorted tools -> selected skills -> handoff -> log) for KV-cache reuse. "
     "If second-brain Python code was updated on disk, tell the user to restart "
     "the MCP server in the client so new modules are loaded."
 )
@@ -97,6 +103,7 @@ DESTRUCTIVE_ANNOTATIONS: dict[str, bool] = {
 }
 TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "vault_overview": READ_ONLY_ANNOTATIONS,
+    "context_bundle": READ_ONLY_ANNOTATIONS,
     "vault_search": READ_ONLY_ANNOTATIONS,
     "read_lines": READ_ONLY_ANNOTATIONS,
     "record_get": READ_ONLY_ANNOTATIONS,

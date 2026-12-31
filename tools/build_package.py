@@ -4,46 +4,33 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
-import posixpath
-import re
 import stat
 from tempfile import NamedTemporaryFile
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from types import ModuleType
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The release inventory also works in a downloaded source ZIP, without Git.
-# Add new public skill files here; drafts in the same directories stay out of releases.
-SKILLS = {
-    "brain-analyze": "references/incident.md",
-    "brain-ask": "references/evidence.md",
-    "brain-chat-intake": "",
-    "brain-environment": """
-        references/clients.md references/context.md references/profile.md
-        scripts/environment.py scripts/client_config.py scripts/client_adapters.py
-        scripts/recovery.py scripts/catalog.py
-    """,
-    "brain-gateway": "references/rules.md",
-    "brain-intake": "references/queue.md",
-    "brain-overview": "references/overview.md",
-    "brain-person": "references/teams.md references/org-structure.md",
-    "brain-personalize": "references/context-skills.md",
-    "brain-plan": """
-        references/cycles.md references/dependencies.md references/gantt.md references/okr-progress.md
-        references/okr.md references/plans.md references/readiness-estimates.md references/schedule.md
-    """,
-    "brain-record": "references/projects.md references/environment.md",
-    "brain-report": "references/formats.md references/review.md",
-    "brain-start": "",
-    "brain-update": "scripts/compare.py",
-    "brain-vault": "",
-    "brain-weekly-review": "",
-}
+
+def _load_skills_manifest() -> ModuleType:
+    manifest_path = ROOT / "second_brain/vault/skills_manifest.py"
+    spec = importlib.util.spec_from_file_location("_second_brain_skills_manifest", manifest_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Не удалось загрузить манифест навыков: {manifest_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_MANIFEST = _load_skills_manifest()
+SKILLS_INVENTORY: dict[str, tuple[str, ...]] = _MANIFEST.SKILLS_INVENTORY
+inventory = _MANIFEST.skill_inventory
+installed_markdown = _MANIFEST.rewrite_skill_markdown
 QUICK_START = """# Установка навыков и стартового хранилища «Второго мозга»
 
 This archive installs the vault skills and starter pages. Extract the whole ZIP, open a terminal
@@ -84,16 +71,6 @@ Gateway нужен только для внешних MCP. Для них исп�
 """
 
 
-def inventory() -> dict[str, str]:
-    """Map each source skill file to its canonical installed location in a vault."""
-    result = {}
-    for skill, extra in SKILLS.items():
-        for name in ["SKILL.md", *extra.split()]:
-            source = posixpath.join(".agents/skills", skill, name)
-            result[source] = source
-    return result
-
-
 def source_bytes(root: Path, name: str) -> bytes:
     path = root
     for part in PurePosixPath(name).parts:
@@ -106,58 +83,9 @@ def source_bytes(root: Path, name: str) -> bytes:
     return path.read_bytes()
 
 
-# Inline links as used in the shipped Markdown. Leave fenced examples and quoted
-# snippets intact so users can copy the original commands or Markdown syntax.
-INLINE = re.compile(r"`+[^`\n]*`+|\[(?P<label>[^\]\n]+)\]\((?P<url><[^>\n]+>|[^()\s]+)\)")
-FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-
-
-def installed_markdown(data: bytes, source: str, locations: dict[str, str]) -> bytes:
-    def rewrite(match: re.Match[str]) -> str:
-        target = match.group("url")
-        if not target:
-            return match[0]
-        parts = urlsplit(target.strip("<>"))
-        if not parts.path or parts.scheme or parts.netloc or parts.path.startswith("/"):
-            return match[0]
-        relative = unquote(parts.path)
-        original = posixpath.normpath(posixpath.join(posixpath.dirname(source), relative))
-        if original in ("README.md", "ROADMAP.md") or original.split("/")[0] == "docs":
-            return f"{match['label']} (в документации пакета, `{original}`)"
-        if original == "AGENTS.md" or original.split("/")[0] in ("tests", "tools"):
-            return f"{match['label']} (в исходниках, `{original}`)"
-        if original not in locations:
-            raise ValueError(f"{source}: ссылка ведёт за пределы поставки: {target}")
-        moved = posixpath.relpath(locations[original], posixpath.dirname(locations[source]))
-        if relative.endswith("/"):
-            moved += "/"
-        if moved == relative:
-            return match[0]
-        url = urlunsplit(("", "", quote(moved), parts.query, parts.fragment))
-        return f"[{match['label']}]({url})"
-
-    lines = []
-    fence = None
-    for line in data.decode("utf-8").splitlines(keepends=True):
-        marker = FENCE.match(line)
-        if marker and fence is None:
-            fence = marker[1]
-        elif fence:
-            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
-                fence = None
-        else:
-            line = INLINE.sub(rewrite, line)
-        lines.append(line)
-    return "".join(lines).encode("utf-8")
-
-
 def build_package(root: Path, output: Path) -> None:
     sources = inventory()
-    locations = dict(sources)
-    for source, dest in sources.items():
-        for original, installed in zip(PurePosixPath(source).parents, PurePosixPath(dest).parents):
-            if str(original) != ".":
-                locations[str(original)] = str(installed)
+    locations = _MANIFEST.skill_locations(sources)
 
     archive = {"install.py": source_bytes(root, "tools/install.py"), "START-HERE.md": QUICK_START.encode()}
     archive["vault_starter.py"] = source_bytes(root, "second_brain/vault/vault_starter.py")

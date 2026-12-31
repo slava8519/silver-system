@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
-import sys
 from typing import Any, cast
 
 from ...vault import api as vault_api
+from .stdin_json import read_stdin_json_object
 
-_MAX_STDIN_BYTES = 65536
 _ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1")
 _SCOPE_CHOICES = ("vault", "direction", "project")
 _STATUS_CHOICES = ("active", "proposed", "archived", "all")
@@ -80,50 +78,6 @@ _SCOPE_HINT = (
 )
 
 
-def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("invalid_fields")
-        out[key] = value
-    return out
-
-
-def _reject_non_finite(_token: str) -> Any:
-    raise ValueError("invalid_fields")
-
-
-def _read_stdin_json_object() -> dict[str, Any]:
-    buffer = getattr(sys.stdin, "buffer", None)
-    if buffer is not None:
-        raw = buffer.read(_MAX_STDIN_BYTES + 1)
-        if not isinstance(raw, (bytes, bytearray)):
-            raise ValueError("invalid_fields")
-        raw_bytes = bytes(raw)
-    else:
-        raw_text = sys.stdin.read(_MAX_STDIN_BYTES + 1)
-        if not isinstance(raw_text, str):
-            raise ValueError("invalid_fields")
-        raw_bytes = raw_text.encode("utf-8")
-    if len(raw_bytes) > _MAX_STDIN_BYTES:
-        raise ValueError("payload_too_large")
-    try:
-        text = raw_bytes.decode("utf-8", errors="strict")
-    except UnicodeDecodeError:
-        raise ValueError("invalid_fields") from None
-    try:
-        parsed = json.loads(
-            text,
-            object_pairs_hook=_no_duplicate_pairs,
-            parse_constant=_reject_non_finite,
-        )
-    except ValueError:
-        raise ValueError("invalid_fields") from None
-    if not isinstance(parsed, dict):
-        raise ValueError("invalid_fields")
-    return parsed
-
-
 def _call_vault_glossary(fn_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
     fn = getattr(vault_api, fn_name)
     return cast("dict[str, Any]", fn(*args, **kwargs))
@@ -138,7 +92,7 @@ def _lookup_payload(args: argparse.Namespace) -> dict[str, Any]:
     if use_stdin:
         if terms or direction_id is not None or project_id is not None or include_proposed:
             raise ValueError("invalid_fields")
-        return _read_stdin_json_object()
+        return read_stdin_json_object()
     if not terms:
         raise ValueError("invalid_fields")
     payload: dict[str, Any] = {"terms": list(terms)}
@@ -289,14 +243,14 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         if action == "preview":
             if not getattr(args, "stdin", False):
                 raise ValueError("invalid_fields")
-            return _call_vault_glossary("glossary_preview", root, _read_stdin_json_object())
+            return _call_vault_glossary("glossary_preview", root, read_stdin_json_object())
         if action == "propose":
             if not getattr(args, "stdin", False):
                 raise ValueError("invalid_fields")
-            return _call_vault_glossary("glossary_propose", root, _read_stdin_json_object(), channel="cli")
+            return _call_vault_glossary("glossary_propose", root, read_stdin_json_object(), channel="cli")
         if action == "receipt":
             if getattr(args, "stdin", False):
-                data = _read_stdin_json_object()
+                data = read_stdin_json_object()
             elif getattr(args, "request_id", None) is not None:
                 data = {"audience": "owner", "requestId": args.request_id}
             else:

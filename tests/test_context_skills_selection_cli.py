@@ -500,10 +500,12 @@ class ContextSkillsSelectionCLITests(unittest.TestCase):
             init_res = server.handle_message(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
             tools_res = server.handle_message(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}))
             tool_names = [t["name"] for t in tools_res["result"]["tools"]]  # type: ignore[index]
-            self.assertFalse(any("context" in name for name in tool_names))
+            self.assertEqual([name for name in tool_names if "context" in name], ["context_bundle"])
             ov_res = server.call_tool("vault_overview", {})
             rg_res = server.call_tool("record_get", {"id": fx["ids"]["P"]})
             vs_res = server.call_tool("vault_search", {"query": CANARY_BODY})
+            cb_res = server.call_tool("context_bundle", {"target": fx["targets"]["P"], "operation": "analyze"})
+            self.assertNotIn(CANARY_BODY, json.dumps(cb_res, ensure_ascii=False))
             for blob in (init_res, tools_res, ov_res, rg_res, vs_res):
                 text = json.dumps(blob, ensure_ascii=False)
                 for canary in (CANARY_TITLE, CANARY_BODY, CANARY_COND, CANARY_GROUP):

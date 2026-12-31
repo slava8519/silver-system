@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..core import storage
@@ -178,6 +179,10 @@ def preview_target_titles(
     _collect_mapping_targets(payload.get("binding"), targets)
     if isinstance(payload.get("change"), Mapping):
         _collect_mapping_targets(payload["change"].get("binding"), targets)
+    if isinstance(payload.get("items"), Sequence) and not isinstance(payload.get("items"), (str, bytes)):
+        for entry in payload["items"]:
+            if isinstance(entry, Mapping):
+                _collect_mapping_targets(entry.get("binding"), targets)
     before = preview_data.get("before")
     if isinstance(before, Mapping):
         _collect_mapping_targets(before.get("record"), targets)
@@ -304,6 +309,250 @@ def resolve_action_scopes(
                 if sub == "save_skill" and need_target_fp and isinstance(raw_ed.get("skill"), Mapping) and isinstance(raw_ed["skill"].get("id"), str):
                     return None, skill_targets_verification_digest(session, book, raw_ed["skill"]["id"])
         return None, None
+    if action == "save_pack":
+        items = payload.get("items")
+        if (
+            not isinstance(items, Sequence)
+            or isinstance(items, (str, bytes))
+            or not (1 <= len(items) <= personalization_api.MAX_PACK_ITEMS)
+        ):
+            raise ValueError("invalid_fields")
+        fps: list[str] = []
+        first_scope_fp: str | None = None
+        for entry in items:
+            if not isinstance(entry, Mapping):
+                raise ValueError("invalid_fields")
+            raw_bd = entry.get("binding")
+            if not isinstance(raw_bd, Mapping) or "target" not in raw_bd:
+                raise ValueError("invalid_fields")
+            res = resolve_target(session, raw_bd["target"])
+            if first_scope_fp is None:
+                first_scope_fp = str(res["scopeFingerprint"])
+            fps.append(target_verification_digest(session, raw_bd["target"]))
+        verified_fp = fps[0] if len(set(fps)) == 1 else _sha256_json(["context-pack-targets-v1", fps])
+        return first_scope_fp, verified_fp
     if need_target_fp and action in ("fork", "pause", "resume", "revoke"):
         return None, _record_target_fp(session, book, payload.get("id"), allow_broken=(action == "revoke"), skill_allowed=(action != "fork"))
     return None, None
+
+
+def _pack_target_from_args(
+    *,
+    target_kind: str,
+    target_id: str | None = None,
+    source_key: str | None = None,
+    template_version: int | None = None,
+) -> dict[str, Any]:
+    raw: dict[str, Any] = {"kind": target_kind}
+    if target_id is not None:
+        raw["id"] = target_id.strip() if isinstance(target_id, str) else target_id
+    if source_key is not None:
+        raw["sourceKey"] = source_key.strip() if isinstance(source_key, str) else source_key
+    if template_version is not None:
+        raw["version"] = template_version
+    return personalization_api.validate_target_shape(raw)
+
+
+def _pack_target_titles(directions: Sequence[Mapping[str, Any]], projects: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    titles: dict[str, str] = {}
+    for kind, rows in (("direction", directions), ("project", projects)):
+        for row in rows:
+            key = target_key({"kind": kind, "id": row.get("id")})
+            title = row.get("title")
+            if key is not None and isinstance(title, str):
+                titles[key] = title
+    return titles
+
+
+def _prepare_pack_request(
+    vault_root: Path,
+    selected: Sequence[Mapping[str, Any]],
+    *,
+    target_kind: str,
+    target_id: str | None,
+    source_key: str | None,
+    template_version: int | None,
+    coverage: str,
+    now: str | None,
+) -> tuple[
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    list[dict[str, Any]] | None,
+    context_targets.TargetResolverSession | None,
+    personalization_api.ContextBook | None,
+]:
+    try:
+        target = _pack_target_from_args(
+            target_kind=target_kind, target_id=target_id, source_key=source_key, template_version=template_version,
+        )
+        changes = personalization_api.build_starter_pack_changes(selected, target=target, coverage=coverage)
+    except ValueError as exc:
+        if str(exc) == "invalid_scope":
+            return {"status": "invalid_scope"}, None, None, None, None
+        raise
+    ctrl = personalization_api.read_context_control_status(vault_root, use_lock=False)
+    if ctrl.get("status") in ("damaged", "incompatible"):
+        raise ValueError(str(ctrl["status"]))
+    if not ctrl.get("enabled", False) or not ctrl.get("proposals", False):
+        return {"status": "disabled"}, None, None, None, None
+    session = context_targets.TargetResolverSession(vault_root)
+    try:
+        resolve_target(session, target)
+    except context_targets.ContextScopeError:
+        return {"status": "invalid_scope"}, None, None, None, None
+    book = personalization_api.load_context_book(
+        vault_root, now=now, scope_checker=session.scope_checker(), require_scopes=True, use_lock=False,
+    )
+    return None, target, changes, session, book
+
+
+def context_starter_packs(root: str | Path, *, language: str | None = None) -> dict[str, Any]:
+    """Return starter packs catalog with current vault targets and context control state."""
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        lang = language if language is not None else storage.vault_language(vault_root)
+        if lang not in personalization_api.STARTER_PACK_LANGUAGES:
+            raise ValueError("invalid_fields")
+        ctrl = personalization_api.read_context_control_status(vault_root, use_lock=False)
+        status = ctrl.get("status")
+        if status in ("damaged", "incompatible"):
+            raise ValueError(str(status))
+        session = context_targets.TargetResolverSession(vault_root)
+        book = personalization_api.load_context_book(
+            vault_root, scope_checker=session.scope_checker(), require_scopes=False, use_lock=False,
+        )
+        if book.fatal:
+            raise ValueError("damaged")
+        directions, projects = personalization_api.list_vault_scopes(vault_root)
+        catalog = personalization_api.starter_packs_catalog(language=lang)
+        return {
+            **catalog,
+            "enabled": bool(book.control["enabled"]),
+            "proposals": bool(book.control["proposals"]),
+            "revision": book.revision(),
+            "maxOpenProposals": personalization_api.MAX_OPEN_PROPOSALS,
+            "directions": directions,
+            "projects": projects,
+            "targetTitles": _pack_target_titles(directions, projects),
+        }
+
+
+def context_packs_preview(
+    root: str | Path,
+    *,
+    target_kind: str,
+    target_id: str | None = None,
+    source_key: str | None = None,
+    template_version: int | None = None,
+    coverage: str = "subtree",
+    pack_id: str | None = None,
+    skill_ids: Sequence[str] | None = None,
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Preview starter pack bindings and proposal queue capacity without writing files."""
+    selected = personalization_api.get_starter_pack_skills(pack_id=pack_id, skill_ids=skill_ids)
+    vault_root = Path(root).expanduser().resolve()
+    with storage.vault_lock(vault_root, write=False):
+        early, target, changes, session, book = _prepare_pack_request(
+            vault_root,
+            selected,
+            target_kind=target_kind,
+            target_id=target_id,
+            source_key=source_key,
+            template_version=template_version,
+            coverage=coverage,
+            now=now,
+        )
+        if early is not None:
+            return early
+        assert target is not None and changes is not None and session is not None and book is not None
+        plan = personalization_api.plan_pack_proposals(book, changes, scope_resolver=session.scope_checker())
+        if plan.get("status") != "preview":
+            return plan
+        bindings: list[dict[str, Any]] = []
+        skills_out: list[dict[str, Any]] = []
+        for sk, p_row in zip(selected, plan["items"]):
+            bd = p_row["change"]["binding"]
+            already = bool(p_row["alreadyProposed"])
+            skills_out.append({
+                "id": sk["id"],
+                "packId": sk["packId"],
+                "title": sk["title"],
+                "group": sk["group"],
+                "operations": sk["operations"],
+                "condition": sk["condition"],
+                "bodyBytes": sk["bodyBytes"],
+                "alreadyProposed": already,
+            })
+            bindings.append({"skillId": sk["id"], "title": sk["title"], **bd, "alreadyProposed": already})
+        return {
+            "status": "preview",
+            "target": target,
+            "coverage": coverage,
+            "skills": skills_out,
+            "bindings": bindings,
+            "needed": plan["needed"],
+            "requestedCount": len(selected),
+            "openProposals": plan["openProposals"],
+            "maxOpenProposals": plan["maxOpenProposals"],
+            "fitsQueue": plan["fitsQueue"],
+            "webUiHint": personalization_api.CONTEXT_WEB_SECTION_HASH,
+        }
+
+
+def context_packs_propose(
+    root: str | Path,
+    *,
+    target_kind: str,
+    target_id: str | None = None,
+    source_key: str | None = None,
+    template_version: int | None = None,
+    coverage: str = "subtree",
+    pack_id: str | None = None,
+    skill_ids: Sequence[str] | None = None,
+    channel: str = "cli",
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Atomically propose starter pack skills into Proposals/ (fails with queue_full before writing any file)."""
+    selected = personalization_api.get_starter_pack_skills(pack_id=pack_id, skill_ids=skill_ids)
+    vault_root = Path(root).expanduser().resolve()
+    with storage.write_lock(vault_root):
+        early, target, changes, session, book = _prepare_pack_request(
+            vault_root,
+            selected,
+            target_kind=target_kind,
+            target_id=target_id,
+            source_key=source_key,
+            template_version=template_version,
+            coverage=coverage,
+            now=now,
+        )
+        if early is not None:
+            return early
+        assert target is not None and changes is not None and session is not None and book is not None
+        res = personalization_api.propose_pack_changes(
+            book, changes, scope_resolver=session.scope_checker(), channel=channel,
+        )
+        if res.get("status") != "proposed":
+            return res
+        book.publish()
+        proposed_rows = [
+            {
+                "skillId": sk["id"],
+                "title": sk["title"],
+                "proposalId": prop["proposalId"],
+                "requestId": prop["requestId"],
+                "revision": prop["revision"],
+            }
+            for sk, prop in zip(selected, res["items"])
+        ]
+        return {
+            "status": "proposed",
+            "target": target,
+            "coverage": coverage,
+            "proposed": proposed_rows,
+            "createdCount": res["createdCount"],
+            "openProposals": res["openProposals"],
+            "maxOpenProposals": res["maxOpenProposals"],
+            "webUiHint": personalization_api.CONTEXT_WEB_SECTION_HASH,
+        }

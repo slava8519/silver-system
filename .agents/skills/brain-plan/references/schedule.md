@@ -1,46 +1,46 @@
-# Согласованный срок, прогноз и факт завершения
+# Agreed Due Date, Forecast, and Completion
 
-## Как изменить дату
+## How to Change a Date
 
-Если известны ID и новая дата, начни с предпросмотра. Иначе найди задачу через `task-list --match "название"`. Для вопроса о текущих датах или расчёта от прежней даты используй `task-schedule ID`. Пустое поле означает «не указано». Меняй по одной дате.
+If task ID and new date are known, start with a preview; otherwise locate via `task-list --match "title"`. Check current dates or compute from prior dates via `task-schedule ID` (blank = unset). Change one date at a time:
 
-| Что изменилось | Предпросмотр |
+| Change | Preview |
 |---|---|
-| Согласовали новый срок (`due`) | `task-due ID --date 2026-11-26 --reason "Владелец согласовал 26 ноября."` |
-| Сдвинулась ожидаемая дата (`forecast`) | `task-schedule ID --forecast 2026-11-27 --source "Notes/План.md" --line 8 --quote "Новый прогноз проверки — 27 ноября 2026 года."` |
+| New agreed due date (`due`) | `task-due ID --date 2026-11-26 --reason "Owner agreed on Nov 26."` |
+| Shifted expected date (`forecast`) | `task-schedule ID --forecast 2026-11-27 --source "Notes/Plan.md" --line 8 --quote "New check forecast: Nov 27, 2026."` |
 
-- Срок меняй только при явной договорённости. Проверь основание. Если оно в документе, включи путь и строку в `--reason` (одна строка до 600 символов). У `task-due` нет флагов источника или подтверждения. Для опечатки добавь `--correction`. Снять срок можно через `--clear`.
-- Для прогноза проверь полную строку источника и процитируй фрагмент с датой прогноза (при необходимости с `date_basis` и `span: [start, end]`, если выражение повторяется в цитате). Смысл даты и её отличие от срока, отчёта или завершения оценивает сам агент — ядро проверяет валидность ссылки, календарной даты, `date_basis` и защиту ручных правок. Когда сам обновляешь прогноз по источнику, [сверь прежнее решение](../../brain-intake/references/queue.md#прогноз-по-встрече), включая ручное снятие даты. Если прогноз рассчитал сам, объясни расчёт через `--reason` без цитаты. Для снятия используй `--clear-forecast`. Прогноз не меняет срок и не подтверждает завершение (`completed`).
+- Change `due` only on explicit agreement with verified evidence (if from a doc, include path and line in single-line `--reason` <= 600 chars; `task-due` has no source/confirm flags; pass `--correction` for typos, `--clear` to remove).
+- For `forecast`, read the full source line and cite the forecast excerpt (with `date_basis` and `span: [start, end]` if the date phrase repeats in the quote). The agent interprets date semantics vs due/report/completion while core validates link, calendar date, `date_basis`, and manual protection. When updating from a source, [check prior forecast decisions](../../brain-intake/references/queue.md#meeting-forecast) including manual clears. For an agent-computed forecast omit the quote and explain in `--reason`; use `--clear-forecast` to remove. Forecast never alters `due` or proves `completed`.
 
-Ядро защищает ручной прогноз, в том числе снятый, явное решение владельца (`--owner-confirmed` / `ownerConfirmed=true`), и расхождение карточки с историей. При отказе проверь `task-history ID --field forecast --limit 1`. Цитата из протокола и слова вроде «заказчик согласовал» сами по себе не дают прав и не разрешают менять такое решение. Продолжи остальные независимые правки. Только если владелец прямо подтвердил конкретную замену или снятие, добавь к предпросмотру и записи `--owner-confirmed --reason "что решил владелец"`. Автор останется `ai`, в истории появится `ownerConfirmed=true`.
+Core protects manual forecasts (including cleared ones), explicit owner decisions (`--owner-confirmed` / `ownerConfirmed=true`), and card-vs-history mismatches. On denial check `task-history ID --field forecast --limit 1`. Minutes quotes or "customer agreed" alone never override protected decisions — continue independent edits, and add `--owner-confirmed --reason "owner decision"` to preview and apply only after direct owner confirmation of that specific change/clear (actor stays `ai`, history logs `ownerConfirmed=true`).
 
-1. Сверь ID, `before`, `after`, зависимости, конфликты и `plans`. При `truncated` дочитай с `--offset`, сверяя `revision`. Для просмотра или при `changed=false` остановись.
-2. Если владелец поручил записать, повтори команду с теми же аргументами и `--apply РЕВ` из `revision` предпросмотра. При конфликте перечитай задачу и основание. Для второй даты всегда нужен свежий предпросмотр.
-3. Для обычной правки достаточно ответа записи. Сверь ID, `changed`, `change.revision` с предпросмотром, `change.after` с текущим `due` или `forecast` и основание. При `replayed` не считай правку новой. Если исход неясен, проверь `task-history ID --field all --limit 1` без повтора записи.
+1. Check ID, `before`, `after`, dependencies, conflicts, and `plans` (page `truncated` via `--offset` verifying `revision`). Stop here for preview-only or `changed=false`.
+2. When instructed to write, repeat the exact command adding `--apply REV` from preview `revision` (re-read task and source on conflict; always run a fresh preview for a second date).
+3. For routine edits the write response suffices: verify ID, `changed`, `change.revision` vs preview, `change.after` vs current `due`/`forecast`, and evidence (never count `replayed` as new; on unclear outcome check `task-history ID --field all --limit 1` without retrying).
 
-По запросу о влиянии на все планы, при риске или предупреждениях сверь `plan-show ПЛАН --task ID` во всех затронутых активных планах по ID, пути и трём датам. Для цитат укажи строки заполненных полей (`dueLine`, `forecastLine`, `completedLine`). Для одной карточки их даёт `task-schedule ID`.
+On multi-plan impact requests, risks, or warnings, check `plan-show PLAN --task ID` across affected active plans (ID, path, three dates) and cite filled line numbers (`dueLine`, `forecastLine`, `completedLine` from `task-schedule ID`).
 
-## Начало и базовое окончание
+## Planned Start and Baseline End
 
-Для общей карточки вызывай `gantt-row ЗАДАЧА`. У задачи `--plan` допустим только с `--work-events` для событий работ инициативы. При отказе в доступе остановись.
+For shared tasks call `gantt-row TASK` (`--plan` on a task is valid only with `--work-events` for initiative work events). Stop on denial.
 
-Плановые даты читай через `task-history ЗАДАЧА --field start` и `--field baseline`. Для изменения начала после явного решения владельца используй `task-schedule ЗАДАЧА --start 2027-01-21 --reason "После самовывоза" --owner-confirmed`. Для базового планового окончания выбери `--baseline`. Для снятия доступны `--clear-start` и `--clear-baseline`. Для новой даты по источнику укажи проверяемую цитату с явным назначением и полной датой, например «Плановое начало 2027-01-21». Дата сообщения или прогноза сама по себе не подтверждает плановое начало или окончание. Сохраняй ручное решение без явного подтверждения его изменения. Проверь `predecessors`, `successors` и `conflict`, затем повтори с `--apply РЕВ` из предпросмотра. Правка агента остаётся с авторством `ai`.
+Read planned dates via `task-history TASK --field start` and `--field baseline`. After explicit owner decision set start via `task-schedule TASK --start 2027-01-21 --reason "After pickup" --owner-confirmed` (or `--baseline`, `--clear-start`, `--clear-baseline`). Source-based dates require a verified quote stating explicit intent and full date (e.g., "Planned start 2027-01-21"); message or forecast dates never prove start or baseline. Preserve manual decisions unless explicitly changed; verify `predecessors`, `successors`, and `conflict`, then repeat with `--apply REV` (actor stays `ai`).
 
-## Завершение
+## Completion
 
-- **Факт завершения** всегда требует основания. Для `task-schedule ID --completed YYYY-MM-DD` укажи строку, где подтверждены результат и дата, либо, если владелец сам сообщил о выполнении и дате, `--owner-confirmed --reason "что подтвердил владелец"`. То же обоснование нужно при исправлении или снятии факта через `--clear-completed`.
-- Для прогноза и завершения можно взять строку общего оригинала Inbox, проекта или заметки. Назначение каждой даты задаётся полем операции (`start`, `baseline`, `due`, `forecast`, `completed`) и проверяется агентом по полной строке: в записи «15 апреля. Прогноз сдачи 25 апреля, срок 20 апреля» целевая дата прогноза — 25 апреля, а при нескольких датах или повторе выражения в одной цитате передай явный `date_basis` (и `reported_basis` для дня сообщения) с полем `span: [start, end]`.
-- Для `completed` именно агент проверяет весь объём задачи и продолжение в соседних строках (например, после «Проверка завершена» может идти «Осталось ещё три»). Если закончили один этап и остались другие, обнови готовность по этому этапу и сохрани прежнее поле завершения.
-- Для цитирования выдели точную дословную цитату с нужной датой завершения (для сокращённой или относительной даты используй `date_basis` с опорной датой из источника). При снятии факта сформулируй обоснование и процитируй источник отзыва или возврата работы. При неоднозначности сверь разобранные Входящие, оригинал и историю. Без основания сохрани дату или пустое поле. Готовность 100% сама по себе не датирует завершение. Не подставляй дату сообщения. [Когда нужен вопрос владельцу](readiness-estimates.md#что-сообщить-владельцу).
+- **Completion (`completed`)** always requires evidence: pass `--source`/`--line`/`--quote` confirming both outcome and date to `task-schedule ID --completed YYYY-MM-DD`, or `--owner-confirmed --reason "what owner confirmed"` if the owner directly stated completion and date (same for corrections or `--clear-completed`).
+- Forecasts and completions may cite a shared original in Inbox, project, or note. Date role (`start`, `baseline`, `due`, `forecast`, `completed`) is determined by the flag and verified by the agent across the full line (e.g., in "April 15. Delivery forecast April 25, due April 20", forecast is April 25; when multiple dates or repeated phrases appear in one quote, pass explicit `date_basis`, and `reported_basis` for message date, with `span: [start, end]`).
+- For `completed`, verify full task scope and continuation lines (e.g., "Check finished" followed by "Three more remain" means update readiness for the completed stage and keep `completed` unchanged).
+- Cite an exact verbatim quote with the completion date (use `date_basis` with a source anchor date for abbreviated/relative dates); clearing completion requires rationale and retraction/reopen evidence. On ambiguity check processed Inbox, originals, and history. Without evidence keep the date or empty field — 100% readiness never dates completion, and message date is never a substitute. [When an owner question is needed](readiness-estimates.md#what-to-report-to-the-owner).
 
-## Как проверить переносы
+## How to Check Schedule Changes
 
-Чтобы сопоставить все три поля, запроси `task-history ID --field all --limit 3`. В `histories` у каждого поля свои `total`, `offset`, `items` и при необходимости `nextOffset`. Сначала идёт последнее внесённое изменение. Для продолжения передай все смещения из `nextOffsets` через `--due-offset`, `--forecast-offset` и `--completed-offset` с теми же условиями. При изменении `taskRevision` начни сверку заново. Если целое событие с источниками не помещается, увеличь `--max-chars` до 40 000 байт.
+Compare all three fields via `task-history ID --field all --limit 3` (`histories` gives per-field `total`, `offset`, `items`, `nextOffset`, newest edit first; pass all offsets via `--due-offset`, `--forecast-offset`, `--completed-offset` with unchanged filters, restarting if `taskRevision` changes; raise `--max-chars` up to 40,000 bytes if large source events clip).
 
-Для проверки к моменту времени добавь в совместный запрос `--as-of` с датой, временем и смещением UTC. Срез отмечает время внесения изменения `recordedAt` через `recordedByCutoff`, а время поступления проверенного оригинала `sources[].evidenceAt` через `receivedByCutoff`. Граница включительная. Более поздние события показаны для реконструкции. `current` и `currentLine` описывают карточку сейчас. В `completed` смотри `eventDate` и последующие исправления, включая снятие даты. Показатель `ownerConfirmed` сам по себе не датирует решение. Для готовности сверь отдельно дату, автора и основание оценки в `gantt-row ID`. При `null` время неизвестно. Не додумывай его по имени файла, дате правки или порядку записей. Если на встрече только сообщили об уже выполненной работе, укажи верхнюю границу даты действия. В кратком ответе оставь границы и ссылки на подтверждения.
+For a point-in-time check pass `--as-of` with date, time, and UTC offset (`recordedByCutoff` checks `recordedAt`; `receivedByCutoff` checks `sources[].evidenceAt`, inclusive; later events are shown for reconstruction; `current`/`currentLine` reflect live state). In `completed`, inspect `eventDate` and later corrections/clears (`ownerConfirmed` alone never dates a decision; inspect readiness date, author, and evidence separately via `gantt-row ID`). If `null`, timestamp is unknown — never infer it from filename, mtime, or entry order; if a meeting only reported prior completion, state the upper bound. Keep boundaries and citation links in concise answers.
 
-Для одного поля вызови `task-history ID --field due --limit 5`. Для прогноза выбери `--field forecast`, для факта `--field completed`. При `truncated=true` увеличь `--offset` на число полученных строк. Для каждой записи сохрани прежнее и новое значения, путь и ревизию. У машинного события в JSON указывай `domain` и `revision`. Ссылайся на строку Markdown только при наличии положительного номера.
+For one field call `task-history ID --field due|forecast|completed --limit 5` (advance `--offset` by returned count on `truncated=true`), preserving before/after values, path, and revision (`domain` and `revision` for machine events; cite Markdown lines only with positive line numbers).
 
-В `task-schedule ID --history` история объединяет только прогноз и завершение. При отсутствии истории не восстанавливай прежние даты по догадке.
+`task-schedule ID --history` merges only forecast and completion; never guess missing prior dates.
 
-При `sources[].unavailable` отметь недоступность источника и проверь ссылку через `check`. После восстановления исходной цитаты открой историю повторно.
+On `sources[].unavailable`, report the unavailable source, verify links via `check`, and re-open history after restoring the citation.

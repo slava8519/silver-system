@@ -33,7 +33,7 @@ class PackageBuildTests(unittest.TestCase):
                     subprocess.run([sys.executable, str(package / "install.py"), str(target), "--lang", language],
                                    cwd=root, check=True, capture_output=True)
                     vault = storage.initialize(root / ("core-" + language), language=language)
-                    self.assertEqual(install_skills(vault, language=language)["skillsCount"], 16)
+                    self.assertEqual(install_skills(vault, language=language)["skillsCount"], 18)
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((vault / name).read_bytes(), (target / name).read_bytes())
                     instructions = (vault / "AGENTS.md").read_text(encoding="utf-8")
@@ -56,7 +56,7 @@ class PackageBuildTests(unittest.TestCase):
                         text = skill.read_text(encoding="utf-8")
                         self.assertIn("second-brain --vault", text, skill)
                         if skill.parent.name == "brain-gateway":
-                            self.assertIn("только для чтения внешних", text)
+                            self.assertIn("only for reading external sources", text)
                         for doc in skill.parent.rglob("*.md"):
                             self.assertNotRegex(
                                 doc.read_text(encoding="utf-8"),
@@ -200,7 +200,7 @@ class PackageBuildTests(unittest.TestCase):
         self.assertEqual(install.ENGLISH_START_PAGES, storage.ENGLISH_START_PAGES)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
-            for source in [*build_package.inventory(), "tools/install.py", "second_brain/vault/vault_starter.py", "tools/build_package.py"]:
+            for source in [*build_package.inventory(), "tools/install.py", "second_brain/vault/vault_starter.py", "second_brain/vault/skills_manifest.py", "tools/build_package.py"]:
                 target = root / source
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / source, target)
@@ -277,10 +277,10 @@ class PackageBuildTests(unittest.TestCase):
                         with self.subTest(document=dest, link=url):
                             self.assertTrue(target in paths or any(name.startswith(target + "/") for name in paths))
                 start_skill = package.read("payload/.agents/skills/brain-start/SKILL.md").decode()
-                self.assertIn("(в документации пакета, `docs/macos-setup.md`)", start_skill)
+                self.assertIn("(in package docs, `docs/macos-setup.md`)", start_skill)
                 self.assertNotIn("../../../docs/macos-setup.md", start_skill)
                 okr_ref = package.read("payload/.agents/skills/brain-plan/references/okr-progress.md").decode()
-                self.assertIn("(в документации пакета, `docs/guide.md`)", okr_ref)
+                self.assertIn("(in package docs, `docs/guide.md`)", okr_ref)
                 self.assertNotIn("../../../../docs/guide.md", okr_ref)
 
     def test_active_skill_docs_links_rewrite_to_package_docs_text(self):
@@ -289,7 +289,7 @@ class PackageBuildTests(unittest.TestCase):
         sample = b"[Guide](../../../docs/guide.md#one)\n```markdown\n[example](foo)\n```\n"
         self.assertEqual(
             build_package.installed_markdown(sample, source, paths),
-            "Guide (в документации пакета, `docs/guide.md`)\n```markdown\n[example](foo)\n```\n".encode("utf-8"),
+            "Guide (in package docs, `docs/guide.md`)\n```markdown\n[example](foo)\n```\n".encode("utf-8"),
         )
 
     def test_required_source_symlink_is_rejected_before_a_previous_zip_is_replaced(self):

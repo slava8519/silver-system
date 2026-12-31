@@ -86,6 +86,29 @@ def _load_book(
     )
 
 
+def load_fast_context_book_if_enabled(
+    vault_root: Path,
+    session: context_targets.TargetResolverSession,
+    *,
+    audience: str,
+    without_personalization: bool,
+    now: str | None = None,
+) -> tuple[str | None, personalization_api.ContextBook | None]:
+    """Check audience/control status and fast-load ContextBook under caller's read lock."""
+    if audience != "owner" or without_personalization:
+        return "disabled", None
+    ctrl_status = personalization_api.read_context_control_status(vault_root, use_lock=False)
+    status = ctrl_status.get("status")
+    if status in ("damaged", "incompatible"):
+        return str(status), None
+    if not ctrl_status.get("enabled", False):
+        return "disabled", None
+    book = personalization_api.load_context_book(
+        vault_root, now=now, scope_checker=session.scope_checker(), require_scopes=False, use_lock=False, fast=True,
+    )
+    return None, book
+
+
 def _run_context_selection(
     root: str | Path, query: Mapping[str, Any], *, action: str, now: str | None = None,
 ) -> dict[str, Any]:
@@ -101,22 +124,20 @@ def _run_context_selection(
             if str(exc) == "invalid_scope":
                 return _empty_selection_result(action, "invalid_scope")
             raise
-        if norm["audience"] != "owner" or norm["withoutPersonalization"]:
-            return _empty_selection_result(action, "disabled")
-        ctrl_status = personalization_api.read_context_control_status(vault_root, use_lock=False)
-        status = ctrl_status.get("status")
-        if status in ("damaged", "incompatible"):
-            return _empty_selection_result(action, str(status))
-        if not ctrl_status.get("enabled", False):
-            return _empty_selection_result(action, "disabled")
         session = context_targets.TargetResolverSession(vault_root)
+        gate_status, book = load_fast_context_book_if_enabled(
+            vault_root,
+            session,
+            audience=norm["audience"],
+            without_personalization=norm["withoutPersonalization"],
+            now=now,
+        )
+        if gate_status is not None or book is None:
+            return _empty_selection_result(action, gate_status or "disabled")
         try:
             target_resolution = context_owner_views.resolve_target(session, norm["target"])
         except context_targets.ContextScopeError:
             return _empty_selection_result(action, "invalid_scope")
-        book = personalization_api.load_context_book(
-            vault_root, now=now, scope_checker=session.scope_checker(), require_scopes=False, use_lock=False, fast=True,
-        )
         if action == "candidates":
             return personalization_api.context_candidates(book, norm, target_resolution)
         if action == "resolve":

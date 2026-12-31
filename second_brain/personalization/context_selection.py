@@ -4,29 +4,24 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
-import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from ..core import storage
+from ..core import storage, text_utils
 from .context_cards import parse_context_card
 from .context_model import (
-    CONTEXT_OPERATIONS, MAX_CANDIDATES, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, PURPOSE_VALUES,
-    RESOLVE_MAX_BYTES, RESOLVE_MAX_SKILLS, context_digest, normalize_group_key,
+    AUDIENCE_VALUES, CONTEXT_OPERATIONS, MAX_CANDIDATES, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, PURPOSE_VALUES,
+    RESOLVE_MAX_BYTES, RESOLVE_MAX_SKILLS, VOTE_VALUES, context_digest, normalize_group_key,
     parse_strict_utc, selection_query_revision, validate_hex64, validate_target_shape, validate_uuidv4,
 )
 from .context_repo import ContextBook, card_path_for, mark_load_error, read_bytes_fast, verify_card_bytes, version_path
 from .context_stage import approved_snapshot_card
 
 _OPERATION_SET: frozenset[str] = frozenset(CONTEXT_OPERATIONS)
-_AUDIENCE_SET: frozenset[str] = frozenset(("owner", "third_party", "unknown"))
+_AUDIENCE_SET: frozenset[str] = frozenset(AUDIENCE_VALUES)
 _PURPOSE_SET: frozenset[str] = frozenset(PURPOSE_VALUES)
-_VOTE_SET: frozenset[str] = frozenset(("yes", "no", "unclear"))
+_VOTE_SET: frozenset[str] = frozenset(VOTE_VALUES)
 _CandidateRow = tuple[int, int, str, dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]
-
-
-def _compact_json_bytes(payload: Mapping[str, Any]) -> int:
-    return len(json.dumps(payload, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def _target_key(target: Mapping[str, Any]) -> tuple[Any, ...]:
@@ -360,7 +355,7 @@ def context_candidates(
     all_candidates = [_candidate_entry(row) for row in applicable]
 
     if total > MAX_CANDIDATES:
-        full_bytes = _compact_json_bytes({
+        full_bytes = text_utils.json_utf8_bytes({
             "status": "ok", "revision": rev, "chain": chain_public,
             "total": total, "offset": offset, "nextOffset": None, "candidates": all_candidates,
         })
@@ -384,10 +379,10 @@ def context_candidates(
             "offset": offset, "nextOffset": (offset + k if offset + k < total else None),
             "candidates": all_candidates[offset : offset + k],
         }
-        if _compact_json_bytes(resp) <= PAGE_MAX_BYTES:
+        if text_utils.json_utf8_bytes(resp) <= PAGE_MAX_BYTES:
             return resp
 
-    single_bytes = _compact_json_bytes({
+    single_bytes = text_utils.json_utf8_bytes({
         "status": "ok", "revision": rev, "chain": chain_public, "total": total,
         "offset": offset, "nextOffset": (offset + 1 if offset + 1 < total else None),
         "candidates": all_candidates[offset : offset + 1],
@@ -509,7 +504,7 @@ def context_resolve(
 
     applicable: list[_CandidateRow] = evaluated["applicable"]
     if len(applicable) > MAX_CANDIDATES:
-        full_bytes = _compact_json_bytes({
+        full_bytes = text_utils.json_utf8_bytes({
             "status": "ok",
             "revision": rev,
             "chain": evaluated["chain"],
@@ -559,7 +554,7 @@ def context_resolve(
         }
         for r in winners
     ]
-    full_bytes = _compact_json_bytes({"status": "ok", "revision": rev, "selected": selected_full, "omitted": omitted})
+    full_bytes = text_utils.json_utf8_bytes({"status": "ok", "revision": rev, "selected": selected_full, "omitted": omitted})
     if len(winners) > RESOLVE_MAX_SKILLS or full_bytes > RESOLVE_MAX_BYTES:
         return {
             "status": "over_budget", "revision": rev, "count": len(winners), "limit": RESOLVE_MAX_SKILLS,

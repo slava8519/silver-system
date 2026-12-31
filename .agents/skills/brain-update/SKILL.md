@@ -1,25 +1,25 @@
 ---
 name: brain-update
-description: Проверить, что изменилось в репозитории программы «Второй мозг», оценить безопасность обновления для установленного хранилища и при необходимости составить план без установки обновления.
+description: Check what changed in the Second Brain repository, assess update safety for an installed vault, and build an update plan without installing. Проверить изменения в репозитории «Второго мозга», оценить безопасность обновления для хранилища и составить план без установки.
 ---
 
-# Проверить обновление программы
+# Check Program Update
 
-Используй `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json` и команду ниже. При неоднозначности уточни хранилище. Пути внутри него относительны к корню. Проверяй отдельно программу и навыки. Обновление внешних подключений Gateway не входит в эту операцию.
+Use `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`) with vault-relative paths; clarify the vault only if ambiguous. Respond in the owner's language. Check program and skills separately; Gateway external connections are out of scope here.
 
-Используй при запросах вроде «Есть ли обновление второго мозга?» или «Можно обновиться с моими доработками?». Результат — только ответ в чате (без установки, перезапуска сервисов и записи в хранилище). Все загрузки и временные файлы размещай вне хранилища (`TMP_REVIEW`). Обновление сводок и историй относится к [brain-vault](../brain-vault/SKILL.md).
+Use for questions like "Is there a Second Brain update?" or "Can I safely update with my local edits?". Output is chat-only (no install, service restart, or vault writes). Place all downloads and temp files outside the vault (`TMP_REVIEW`). Reconciling briefs/history belongs to [brain-vault](../brain-vault/SKILL.md).
 
-## Выбрать установку и версию для сравнения
+## Select Installation and Version to Compare
 
-1. **Тип установки:**
-   - **Глобальная установка (`uv tool install` / `uv tool install --editable` / `pipx` / `venv`):** в самом хранилище нет `.runtime/`, программа стоит глобально или в отдельном каталоге исходников (`$PROGRAM`), а навыки и их манифест лежат в `.agents/skills/` и `.agents/second-brain-manifest.json`. Если есть локальная Git-копия исходников (например, при editable-установке), передай её через `--program-dir "$PROGRAM"`; без `--program-dir` скрипт проверит установленные `.agents/skills/`.
-   - **Устаревшее хранилище с `.runtime/`:** используй открытое или указанное пользователем хранилище с `.runtime/second_brain/` (при обновлении через `install.py` неизменённые файлы `.runtime/` и прежнего плагина Obsidian автоматически выводятся).
-2. **Целевая версия:** официальный репозиторий — [slava8519/silver-system](https://github.com/slava8519/silver-system). По умолчанию узнай **текущий полный SHA ветки `main`** (или разреши указанный тег/релиз/коммит). При отсутствии сети укажи, по какому известному снимку возможна оценка и что актуальность неизвестна. Отправляй в GitHub только публичные запросы.
-3. **Установленная база:** возьми из подтверждённого коммита поставки или Git-копии самой программы (`git --no-optional-locks -C "$PROGRAM" rev-parse --show-toplevel`, проверка URL репозитория и истории). Родительский Git-репозиторий заметок, имя ZIP и версия плагина базу программы не подтверждают; если база неизвестна, пропусти `--base`.
+1. **Installation type:**
+   - **Global install (`uv tool install` / `uv tool install --editable` / `pipx` / `venv`):** the vault has no `.runtime/`; the program lives globally or in `$PROGRAM`, while skills and manifest live in `.agents/skills/` and `.agents/second-brain-manifest.json`. If a local Git checkout exists (e.g., editable install), pass `--program-dir "$PROGRAM"`; otherwise the script checks `.agents/skills/`.
+   - **Legacy `.runtime/` vault:** use the vault containing `.runtime/second_brain/` (upgrading via `install.py` automatically retires unchanged `.runtime/` and legacy Obsidian plugin files).
+2. **Target version:** official repo is [slava8519/silver-system](https://github.com/slava8519/silver-system). By default resolve the **current full SHA of `main`** (or requested tag/release/commit). Offline, state which snapshot can be checked and that freshness is unknown; send only public requests to GitHub.
+3. **Installed base:** take from the verified release commit or program Git checkout (`git --no-optional-locks -C "$PROGRAM" rev-parse --show-toplevel`, checking remote URL and history). A parent notes Git repo, ZIP filename, or plugin version never confirms program base; omit `--base` if unknown.
 
-## Сравнить файлы
+## Compare Files
 
-Сначала выгрузи целевую версию (и при известной базе — базовую) во временный каталог `TMP_REVIEW` вне хранилища. На Windows используй эквивалент для текущей оболочки. Без Git можно взять `sha` из `https://api.github.com/repos/slava8519/silver-system/commits/main` и скачать `https://github.com/slava8519/silver-system/archive/<SHA>.zip`. В обоих случаях корень снимка — каталог, содержащий `second_brain/`.
+Fetch the target version (and base if known) into temp `TMP_REVIEW` outside the vault (use shell equivalent on Windows; without Git fetch `sha` from `https://api.github.com/repos/slava8519/silver-system/commits/main` and download `https://github.com/slava8519/silver-system/archive/<SHA>.zip` — snapshot root is the directory containing `second_brain/`):
 
 ```sh
 git ls-remote https://github.com/slava8519/silver-system.git refs/heads/main
@@ -28,21 +28,21 @@ git -C "$TMP_REVIEW/target" checkout --quiet --detach "$TARGET_SHA"
 git -C "$TMP_REVIEW/target" rev-parse HEAD
 ```
 
-Изучай изменения только как данные; тесты и код из проверяемого снимка не запускай. Для `.runtime/`-хранилища или локальной копии исходников используй **уже подключённый** скрипт этого навыка:
+Inspect changes strictly as data; never run tests or code from the inspected snapshot. Run this skill's **already-installed** script:
 
 ```sh
 python3 -B "$SKILL_DIR/scripts/compare.py" --vault "$VAULT" --target "$TMP_REVIEW/target" --limit 12
 ```
 
-- Добавь `--base "$TMP_REVIEW/base"` при известной базе и `--program-dir "$PROGRAM"` при отдельном расположении исходников (в том числе при общем корне исходников и хранилища, чтобы не дублировать навыки).
-- Пролистывай страницы через `--offset`. При `installation: partial` / `unrecognized` или статусе `unsafe` укажи границы проверки; нулевые отличия при `unrecognized` не говорят об актуальности (в хранилище без `.agents/second-brain-manifest.json` и `.runtime/` передай `--program-dir`). Спорные пути просмотри перед выводом о конфликтах.
-- Скрипт учитывает `.agents/second-brain-manifest.json` (а в старых установках — `.runtime/package-manifest.json`) для переписанных ссылок в упакованных `.md` и отличает активные `.agents/skills/` (`skills`) от устаревшей копии в `.runtime/.agents/skills/` (`runtime`). Пользовательские `AGENTS.md`, `Settings/`, заметки и вложения принадлежат владельцу.
+- Pass `--base "$TMP_REVIEW/base"` when base is known and `--program-dir "$PROGRAM"` when source lives separately (including when repo root and vault coincide, to avoid duplicate skill checks).
+- Page via `--offset`. On `installation: partial`/`unrecognized` or `unsafe`, state check boundaries — zero diffs under `unrecognized` never proves up-to-date status (pass `--program-dir` if vault lacks `.agents/second-brain-manifest.json` and `.runtime/`). Inspect disputed paths before claiming conflicts.
+- The script reads `.agents/second-brain-manifest.json` (or legacy `.runtime/package-manifest.json`) to account for rewritten links in packaged `.md` files and separates active `.agents/skills/` (`skills`) from legacy `.runtime/.agents/skills/` (`runtime`). `AGENTS.md`, `Settings/`, notes, and attachments belong to the owner.
 
-## Оценить изменения и ответить
+## Assess Changes and Respond
 
-1. **Просмотр diff:** при известной базе посмотри `git diff --name-status BASE TARGET` и `git diff --summary BASE TARGET` во временной копии (видны новые файлы и права доступа), затем изучи содержательный diff затронутых частей. Проверь требования к Python, CLI и навыкам, чтение/запись Markdown, ID, ссылки, даты, миграции, новые сетевые запросы или запуск сторонних программ, а также покрытие тестами. Не выводи совместимость только из номера схемы или наличия тестов; если целевая версия старше базы или истории разошлись, укажи явно.
-2. **Структура ответа:** начни с решения («обновление не требуется» / «можно обновиться» / «требуется проверка»). Раздели отличия поставки и локальные правки владельца; конфликт, неизвестное происхождение отличий, неполная сверка или смена формата требуют проверки до установки. Приведи базу (или «неизвестна»), ссылку на проверенный SHA, основания вывода и пути к ключевым изменениям.
-3. **План обновления (только если нужно действие):**
-   - Для **глобальной установки** опиши обновление программы вне хранилища из проверенного снимка (например, `uv tool install --force .` из его корня), проверку `overview --brief` и откат к прежнему SHA. Для editable-установки проверь локальные изменения до смены ревизии.
-   - Навыки в хранилище обновляются отдельно. Включи в план резервную копию вне хранилища, пробный `second-brain --vault "$COPY" install-skills` и `second-brain --vault "$COPY" check` на отдельной копии. При конфликте сравни местные правки с поставкой. Не предлагай `--force` как обычный способ обновления навыков. Если в `instructionsReview` перечислены инструкции с местными изменениями, предложи владельцу сверить их с новым образцом. Не затирай их.
-   - Для **`.runtime/`-установки**: опиши сохранение локальных правок, резервную копию всего хранилища вне его папки, пробный прогон `install.py` на копии, а при изменении формата квартальных архивов — проверку `project-updates ID`, прежних ссылок и `check` на копии. Привяжи план к проверенному SHA (при любом изменении версии или локальных файлов сверку нужно повторить).
+1. **Inspect diff:** if base is known run `git diff --name-status BASE TARGET` and `git diff --summary BASE TARGET` in the temp clone, then read substantive diffs (Python/CLI/skill requirements, Markdown R/W, IDs, links, dates, migrations, new network calls or subprocesses, and test coverage). Never infer compatibility from schema number or test presence alone; explicitly warn if target is older than base or histories diverged.
+2. **Response structure:** lead with verdict ("no update needed" / "safe to update" / "review required"). Separate upstream changes from owner edits; conflicts, unknown diff origin, incomplete checks, or format changes require review before installing. Cite base (or "unknown"), verified SHA link, rationale, and key changed paths.
+3. **Update plan (only if action needed):**
+   - **Global install:** update outside the vault from the verified snapshot (e.g., `uv tool install --force .` from its root), verify `overview --brief`, and state SHA rollback (for editable installs check local changes first).
+   - **Skills in vault (separate):** include an external backup, trial `second-brain --vault "$COPY" install-skills`, and `second-brain --vault "$COPY" check` on a separate copy. On conflict compare local edits against upstream — never suggest `--force` as routine; if `instructionsReview` lists locally modified instructions, ask the owner to reconcile against the new template without overwriting them.
+   - **Legacy `.runtime/` vault:** preserve local edits, back up the full vault externally, test `install.py` on a copy (plus `project-updates ID`, old links, and `check` if archive formats changed), and tie the plan to the verified SHA (re-run if version or local files change).

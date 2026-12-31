@@ -22,7 +22,7 @@ class MCPProtocolTests(MCPServerFixture):
         options = {tool["name"]: tool["inputSchema"]["properties"]["compact"]
                    for tool in mcp_server.tool_definitions() if "compact" in tool["inputSchema"]["properties"]}
         self.assertEqual(set(options), {
-            "vault_search", "inbox_read", "people_read", "plan_read", "okr_read", "report_read",
+            "vault_search", "record_get", "inbox_read", "people_read", "plan_read", "okr_read", "report_read",
             "inbox_manage", "people_manage", "plan_gantt", "task_manage", "project_updates", "okr_manage", "report_manage",
         })
         for name, field in options.items():
@@ -220,6 +220,7 @@ class MCPProtocolTests(MCPServerFixture):
             self.assertFalse(ann["openWorldHint"], name)
         for ro in (
             "vault_overview",
+            "context_bundle",
             "vault_search",
             "read_lines",
             "record_get",
@@ -537,7 +538,7 @@ class MCPProtocolTests(MCPServerFixture):
         try:
             init_res = sk_srv.call_tool("vault_check", {"action": "init", "language": "en", "with_skills": True})
             self.assertFalse(init_res["isError"], init_res)
-            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 16)
+            self.assertEqual(init_res["structuredContent"]["skills"]["skillsCount"], 18)
             self.assertTrue((with_skills_vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/skills/brain-environment/SKILL.md").is_file())
             self.assertTrue((with_skills_vault / ".agents/second-brain-manifest.json").is_file())

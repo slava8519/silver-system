@@ -15,7 +15,7 @@ from ..core.originals import bytes_digest, PendingArrivals
 from ..core.storage import KINDS
 from .source_visibility import PRIVATE_MARKER, original_matches, private_source_lines, redact_report
 
-_READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
+READ_MD_FOLDERS = frozenset({*KINDS.values(), "Tasks", "Plans", "Reports"})
 _READ_TEXT_EXTENSIONS = frozenset({".md", ".txt"})
 MAX_READ_LINES = 200
 MAX_READ_BYTES = 16 * 1024 * 1024
@@ -41,7 +41,7 @@ def validate_read_path(path: Any) -> tuple[str, str]:
         return raw, "owner"
     if parts[0] == "People" and len(parts) >= 2 and suffix == ".md":
         return raw, "people"
-    if parts[0] in _READ_MD_FOLDERS and len(parts) >= 2 and suffix == ".md":
+    if parts[0] in READ_MD_FOLDERS and len(parts) >= 2 and suffix == ".md":
         return raw, "text"
     if parts[0] == "Inbox" and len(parts) >= 2 and suffix in _READ_TEXT_EXTENSIONS:
         return raw, "text"

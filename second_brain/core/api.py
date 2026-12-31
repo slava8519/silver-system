@@ -74,6 +74,7 @@ from .storage import replace_bytes as replace_bytes
 from .storage import update as update
 from .storage import vault_language as vault_language
 from .storage import write_lock as write_lock
+from .text_utils import json_utf8_bytes as json_utf8_bytes
 from .text_utils import normalize as normalize
 from .text_utils import word_stems as word_stems
 from .types import CANONICAL_PROJECT_STATUSES as CANONICAL_PROJECT_STATUSES
@@ -190,6 +191,7 @@ __all__ = [
     "is_personalization_path",
     "iter_markdown_paths",
     "iter_records",
+    "json_utf8_bytes",
     "list_egress_audit",
     "list_schedule_runs",
     "named_card",

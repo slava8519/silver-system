@@ -4,61 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import json
-import posixpath
 import re
 import site
 import sys
 import sysconfig
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from ..core import storage
 from . import vault_starter
+from .skills_manifest import (
+    SKILLS_INVENTORY as SKILLS_INVENTORY,
+    SKILLS_PREFIX as SKILLS_PREFIX,
+    rewrite_skill_markdown,
+    skill_inventory,
+    skill_locations,
+)
 
 
 MANIFEST_PATH = ".agents/second-brain-manifest.json"
-SKILLS_PREFIX = ".agents/skills/"
-
-_SKILLS_INVENTORY = {
-    "brain-analyze": ("references/incident.md",),
-    "brain-ask": ("references/evidence.md",),
-    "brain-chat-intake": (),
-    "brain-environment": (
-        "references/clients.md",
-        "references/context.md",
-        "references/profile.md",
-        "scripts/environment.py",
-        "scripts/client_config.py",
-        "scripts/client_adapters.py",
-        "scripts/recovery.py",
-        "scripts/catalog.py",
-    ),
-    "brain-gateway": ("references/rules.md",),
-    "brain-intake": ("references/queue.md",),
-    "brain-overview": ("references/overview.md",),
-    "brain-person": ("references/teams.md", "references/org-structure.md"),
-    "brain-personalize": ("references/context-skills.md",),
-    "brain-plan": (
-        "references/cycles.md",
-        "references/dependencies.md",
-        "references/gantt.md",
-        "references/okr-progress.md",
-        "references/okr.md",
-        "references/plans.md",
-        "references/readiness-estimates.md",
-        "references/schedule.md",
-    ),
-    "brain-record": ("references/projects.md", "references/environment.md",),
-    "brain-report": ("references/formats.md", "references/review.md"),
-    "brain-start": (),
-    "brain-update": ("scripts/compare.py",),
-    "brain-vault": (),
-    "brain-weekly-review": (),
-}
-
-_INLINE = re.compile(r"`+[^`\n]*`+|\[(?P<label>[^\]\n]+)\]\((?P<url><[^>\n]+>|[^()\s]+)\)")
-_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
 def skills_source_dir() -> Path:
@@ -81,54 +45,6 @@ def skills_source_dir() -> Path:
         if (candidate / "brain-start" / "SKILL.md").is_file():
             return candidate
     raise FileNotFoundError("Установленные навыки Second Brain не найдены в составе пакета.")
-
-
-def _inventory() -> dict[str, str]:
-    result = {}
-    for skill, extras in _SKILLS_INVENTORY.items():
-        for name in ("SKILL.md", *extras):
-            rel = posixpath.join(SKILLS_PREFIX.rstrip("/"), skill, name)
-            result[rel] = rel
-    return result
-
-
-def _rewrite_markdown(data: bytes, source: str, locations: dict[str, str]) -> bytes:
-    def rewrite(match: re.Match[str]) -> str:
-        target = match.group("url")
-        if not target:
-            return match[0]
-        parts = urlsplit(target.strip("<>"))
-        if not parts.path or parts.scheme or parts.netloc or parts.path.startswith("/"):
-            return match[0]
-        relative = unquote(parts.path)
-        original = posixpath.normpath(posixpath.join(posixpath.dirname(source), relative))
-        if original in ("README.md", "ROADMAP.md") or original.split("/")[0] == "docs":
-            return f"{match['label']} (в документации пакета, `{original}`)"
-        if original == "AGENTS.md" or original.split("/")[0] in ("tests", "tools"):
-            return f"{match['label']} (в исходниках, `{original}`)"
-        if original not in locations:
-            raise ValueError(f"{source}: ссылка ведёт за пределы поставки: {target}")
-        moved = posixpath.relpath(locations[original], posixpath.dirname(locations[source]))
-        if relative.endswith("/"):
-            moved += "/"
-        if moved == relative:
-            return match[0]
-        url = urlunsplit(("", "", quote(moved), parts.query, parts.fragment))
-        return f"[{match['label']}]({url})"
-
-    lines = []
-    fence = None
-    for line in data.decode("utf-8").splitlines(keepends=True):
-        marker = _FENCE.match(line)
-        if marker and fence is None:
-            fence = marker[1]
-        elif fence:
-            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
-                fence = None
-        else:
-            line = _INLINE.sub(rewrite, line)
-        lines.append(line)
-    return "".join(lines).encode("utf-8")
 
 
 def _sha256(data: bytes | None) -> str | None:
@@ -176,12 +92,8 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
     locale = language or storage.vault_language(root)
     source_root = skills_source_dir()
 
-    inv = _inventory()
-    locations = dict(inv)
-    for src, dst in inv.items():
-        for orig_parent, inst_parent in zip(PurePosixPath(src).parents, PurePosixPath(dst).parents):
-            if str(orig_parent) != ".":
-                locations[str(orig_parent)] = str(inst_parent)
+    inv = skill_inventory()
+    locations = skill_locations(inv)
 
     payload: dict[str, bytes] = {}
     manifest_files: dict[str, str] = {}
@@ -192,7 +104,7 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
         if not src_path.is_file() or src_path.is_symlink():
             raise FileNotFoundError(f"Отсутствует файл навыка в пакете: {sub_rel}")
         raw = src_path.read_bytes()
-        data = _rewrite_markdown(raw, rel, locations) if rel.endswith(".md") else raw
+        data = rewrite_skill_markdown(raw, rel, locations) if rel.endswith(".md") else raw
         payload[rel] = data
         manifest_files[rel] = hashlib.sha256(data).hexdigest()
         if data != raw:
@@ -280,7 +192,7 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
     return {
         "vault": str(root),
         "language": locale,
-        "skillsCount": len(_SKILLS_INVENTORY),
+        "skillsCount": len(SKILLS_INVENTORY),
         "filesManaged": len(payload),
         "filesChanged": len(planned) + len(retired) + int(manifest_before != manifest_bytes),
         "manifest": MANIFEST_PATH,

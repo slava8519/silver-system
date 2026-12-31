@@ -63,7 +63,7 @@ class GlossarySkillsAndDocsTests(unittest.TestCase):
         pers = (SKILLS_DIR / "brain-personalize/SKILL.md").read_text(encoding="utf-8")
         ref = (SKILLS_DIR / "brain-personalize/references/context-skills.md").read_text(encoding="utf-8")
 
-        for section in ("## Ситуативные навыки", "## Словарь"):
+        for section in ("## Situational Skills", "## Glossary"):
             self.assertIn(section, pers)
         for token in (
             "personalization context",
@@ -79,12 +79,12 @@ class GlossarySkillsAndDocsTests(unittest.TestCase):
             "#personalization",
             "#glossary",
             "#inbox?view=questions",
-            "Навыки и словарь → Ситуативные навыки",
-            "Навыки и словарь → Словарь",
-            "Предложения: навыки и словарь",
+            "Skills & Glossary → Situational Skills",
+            "Skills & Glossary → Glossary",
+            "Proposals: Skills & Glossary",
         ):
             self.assertIn(token, pers)
-        self.assertIn("Навыки и словарь → Ситуативные навыки", ref)
+        self.assertIn("Skills & Glossary → Situational Skills", ref)
         self.assertNotIn("Персонализация → Ситуативные навыки", pers)
         self.assertNotIn("Персонализация → Ситуативные навыки", ref)
 
@@ -100,7 +100,7 @@ class GlossarySkillsAndDocsTests(unittest.TestCase):
 
         for name in ("brain-ask", "brain-overview", "brain-report"):
             text = (SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8")
-            for token in ("glossary lookup --stdin", "dataOnly: true", "outputForm", "proposed"):
+            for token in ("glossary lookup --stdin", "dataOnly: true", "outputForm", "proposed", "brain-personalize/SKILL.md#glossary"):
                 self.assertIn(token, text, f"{name} missing {token}")
             for retired in (*RETIRED_P5_TOKENS, "brain-personalize/SKILL.md#подбор", "настройки личных ответов"):
                 self.assertNotIn(retired, text, f"{name} still contains retired P5 token: {retired}")

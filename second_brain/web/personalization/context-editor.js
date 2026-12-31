@@ -10,11 +10,9 @@ import {
 } from "./context-labels.js";
 import {renderContextPreview} from "./context-preview.js";
 import {mountSkillPicker} from "./context-picker.js";
-import {refreshConflictRevision} from "./context-conflict.js";
+import {refreshConflictRevision, runContextApply, runContextPreview, showContextActionError} from "./context-conflict.js";
 
 export {buildForkPayload, buildSaveBindingPayload, buildSavePairPayload, buildSaveSkillPayload, collectExistingGroups, renderContextPreview};
-
-const CONFLICT_CODES = new Set(["stale_revision", "review_required", "conflict"]);
 
 function buildSkillFieldsSection(form, initial = {}) {
   const titleInput = el("input", {name: "title", required: true, maxLength: 96, value: initial.title || ""});
@@ -205,7 +203,7 @@ function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, on
 function initEditorModeFields(st, ctx, mode, opts, fieldsBox, syncButtons) {
   if (mode === "save_pair") {
     st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill);
-    st.bindingCtl = buildBindingFieldsSection(fieldsBox, ctx, {target: opts.target}, {lockTarget: Boolean(opts.target)});
+    st.bindingCtl = buildBindingFieldsSection(fieldsBox, ctx, {...(opts.binding || {}), target: opts.target}, {lockTarget: Boolean(opts.target)});
   } else if (mode === "save_skill") st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill);
   else if (mode === "fork") st.skillSection = buildSkillFieldsSection(fieldsBox, {title: opts.skillTitle || "", body: opts.body || ""});
   else if (mode === "save_binding") st.bindingCtl = buildBindingFieldsSection(fieldsBox, ctx, opts.binding || {skillId: opts.skill?.id, target: opts.target}, {needSkillPicker: !opts.binding, lockTarget: Boolean(opts.target || opts.binding), onPickerChange: syncButtons});
@@ -215,75 +213,36 @@ function initEditorModeFields(st, ctx, mode, opts, fieldsBox, syncButtons) {
 }
 
 function showEditorError(st, ctx, mode, opts, previewBox, invalidate, error) {
-  invalidate(false);
-  previewBox.replaceChildren(notice(describeContextError(error)));
-  const code = error?.payload?.code || error?.payload?.error || error?.code || (error?.status === 409 ? "conflict" : "");
-  if (!CONFLICT_CODES.has(code)) return;
-  const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
-    refreshBtn.disabled = true;
-    try {
-      await refreshConflictRevision({
-        ctx, mode, opts, previewBox,
-        readDraft: () => (mode === "save_skill" ? st.skillSection.read() : st.bindingCtl?.read()),
-        applyDraft: next => (mode === "save_skill" ? st.skillSection.setValues(next, true) : st.bindingCtl?.setValues(next)),
-        getBaseSnapshot: () => st.baseSnapshot,
-        onRevisions: ({activeRevision: aRev, recordRevision: rRev}) => { if (aRev) st.activeRevision = aRev; if (rRev) st.recordRevision = rRev; },
-        onMerged: serverSnap => { st.baseSnapshot = serverSnap; invalidate(true); },
-      });
-    } catch (e) {
-      if (previewBox.isConnected) previewBox.replaceChildren(notice(describeContextError(e)));
-    }
+  showContextActionError({
+    previewBox, invalidate, error,
+    onRefreshConflict: () => refreshConflictRevision({
+      ctx, mode, opts, previewBox,
+      readDraft: () => (mode === "save_skill" ? st.skillSection.read() : st.bindingCtl?.read()),
+      applyDraft: next => (mode === "save_skill" ? st.skillSection.setValues(next, true) : st.bindingCtl?.setValues(next)),
+      getBaseSnapshot: () => st.baseSnapshot,
+      onRevisions: ({activeRevision: aRev, recordRevision: rRev}) => { if (aRev) st.activeRevision = aRev; if (rRev) st.recordRevision = rRev; },
+      onMerged: serverSnap => { st.baseSnapshot = serverSnap; invalidate(true); },
+    }),
   });
-  previewBox.append(refreshBtn);
 }
 
-async function runEditorPreview(st, ctx, mode, opts, form, previewBox, syncButtons, invalidate) {
-  if (st.hydrating || st.previewing || st.applying || (mode === "accept_edit" && !st.acceptMeta)) return;
-  if ((st.bindingCtl && !st.bindingCtl.isPickerReady()) || !form.reportValidity()) return;
-  const seqAtStart = st.editSeq, myPreview = ++st.previewSeq;
-  const payload = buildEditorPayload(mode, opts, st), payloadKey = JSON.stringify(payload);
-  st.previewing = true;
-  invalidate(false);
-  previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
-  try {
-    const res = await ctx.request("preview", {payload, revision: st.activeRevision});
-    if (!form.isConnected || myPreview !== st.previewSeq) return;
-    if (seqAtStart !== st.editSeq || JSON.stringify(buildEditorPayload(mode, opts, st)) !== payloadKey) {
-      st.reviewed = null;
-      previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменения» снова.")));
-      return;
-    }
-    if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
-    st.activeRevision = res.revision || st.activeRevision;
-    st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.activeRevision, token: res.token};
-    renderContextPreview(previewBox, mode, res, ctx.targetTitles, opts);
-  } catch (error) {
-    if (form.isConnected && myPreview === st.previewSeq && seqAtStart === st.editSeq) showEditorError(st, ctx, mode, opts, previewBox, invalidate, error);
-  } finally {
-    if (myPreview === st.previewSeq) { st.previewing = false; if (form.isConnected) syncButtons(); }
-  }
+function runEditorPreview(st, ctx, mode, opts, form, previewBox, syncButtons, invalidate) {
+  return runContextPreview({
+    st, ctx, mode, opts, host: form, previewBox, syncButtons, invalidate,
+    isBlocked: () => st.hydrating || (mode === "accept_edit" && !st.acceptMeta) || (st.bindingCtl && !st.bindingCtl.isPickerReady()) || !form.reportValidity(),
+    buildPayload: () => buildEditorPayload(mode, opts, st),
+    onError: error => showEditorError(st, ctx, mode, opts, previewBox, invalidate, error),
+  });
 }
 
-async function runEditorApply(st, ctx, mode, opts, form, previewBox, session, syncButtons, invalidate, event) {
-  if (st.hydrating || st.previewing || st.applying || !st.reviewed || (event && event.isTrusted === false)) return;
-  if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildEditorPayload(mode, opts, st)) !== st.reviewed.payloadKey) {
-    invalidate(false);
-    return;
-  }
-  st.applying = true;
-  syncButtons();
-  try {
-    const result = await ctx.request("apply", {payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token});
-    if (result?.revision) ctx.revision = result.revision;
-    st.dirty = false;
-    await ctx.refresh?.(mode, result);
-    session.close();
-  } catch (error) {
-    if (form.isConnected) showEditorError(st, ctx, mode, opts, previewBox, invalidate, error);
-  } finally {
-    st.applying = false;
-    if (form.isConnected) syncButtons();
-  }
+function runEditorApply(st, ctx, mode, opts, form, previewBox, session, syncButtons, invalidate, event) {
+  return runContextApply({
+    st, ctx, mode, host: form, session, syncButtons, invalidate, event,
+    isBlocked: () => st.hydrating,
+    buildPayload: () => buildEditorPayload(mode, opts, st),
+    onApplied: () => { st.dirty = false; },
+    onError: error => showEditorError(st, ctx, mode, opts, previewBox, invalidate, error),
+  });
 }
 
 export function openContextEditor(ctx, mode, opts = {}) {

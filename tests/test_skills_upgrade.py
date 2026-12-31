@@ -53,13 +53,13 @@ class SkillsUpgradeTests(unittest.TestCase):
                 skill = (plan / "SKILL.md").read_text(encoding="utf-8")
                 estimates = (plan / "references/readiness-estimates.md").read_text(encoding="utf-8")
                 schedule = (plan / "references/schedule.md").read_text(encoding="utf-8")
-                self.assertIn("разобранные Входящие", skill)
-                self.assertIn("Без новых фактов сохрани значения", skill)
-                for rule in ("Не обнуляй подтверждённый прогресс", "прежде пустой строки", "датированное основание",
-                             "Подтверждение владельца не требуется", "управленческое решение", "по запросу, без дублей"):
+                self.assertIn("processed Inbox", skill)
+                self.assertIn("Without new facts keep existing values", skill)
+                for rule in ("Never zero out confirmed progress", "leave empty", "dated evidence",
+                             "Owner confirmation is not required", "management decision", "without duplicates"):
                     self.assertIn(rule, estimates)
                 self.assertNotIn("вынеся на подтверждение владельца", estimates)
-                self.assertIn("Без основания сохрани дату или пустое поле", schedule)
+                self.assertIn("Without evidence keep the date or empty field", schedule)
                 self.assertNotIn("Если решение или дата неоднозначны, уточни у владельца", schedule)
 
     def test_only_exact_gateway_starter_is_upgraded_in_both_installers(self) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 from ..core import api as core
 from ..projects import api as projects
@@ -21,6 +21,154 @@ def full_record(root: Path, identifier: str) -> dict[str, Any]:
         if record["type"] == "project":
             out["projectStart"] = record.get("project_start")
         return out
+
+
+MIN_BUDGET_CHARS = 1000
+MAX_BUDGET_CHARS = 40000
+DEFAULT_COMPACT_RECORD_MAX_CHARS = 9000
+MAX_SECTION_LEN = 200
+
+
+def validate_section_query(query: str) -> str:
+    """Validate non-empty section heading query within MAX_SECTION_LEN."""
+    needle = query.strip()
+    if not needle or len(query) > MAX_SECTION_LEN:
+        raise ValueError(f"Parameter 'section' must be 1..{MAX_SECTION_LEN} non-empty characters.")
+    return needle
+
+
+def _section_at(sections: Sequence[Mapping[str, Any]], line_num: int) -> str | None:
+    for sec in sections:
+        if int(sec["start"]) <= line_num <= int(sec["end"]):
+            return str(sec["title"])
+    return None
+
+
+def _match_section(sections: Sequence[Mapping[str, Any]], query: str) -> Mapping[str, Any]:
+    needle = validate_section_query(query)
+    for sec in sections:
+        if str(sec["title"]) == query or str(sec["title"]).strip() == needle:
+            return sec
+    folded = needle.casefold()
+    for sec in sections:
+        if str(sec["title"]).strip().casefold() == folded:
+            return sec
+    raise ValueError(f"Section '{query}' not found in record.")
+
+
+def sliced_record(
+    root: Path,
+    identifier: str,
+    *,
+    compact: bool = False,
+    max_chars: int | None = None,
+    line_start: int | None = None,
+    line_end: int | None = None,
+    section: str | None = None,
+) -> dict[str, Any]:
+    """Read a card via full_record and return compact metadata, section outline, and a bounded body slice."""
+    if section is not None and (line_start is not None or line_end is not None):
+        raise ValueError("Parameters 'section' and 'line_start'/'line_end' are mutually exclusive.")
+    if line_end is not None and line_start is None:
+        raise ValueError("Parameter 'line_end' requires 'line_start'.")
+    if line_start is not None and line_end is not None and line_end < line_start:
+        raise ValueError("Parameter 'line_end' must be >= 'line_start'.")
+
+    record = full_record(root, identifier)
+    body = str(record.get("body") or "")
+    body_start = int(record.get("body_start", 1))
+    body_lines = body.splitlines()
+    total_file_lines = body_start + len(body_lines) - 1 if body_lines else body_start - 1
+
+    sorted_headings = sorted(core.headings(body_lines).items())
+    sections: list[dict[str, Any]] = []
+    for pos, (idx, (level, title, _)) in enumerate(sorted_headings):
+        sec_start = body_start + idx
+        sec_end = (
+            body_start + sorted_headings[pos + 1][0] - 1
+            if pos + 1 < len(sorted_headings)
+            else total_file_lines
+        )
+        sections.append({"title": title, "level": level, "start": sec_start, "end": sec_end})
+
+    if section is not None:
+        matched = _match_section(sections, section)
+        slice_start = int(matched["start"])
+        slice_end = int(matched["end"])
+    elif line_start is not None:
+        if not body_lines or line_start > total_file_lines:
+            raise ValueError(f"Parameter 'line_start' ({line_start}) exceeds file line range ({total_file_lines}).")
+        slice_start = max(line_start, body_start)
+        slice_end = min(line_end, total_file_lines) if line_end is not None else total_file_lines
+    else:
+        slice_start = body_start
+        slice_end = total_file_lines
+
+    slice_lines = (
+        body_lines[slice_start - body_start : slice_end - body_start + 1]
+        if body_lines and slice_end >= slice_start
+        else []
+    )
+    out: dict[str, Any] = {
+        "id": record["id"],
+        "type": record["type"],
+        "title": record["title"],
+        "direction": record.get("direction"),
+        "path": record["path"],
+        "revision": record["revision"],
+        "status": record.get("status"),
+        "due": record.get("due"),
+        "aliases": list(record.get("aliases", ())),
+        "body_start": body_start,
+        "sections": sections,
+    }
+    if record.get("restricted"):
+        out["restricted"] = True
+
+    budget = max_chars if max_chars is not None else (DEFAULT_COMPACT_RECORD_MAX_CHARS if compact else None)
+    base_cursor = {
+        "body": "\n".join(slice_lines),
+        "truncated": False,
+        "lineStart": slice_start if slice_lines else None,
+        "lineEnd": slice_end if slice_lines else None,
+        "nextStart": None,
+        "nextSection": None,
+    }
+    if budget is None:
+        return {**out, **base_cursor}
+
+    meta_probe = {**out, **base_cursor, "body": ""}
+    if core.json_utf8_bytes(meta_probe) > budget:
+        raise ValueError("max_chars is too small for record metadata and sections.")
+    if not slice_lines:
+        return meta_probe
+    full_candidate = {**out, **base_cursor}
+    if core.json_utf8_bytes(full_candidate) <= budget:
+        return full_candidate
+
+    lo, hi, best = 1, len(slice_lines) - 1, 0
+    best_payload: dict[str, Any] | None = None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        next_start = slice_start + mid
+        cand = {
+            **out,
+            "body": "\n".join(slice_lines[:mid]),
+            "truncated": True,
+            "lineStart": slice_start,
+            "lineEnd": slice_start + mid - 1,
+            "nextStart": next_start,
+            "nextSection": _section_at(sections, next_start),
+        }
+        if core.json_utf8_bytes(cand) <= budget:
+            best = mid
+            best_payload = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if best == 0 or best_payload is None:
+        raise ValueError("max_chars is too small for the first line of the requested slice.")
+    return best_payload
 
 
 def _quote(raw: dict[str, Any]) -> str | None:

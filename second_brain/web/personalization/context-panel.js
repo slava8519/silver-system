@@ -8,6 +8,7 @@ import {
 import {openContextEditor} from "./context-editor.js";
 import {openContextSimulation} from "./context-simulate.js";
 import {openContextDetail} from "./context-detail.js";
+import {openStarterPacks} from "./starter-packs.js";
 
 export {describeContextError, mergeTargetTitles, openContextDetail};
 
@@ -305,6 +306,7 @@ export async function mountContextPanel(host, {
     const toolbar = el("div", {className: "work-tools ctx-toolbar"},
       button(uiText("Создать навык"), "button button-primary", () => openContextEditor(ctx, "save_skill")),
       button(uiText("Привязать к карточке"), "button button-secondary", () => openContextEditor(ctx, "save_binding", targetFilter ? {target: targetFilter} : {})),
+      button(uiText("Стартовые пакеты"), "button button-secondary", () => openStarterPacks(ctx, targetFilter ? {target: targetFilter} : {})),
       button(uiText("Почему так?"), "button button-secondary", () => openContextSimulation(ctx, activeTarget)));
     section.append(el("div", {className: "pref-bar"}, node("h2", "work-heading", uiText("Ситуативные навыки")), toolbar));
     if (result) section.append(el("p", {role: "status", className: "pref-saved"}, uiText("Изменения сохранены.")));

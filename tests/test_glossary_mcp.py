@@ -39,8 +39,14 @@ class GlossaryMCPTests(MCPServerFixture):
         write_tool = tools[WRITE]
         self.assertIs(read_tool["inputSchema"]["additionalProperties"], False)
         self.assertIs(write_tool["inputSchema"]["additionalProperties"], False)
-        self.assertEqual(read_tool["inputSchema"]["properties"]["action"]["enum"], ["lookup", "search", "preview", "receipt"])
-        self.assertEqual(write_tool["inputSchema"]["properties"]["action"]["enum"], ["propose"])
+        self.assertEqual(
+            read_tool["inputSchema"]["properties"]["action"]["enum"],
+            [
+                "lookup", "search", "preview", "receipt",
+                "context_candidates", "context_resolve", "context_verify", "context_preview", "context_receipt",
+            ],
+        )
+        self.assertEqual(write_tool["inputSchema"]["properties"]["action"]["enum"], ["propose", "context_propose"])
 
         self.assertTrue(read_tool["annotations"]["readOnlyHint"])
         self.assertFalse(read_tool["annotations"]["destructiveHint"])

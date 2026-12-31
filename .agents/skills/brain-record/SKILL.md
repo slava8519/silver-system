@@ -1,41 +1,41 @@
 ---
 name: brain-record
-description: Создать или изменить заметку, направление, проект, отдельный черновик или цифровое окружение, сохранить анализ, обновить сводку и события, переименовать, архивировать или удалить карточку.
+description: Create or edit a note, direction, project, standalone draft, or digital environment card, save an analysis result, update briefs and events, or rename, archive, or delete a card. Создать или изменить заметку, направление, проект, отдельный черновик или цифровое окружение, сохранить анализ, обновить сводку и события, переименовать, архивировать или удалить карточку.
 ---
 
-Команды: `second-brain --vault "$VAULT" --json` (запасной: `python3 -m second_brain --vault "$VAULT" --json`). Относительный путь — от рабочего каталога; при неясности уточни хранилище.
+Prefix commands with `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`). Resolve relative paths from the working directory; clarify the vault only if ambiguous. Respond in the owner's language.
 
-## Карточки: поиск, создание, правка и жизненный цикл
+## Cards: Search, Create, Edit, and Lifecycle
 
-До правки/создания карточки выполни [подбор ситуативных навыков](../brain-personalize/references/context-skills.md) (`create` по родителю/`vault`, `change` по цели; перед зависимой записью `verify`). `--stdin`: `candidates` — `{"target":{"kind":"project","id":"ID"},"operation":"change","audience":"owner","purpose":"owner"}`; `resolve` — +`"revision"` и словарь `"votes":{}` (не массив). При ошибке схемы (`invalid_fields`, `invalid_decisions`), `rc!=0` или `conflict`/`uncertain`/`needs_review`/`damaged`/`over_budget` **остановись до записи** (при `none`/`disabled` работай штатно). Черновик в `Drafts/` свободен.
+Before creating or editing a card, run [situational skill selection](../brain-personalize/references/context-skills.md) (`create` on parent/`vault`, `change` on target; run `verify` before dependent writes). `--stdin` JSON: `candidates` uses `{"target":{"kind":"project","id":"ID"},"operation":"change","audience":"owner","purpose":"owner"}`; `resolve` adds `"revision"` and `"votes":{}` (never an array). On schema errors (`invalid_fields`, `invalid_decisions`), `rc != 0`, or `conflict`/`uncertain`/`needs_review`/`damaged`/`over_budget`, **stop before writing** (proceed normally on `none`/`disabled`). Standalone `Drafts/` skip selection.
 
-Если известно только название, найди `list --type note --match "название" --limit 3`, сверь ID, направление и путь.
+If only the title is known, run `list --type note --match "title" --limit 3` and verify ID, direction, and path.
 
-- **Создай.** `create note "Название" --body="$TEXT" --request-id КЛЮЧ` (`project`/`direction` при необходимости, `--direction ID`, `--alias "имя"`). Один ключ на создание; повторяй лишь с теми же данными.
-- **Добавь абзац.** Возьми `revision` из `show ID --brief`, затем `update ID --revision REV --append="$TEXT"` (одной строкой). Сохрани ссылку и авторство факта, отделяй выводы ИИ. События проектов пиши по правилам ниже. Сверь `line` и `changed` (`false` — уже было, не приписывай себе). После конфликта перечитай, не возвращай удалённое.
-- **Перепиши часть текста.** Прочитай `show ID`, сохрани ручные правки и отправь весь текст через `update ID --revision REV --body="$TEXT"`. При `restricted` не пиши сокращение поверх карточки.
-- **Измени поле.** `show ID --brief` и `update ID --revision REV --status "Статус"` или `--direction ID` (`--detach` для отвязки; проекту — `--project-start`, `--due`, `--next-step`). Меняй только запрошенное; при добавлении имени передай все `--alias`. Поле из `truncatedFields` дочитай полностью. Даты задач — в [планировании](../brain-plan/SKILL.md).
+- **Create:** `create note "Title" --body="$TEXT" --request-id KEY` (`project`/`direction` as needed, `--direction ID`, `--alias "name"`). Use one key per creation; retry only with identical data.
+- **Append paragraph:** read `revision` via `show ID --brief`, then `update ID --revision REV --append="$TEXT"` (single line). Keep citation/authorship, separate AI inferences, and follow event rules below. Check `line` and `changed` (`false` means already present — never claim AI authored it). Re-read after conflicts without restoring deleted edits.
+- **Rewrite body:** read `show ID`, preserve manual edits, and send full text via `update ID --revision REV --body="$TEXT"`. Never overwrite a `restricted` card with an abridged version.
+- **Edit field:** `show ID --brief`, then `update ID --revision REV --status "Status"` or `--direction ID` (`--detach` to unlink; projects also support `--project-start`, `--due`, `--next-step`). Change only requested fields; pass all `--alias` values when adding an alias. Fully read any field in `truncatedFields`. Manage task dates via [brain-plan](../brain-plan/SKILL.md).
 
-Сверь ID, `path`, заголовок, предупреждения и `revision`. Для `--body` проверь `bodyMatches=true` (с учётом переносов). При `false` или неясном исходе перечитай без слепого повтора. Цитаты — по [правилам чтения](../brain-ask/SKILL.md).
+Verify ID, `path`, title, warnings, and `revision`. For `--body`, check `bodyMatches=true` (accounting for line breaks); on `false` or uncertain outcome, re-read instead of blindly retrying. Follow [brain-ask](../brain-ask/SKILL.md) for quotes.
 
-Для переименования, архива, удаления и выделения проекта открой [порядок предпросмотра](references/projects.md#операции-с-карточками). Для людей используй [профильный навык](../brain-person/SKILL.md).
+For rename, archive, delete, and promoting a desk item to a project see [card operations](references/projects.md#card-operations). For people see [brain-person](../brain-person/SKILL.md).
 
-## Отдельный черновик
+## Standalone Draft
 
-Только по просьбе о самостоятельном черновике создай обычный текст в `Drafts/` (внутри папки, без симлинков, жёстких ссылок и перезаписи; меняй после сверки неизменности). Без служебной разметки, ID, личных данных и копий закрытых источников; эти черновики не участвуют в поиске, планах и отчётах. Для «сохрани в мозг» — `create`, Входящие — [приём](../brain-intake/SKILL.md). Отказ не обходи.
+Only on explicit request for a standalone draft, write plain text inside `Drafts/` (no symlinks, hardlinks, or silent overwrites; verify unchanged before edits). Exclude service markup, IDs, personal data, and copies of restricted sources; drafts do not participate in search, plans, or reports. For "save to brain" use `create`; for Inbox use [brain-intake](../brain-intake/SKILL.md). Never bypass a denial.
 
-## Карточка цифрового окружения
+## Digital Environment Card
 
-Для окружения открой [формат и привязки](references/environment.md#карточка-цифрового-окружения).
+For environment card structure and project links see [environment format](references/environment.md#digital-environment-card).
 
-## Сохранить результат анализа
+## Save Analysis Result
 
-Следуй [правилам записи анализа](references/environment.md#сохранить-результат-анализа).
+Follow [analysis storage rules](references/environment.md#save-analysis-result).
 
-## Коротко и события проекта
+## Brief and Project Events
 
-Для сводки, событий и «На столе» используй [команды проекта](references/projects.md#коротко-и-события-проекта).
+For `## Коротко`, `## События`, and `## На столе` use [project commands](references/projects.md#brief-and-project-events).
 
-## Квартальный архив проекта
+## Quarterly Project Archive
 
-Начни с [предпросмотра истории](references/projects.md#квартальный-архив-проекта).
+Start with preview in [quarterly archive rules](references/projects.md#quarterly-project-archive).

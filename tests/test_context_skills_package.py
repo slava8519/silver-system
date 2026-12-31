@@ -229,7 +229,7 @@ class ContextSkillsPackageTests(unittest.TestCase):
                     )
                     core_vault = storage.initialize(root / f"core-{language}", language=language)
                     receipt = install_skills(core_vault, language=language)
-                    self.assertEqual(receipt["skillsCount"], 16)
+                    self.assertEqual(receipt["skillsCount"], 18)
 
                     for name in ("AGENTS.md", "CLAUDE.md", install.BASE):
                         self.assertEqual((core_vault / name).read_bytes(), (zip_vault / name).read_bytes())
@@ -567,7 +567,7 @@ class ContextSkillsPackageTests(unittest.TestCase):
             routing = [ln for ln in raw.decode("utf-8").splitlines() if "context-skills.md" in ln]
             self.assertTrue(routing, short_name)
             self.assertIn("prepare", routing[0], short_name)
-            self.assertIn("маршрута", routing[0], short_name)
+            self.assertIn("routing", routing[0], short_name)
 
         report_head = "\n".join((skills_dir / "brain-report/SKILL.md").read_text(encoding="utf-8").splitlines()[:12])
         self.assertIn("prepare", report_head)
@@ -579,7 +579,7 @@ class ContextSkillsPackageTests(unittest.TestCase):
         prep_line = next((ln for ln in ref_text.splitlines() if "`prepare`" in ln and "`report`" in ln), "")
         self.assertTrue(prep_line, "Missing CS-31 operation disambiguation line in context-skills.md")
         self.assertIn("deliverable", prep_line)
-        self.assertIn("без шаблона", prep_line)
+        self.assertIn("without a report template", prep_line)
 
         plan_md = (skills_dir / "brain-plan/SKILL.md").read_text(encoding="utf-8")
         gantt_md = (skills_dir / "brain-plan/references/gantt.md").read_text(encoding="utf-8")
@@ -599,16 +599,16 @@ class ContextSkillsPackageTests(unittest.TestCase):
         self.assertEqual(verify_ex["operation"], "analyze")
         self.assertEqual(resolve_ex["revision"], verify_ex["revision"])
 
-        why_heading = "## Объяснение выбора («Почему?»)"
+        why_heading = "## Selection Explanation (Why?)"
         self.assertIn(why_heading, ref_text)
         why_section = ref_text.split(why_heading, 1)[1].split("\n## ", 1)[0]
-        self.assertIn("Навыки и словарь → Ситуативные навыки", why_section)
-        self.assertIn("новом диалоге", why_section.lower())
-        self.assertRegex(why_section.lower(), r"не\s+(?:повторяй|вызывай|запускай).*(?:candidates|resolve)")
+        self.assertIn("Skills & Glossary → Situational Skills", why_section)
+        self.assertIn("new dialogue", why_section.lower())
+        self.assertRegex(why_section.lower(), r"do\s+\*\*?not\*\*?\s+re-run\s+`?candidates`?/`?resolve`?")
 
         pers_md = (skills_dir / "brain-personalize/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("Навыки и словарь → Ситуативные навыки", pers_md)
-        self.assertIn("references/context-skills.md#объяснение-выбора-почему", pers_md)
+        self.assertIn("Skills & Glossary → Situational Skills", pers_md)
+        self.assertIn("references/context-skills.md#selection-explanation-why", pers_md)
 
 
 if __name__ == "__main__":

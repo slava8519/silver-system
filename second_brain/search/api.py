@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .line_reader import MAX_READ_LINES as MAX_READ_LINES
+from .line_reader import READ_MD_FOLDERS as READ_MD_FOLDERS
 from .line_reader import validate_read_path as validate_read_path
 from .line_reader import document_text as document_text
 from .source_visibility import PRIVATE_MARKER as PRIVATE_MARKER, private_source_lines as private_source_lines
@@ -31,6 +33,8 @@ from .search_index import (
 )
 
 __all__ = [
+    "MAX_READ_LINES",
+    "READ_MD_FOLDERS",
     "document_text",
     "validate_read_path",
     "private_source_lines",

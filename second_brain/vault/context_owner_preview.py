@@ -211,6 +211,15 @@ def _preview_reserved_ids(
     if reserved_ids is not None:
         return dict(reserved_ids)
     action = payload["action"]
+    if action == "save_pack":
+        items = payload.get("items")
+        if isinstance(items, Sequence) and not isinstance(items, (str, bytes)):
+            out: dict[str, str] = {}
+            for idx in range(len(items)):
+                out[f"skillId:{idx}"] = str(uuid.uuid4())
+                out[f"bindingId:{idx}"] = str(uuid.uuid4())
+            return out
+        return {}
     if action in ("save_pair", "fork"):
         return {"skillId": str(uuid.uuid4()), "bindingId": str(uuid.uuid4())} if action == "save_pair" else {"skillId": str(uuid.uuid4())}
     if action in ("save_skill", "save_binding", "accept"):
@@ -280,6 +289,20 @@ def _collect_preview_before(
             exclude_id=bd_src.get("id") if isinstance(bd_src.get("id"), str) else None,
         )
 
+    if action == "save_pack" and isinstance(payload.get("items"), Sequence) and not isinstance(payload.get("items"), (str, bytes)):
+        seen_broader: dict[str, dict[str, Any]] = {}
+        for entry in payload["items"]:
+            if not isinstance(entry, Mapping):
+                continue
+            bd_item = entry.get("binding")
+            if isinstance(bd_item, Mapping) and isinstance(bd_item.get("target"), Mapping) and isinstance(bd_item.get("operations"), list):
+                for row in _broader_rules_for_binding(
+                    session, book, target=bd_item["target"], purpose=str(bd_item.get("purpose", "owner")),
+                    operations=bd_item["operations"], group_key=_binding_group_key(bd_item),
+                ):
+                    seen_broader.setdefault(str(row["id"]), row)
+        before["broaderRules"] = sorted(seen_broader.values(), key=lambda r: (int(r["depth"]), str(r["id"])))
+
     if action == "reconcile" and rec_id and rec_id in book.items:
         item = book.items[rec_id]
         folder = {"context_skill": "Skills", "context_binding": "Bindings", "context_proposal": "Proposals"}[item["kind"]]
@@ -327,7 +350,7 @@ def _build_preview_warnings(
             warnings.append(f"После отключения этой связи может применяться более общее правило ({len(broader_rules)}), если выполнено его условие.")
     if action in ("save_skill", "reconcile", "accept") and before_bindings:
         warnings.append(f"Обновление общей методики затронет привязки ({len(before_bindings)}) после подтверждения.")
-    if action in ("save_binding", "save_pair", "accept") and broader_rules:
+    if action in ("save_binding", "save_pair", "save_pack", "accept") and broader_rules:
         warnings.append(f"Новая связь перекрывает более общее правило той же группы ({len(broader_rules)}) на выбранной области.")
     if action == "fork":
         warnings.append("Будет создана независимая копия методики v1; остальные привязки исходного навыка не изменятся.")
@@ -376,7 +399,7 @@ def context_owner_preview(
         action = str(payload["action"])
         first_approval = (
             not any(item["kind"] in ("context_skill", "context_binding") for item in book.items.values())
-            and action in ("save_skill", "save_binding", "save_pair", "accept", "fork", "restore")
+            and action in ("save_skill", "save_binding", "save_pair", "save_pack", "accept", "fork", "restore")
         )
         before = _collect_preview_before(session, book, payload)
         cmp_spec = _comparison_spec(book, action, payload, res_ids)

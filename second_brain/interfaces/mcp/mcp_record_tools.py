@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from ...core import api as core
-from ..record_access import full_record
+from ..record_access import full_record, sliced_record, validate_section_query
 from ...search import api as search_index
 from ...vault import api as vault_api
+from . import mcp_budgets
 from .mcp_arguments import int_arg, required_int_arg
 from .mcp_plan_budgets import budget_paged_list
-from .mcp_schemas import optional_bool, optional_str, require_str
+from .mcp_schemas import int_param, optional_bool, optional_str, require_str
 
 
 def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
@@ -26,13 +27,50 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
             root, require_str(args, "id"), require_str(args, "source_key"), limit=limit, offset=offset,
         )
         return budget_paged_list(selection, offset=offset)
-    if args.keys() - {"id", "brief", "type", "direction", "match", "limit", "offset"}:
+    if args.keys() - {
+        "id", "brief", "compact", "max_chars", "line_start", "line_end", "section",
+        "type", "direction", "match", "limit", "offset",
+    }:
         raise ValueError("Unknown record_get argument. Use source_key to read environment source contexts.")
     record_id = optional_str(args, "id")
+    compact = optional_bool(args, "compact", False)
+    max_chars = int_param(
+        args,
+        "max_chars",
+        None,
+        minimum=mcp_budgets.MIN_BUDGET_CHARS,
+        maximum=mcp_budgets.MAX_BUDGET_CHARS,
+    )
+    line_start = int_param(args, "line_start", None, minimum=1)
+    line_end = int_param(args, "line_end", None, minimum=1)
+    section = optional_str(args, "section")
+    if section is not None:
+        validate_section_query(section)
+    has_slice_args = (
+        compact
+        or max_chars is not None
+        or line_start is not None
+        or line_end is not None
+        or section is not None
+    )
     if record_id is not None:
         if optional_bool(args, "brief", False):
+            if has_slice_args:
+                raise ValueError("Cannot combine brief=true with compact, max_chars, line_start, line_end, or section.")
             return core.record(vault_api.Workspace(root).get_record(record_id, current=True))
-        return full_record(root, record_id)
+        if not has_slice_args:
+            return full_record(root, record_id)
+        return sliced_record(
+            root,
+            record_id,
+            compact=compact,
+            max_chars=max_chars,
+            line_start=line_start,
+            line_end=line_end,
+            section=section,
+        )
+    if has_slice_args:
+        raise ValueError("Parameters compact, max_chars, line_start, line_end, and section require 'id'.")
 
     kind = optional_str(args, "type")
     if kind is not None and kind not in core.KINDS:

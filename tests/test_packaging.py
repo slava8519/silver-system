@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import site
 import subprocess
@@ -121,6 +122,9 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('requires-python = ">=3.9"', pyproject)
         self.assertIn("dependencies = []", pyproject)
         self.assertIn('second-brain = "second_brain.__main__:main"', pyproject)
+        data_files_section = pyproject.split("[tool.setuptools.data-files]", 1)[1]
+        pyproject_skills = set(re.findall(r'"(\.agents/skills/[^"]+)"', data_files_section))
+        self.assertEqual(pyproject_skills, set(build_package.inventory()))
         self.assertEqual(guide_web.DOCS, (ROOT / "docs").resolve())
         self.assertTrue((ROOT / "docs" / "macos-setup.md").is_file())
 
@@ -262,7 +266,7 @@ class PackagingTests(unittest.TestCase):
             )
             init_payload = json.loads(init.stdout)
             self.assertEqual(init_payload["vault"], str(vault))
-            self.assertEqual(init_payload["skills"]["skillsCount"], 16)
+            self.assertEqual(init_payload["skills"]["skillsCount"], 18)
             self.assertTrue((vault / "Home.md").is_file())
             self.assertTrue((vault / ".agents/skills/brain-start/SKILL.md").is_file())
             self.assertTrue((vault / ".agents/second-brain-manifest.json").is_file())

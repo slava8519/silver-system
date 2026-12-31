@@ -1,29 +1,29 @@
 ---
 name: brain-plan
-description: Задачи, планы, Гант, OKR. Готовность, веса, метрики, месяц сдачи, отчёт, сроки, ручные правки и закрытие циклов.
+description: Manage tasks, plans, Gantt charts, OKRs, readiness, weights, metrics, delivery months, reports, schedules, manual edits, and cycle closing. Задачи, планы, Гант, OKR, готовность, веса, метрики, месяц сдачи, отчёт, сроки, ручные правки и закрытие циклов.
 ---
 
-Выполняй команды через `second-brain --vault "$VAULT" --json` (либо `python3 -m second_brain --vault "$VAULT" --json`). При отказе остановись; Markdown и состояние вручную не правь. Смысл реплик и оценок интерпретирует агент; ядро проверяет ссылки, `literal_span`, `date_basis`, `workEventId`/`sources`, `period`, `entryKind`, статусы (`unknown`) и защиту ручных записей.
+Run commands via `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`). Respond in the owner's language. Stop on denial; never edit Markdown or state files manually. The agent interprets utterance and estimate semantics; core validates links, `literal_span`, `date_basis`, `workEventId`/`sources`, `period`, `entryKind`, statuses (`unknown`), and protection of manual entries.
 
-По подтверждённому объекту (`task`, `plan`, `objective`, `key_result`, `gantt_group` по `cardId` карточки с `stored: true`) до расчёта или изменения выполни [подбор ситуативных навыков](../brain-personalize/references/context-skills.md) (`answer`, `analyze`, `prepare`, `create`, `change`). Для задачи в нескольких планах подбирай по задаче; в закрытом плане действует снимок, текущие методики историю не меняют; перед зависимой записью проверь `verify`.
+For a confirmed target (`task`, `plan`, `objective`, `key_result`, or `gantt_group` by `cardId` of a card with `stored: true`), run [situational skill selection](../brain-personalize/references/context-skills.md) (`answer`, `analyze`, `prepare`, `create`, `change`) before computing or editing. Scope task selection to the task across multiple plans; closed plans rely on their snapshot (live skills never alter history); run `verify` before dependent writes.
 
-Шаблоны `--stdin` (`personalization context`): `candidates` — `{"target":{"kind":"task","id":"ID"},"operation":"change","audience":"owner","purpose":"owner"}`; `resolve` — +`"revision":"<64-hex>"` и словарь `"votes":{}`. При ошибке схемы (`invalid_fields`, `invalid_decisions`), `rc!=0` или `conflict`/`uncertain`/`needs_review`/`damaged`/`over_budget` **не пиши** (исправь JSON или спроси владельца; при `none`/`disabled` продолжай).
+`--stdin` JSON (`personalization context`): `candidates` uses `{"target":{"kind":"task","id":"ID"},"operation":"change","audience":"owner","purpose":"owner"}`; `resolve` adds `"revision":"<64-hex>"` and `"votes":{}` (never an array). On schema errors (`invalid_fields`, `invalid_decisions`), `rc != 0`, or `conflict`/`uncertain`/`needs_review`/`damaged`/`over_budget`, **stop before writing** (fix JSON or ask the owner; proceed on `none`/`disabled`). For multi-agent decomposition or external Git/worktree software tasks see [brain-delegate](../brain-delegate/SKILL.md) and [brain-dev](../brain-dev/SKILL.md).
 
-## Как пересчитать OKR
+## How to Recalculate OKR
 
-Начни с `okr-progress --details calculation --match "Название плана" --limit 30` (или по ID; `--as-of YYYY-MM-DD` берёт срез `min(as_of, today)`; при неоднозначности `plan-list`). При `truncated` продолжай с ID плана и `--offset` по `nextOffset`, сохраняя отбор. Сверь `planId`, `status` (`draft|active|closed`), `period`, `historical`, `closedAt`, `hierarchyRecorded`; закрытый период оценивай по снимку.
+Start with `okr-progress --details calculation --match "Plan Title" --limit 30` (or by ID; `--as-of YYYY-MM-DD` cuts off at `min(as_of, today)`; use `plan-list` on ambiguity). On `truncated`, continue with the plan ID and `--offset` from `nextOffset` keeping filters identical. Verify `planId`, `status` (`draft|active|closed`), `period`, `historical`, `closedAt`, and `hierarchyRecorded`; evaluate a closed period from its snapshot.
 
-Различай `summary`, вклады по `effectiveWeight`, `progress.readinessBasis` (на метрических КР без `workEstimate`), готовность, факт сдачи, срок и пороги (`met`, `criteriaMet`). Цитаты проверяй через `read`/`read-batch` по `source.line`. Подробнее — в [справке планов](references/plans.md#расчёт-okr-и-актуализация-ганта) и [основании готовности](references/okr-progress.md#как-рассчитана-готовность).
+Distinguish `summary`, contributions via `effectiveWeight`, `progress.readinessBasis` (no `workEstimate` fallback on metric KRs), readiness, completion, due date, and thresholds (`met`, `criteriaMet`). Verify quotes with `read`/`read-batch` at `source.line`. Details: [plans reference](references/plans.md#okr-calculation-and-gantt-updates) and [readiness basis](references/okr-progress.md#how-readiness-is-calculated).
 
-## Другие операции
+## Other Operations
 
-- [Планы, `draft|active|closed`, `period`, `plan-activate`, `plan-rename`, `plan-delete`](references/plans.md). Число задач даёт `plan-summary`.
-- [Инициативы и метрики](references/gantt.md#инициативы-и-метрики), [тип `krKind` (`monthly_metric`/`quarterly_metric`/`deadline`) и срок](references/gantt.md#срок-цели-или-кр), [отчёт и `?draft=1`](references/gantt.md#помесячный-отчёт) через `gantt-report ПЛАН`.
-- [Срок, прогноз и история](references/schedule.md#как-изменить-дату), [зависимости](references/dependencies.md), [Гант и правки](references/gantt.md), [закрытие, `plan-carryover`, `ops undo`](references/cycles.md).
-- [Оценка готовности](references/readiness-estimates.md), [цели, `okr-create`, `okr-move`, `okr-order`, `okr-delete`](references/okr.md), [критерии, `okr-weights`, `--display-note`](references/okr-progress.md). Формальный булев критерий «Цель: Да» для `deadline`-КР запрещён.
-- [Самостоятельный КР](references/gantt.md#кр-вне-плана) по его ID без `--plan`. В разных планах используй одну карточку работы.
-- [Моя команда](../brain-person/references/teams.md) через `owner-context`, [все сводки и истории](../brain-vault/SKILL.md#обнови-все-сводки-и-истории).
+- [Plans, `draft|active|closed`, `period`, `plan-activate`, `plan-rename`, `plan-delete`](references/plans.md). Task counts: `plan-summary`.
+- [Initiatives and metrics](references/gantt.md#initiatives-and-metrics), [`krKind` (`monthly_metric`/`quarterly_metric`/`deadline`) and due dates](references/gantt.md#objective-or-kr-due-date), [monthly report and `?draft=1`](references/gantt.md#monthly-report) via `gantt-report PLAN`.
+- [Due date, forecast, and history](references/schedule.md#how-to-change-a-date), [dependencies](references/dependencies.md), [Gantt and edits](references/gantt.md), [closing, `plan-carryover`, `ops undo`](references/cycles.md).
+- [Readiness estimates](references/readiness-estimates.md), [objectives, `okr-create`, `okr-move`, `okr-order`, `okr-delete`](references/okr.md), [criteria, `okr-weights`, `--display-note`](references/okr-progress.md). Formal boolean criterion "Target: Yes" on a `deadline` KR is forbidden.
+- [Standalone KR](references/gantt.md#standalone-kr-outside-a-plan) by ID without `--plan`. Use one task card across plans.
+- [My team](../brain-person/references/teams.md) via `owner-context`; [reconcile briefs and history](../brain-vault/SKILL.md#reconcile-all-briefs-and-history).
 
-## Как актуализировать Гант
+## How to Update Gantt
 
-Сверь разобранные Входящие, оригиналы, историю и ручные решения. Для [общего события](../brain-intake/references/queue.md#один-факт-и-несколько-проектов) проверь каждую работу, один ID учитывай раз во всех планах. По новому факту [обнови оценку с цитатой](references/readiness-estimates.md#записать-и-проверить) (`workEventId`, `sources`), даже после ручной оценки. Без новых фактов сохрани значения и не запрашивай даты; спрашивай лишь при противоречии или решении владельца. Про ревизии, `--owner-confirmed --reason`, предпросмотр и каскад см. в [справке планов](references/plans.md#расчёт-okr-и-актуализация-ганта) и [закрытии циклов](references/cycles.md#приёмка-отмена-и-каскадное-закрытие).
+Check processed Inbox items, originals, history, and manual decisions. For a [shared event](../brain-intake/references/queue.md#one-fact-and-multiple-projects), check every affected task and count one ID once across plans. On a new fact, [update readiness with a citation](references/readiness-estimates.md#record-and-verify) (`workEventId`, `sources`), even after a manual estimate. Without new facts keep existing values and do not ask for dates; ask only about an unresolved conflict or owner decision. Revisions, `--owner-confirmed --reason`, previews, and cascade rules: [plans reference](references/plans.md#okr-calculation-and-gantt-updates) and [cycle closing](references/cycles.md#acceptance-cancellation-and-cascade-close).

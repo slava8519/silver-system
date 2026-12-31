@@ -1,41 +1,40 @@
-# Оргструктура компании и синхронизация справочника
+# Organization Structure and Directory Sync
 
-Для команд ниже используй `second-brain --vault "$VAULT" --json` или `python3 -m second_brain --vault "$VAULT" --json`, если `second-brain` нет в `PATH`. Разреши относительный путь от рабочего каталога. При неоднозначности уточни хранилище.
+Run commands with `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault "$VAULT" --json`). Resolve relative paths from the working directory; clarify the vault only if ambiguous.
 
-**Приватность.** Никогда не читай `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md` и `Settings/Owner.md` напрямую. Карточки и контекст владельца получай через [команды людей](../SKILL.md). Персональные наблюдения оставляй закрытыми, если владелец не запросил их явно.
+**Privacy.** Never read `People/*.md`, `People/Directory/*.md`, `People/Groups/*.md`, or `Settings/Owner.md` directly. Access cards and owner context only via [brain-person](../SKILL.md); keep personal observations hidden unless explicitly requested.
 
-## Навигация по компании
+## Navigating the Organization
 
-1. Для решений о владельце или составе команды сверь явные связи и строки через `owner-context --limit 20` с постраничным чтением.
-2. Для коллег и подразделений выбери нужную команду.
-   - `org-tree --depth 3` покажет дерево подразделений. Добавь `--root-id UNIT_ID` для отдельной ветки, `--include-inactive` для архивных узлов, `--include-members` для состава.
-   - `org-chain ID` покажет цепочку подчинения от человека или группы, эффективного руководителя (явный `## Руководитель` приоритетнее `lead` группы или родителя), прямых подчинённых и подгруппы. Для коллег добавь `--include-peers`.
-   - `people --match "имя" --team-id ID --subtree` ищет по ФИО, алиасам, должности (`role`), фокусу (`focus`), контактам (`contacts`) и названию подразделения.
-   - Для уточнения группы используй `team-list`, затем `team-show ID`. Проверяй принадлежность по явной связи.
+1. For decisions about the owner or team membership, inspect explicit links and lines via `owner-context --limit 20` with pagination.
+2. For colleagues and org units choose the matching command:
+   - `org-tree --depth 3` shows the unit tree (`--root-id UNIT_ID` for a subtree, `--include-inactive` for archived nodes, `--include-members` for members).
+   - `org-chain ID` shows the reporting chain from a person or group, effective manager (explicit `## Руководитель` overrides group `lead` or parent), direct reports, and sub-teams (`--include-peers` for peers).
+   - `people --match "name" --team-id ID --subtree` searches name, aliases, `role`, `focus`, `contacts`, and unit title.
+   - Inspect a group via `team-list` then `team-show ID`, verifying membership by explicit link.
 
-## Двухуровневая раскладка карточек людей
+## Two-Tier People Card Layout
 
-- `People/<Имя>.md` для владельца, его прямой команды и ближнего круга (`--placement root`).
-- `People/Directory/<Имя>.md` для внешних коллег и сотрудников компании (`--placement directory`). Компактные карточки обходятся без пустых секций `PerfRew` и `## Личные наблюдения`.
-- При переходе человека в другой отдел его файл **не перемещается** — меняется только ссылка членства в `People/Groups/*.md`. Существующие карточки в корне `People/` никогда не переносятся автоматически в `People/Directory/`.
+- `People/<Name>.md` for the owner, direct team, and inner circle (`--placement root`).
+- `People/Directory/<Name>.md` for wider colleagues and staff (`--placement directory`; compact cards omit empty `PerfRew` and `## Личные наблюдения` sections).
+- When a person moves departments, their file **is never moved** — only the membership link in `People/Groups/*.md` updates. Existing root `People/` cards never auto-migrate to `People/Directory/`.
 
-## Получена оргструктура в произвольном виде
+## Receiving Arbitrary Org Structure
 
-1. Для переданных документов Excel, Word, PowerPoint, PDF и Keynote используй [приём файла](../../brain-intake/SKILL.md) и `extract-text PATH`. Для текстового входящего используй `inbox-read PATH`. Большую компанию обрабатывай по подразделениям в режиме `upsert`.
-2. Подготовь JSON-объект для `org-sync`.
-   - `units` содержит массив объектов `{unit_path: "Компания / Дирекция / Отдел", group_kind?: "company"|"division"|"department"|"team"|"group", summary?, aliases?, external_id?, status?}` (либо `name` + `parent_path_or_id`). Цепочка узлов в `unit_path` создаётся автоматически.
-   - `people` содержит массив объектов `{name, aliases?, role?, focus?, contacts?, units?: [...], lead_of?: [...], manager?: "...", external_id?, status?: "active"|"inactive", placement?: "directory"|"root"}`. Матричное подчинение отражай списком в `units` и, если прямой руководитель отличается от `lead` отдела, явным полем `manager`.
-   - Выбери `mode`. Используй `"upsert"` (дозагрузка/обновление ветки, остальные подразделения не трогаются) или `"full"` (полная сверка всей компании, пропавшие сотрудники переводятся в `status: inactive`, файлы не удаляются).
-   - Оставь `default_placement="directory"`, чтобы новые коллеги попадали в `People/Directory/`, а существующие карточки ближнего круга остались в корне `People/`.
-3. Запроси предпросмотр без записи.
-   - Передай JSON на stdin `org-sync --mode upsert --default-placement directory` или задай `--payload-path` с абсолютным путём к разрешённому JSON вне хранилища. Для полной сверки явно укажи `--mode full`. При необходимости добавь `--source-path` для истории.
+1. For Excel, Word, PowerPoint, PDF, or Keynote files use [brain-intake](../../brain-intake/SKILL.md) and `extract-text PATH` (or `inbox-read PATH` for text Inbox items). Process large companies unit by unit in `upsert` mode.
+2. Build the `org-sync` JSON payload:
+   - `units`: array of `{unit_path: "Company / Division / Dept", group_kind?: "company"|"division"|"department"|"team"|"group", summary?, aliases?, external_id?, status?}` (or `name` + `parent_path_or_id`; nodes along `unit_path` are created automatically).
+   - `people`: array of `{name, aliases?, role?, focus?, contacts?, units?: [...], lead_of?: [...], manager?: "...", external_id?, status?: "active"|"inactive", placement?: "directory"|"root"}` (represent matrix reporting via `units`, adding `manager` when direct manager differs from unit `lead`).
+   - Choose `mode`: `"upsert"` (add/update branch leaving other units intact) or `"full"` (full-company sync marking absent staff `status: inactive` without deleting files).
+   - Keep `default_placement="directory"` so new colleagues land in `People/Directory/` while existing inner-circle cards remain at `People/` root.
+3. Request a dry-run preview (no writes):
+   - Pipe JSON via stdin to `org-sync --mode upsert --default-placement directory` or pass `--payload-path` with an absolute path to a permitted external JSON file (`--mode full` for full sync; optional `--source-path` for history).
+   - Show the owner the summary (`createUnits`, `updateUnits`, `createPeople`, `updatePeople`, `moveMemberships`, `markInactive`), plus all `ambiguous` (namesakes without `external_id`) and `cycles` (auto-merging namesakes is forbidden — clarify `id` or `external_id` with the owner on `ambiguous`).
+4. Confirm and apply:
+   - After confirmation repeat the exact command and payload with `--apply PLAN_HASH` from `planHash` (re-preview if the plan changed).
+   - Applies atomically: `## Общие факты`, `## Личные наблюдения`, manual notes, and `PerfRew` in existing cards stay untouched. Verify tree and membership; never auto-retry unclear writes.
+5. Check `owner-context` and update only changed fields via `owner-context --revision REV --owner ID --team ID` if instructed.
 
-   - Покажи владельцу сводку (`createUnits`, `updateUnits`, `createPeople`, `updatePeople`, `moveMemberships`, `markInactive`), а также все `ambiguous` (тёзки без `external_id`) и `cycles` (если обнаружены). Автослияние тёзок запрещено — при наличии `ambiguous` уточни выбор у владельца и добавь `id` или `external_id`.
-4. Подтверди план с владельцем.
-   - После подтверждения повтори ту же команду с теми же данными и `--apply PLAN_HASH` из `planHash`. При изменении плана повтори предпросмотр.
-   - Изменения применяются атомарно. `## Общие факты`, `## Личные наблюдения`, ручные заметки и `PerfRew` в существующих карточках не затрагиваются. Проверь дерево и членство. При неизвестном исходе не повторяй запись автоматически.
-5. Проверь `owner-context`. Если владелец поручил изменить выбор, укажи только нужные поля в `owner-context --revision REV --owner ID --team ID`.
+## Targeted Editing
 
-## Точечное редактирование
-
-- Для подразделения используй `team-update TEAM_ID --revision REV`, для человека `person-update PERSON_ID --revision REV`. Параметры и проверка описаны в [командах людей и групп](teams.md#управление-людьми-группами-и-выбором-владельца).
+- Update a unit via `team-update TEAM_ID --revision REV` or a person via `person-update PERSON_ID --revision REV`; see parameters and verification in [people and groups](teams.md#managing-people-groups-and-owner-choice).
