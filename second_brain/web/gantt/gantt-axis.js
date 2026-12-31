@@ -39,19 +39,25 @@ export function progressText(value) {
   return text + "%";
 }
 
+export function kindPrefix(kind, title) {
+  const head = ["КР", "KR"].includes(kind) ? /^(?:кр|ключевой результат|kr|key result)(?=$|[\s.·:—–№\d-])/iu : /^(?:цель|objective)(?=$|[\s.·:—–№\d-])/iu;
+  return kind && !head.test(title.trim()) ? kind : "";
+}
+
 export function terminalState(row) {
   const ts = row.terminalState;
   if (ts && typeof ts === "object") {
-    if (ts.source === "resolution") {
-      if (ts.kind === "cancelled") return {kind: "cancelled", text: uiText("Отменено (вне расчёта ОКР)")};
-      if (ts.kind === "finished") return {kind: "finished", text: uiText("Принято заказчиком (100% в ОКР)")};
+    const raw = typeof ts.rawStatus === "string" ? ts.rawStatus : (typeof row.status === "string" ? row.status.trim() : "");
+    const fallback = ts.source === "resolution"
+      ? (ts.kind === "cancelled" ? uiText("Отменено (вне расчёта ОКР)") : ts.kind === "finished" ? uiText("Принято заказчиком (100% в ОКР)") : "")
+      : ts.source === "completed" ? uiText("Завершено")
+      : ts.source === "status" ? (raw ? uiText("Статус в карточке · ") + raw : "")
+      : "";
+    const ruStatus = ts.source === "status" && raw ? "Статус в карточке · " + raw : "";
+    if (typeof ts.text === "string" && ts.text.trim() && !(fallback && ts.text === ruStatus && ruStatus !== fallback)) {
+      return {kind: ts.kind, text: ts.text};
     }
-    if (ts.source === "completed") return {kind: "completion", text: uiText("Завершено")};
-    if (ts.source === "status") {
-      const raw = typeof ts.rawStatus === "string" ? ts.rawStatus : (typeof row.status === "string" ? row.status.trim() : "");
-      return {kind: ts.kind, text: raw ? uiText("Статус в карточке · ") + raw : (ts.text || "")};
-    }
-    return {kind: ts.kind, text: ts.text || ""};
+    return {kind: ts.kind, text: fallback};
   }
   const resolution = row.resolution?.status ?? row.resolutionStatus;
   if (resolution === "cancelled") return {kind: "cancelled", text: uiText("Отменено (вне расчёта ОКР)")};

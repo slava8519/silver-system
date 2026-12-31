@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import math
 from typing import Any
+
+from second_brain.core import api as core_api
 
 from .detectors import DIAGNOSTIC_HEX_LENGTHS, SENSITIVE_KEY_CATEGORIES
 from .text_clean import clean_text_v1
@@ -25,7 +26,7 @@ def json_text_strip(value: str) -> str:
 
 
 def compact_json(data: Any) -> str:
-    return json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return core_api.compact_json(data)
 
 
 def validate_raw_tree(root: Any) -> None:
@@ -55,30 +56,12 @@ def validate_raw_tree(root: Any) -> None:
             stack.extend(item)
 
 
-def _strict_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("redaction")
-    for key in result:
-        if "\x00" in key:
-            raise ValueError("redaction")
-        try:
-            key.encode("utf-8")
-        except UnicodeEncodeError:
-            raise ValueError("redaction") from None
-    return result
-
-
-def _reject_constant(_value: str) -> Any:
-    raise ValueError("redaction")
-
-
 def strict_json_loads(text: str) -> Any:
     if "\x00" in text:
         raise ValueError("redaction")
     try:
         text.encode("utf-8")
-        parsed = json.loads(text, object_pairs_hook=_strict_pairs, parse_constant=_reject_constant)
+        parsed = core_api.loads_strict_json(text, error_code="redaction")
     except (ValueError, TypeError, RecursionError, OverflowError, UnicodeEncodeError):
         raise ValueError("redaction") from None
     validate_raw_tree(parsed)

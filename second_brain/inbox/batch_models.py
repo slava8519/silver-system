@@ -9,7 +9,7 @@ import re
 from typing import Any, Mapping, Sequence, Union
 
 from . import event_sources, inbox, inbox_core
-from ..core import storage
+from ..core import state_store, storage
 from ..core.types import IntakeStepError, RETRYABLE_REASON_CODES, ReasonCode
 from ..people import api as people
 
@@ -310,9 +310,10 @@ def sha256_hex(data: bytes) -> str:
 
 def is_permitted_draft_output_path(rel_path: str, action: str) -> bool:
     rel = Path(rel_path)
-    if rel.is_absolute() or ".." in rel.parts or any(p.startswith(".") for p in rel.parts):
-        return False
     parts = rel.parts
+    if not parts or rel.is_absolute() or ".." in parts or any(p.startswith(".") for p in parts):
+        return False
+    parent_rel = rel.parent.as_posix()
     if parts[0] == "Inbox" and rel.suffix.lower() == ".md" and parts[:2] != ("Inbox", "Transcripts"):
         return action == "delete"
     if parts[:2] == ("Archive", "Inbox") and rel.suffix.lower() == ".md":
@@ -323,13 +324,13 @@ def is_permitted_draft_output_path(rel_path: str, action: str) -> bool:
         return action == "create"
     if parts[:2] == ("Sources", "Processed") and len(parts) == 3 and rel.suffix == ".md" and _HEX64_RE.fullmatch(rel.stem):
         return action in ("create", "update")
-    if parts[:3] == ("Settings", "State", "receipts") and len(parts) == 4 and rel.suffix == ".json" and _HEX64_RE.fullmatch(rel.stem):
+    if parent_rel == state_store.state_bucket_rel_dir("receipt") and rel.suffix == ".json" and _HEX64_RE.fullmatch(rel.stem):
         return action in ("create", "update")
-    if parts[:3] == ("Settings", "State", "history_links") and len(parts) == 4 and rel.suffix == ".json" and _HEX64_RE.fullmatch(rel.stem):
+    if parent_rel == state_store.HISTORY_LINKS_REL_DIR and rel.suffix == ".json" and _HEX64_RE.fullmatch(rel.stem):
         return action in ("create", "update")
     if parts[0] == "Projects" and rel.suffix.lower() == ".md":
         return action == "update"
-    if parts[:3] == ("Settings", "State", "projects") and len(parts) == 4 and rel.suffix == ".json" and _UUID_OR_HEX_RE.fullmatch(rel.stem):
+    if parent_rel == state_store.state_bucket_rel_dir("project") and rel.suffix == ".json" and _UUID_OR_HEX_RE.fullmatch(rel.stem):
         return action in ("create", "update")
     return False
 
@@ -375,8 +376,8 @@ def record_meta_for_path(
         return {**record_meta[rel_path], "private": is_private}
     prefixes = (
         ("Sources/Processed/", "processed_source", digest),
-        ("Settings/State/receipts/", "receipt_state", digest),
-        ("Settings/State/history_links/", "history_links", Path(rel_path).stem),
+        (f"{state_store.state_bucket_rel_dir('receipt')}/", "receipt_state", digest),
+        (f"{state_store.HISTORY_LINKS_REL_DIR}/", "history_links", Path(rel_path).stem),
         ("Sources/Originals/", "inbox_original", digest),
         ("Sources/Arrivals/", "inbox_arrival", digest),
         ("Archive/Inbox/", "inbox_archive", digest),

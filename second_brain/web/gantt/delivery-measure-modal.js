@@ -1,6 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
+import {openFormActionDialog} from "../shared/editor-dialog.js";
 import {isoDay, todayDay} from "./gantt-axis.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 import {threshold} from "./metric-caption.js";
@@ -130,55 +129,28 @@ export function openQuickMeasureModal(ui, {
   onSaved = null,
   trigger = null,
 }) {
-  if (!result || editorDialogOpen()) return null;
+  if (!result) return null;
   const criteria = collectCriteria(result);
   if (!criteria.length) return null;
-  const {node, button} = ui;
-  const form = node("form", "gantt-form dialog-form kr-measure-modal");
-  const fields = buildMeasureFields(ui, form, criteria, criterion, month, today);
-
-  const errors = node("div");
-  errors.setAttribute("role", "alert");
-  const actions = node("div", "work-tools");
-  const submit = node("button", "button button-primary", uiText("Сохранить замер"));
-  submit.type = "submit";
-  actions.append(submit, button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose()));
-  form.append(errors, actions);
-
-  const dialog = openEditorDialog({
+  return openFormActionDialog(ui, {
     title: uiText("Записать замер"),
     context: result.title,
     trigger,
-    content: form,
-    size: "compact",
-    initialFocus: fields.initialFocus,
-    isBusy: () => submit.disabled,
+    formClass: "gantt-form dialog-form kr-measure-modal",
+    submitLabel: uiText("Сохранить замер"),
+    checkValidity: true,
+    build(form) {
+      const fields = buildMeasureFields(ui, form, criteria, criterion, month, today);
+      return {
+        focus: fields.initialFocus,
+        async onSubmit({dialog}) {
+          const {route, payload} = fields.readPayload(result.id, result.revision ?? revision);
+          const saved = await ui.api(route, payload);
+          dialog.close();
+          if (typeof onSaved === "function") await onSaved(saved);
+          return true;
+        },
+      };
+    },
   });
-
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled || !form.reportValidity()) return;
-    const previousFocus = rememberFocus(form);
-    errors.replaceChildren();
-    submit.disabled = form.inert = true;
-    try {
-      const {route, payload} = fields.readPayload(result.id, result.revision ?? revision);
-      const saved = await ui.api(route, payload);
-      dialog.close();
-      if (typeof onSaved === "function") await onSaved(saved);
-    } catch (error) {
-      renderConflictAction(errors, error, {
-        reloadLabel: uiText("Перечитать данные"),
-        buttonClass: "text-link",
-        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
-        noticeFn: ui.notice,
-        buttonFn: ui.button,
-      });
-      errors.scrollIntoView?.({block: "nearest"});
-    } finally {
-      submit.disabled = form.inert = false;
-      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
-    }
-  });
-  return dialog;
 }

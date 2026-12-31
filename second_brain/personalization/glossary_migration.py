@@ -17,6 +17,7 @@ from .glossary_repo import (
     GlossaryBook, IGNORED_NAMES, ScopeResolver, card_path, default_glossary_control,
     load_glossary, serialize_glossary_json,
 )
+from .repo_fs import scan_non_glossary_p5 as _scan_non_glossary_p5
 
 _P5_STATE_DIR = "Settings/State/preferences"
 _P5_CONTROL_PATH = "Settings/State/preferences/control.json"
@@ -97,15 +98,6 @@ def _parse_v1_card(raw: bytes, expected_id: str) -> dict[str, Any] | None:
     if header.get("type") != "preference" or header.get("schema_version") != 1 or header.get("id") != expected_id:
         return None
     return header if header.get("operation") == "glossary" and header.get("key") == "glossary.term" else None
-
-
-def _scan_non_glossary_p5(root: Path) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {"preferences": [], "workflows": []}
-    for key, rel, skip in (("preferences", "Settings/Preferences", None), ("workflows", "Settings/Workflows", "Context")):
-        if (folder := root / rel).exists() and not folder.is_symlink() and folder.is_dir():
-            found[key] = [f"{rel}/{e.name}" for e in sorted(folder.iterdir(), key=lambda p: p.name)
-                          if e.name not in IGNORED_NAMES and not e.name.startswith(".") and e.name != skip]
-    return found
 
 
 def _read_p5_state(root: Path) -> tuple[Path, bytes | None, dict[str, Any] | None, dict[str, tuple[Path, bytes, dict[str, Any]]], bool]:

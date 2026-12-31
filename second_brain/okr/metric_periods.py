@@ -8,6 +8,9 @@ from decimal import Decimal, localcontext
 import re
 from typing import Any, Mapping, Sequence
 
+from ..core.api import quarter_of_date
+from .contracts import CRITERION_PERIODS
+
 Row = dict[str, Any]
 PERIOD_FIELDS = ("period", "mode", "ratio")
 DEFINITION_FIELDS = ("unit", "operator", "target", *PERIOD_FIELDS)
@@ -23,7 +26,7 @@ def effective_target(definition: Mapping[str, Any], window: str | None) -> Any:
 
 def options(kind: str, unit: str | None, target: str | None, *, period: str = "point",
             mode: str = "once", ratio: bool = False) -> Row:
-    if period not in ("point", "month", "quarter", "test", "check") or mode not in ("once", "every"):
+    if period not in CRITERION_PERIODS or mode not in ("once", "every"):
         raise ValueError("Проверьте период метрики и правило подтверждения.")
     if mode == "every" and period != "month":
         raise ValueError("Регулярное подтверждение требует календарного месяца.")
@@ -39,7 +42,7 @@ def window_key(period: str, day: str) -> str | None:
     if period == "month":
         return day[:7]
     if period == "quarter":
-        return f"{day[:4]}-Q{(int(day[5:7]) - 1) // 3 + 1}"
+        return quarter_of_date(day if len(day) == 10 else day + "-01")
     return None
 
 

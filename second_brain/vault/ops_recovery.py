@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
-import errno
-import hashlib
-import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 from typing import Any, Callable, Collection, Iterator, Mapping, Sequence
 
-from ..core import op_log, state_store, storage
+from ..core import fs_ops, op_log, primitives, state_store, storage
 from . import ops_visibility
+
+sync_dir_path = fs_ops.sync_parent
 
 
 class OpLogStorageUnavailableError(op_log.OpLogError):
@@ -37,21 +36,6 @@ def translate_op_log_errors() -> Iterator[None]:
         raise storage.ConflictError(str(error)) from error
     except (op_log.OpLogCorruptError, op_log.OpLogIntegrityError, op_log.OpLogPathError) as error:
         raise OpLogStorageUnavailableError(str(error)) from error
-
-
-def sync_dir_path(path: Path) -> None:
-    """Fsync parent directory where supported after receipt unlink."""
-    if os.name == "nt":
-        return
-    try:
-        fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError as error:
-        if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-            raise
 
 
 def unlink_verified_receipt(receipt_file: Path, expected_nonce: str) -> bool:
@@ -112,90 +96,11 @@ def _scan_op_receipts(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, 
     return receipts_found, unreadable
 
 
-def _load_op_rows(conn: sqlite3.Connection, rows: Sequence[Sequence[Any]]) -> list[dict[str, Any]]:
-    loaded: list[dict[str, Any]] = []
-    for r in rows:
-        op_id = str(r[0])
-        entries = [
-            {
-                "seq": int(er[0]), "relPath": str(er[1]), "recordKind": er[2], "recordId": er[3],
-                "action": str(er[4]), "beforeSha": er[5], "afterSha": er[6],
-                "pairedPath": er[7], "private": bool(er[8]),
-            }
-            for er in conn.execute(
-                "SELECT seq,rel_path,record_kind,record_id,action,before_sha,after_sha,paired_path,private "
-                "FROM entries WHERE op_id=? ORDER BY seq ASC",
-                (op_id,),
-            ).fetchall()
-        ]
-        guards = [
-            {
-                "guardType": str(gr[0]), "targetKind": gr[1], "targetId": gr[2],
-                "relPath": gr[3], "expected": json.loads(str(gr[4])),
-            }
-            for gr in conn.execute(
-                "SELECT guard_type,target_kind,target_id,rel_path,expected_json "
-                "FROM guards WHERE op_id=? ORDER BY guard_id ASC",
-                (op_id,),
-            ).fetchall()
-        ]
-        loaded.append({
-            "opId": op_id, "seq": int(r[1]), "schemaVersion": int(r[2]), "binding": str(r[3]),
-            "status": str(r[4]), "nonce": str(r[5]), "command": str(r[6]), "interface": str(r[7]),
-            "actor": str(r[8]), "ownerConfirmed": bool(r[9]), "targetKind": str(r[10]),
-            "targetId": str(r[11]), "summary": json.loads(str(r[12])), "private": bool(r[13]),
-            "draftId": r[14], "generation": r[15], "undoesOpId": r[16], "resolution": r[17],
-            "resolutionIncidentId": r[18],
-            "resolutionNote": json.loads(str(r[19])) if r[19] is not None else None,
-            "createdAt": str(r[20]), "committedAt": r[21],
-            "entries": entries, "guards": guards,
-        })
-    return loaded
-
-
-def _read_db_snapshot(root: Path, *, state_home: Path | str | None = None) -> dict[str, Any]:
-    try:
-        binding, _, _ = op_log.compute_directory_binding(root)
-        db_path = op_log.resolve_op_log_db_path(root, state_home=state_home)
-    except op_log.OpLogError as error:
-        return {"exists": False, "binding": None, "bindingMismatch": False, "dbError": str(error), "ops": [], "committedByNonce": {}}
-    if not os.path.lexists(db_path):
-        return {"exists": False, "binding": binding, "bindingMismatch": False, "dbError": None, "ops": [], "committedByNonce": {}}
-    cols = (
-        "op_id,seq,schema_version,binding,status,nonce,command,interface,actor,"
-        "owner_confirmed,target_kind,target_id,summary_json,private,draft_id,"
-        "generation,undoes_op_id,resolution,resolution_incident_id,resolution_note_json,created_at,committed_at"
-    )
-    try:
-        conn = op_log.connect_op_log(db_path, readonly=True, expected_binding=binding, allow_binding_mismatch=True)
-    except (op_log.OpLogError, sqlite3.Error, OSError) as error:
-        return {"exists": True, "binding": binding, "bindingMismatch": False, "dbError": str(error), "ops": [], "committedByNonce": {}}
-    try:
-        meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
-        mismatch = meta.get("directory_binding") != binding
-        pending_rows = conn.execute(
-            f"SELECT {cols} FROM operations WHERE status IN ('PREPARED','INCOMPLETE') ORDER BY seq ASC"
-        ).fetchall()
-        committed_rows = conn.execute(
-            f"SELECT {cols} FROM operations WHERE status = 'COMMITTED' ORDER BY seq ASC"
-        ).fetchall()
-        pending_ops = _load_op_rows(conn, pending_rows)
-        committed_by_nonce = {str(r[5]): op for r, op in zip(committed_rows, _load_op_rows(conn, committed_rows))}
-        return {
-            "exists": True, "binding": binding, "bindingMismatch": mismatch, "dbError": None,
-            "ops": pending_ops, "committedByNonce": committed_by_nonce,
-        }
-    except (sqlite3.Error, ValueError, TypeError) as error:
-        return {"exists": True, "binding": binding, "bindingMismatch": False, "dbError": str(error), "ops": [], "committedByNonce": {}}
-    finally:
-        conn.close()
-
-
 def _inspect_recovery_state(root: Path, *, state_home: Path | str | None = None) -> dict[str, Any]:
     journal = storage.tx_journal(root)
     pending_journal = journal.exists() or journal.is_symlink()
     receipts_found, unreadable_receipts = _scan_op_receipts(root)
-    db = _read_db_snapshot(root, state_home=state_home)
+    db = op_log.read_recovery_snapshot(root, state_home=state_home)
     receipt_by_nonce = {r["nonce"]: r for r in receipts_found if r.get("nonce")}
     prepared_ops = [op for op in db["ops"] if op["status"] == "PREPARED"]
     incomplete_ops = [op for op in db["ops"] if op["status"] == "INCOMPLETE"]
@@ -230,9 +135,7 @@ def _inspect_recovery_state(root: Path, *, state_home: Path | str | None = None)
         [r["relPath"] for r in receipts_found],
         [u["relPath"] for u in unreadable_receipts],
     ]
-    preview_rev = hashlib.sha256(
-        json.dumps(rev_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    preview_rev = primitives.sha256_json(rev_payload)
     return {
         "pendingJournal": pending_journal, "db": db, "receipts": receipts_found,
         "unreadableReceipts": unreadable_receipts, "preparedActions": prepared_actions,

@@ -1,6 +1,5 @@
 import {uiText} from "../shared/i18n.js";
-import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
+import {openFormActionDialog} from "../shared/editor-dialog.js";
 
 function parsePercent(raw) {
   const text = String(raw ?? "").trim().replace(",", ".");
@@ -120,54 +119,35 @@ export function openWeightModal(ui, {
   onSaved = null,
   trigger = null,
 }) {
-  if (!ownerId || editorDialogOpen()) return null;
-  const {node, button} = ui;
+  if (!ownerId) return null;
   const modalTitle = scope === "objective" ? uiText("Веса КР в цели") : uiText("Веса инициатив в КР");
-  const form = node("form", "gantt-form dialog-form kr-weight-modal");
-  const {rows, updateSum} = buildWeightControls(ui, form, items);
-
-  const errors = node("div");
-  errors.setAttribute("role", "alert");
-  const actions = node("div", "work-tools");
-  const submit = node("button", "button button-primary", uiText("Сохранить веса"));
-  submit.type = "submit";
-  submit.disabled = !rows.length;
-  actions.append(submit, button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose()));
-  form.append(errors, actions);
-
-  const dialog = openEditorDialog({
-    title: modalTitle, context: title, trigger, content: form, size: "compact",
-    initialFocus: rows[0]?.input || submit, isBusy: () => submit.disabled && form.inert,
+  return openFormActionDialog(ui, {
+    title: modalTitle,
+    context: title,
+    trigger,
+    formClass: "gantt-form dialog-form kr-weight-modal",
+    submitLabel: uiText("Сохранить веса"),
+    submitDisabled: !items.length,
+    build(form, {submit}) {
+      const {rows, updateSum} = buildWeightControls(ui, form, items);
+      return {
+        focus: rows[0]?.input || submit,
+        keepSubmitDisabled: () => !rows.length,
+        async onSubmit({dialog}) {
+          if (!rows.length) return true;
+          const {vals, validNums, ok} = updateSum();
+          if (!validNums) throw new Error(uiText("Укажите веса от 0 до 100% для всех строк."));
+          const fractions = ok ? toFractions(vals) : null;
+          if (!fractions) throw new Error(uiText("Сумма весов должна равняться 100%."));
+          const saved = await ui.api("plan/okr/weights", {
+            scope, ownerId, items: rows.map((r, idx) => ({id: r.id, weight: fractions[idx]})),
+            ...(revision ? {revision} : {}),
+          });
+          dialog.close();
+          if (typeof onSaved === "function") await onSaved(saved);
+          return true;
+        },
+      };
+    },
   });
-
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (!rows.length || form.inert) return;
-    const {vals, validNums, ok} = updateSum();
-    errors.replaceChildren();
-    if (!validNums) { errors.append(ui.notice(uiText("Укажите веса от 0 до 100% для всех строк."))); return; }
-    const fractions = ok ? toFractions(vals) : null;
-    if (!fractions) { errors.append(ui.notice(uiText("Сумма весов должна равняться 100%."))); return; }
-    const previousFocus = rememberFocus(form);
-    submit.disabled = form.inert = true;
-    try {
-      const saved = await ui.api("plan/okr/weights", {
-        scope, ownerId, items: rows.map((r, idx) => ({id: r.id, weight: fractions[idx]})),
-        ...(revision ? {revision} : {}),
-      });
-      dialog.close();
-      if (typeof onSaved === "function") await onSaved(saved);
-    } catch (error) {
-      renderConflictAction(errors, error, {
-        reloadLabel: uiText("Перечитать данные"), buttonClass: "text-link",
-        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
-        noticeFn: ui.notice, buttonFn: ui.button,
-      });
-      errors.scrollIntoView?.({block: "nearest"});
-    } finally {
-      submit.disabled = form.inert = false;
-      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
-    }
-  });
-  return dialog;
 }

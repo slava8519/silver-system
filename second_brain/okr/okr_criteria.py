@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Mapping
@@ -15,21 +14,18 @@ from ..core.types import Record
 from ..core import evidence, plan_transaction, state_store, storage
 from .okr_core import (check_revision, check_write_base, measured_date, observation_replayed, parse_key_result,
                        parse_number, require_line, valid_revision)
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry, sha256_bytes as _sha256_bytes
 from .okr_evidence import validate_display_note, validate_monthly_targets, validate_proportional
 from .metric_periods import options
 from .okr_criteria_events import (
     Criteria, active_weight, check_comparison, check_observation as check_observation, criterion_id as criterion_id,
     event_to_state as event_to_state, normalize_short_label, open_plan_binding_removals,
     read_events as read_events, replay_event as replay_event, stage_delete_criterion_tx,
-    tx_entry, tx_guards, weight_value, read_criteria as read_criteria,
+    weight_value, read_criteria as read_criteria,
 )
 from .okr_criteria_summary import criterion_page as criterion_page, summarize as summarize
 
 UNSET = state_store.UNSET
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _save(
@@ -184,7 +180,7 @@ def add_criterion(
                 *([span] if span is not None else ()),
             ])
             new_events.append({"id": cid, "event": "baseline", **obs})
-        definition["requestHash"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+        definition["requestHash"] = _sha256_bytes(json.dumps(params, sort_keys=True).encode())
         if cid in criteria:
             if criteria[cid]["requestHash"] != definition["requestHash"]:
                 raise storage.ConflictError("Ключ запроса использован с другими параметрами критерия.")

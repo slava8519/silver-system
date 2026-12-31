@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Mapping
 import re
 
 from ..core import archive_reader, evidence, storage
+from ..core.api import is_hex64, match_original_digest, sha256_bytes
 from ..core import citations
 from ..core.markdown_sections import (
     quote_is_visible,
@@ -120,7 +120,7 @@ def _read(
         return _managed_lines(root, relative, number, originals)
     if folded[0] == "inbox" or folded[:2] in (("archive", "inbox"), ("sources", "originals"), ("sources", "extracted")):
         raw = path.read_bytes()
-        return _shared_lines(root, relative, sha256(raw).hexdigest(), raw.decode("utf-8-sig").splitlines(), number, originals)
+        return _shared_lines(root, relative, sha256_bytes(raw), raw.decode("utf-8-sig").splitlines(), number, originals)
     return path.read_text(encoding="utf-8-sig").splitlines()
 
 
@@ -131,14 +131,20 @@ def publication_lines(root: Path, path: PurePosixPath) -> list[str]:
     return _read(root, path.as_posix())
 
 
-def _project_field_refs(root: Path, relative: str, lines: list[str]) -> dict[int, str] | None:
-    """Use the same public field lines and fingerprints as a project-state citation."""
+def _frontmatter_header(lines: list[str]) -> str | None:
     if not lines or lines[0] != "---":
         return None
     end = next((n for n in range(1, len(lines)) if lines[n] in ("---", "...")), None)
     if end is None:
         return None
-    header = "\n".join(lines[:end + 1]) + "\n"
+    return "\n".join(lines[:end + 1]) + "\n"
+
+
+def _project_field_refs(root: Path, relative: str, lines: list[str]) -> dict[int, str] | None:
+    """Use the same public field lines and fingerprints as a project-state citation."""
+    header = _frontmatter_header(lines)
+    if header is None:
+        return None
     path = root / relative
     try:
         record, _ = storage.parse_record(path, header.encode(), kinds=("project",))
@@ -151,12 +157,9 @@ def _project_field_refs(root: Path, relative: str, lines: list[str]) -> dict[int
 
 def _is_stream_card(root: Path, relative: str, lines: list[str]) -> bool:
     """Return True if the Markdown frontmatter declares a project or direction card."""
-    if not lines or lines[0] != "---":
+    header = _frontmatter_header(lines)
+    if header is None:
         return False
-    end = next((n for n in range(1, len(lines)) if lines[n] in ("---", "...")), None)
-    if end is None:
-        return False
-    header = "\n".join(lines[:end + 1]) + "\n"
     try:
         storage.parse_record(root / relative, header.encode(), kinds=("project", "direction"))
         return True
@@ -190,14 +193,13 @@ def validate_saved(item: object) -> None:
         raise ValueError("Повреждён раздел оснований выпуска.")
     relative_source_path(item.get("path"))
     if (type(item.get("line")) is not int or item["line"] < 1
-            or not isinstance(item.get("ref"), str) or not re.fullmatch("[0-9a-f]{64}", item["ref"])
+            or not is_hex64(item.get("ref"))
             or not isinstance(item.get("quote"), str) or not 0 < len(item["quote"]) <= 600
             or "claim" in item and not isinstance(item["claim"], str)
             or "id" in item and not isinstance(item["id"], str)
-            or "sourceDigest" in item and not (isinstance(item["sourceDigest"], str)
-                                                and re.fullmatch("[0-9a-f]{64}", item["sourceDigest"]))
+            or "sourceDigest" in item and not is_hex64(item["sourceDigest"])
             or "scope" in item and item["scope"] not in ("field", "text")
-            or "sectionRef" in item and not (isinstance(item["sectionRef"], str) and re.fullmatch("[0-9a-f]{64}", item["sectionRef"]))
+            or "sectionRef" in item and not is_hex64(item["sectionRef"])
             or "sectionTitle" in item and not isinstance(item["sectionTitle"], str)
             or "sectionSlot" in item and not (isinstance(item["sectionSlot"], str)
                                                and re.fullmatch(r"(?:[1-9][0-9]*/[1-9][0-9]*(?:\.[1-9][0-9]*/[1-9][0-9]*){0,5})?", item["sectionSlot"]))):
@@ -360,8 +362,7 @@ def resolve(root: Path, saved: Mapping[str, Any], href: str, *, context: bool = 
             originals = {}
         # A receipt survives the deletion or replacement of its original. Respect
         # its current visibility even when only the report's stored excerpt remains.
-        address = re.fullmatch(r"Sources/Originals/([0-9a-f]{64})\.(?:md|txt)", saved["path"], re.I)
-        digest = address[1].lower() if address else saved.get("sourceDigest")
+        digest = match_original_digest(saved["path"], case_insensitive=True) or saved.get("sourceDigest")
         if digest:
             protected = _protected_lines(root, digest, originals)
             if saved["line"] in protected:

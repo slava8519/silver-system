@@ -9,6 +9,7 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
 from ..core import storage
+from ..core.api import quarter_months_for
 from ..core.citations import line_ref
 from ..okr.api import KeyResults, resolve_observation_source, visible_snapshot
 from ..work.api import closed_metadata, task_is_inactive
@@ -27,8 +28,7 @@ def quarter_months(as_of: str) -> list[str]:
     day = storage.iso_date(as_of)
     if day is None:
         raise ValueError("Укажите дату отчёта в формате ГГГГ-ММ-ДД.")
-    start = ((day.month - 1) // 3) * 3 + 1
-    return [f"{day.year:04d}-{month:02d}" for month in range(start, start + 3)]
+    return quarter_months_for(day.year, (day.month - 1) // 3 + 1)
 
 
 def _default_day(view: Row, journals: dict[str, list[Row]], end: str, tasks: set[str]) -> str:

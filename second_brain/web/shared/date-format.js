@@ -1,4 +1,4 @@
-import {uiLocale} from "./i18n.js";
+import {uiLocale, uiText} from "./i18n.js";
 
 const utcShortDate = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"});
 const utcLongDate = new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});
@@ -7,6 +7,7 @@ const utcMonthYear = new Intl.DateTimeFormat(uiLocale, {month: "long", year: "nu
 const utcMonthShort = new Intl.DateTimeFormat(uiLocale, {month: "short", timeZone: "UTC"});
 const utcNumericDayMonth = new Intl.DateTimeFormat(uiLocale, {day: "2-digit", month: "2-digit", timeZone: "UTC"});
 const localDateTime = new Intl.DateTimeFormat(uiLocale, {dateStyle: "long", timeStyle: "short"});
+const mediumDateTime = new Intl.DateTimeFormat(uiLocale, {dateStyle: "medium", timeStyle: "short"});
 const localIsoDate = new Intl.DateTimeFormat("sv-SE");
 
 const utcFormatters = {
@@ -63,6 +64,34 @@ export function formatUtcDateRange(start, end) {
  */
 export function formatLocalDateTime(value) {
   return localDateTime.format(value instanceof Date ? value : new Date(value));
+}
+
+/**
+ * Format a timestamp with medium date & short time in the user's local timezone.
+ * Returns `""` for falsy values and `String(value)` when unparseable.
+ * @param {Date | number | string | null | undefined} value
+ * @returns {string}
+ */
+export function formatMediumDateTime(value) {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.valueOf())) return String(value);
+  return mediumDateTime.format(date);
+}
+
+/**
+ * Format a byte count using binary IEC units (`Б`, `КиБ`, `МиБ`).
+ * @param {number | null | undefined} bytes
+ * @param {{emptyIfMissing?: boolean}} [options]
+ * @returns {string}
+ */
+export function formatBytes(bytes, {emptyIfMissing = false} = {}) {
+  if (emptyIfMissing && !Number.isFinite(bytes)) return "";
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n)) return "";
+  if (n < 1024) return n + " " + uiText("Б");
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " " + uiText("КиБ");
+  return (n / (1024 * 1024)).toFixed(2) + " " + uiText("МиБ");
 }
 
 /**

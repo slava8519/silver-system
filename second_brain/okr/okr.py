@@ -449,16 +449,17 @@ class KeyResults:
             area = storage.read_record(direction_path)
             if area["type"] != "direction":
                 raise ValueError("Укажите ID существующего направления.")
-            task_links = [self._task_link(folder, task_id) for task_id in ids]
-            body = [f'# {storage.markdown_label(fields["title"])}', '',
-                    storage.markdown_link(area["title"], direction_path, folder), '',
-                    *([storage.markdown_link(parent["title"], self.root / parent["path"], folder), ''] if parent else []),
-                    "## Связанные работы", '',
-                    *(line for line, _ in task_links), '']
+            from .okr_create import render_kr_card_and_state
+            tasks_info = [self.planning.task(task_id) for task_id in ids]
+            rendered = render_kr_card_and_state(
+                self.root, fields=fields, area_title=area["title"], dir_path=direction_path,
+                parent_title=parent["title"] if parent else None,
+                parent_path=(self.root / parent["path"]) if parent else None,
+                tasks=tasks_info, stage=False,
+            )
             folder.mkdir(parents=True, exist_ok=True)
-            members = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
             state_store.create_record(
-                self.root, fields, "\n".join(body), kinds=KR_KINDS, state={"members": members} if members else None,
+                self.root, fields, rendered["body"], kinds=KR_KINDS, state=rendered["kr_state"] or None,
             )
             return self.show(identifier)
 

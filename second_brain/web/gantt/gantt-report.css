@@ -112,10 +112,7 @@
 .period-entry > b { display: block; color: var(--work-moss); margin-bottom: 3px; font: 600 12px/1.45 var(--sans); }
 .period-entry.period-next > b { color: var(--info-fill); }
 .period-entry > div { white-space: pre-line; text-wrap: pretty; }
-.period-edit {
-  border: 0; color: var(--info-fill); background: transparent; padding: 3px 4px; font: 600 13px/1.4 var(--sans);
-  text-decoration: underline; text-underline-offset: 3px;
-}
+.period-edit { color: var(--info-fill); padding: 3px 4px; font: 600 13px/1.4 var(--sans); text-decoration-color: currentColor; text-underline-offset: 3px; }
 .period-form { display: grid; gap: 10px; }
 .period-form textarea { resize: vertical; width: 100%; line-height: 1.5; }
 .period-form .work-field { margin: 0; }
@@ -252,11 +249,7 @@ body.gantt-present:has(.period-workspace) .toast-item.is-ok { display: none; }
 .gantt-draft-toggle.is-active {
   background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent);
 }
-.kr-draft-badge {
-  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--radius-pill);
-  background: var(--surface-tint); color: var(--muted); border: 1px solid var(--work-stroke);
-  font: 550 12px/1.4 var(--sans);
-}
+.kr-draft-badge { padding-inline: 9px; color: var(--muted); font-weight: 550; line-height: 1.4; }
 .delivery-band-monthly, .delivery-band-quarterly {
   margin-top: 12px; padding: 14px; border-width: 1px; border-inline-start-width: 4px; border-style: solid; border-radius: 10px;
 }

@@ -7,6 +7,55 @@ from typing import Any
 from ....inbox.api import DEFAULT_WINDOW_SIZE, MAX_INBOX_BUDGET, MIN_INBOX_BUDGET
 from .mcp_tools_common import compact_option
 
+INBOX_READ_ACTIONS: tuple[str, ...] = (
+    "list",
+    "new",
+    "read",
+    "original",
+    "triage",
+    "rules",
+    "prepare_chunk",
+    "history_sources",
+    "history_preview",
+    "history_receipt",
+)
+
+
+def inbox_read_properties(*, read_only: bool = False) -> dict[str, Any]:
+    """Shared read-side schema properties for inbox_read and inbox_manage."""
+    remaining_schema: dict[str, Any] = (
+        {"type": "boolean", "default": False}
+        if read_only
+        else {
+            "type": ["boolean", "string"],
+            "description": "For 'original': true for remaining lines only. For 'process': 'queue' or 'finish'.",
+        }
+    )
+    request_id_schema: dict[str, Any] = (
+        {"type": "string"}
+        if read_only
+        else {
+            "type": "string",
+            "description": "For capture_text supply a stable key (1–128 "
+                           "characters) per intended arrival. Reuse only with the same title and text.",
+        }
+    )
+    return {
+        "path": {"type": "string"},
+        "request_id": request_id_schema,
+        "source_id": {"type": "string"},
+        "id": {"type": "string"},
+        "direction": {"type": "string"},
+        "include_cards": {"type": "boolean", "default": True},
+        "resolved": {"type": "boolean", "default": False},
+        "actions": {"type": "array", "items": {"type": "object"}},
+        "remaining": remaining_schema,
+        "start": {"type": "integer", "minimum": 1},
+        **_window_fields(),
+        "column": {"type": "integer", "minimum": 1},
+        "offset": {"type": "integer", "minimum": 0},
+    }
+
 
 def _window_fields() -> dict[str, Any]:
     return {
@@ -99,29 +148,22 @@ def tool_inbox_manage() -> dict[str, Any]:
                         "save_rule",
                     ],
                 },
+                **inbox_read_properties(read_only=False),
                 "text": {"type": "string"},
                 "title": {"type": "string"},
                 "file_path": {"type": "string", "description": "Absolute file path. Requires approval in Gateway "
                               "or a file under SECOND_BRAIN_IMPORT_DIR on a standalone server."},
-                "path": {"type": "string"},
                 "chunk_id": {"type": "string"},
-                **_window_fields(),
                 "default_context": {"type": "boolean", "default": False},
                 "suggestions": {"type": "array", "items": {"type": "object"}},
                 "ocr": {"type": "boolean", "default": False},
                 "force": {"type": "boolean", "default": False},
                 "max_pages": {"type": "integer", "minimum": 1, "maximum": 200},
-                "id": {"type": "string"},
-                "request_id": {"type": "string", "description": "For capture_text supply a stable key (1–128 "
-                               "characters) per intended arrival. Reuse only with the same title and text."},
-                "source_id": {"type": "string"},
                 "clarification": {"type": "string"},
                 "clarification_revision": {"type": "string"},
                 "triage_id": {"type": "string"},
                 "revision": {"type": ["string", "null"]},
-                "include_cards": {"type": "boolean", "default": True},
                 "ask": {"type": "boolean", "default": False},
-                "resolved": {"type": "boolean", "default": False},
                 "owner_confirmed": {"type": "boolean", "default": False},
                 "reason": {"type": "string"},
                 "sources": {"type": "array", "items": {"type": "object"}},
@@ -131,14 +173,8 @@ def tool_inbox_manage() -> dict[str, Any]:
                 "target": {"type": "string"},
                 "source": {"type": "string"},
                 "value": {},
-                "direction": {"type": "string"},
                 "person": {"type": "object"},
                 "facts": {"type": "array", "items": {"type": "object"}},
-                "actions": {"type": "array", "items": {"type": "object"}},
-                "remaining": {
-                    "type": ["boolean", "string"],
-                    "description": "For 'original': true for remaining lines only. For 'process': 'queue' or 'finish'.",
-                },
                 "instructions": {"type": "string"},
                 "project_fields": {
                     "type": "array",
@@ -157,9 +193,6 @@ def tool_inbox_manage() -> dict[str, Any]:
                     "description": "For save_rule: explicitly allow 0% readiness estimates when no work data is present.",
                 },
                 "apply": {"type": "boolean", "default": False},
-                "start": {"type": "integer", "minimum": 1},
-                "column": {"type": "integer", "minimum": 1},
-                "offset": {"type": "integer", "minimum": 0},
             },
             "required": ["action"],
             "allOf": [{"if": {"properties": {"action": {"const": "capture_text"}}},
@@ -182,22 +215,9 @@ def tool_inbox_read() -> dict[str, Any]:
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "new", "read", "original", "triage", "rules", "prepare_chunk",
-                             "history_sources", "history_preview", "history_receipt"],
+                    "enum": list(INBOX_READ_ACTIONS),
                 },
-                "path": {"type": "string"},
-                "request_id": {"type": "string"},
-                "source_id": {"type": "string"},
-                "id": {"type": "string"},
-                "direction": {"type": "string"},
-                "include_cards": {"type": "boolean", "default": True},
-                "resolved": {"type": "boolean", "default": False},
-                "actions": {"type": "array", "items": {"type": "object"}},
-                "remaining": {"type": "boolean", "default": False},
-                "start": {"type": "integer", "minimum": 1},
-                **_window_fields(),
-                "column": {"type": "integer", "minimum": 1},
-                "offset": {"type": "integer", "minimum": 0},
+                **inbox_read_properties(read_only=True),
             },
             "required": ["action"],
             **_list_limit(),

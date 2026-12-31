@@ -127,10 +127,10 @@ export function quickCommands({go, onToggleTheme}) {
 }
 
 export function filterQuickCommands(commands, query) {
-  const term = String(query || "").trim().toLowerCase().replaceAll("ё", "е");
+  const term = catalogSearchText(String(query || "").trim());
   if (!term) return commands;
   return commands.filter(cmd =>
-    (cmd.title + " " + cmd.keywords).toLowerCase().replaceAll("ё", "е").includes(term)
+    catalogSearchText(cmd.title + " " + cmd.keywords).includes(term)
   );
 }
 

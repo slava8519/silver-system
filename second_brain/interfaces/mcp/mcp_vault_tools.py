@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sqlite3
 from typing import Any, Callable
 
 from . import mcp_budgets
+from .. import projections
+from ..projections import call_vault_op as _call_vault_read
 from ..web import web_language
 from ...core import api as core
 from ...inbox import api as inbox_activity
 from .mcp_arguments import int_arg, required_int_arg
-from .mcp_schemas import format_error, int_param, optional_bool, optional_str, require_bool, require_str
+from .mcp_schemas import format_error, int_param, optional_bool, optional_str, pick_id, require_bool, require_str
 from ...people.api import owner_context
 from ...projects import api as direction_overview
 from ...search import api as search
@@ -226,15 +227,6 @@ def tool_vault_search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _excerpt(root: Path, path: str, start: int, end: int, numbered: bool, char_offset: int) -> dict[str, Any]:
-    item = search.read_lines(root, path, start, end, numbered=numbered)
-    if char_offset:
-        if char_offset >= len(item["text"].partition("\n")[0]):
-            raise ValueError("char_offset must point inside the first requested line.")
-        item.update(text=item["text"][char_offset:], charOffset=char_offset)
-    return item
-
-
 def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
     items = args.get("items")
     numbered = optional_bool(args, "numbered", True)
@@ -266,21 +258,11 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
             parsed.append((path, start, end, int_arg(entry, "char_offset", 0, minimum=0)))
         if total_requested > 600:
             raise ValueError("Total requested lines across batch 'items' must not exceed 600.")
-        results: list[dict[str, Any]] = []
-        errors = 0
-        for path, start, end, char_offset in parsed[offset:]:
-            try:
-                results.append(_excerpt(root, path, start, end, numbered, char_offset))
-            except (ValueError, FileNotFoundError, OSError, UnicodeError) as exc:
-                errors += 1
-                results.append({
-                    "path": path,
-                    "start": start,
-                    "end": end,
-                    "error": format_error(exc, lang),
-                })
+        batch_out = projections.read_lines_batch(
+            root, parsed[offset:], numbered=numbered, lang=lang, format_error_fn=format_error,
+        )
         return mcp_budgets.apply_read_lines_budget(
-            {"items": results, "total": len(results), "errors": errors},
+            batch_out,
             max_chars=max_chars,
             is_batch=True,
             offset=offset,
@@ -290,7 +272,9 @@ def tool_read_lines(root: Path, args: dict[str, Any], *, lang: str) -> dict[str,
     path = require_str(args, "path")
     start = required_int_arg(args, "start", minimum=1)
     end = required_int_arg(args, "end", minimum=1)
-    single_out = _excerpt(root, path, start, end, numbered, int_arg(args, "char_offset", 0, minimum=0))
+    single_out = projections.read_lines_excerpt(
+        root, path, start, end, numbered=numbered, char_offset=int_arg(args, "char_offset", 0, minimum=0),
+    )
     return mcp_budgets.apply_read_lines_budget(single_out, max_chars=max_chars, is_batch=False)
 
 
@@ -351,26 +335,14 @@ def tool_vault_check(
     raise ValueError(f"Unsupported vault_check action '{action}'.")
 
 
-def _call_vault_read(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
-    try:
-        return fn(*f_args, **f_kwargs)
-    except vault_api.OpLogVisibilityError as exc:
-        raise ValueError(str(exc)) from exc
-    except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError):
-        raise
-    except Exception as exc:
-        raise OSError(str(exc)) from exc
-
-
 def _resolve_inspect_draft_id(args: dict[str, Any]) -> str:
-    draft_id = optional_str(args, "draft_id")
-    alt_id = optional_str(args, "id")
-    if draft_id is not None and alt_id is not None and draft_id != alt_id:
-        raise ValueError("Provide a single draft identifier via 'draft_id'.")
-    resolved = draft_id or alt_id
-    if not resolved or not resolved.strip():
-        raise ValueError("Missing or invalid string parameter 'draft_id'.")
-    return resolved
+    return pick_id(
+        args,
+        "draft_id",
+        "id",
+        reject_mismatch=True,
+        mismatch_message="Provide a single draft identifier via 'draft_id'.",
+    )
 
 
 def tool_vault_inspect(
@@ -410,13 +382,13 @@ def tool_vault_inspect(
         allowed = {"action", "op_id", "id", "diff", "limit", "offset", "persist"}
         if args.keys() - allowed:
             raise ValueError("Unexpected option for vault_inspect(action='ops_show').")
-        op_id = optional_str(args, "op_id")
-        alt_id = optional_str(args, "id")
-        if op_id is not None and alt_id is not None and op_id != alt_id:
-            raise ValueError("Provide a single operation identifier via 'op_id'.")
-        resolved_op_id = op_id or alt_id
-        if not resolved_op_id or not resolved_op_id.strip():
-            raise ValueError("Missing or invalid string parameter 'op_id'.")
+        resolved_op_id = pick_id(
+            args,
+            "op_id",
+            "id",
+            reject_mismatch=True,
+            mismatch_message="Provide a single operation identifier via 'op_id'.",
+        )
         return _call_vault_read(
             vault_api.ops_show,
             root,

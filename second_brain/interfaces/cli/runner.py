@@ -11,6 +11,7 @@ import sys
 from typing import Any, cast
 
 from . import subcommands
+from .. import projections
 from ...core import api as core
 from ...search import api as search
 
@@ -83,9 +84,11 @@ def _add_core_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     check.add_argument("--offset", type=core.offset, default=0, help="сколько замечаний пропустить в выдаче")
     check.add_argument("--links", action="store_true", help="проверить только локальные переходы в Markdown и YAML")
     check.add_argument("--snapshot", metavar="new|ID", help="сохранить результат или прочитать его страницу по ID")
+    check.set_defaults(_compact_json=True)
     refresh = commands.add_parser("refresh-all", help="обновить все сводки и истории по подтверждённым записям")
     refresh.add_argument("--limit", type=core.result_limit, default=core.DEFAULT_LIMIT, help="сколько замечаний показать после полного обхода (1–100)")
     refresh.add_argument("--offset", type=core.offset, default=0, help="сколько замечаний пропустить в выдаче")
+    refresh.set_defaults(_compact_json=True)
 
 
 def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -144,6 +147,7 @@ def _add_record_search_commands(commands: argparse._SubParsersAction[argparse.Ar
     read.add_argument("--start", dest="start_flag", type=int, metavar="N", help="начальная строка с 1")
     read.add_argument("--end", dest="end_flag", type=int, metavar="N", help="конечная строка включительно")
     read.add_argument("--numbered", action="store_true", help="добавить префиксы номеров строк 'N: '")
+    read.set_defaults(_compact_json=True)
 
 
 def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -182,6 +186,8 @@ def _add_analytics_capture_commands(commands: argparse._SubParsersAction[argpars
     preview.add_argument("--personal", action="store_true", help="включить личные наблюдения (только по явному запросу)")
     preview.add_argument("--limit", type=core.result_limit, default=20)
     preview.add_argument("--offset", type=core.offset, default=0)
+    for parser in (offplan, suggest, unpackaged, pevents, preview):
+        parser.set_defaults(_compact_json=True)
     ocr_cmd = commands.add_parser("extract-text", help="извлечь текст из изображений, PDF, XLSX, DOCX, PPTX или Keynote (.key) в индексируемый Markdown")
     ocr_cmd.add_argument("path", help="относительный путь к файлу в Inbox/, Sources/Originals/ или Sources/Attachments/")
     ocr_cmd.add_argument("--force", action="store_true", help="перезаписать существующий .ocr.md")
@@ -217,49 +223,20 @@ def command_line() -> argparse.ArgumentParser:
 
 
 def summary(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "id": record["id"],
-        "type": record["type"],
-        "title": record["title"],
-        "direction": record["direction"],
-        "path": path.relative_to(root).as_posix(),
-    }
+    return projections.record_summary(root, path, record)
 
 
 def list_records(root: Path, args: argparse.Namespace) -> dict[str, Any] | list[dict[str, Any]]:
-    from ...search import api as search_index
-
-    match = None
-    if args.match is not None:
-        match = core.normalize(args.match.strip())
-        if not match:
-            raise ValueError("Укажите фрагмент названия или алиаса.")
-
-    def candidates(records: Iterable[tuple[Path, Mapping[str, Any]]]) -> Iterator[dict[str, Any]]:
-        for path, record in records:
-            if args.direction and record["direction"] != args.direction:
-                continue
-            if args.type and record["type"] != args.type:
-                continue
-            if match and not any(match in core.normalize(name) for name in (record["title"], *record["aliases"])):
-                continue
-            yield summary(root, path, record)
-
-    with search_index.optional(root, allow_sync=False) as db:
-        if args.direction:
-            if db is None:
-                direction_kind = core.read_record(core.find_record(root, args.direction))["type"]
-            else:
-                direction_kind = search_index.find(db, args.direction)["type"]
-            if direction_kind != "direction":
-                raise ValueError("Для --direction требуется ID направления.")
-        records = search_index.records(root, db, kind=args.type, direction=args.direction) if db is not None else core.iter_records(root)
-        if args.type or match or args.limit or args.offset is not None:
-            result = core.page(candidates(records), args.limit or core.DEFAULT_LIMIT, args.offset or 0)
-            for item in result["items"]:
-                core.clip_fields(item, ("title",))
-            return result
-        return list(candidates(records))
+    paginate = bool(args.type or args.match is not None or args.limit or args.offset is not None)
+    return projections.list_cards(
+        root,
+        direction=args.direction,
+        kind=args.type,
+        match_raw=args.match,
+        limit=args.limit,
+        offset=args.offset,
+        paginate=paginate,
+    )
 
 
 def _run_analytics_cli(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
@@ -378,24 +355,12 @@ def _run_workspace_crud(root: Path, args: argparse.Namespace) -> dict[str, Any]:
             raise ValueError("Укажите, какое поле карточки обновить.")
         record = workspace.edit_record({**fields, "id": args.id, "revision": args.revision},
                                        append=args.append[0] if args.append else None)
-    receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path")}
-    if args.command == "update" or record["type"] == "note":
-        receipt["revision"] = record["revision"]
-    if args.command == "update" and args.append:
-        receipt.update(changed=record["changed"], line=record["line"])
-    if record["type"] == "note" and args.body is not None:
-        # A create replay can return an edited note. Compare the saved projection,
-        # preserving significant whitespace while allowing the vault's line endings.
-        saved = record["body"]
-        receipt["bodyMatches"] = isinstance(saved, str) and (
-            saved.replace("\r\n", "\n").replace("\r", "\n")
-            == args.body.replace("\r\n", "\n").replace("\r", "\n")
-        )
-    updates = record.get("projectUpdates")
-    warnings = updates.get("warnings") if isinstance(updates, dict) else None
-    if warnings:
-        receipt["warnings"] = warnings
-    return receipt
+    return projections.build_record_write_receipt(
+        record,
+        include_revision=(args.command == "update" or record["type"] == "note"),
+        appended=bool(args.command == "update" and args.append),
+        body_arg=args.body,
+    )
 
 
 def _run_search_read(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:
@@ -557,38 +522,11 @@ def main() -> int:
     if isinstance(result, str):
         print(result)
     elif (
-        getattr(args, "brief", False)
-        or getattr(args, "vault_action", False)
+        getattr(args, "_compact_json", False)
+        or getattr(args, "brief", False)
         or getattr(args, "attention", False)
         or getattr(args, "folders", False)
         or getattr(args, "states", False)
-        or getattr(args, "intake", False)
-        or getattr(args, "planning", False)
-        or getattr(args, "okr", False)
-        or getattr(args, "teams", False)
-        or getattr(args, "plan_tree", False)
-        or getattr(args, "okr_progress", False)
-        or getattr(args, "reports", False)
-        or getattr(args, "project_activity", False)
-        or args.command
-        in (
-            "map",
-            "weekly-review",
-            "project-updates",
-            "project-update",
-            "close-desk",
-            "project-history-archive",
-            "refresh-all",
-            "check",
-            "offplan-gantt",
-            "work-suggestions",
-            "unpackaged-activity",
-            "period-events",
-            "person-review",
-            "personalization",
-            "glossary",
-            "read",
-        )
         or (args.command == "list" and isinstance(result, dict))
     ):
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))

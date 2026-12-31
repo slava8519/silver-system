@@ -12,6 +12,7 @@ import uuid
 
 from ..catalog import api as search_index
 from ..core import plan_transaction, state_store, storage
+from ..core.api import QUARTER_PERIOD_RE
 from ..core.types import (
     PLAN_END_FIELD,
     PLAN_PERIOD_FIELD,
@@ -28,7 +29,9 @@ from .due_history import due_fields
 from .models import CardEntry, FileChange, Readiness, TaskEntry
 from .plan_core import (
     FOLDERS,
+    TASKS_HEADING,
     TASK_SCALARS,
+    WORK_CARD_FOLDERS,
     current_field,
     insert_task,
     membership,
@@ -36,7 +39,6 @@ from .plan_core import (
 )
 
 
-_PERIOD_RE = re.compile(r"(?!0000)(\d{4})-Q([1-4])")
 _ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PLAN_STATUSES = ("draft", "active")
 
@@ -44,7 +46,7 @@ PLAN_STATUSES = ("draft", "active")
 def validate_period(value: object) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str) or not _PERIOD_RE.fullmatch(value):
+    if not isinstance(value, str) or not QUARTER_PERIOD_RE.fullmatch(value):
         raise ValueError("Укажите период плана в формате ГГГГ-Q1..Q4, например 2027-Q1.")
     return value
 
@@ -440,7 +442,7 @@ class PlanStore(PlanCards):
         folder = storage.inside_vault(self.root, FOLDERS[kind])
         body = f"# {title}\n"
         if kind == "plan":
-            body += "\n## Задачи\n"
+            body += f"\n{TASKS_HEADING}\n"
         else:
             for key in ("project", "direction"):
                 if key not in fields:

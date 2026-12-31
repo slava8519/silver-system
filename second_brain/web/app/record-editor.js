@@ -5,9 +5,7 @@ import {documentForm} from "../shared/document-form.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {canonicalProjectStatuses} from "../shared/project-status.js";
 import {noteEditor} from "../environments/editor.js";
-
-const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
-const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
+import {recordFields as fields, typeNames} from "../shared/record-document.js";
 
 export async function editPage(main, ctx, id, kind, params, version, trigger) {
   const {api, go, refreshAfterEdit, getPageVersion} = ctx;

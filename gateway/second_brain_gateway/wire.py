@@ -21,6 +21,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from second_brain.core import api as core_api
+
 from .external import check_identity, check_launch
 
 Json = dict[str, Any]
@@ -54,13 +56,17 @@ def _suppress_wire_logs() -> None:
             logger.addHandler(logging.NullHandler())
 
 
+def _is_loopback_host(hostname: str) -> bool:
+    return hostname.lower() == "localhost" or ip_address(hostname).is_loopback
+
+
 def _url(value: str) -> None:
     if any(c.isspace() or ord(c) < 32 or c in "?#\\\x7f" for c in value):
         raise ValueError("server")
     url = urlsplit(value)
     if not url.hostname or "@" in url.netloc or "%" in url.netloc or url.port == 0:
         raise ValueError("server")
-    if url.scheme != "https" and (url.scheme != "http" or not ip_address(url.hostname).is_loopback):
+    if url.scheme != "https" and (url.scheme != "http" or not _is_loopback_host(url.hostname)):
         raise ValueError("server")
     # Reject ambiguous URL parsing before sending a bearer credential.
     parsed = httpx.URL(value)
@@ -205,7 +211,7 @@ async def _session(server: Json, *, session_id: str | None = None) -> AsyncItera
 
 
 def _canonical(data: Any) -> bytes:
-    return json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    return core_api.compact_json(data).encode()
 
 
 def active_secrets(server: Json, session_id: str | None = None) -> set[str]:

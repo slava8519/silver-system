@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
-import re
 
 from ..core import archive_reader, evidence, storage
 from ..core import project_layout
@@ -12,7 +11,14 @@ from ..core.types import Citation
 from ..inbox import api as inbox
 from ..people import api as people
 from ..project_records.api import redact_card
-from ..core.citations import line_ref, source_link, state_sources, open_card_citation, source_fragment
+from ..core.citations import (
+    line_ref,
+    open_card_citation,
+    source_fragment,
+    source_link,
+    state_sources,
+    validate_citation_shape,
+)
 from ..core.markdown_sections import quote_is_visible
 from ..core.source_lines import visible_body_lines
 
@@ -138,14 +144,7 @@ class WorkspaceQuery:
             ref.update(available=False, quote=fact["quote"], line=fact["line"])
 
     def open_citation(self, data: Mapping[str, Any]) -> tuple[Mapping[str, Any], Citation]:
-        record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
-        plan = data.get("archivePlan")
-        section = data.get("section")
-        if (not isinstance(record_id, str) or not record_id or type(number) is not int or number < 1
-                or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
-                or plan is not None and (not isinstance(plan, str) or not re.fullmatch("[0-9a-f]{64}", plan))
-                or section is not None and (not isinstance(section, str) or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", section))):
-            raise ValueError("Ссылка на строку источника неполна.")
+        record_id, _, ref, _, _ = validate_citation_shape(data)
         if self.include_people and record_id.startswith("person:"):
             for fact in people.People(self.root).shared_facts(direction_ids=tuple(self.direction_ids) if self.direction_ids is not None else None, skipped=lambda path: None):
                 record = self._fact_record(fact)

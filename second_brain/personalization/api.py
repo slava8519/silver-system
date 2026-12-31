@@ -10,7 +10,11 @@ from .context_cards import (
     serialize_context_card as serialize_context_card,
 )
 from .context_fast_load import load_context_selection_book as load_context_selection_book
-from .context_lifecycle import plan_forget as plan_forget, proposal_references_any as proposal_references_any
+from .context_lifecycle import (
+    plan_forget as plan_forget,
+    proposal_references_any as proposal_references_any,
+    snapshot_card as snapshot_card,
+)
 from .context_model import (
     AUDIENCE_VALUES as AUDIENCE_VALUES,
     CONTEXT_ISSUE_CODES as CONTEXT_ISSUE_CODES, CONTEXT_OPERATIONS as CONTEXT_OPERATIONS,
@@ -20,7 +24,7 @@ from .context_model import (
     MAX_CONDITION_LEN as MAX_CONDITION_LEN, MAX_GROUP_LEN as MAX_GROUP_LEN,
     MAX_OPEN_PROPOSALS as MAX_OPEN_PROPOSALS, MAX_ORDER as MAX_ORDER, MAX_PACK_ITEMS as MAX_PACK_ITEMS,
     MAX_RECEIPTS as MAX_RECEIPTS,
-    MAX_TITLE_LEN as MAX_TITLE_LEN, PAGE_MAX_BYTES as PAGE_MAX_BYTES, PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
+    MAX_TITLE_LEN as MAX_TITLE_LEN, OPERATION_SET as OPERATION_SET, PAGE_MAX_BYTES as PAGE_MAX_BYTES, PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
     PROPOSAL_ACTIONS as PROPOSAL_ACTIONS, PROPOSAL_CHANNELS as PROPOSAL_CHANNELS,
     PROPOSAL_STATUSES as PROPOSAL_STATUSES,
     PURPOSE_VALUES as PURPOSE_VALUES, RESOLVE_MAX_BYTES as RESOLVE_MAX_BYTES,
@@ -31,6 +35,7 @@ from .context_model import (
     proposal_evidence_fingerprint as proposal_evidence_fingerprint,
     proposal_preview_revision as proposal_preview_revision, record_revision as record_revision,
     registry_revision as registry_revision, selection_query_revision as selection_query_revision,
+    target_key as target_key,
     validate_binding_fields as validate_binding_fields, validate_body as validate_body,
     validate_condition as validate_condition, validate_group as validate_group,
     validate_hex64 as validate_hex64,
@@ -45,8 +50,10 @@ from .context_proposals import (
     propose_change as context_propose_change, read_receipt as context_read_receipt,
 )
 from .context_repo import (
-    ContextBook as ContextBook, ScopeChecker as ScopeChecker, check_context_issues as check_context_issues,
+    ContextBook as ContextBook, ScopeChecker as ScopeChecker, card_path_for as card_path_for,
+    check_context_issues as check_context_issues,
     load_context, read_context_control_status as read_context_control_status,
+    version_path as version_path,
 )
 from .context_selection import (
     context_candidates as context_candidates, context_resolve as context_resolve, context_verify as context_verify,
@@ -76,10 +83,11 @@ from .glossary_migration import (
     glossary_migrate_v1_rollback as glossary_migrate_v1_rollback,
 )
 from .glossary_model import (
+    CARD_FIELD_KEYS as CARD_FIELD_KEYS,
     GLOSSARY_CARDS_DIR as GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH as GLOSSARY_CONTROL_PATH,
     GLOSSARY_OWNER_ACTIONS, GLOSSARY_SCOPES as GLOSSARY_SCOPES, GLOSSARY_STATE_DIR as GLOSSARY_STATE_DIR,
     GLOSSARY_STATUSES as GLOSSARY_STATUSES, MAX_SEARCH_LIMIT, norm_term as norm_term,
-    pick_alias_key, scope_fingerprint as scope_fingerprint, validate_uuidv4 as _validate_glossary_uuid,
+    pick_alias_key as pick_alias_key, scope_fingerprint as scope_fingerprint, validate_uuidv4 as _validate_glossary_uuid,
 )
 from .glossary_ops import (
     build_forget_plan, check_access, dispatch_owner_action, filter_glossary_rows,
@@ -102,14 +110,11 @@ from .schedule_policy import (
     write_schedule_policy as _write_schedule_policy,
 )
 
+from .primitives import need as _need
+
 Row = dict[str, Any]
 GlossaryScopeResolver = ScopeResolver
 _BEFORE_KEYS = ("id", "term", "scope", "scopeId", "status", "aliases", "definition", "outputForm", "question", "sources")
-
-
-def _need(ok: bool, code: str) -> None:
-    if not ok:
-        raise ValueError(code)
 
 
 def _glossary_counts(book: GlossaryBook) -> dict[str, int]:
@@ -448,15 +453,16 @@ def write_schedule_policy(root: Path | str, data: Mapping[str, Any], *, expected
 
 __all__ = [
     "AUDIENCE_VALUES",
+    "CARD_FIELD_KEYS",
     "CONTEXT_ISSUE_CODES", "CONTEXT_OPERATIONS", "CONTEXT_WEB_SECTION_HASH", "COVERAGE_VALUES", "ContextBook", "EGRESS_MODES",
     "GLOSSARY_CARDS_DIR", "GLOSSARY_CONTROL_PATH", "GLOSSARY_SCOPES", "GLOSSARY_STATE_DIR", "GLOSSARY_STATUSES",
     "GlossaryBook", "GlossaryScopeResolver", "HEX64_PATTERN", "LIFECYCLE_STATUSES", "MATCH_VALUES",
     "MAX_BODY_BYTES", "MAX_CANDIDATES", "MAX_CONDITION_LEN", "MAX_GROUP_LEN", "MAX_OPEN_PROPOSALS",
-    "MAX_ORDER", "MAX_PACK_ITEMS", "MAX_RECEIPTS", "MAX_TITLE_LEN", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
+    "MAX_ORDER", "MAX_PACK_ITEMS", "MAX_RECEIPTS", "MAX_TITLE_LEN", "OPERATION_SET", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
     "PROPOSAL_ACTIONS", "PROPOSAL_CHANNELS", "PROPOSAL_STATUSES", "PURPOSE_VALUES", "RESOLVE_MAX_BYTES", "RESOLVE_MAX_SKILLS",
     "RETENTION_DAYS", "SCHEDULE_JOBS", "SCHEDULE_POLICY_PATH", "STARTER_PACK_IDS", "STARTER_PACK_LANGUAGES", "ScopeResolver",
     "TARGET_KINDS", "UUIDV4_PATTERN", "VOTE_VALUES",
-    "approved_snapshot_card", "build_starter_pack_changes", "check", "check_context_issues", "compute_proposal_evidence_fingerprint",
+    "approved_snapshot_card", "build_starter_pack_changes", "card_path_for", "check", "check_context_issues", "compute_proposal_evidence_fingerprint",
     "context_apply_owner_action", "context_candidates", "context_configure", "context_digest",
     "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
     "context_owner_view_data", "context_preview_proposal", "context_propose_change",
@@ -466,12 +472,12 @@ __all__ = [
     "glossary_owner_proposals", "glossary_owner_view", "glossary_preview", "glossary_propose",
     "glossary_receipt", "glossary_search", "inspect_context_card", "list_starter_packs", "list_vault_scopes", "load_context_book",
     "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "norm_term",
-    "normalize_group_key", "parse_context_card", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
+    "normalize_group_key", "parse_context_card", "pick_alias_key", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
     "prepare_scope_break_changes", "proposal_evidence_fingerprint", "proposal_preview_revision",
     "proposal_references_any", "propose_pack_changes", "read_context_control_status", "read_schedule_policy", "record_revision",
-    "registry_revision", "scope_fingerprint", "selection_query_revision", "serialize_context_card", "starter_packs_catalog", "validate_binding_fields",
+    "registry_revision", "scope_fingerprint", "selection_query_revision", "serialize_context_card", "snapshot_card", "starter_packs_catalog", "target_key", "validate_binding_fields",
     "validate_body", "validate_candidates_query", "validate_condition", "validate_group", "validate_hex64",
     "validate_operations", "validate_order", "validate_proposal_change", "validate_resolve_query",
     "validate_schedule_policy", "validate_schedule_policy_bytes", "validate_skill_fields",
-    "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "write_schedule_policy",
+    "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "version_path", "write_schedule_policy",
 ]

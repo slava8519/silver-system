@@ -11,7 +11,7 @@ from typing import Any, Iterator, Mapping
 
 from ..core.types import Record
 from ..core import brief, state_store, storage
-from ..work.api import PlanCards
+from ..work.api import PlanCards, read_review_token, write_review_token
 
 _MARK = " <!-- brain-project-change: "
 _PREFIX = "plan-projects:"
@@ -85,18 +85,16 @@ class ProjectFeedback:
     def __init__(self, root: Path | str) -> None:
         self.planning = PlanCards(root)
 
-    def _receipt(self, plan_id: str) -> Path:
+    def _review_key(self, plan_id: str) -> str:
         # Acknowledging a closed plan leaves the sealed Markdown and its evidence lines unchanged.
-        key = hashlib.sha256(plan_id.encode()).hexdigest()
-        return storage.inside_vault(self.planning.root, f"Settings/Reviews/PlanProjects/{key}.txt")
+        return hashlib.sha256(plan_id.encode()).hexdigest()
 
     def _state(
         self, entry: tuple[Path, bytes, Record, bytes],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None, str | None]:
         path, _, record, _ = entry
         relative = path.relative_to(self.planning.root).as_posix()
-        receipt = self._receipt(record["id"])
-        previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
+        previous = read_review_token(self.planning.root, "PlanProjects", self._review_key(record["id"]))
         if previous is not None and not re.fullmatch(_PREFIX + "[0-9a-f]{64}", previous):
             raise storage.ConflictError("Проверьте отметку сверки проектов плана в Settings/Reviews.")
         events = events_for(self.planning.root, record, relative)
@@ -148,8 +146,5 @@ class ProjectFeedback:
                 raise storage.ConflictError("После чтения изменился выбор проектов или работ. Перечитайте историю плана.")
             changed = previous != current
             if changed:
-                receipt = self._receipt(plan_id)
-                receipt.parent.mkdir(parents=True, exist_ok=True)
-                before = receipt.read_bytes() if receipt.exists() else None
-                storage.replace_bytes(receipt, before, (current + "\n").encode("ascii"))
+                write_review_token(self.planning.root, "PlanProjects", self._review_key(plan_id), current)
             return {"id": plan_id, "reviewed": True, "changed": changed}

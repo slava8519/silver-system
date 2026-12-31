@@ -1,4 +1,4 @@
-import {catalogSearchText, english, uiText} from "../shared/i18n.js";
+import {catalogSearchText, guideURL, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
 import {
   matchesStatusFilter, planStatusGroup,
@@ -174,7 +174,7 @@ export async function activityCatalog(ui, view, defaultScope = "all") {
   const createProject = link(uiText("Создать проект"), "#new/project", "button button-primary");
   createProject.prepend(icon("plus", 17));
   const createPlan = planEditor(ui, saved => ui.go(scope === "okr" ? boardURL(saved.id) : planURL(saved.id)));
-  const helpHref = english ? "/guide?page=guide&lang=en#project-activity" : "/guide?page=guide&lang=ru#проектная-деятельность";
+  const helpHref = guideURL("project-activity", "проектная-деятельность");
   const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   help.prepend(icon("help", 15));
   createPlan.prepend(icon("calendar", 16));

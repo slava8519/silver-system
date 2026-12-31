@@ -1,96 +1,521 @@
-"""English template translations for unified HTML pages (workspace.html and about.html)."""
+"""Key-based server-side English translations for static HTML pages (workspace.html and about.html)."""
 
 from __future__ import annotations
 
-_WORKSPACE_EN: tuple[tuple[str, str], ...] = (
-    ('<html lang="ru">', '<html lang="en">'),
-    ('Рабочее хранилище · Второй мозг', 'Workspace · Second Brain'),
-    ('Перейти к содержимому', 'Skip to content'),
-    ('Разделы · ', 'Sections · '),
-    ('aria-label="Рабочее хранилище"', 'aria-label="Workspace"'),
-    ('Второй мозг — обзор хранилища', 'Second Brain — vault overview'),
-    ('>Второй мозг</a>', '>Second Brain</a>'),
-    ('>Обзор</span>', '>Overview</span>'),
-    ('href="/about.html"', 'href="/about.html?lang=en"'),
-    ('>Обзор</a>', '>Overview</a>'),
-    ('>Входящие</a>', '>Inbox</a>'),
-    ('>Карточки</a>', '>Cards</a>'),
-    ('>Проекты и Гант</a>', '>Projects and Gantt</a>'),
-    ('>Отчёты</a>', '>Reports</a>'),
-    ('>Люди</a>', '>People</a>'),
-    ('>Карта связей</a>', '>Relationship map</a>'),
-    ('>Окружения</a>', '>Environments</a>'),
-    ('>Навыки и словарь</a>', '>Skills & Glossary</a>'),
-    ('>О системе</a>', '>About</a>'),
-    ('>Назад</a>', '>Back</a>'),
-    ('>Хранилище</a>', '>Vault</a>'),
-    ('Открываем хранилище…', 'Opening vault…'),
-    ('Включите JavaScript, чтобы открыть рабочее хранилище.', 'Enable JavaScript to open your workspace.'),
-)
+from collections.abc import Mapping
+from html import escape
+from html.parser import HTMLParser
 
-_ABOUT_EN: tuple[tuple[str, str], ...] = (
-    ('<html lang="ru">', '<html lang="en">'),
-    ('  <title>Как устроен второй мозг · О системе</title>', '  <title>How Second Brain works · About</title>'),
-    ('  <a class="skip-link" href="#guide">Перейти к руководству</a>', '  <a class="skip-link" href="#guide">Skip to the guide</a>'),
-    ('    <a class="about-brand" href="/"><span class="brand-symbol" aria-hidden="true"></span>Второй мозг</a>\n    <a class="about-home" href="/"><span aria-hidden="true">←&nbsp;</span> В приложение</a>', '    <a class="about-brand" href="/?lang=en"><span class="brand-symbol" aria-hidden="true"></span>Second Brain</a>\n    <a class="about-home" href="/?lang=en"><span aria-hidden="true">←&nbsp;</span> Back to the app</a>'),
-    ('      <h1>Как устроен второй мозг</h1>\n      <p>Второй мозг хранит решения, задачи и договорённости в обычных файлах на вашем компьютере.\n        Вы приносите запись встречи. Через месяц спрашиваете, что решили и кто за это отвечает.\n        Codex находит ответ в ваших файлах, а вы можете открыть строку, на которой он основан.</p>', '      <h1>How Second Brain works</h1>\n      <p>Second Brain keeps decisions, tasks and agreements in ordinary files on your computer. Save a meeting record today. A month later, ask what you decided and who took responsibility. Codex finds the answer in your files, and you can open the line that supports it.</p>'),
-    ('        <h2 id="map-title">Карта движения информации</h2>\n        <p>Проследите путь от записи встречи до решения. Выберите блок с жирным заголовком, чтобы открыть объяснение.</p>', '        <h2 id="map-title">How information moves through the vault</h2>\n        <p>Follow a decision from its meeting record to the people and plans that use it. Select a box with a bold heading for details.</p>'),
-    ('          <h3>Как разбирают входящий материал</h3>', '          <h3>How incoming material is processed</h3>'),
-    ('              <strong>Входящие</strong>\n              <span>Протокол, файл или скриншот сохраняется в <code>Inbox/</code>.</span>', '              <strong>Inbox</strong>\n              <span>Meeting notes, files and screenshots arrive in <code>Inbox/</code>.</span>'),
-    ('              <strong>Разбор по правилам направления</strong>\n              <span>По запросу Codex находит адресата и проверяет фрагмент источника.</span>', '              <strong>Area rules</strong>\n              <span>When asked, Codex identifies the relevant card and checks the source passage.</span>'),
-    ('              <strong>Вопрос владельцу</strong>\n              <span>Если проект или человек неясен, ответ владельца уточняет следующий разбор.</span>\n            </a>\n          </div>\n          <div class="map-branches" role="group" aria-label="Что сохраняется при разборе">', '              <strong>Question for the owner</strong>\n              <span>If the project or person is unclear, the owner’s answer informs the next review.</span>\n            </a>\n          </div>\n          <div class="map-branches" role="group" aria-label="Records saved during processing">'),
-    ('              <strong>Оригинал и запись разбора</strong>\n              <span>Точная копия и запись о том, что обработано, хранятся в <code>Sources/</code>.</span>', '              <strong>Original and processing record</strong>\n              <span>The exact original and a record of what was processed are stored in <code>Sources/</code>.</span>'),
-    ('              <strong>Карточка проекта</strong>\n              <span>По правилам направления цитата подтверждает поле проекта, событие или текущую сводку.</span>', '              <strong>Project card</strong>\n              <span>Under the area’s rules, a quotation supports a project field, event or current summary.</span>'),
-    ('              <strong>Карточка человека</strong>\n              <span>Если указана роль, она получает источник. У Лидии это строка 3 протокола «Маяка».</span>', '              <strong>Person card</strong>\n              <span>A recorded role carries its evidence. For Lydia, the source is line 3 of the Beacon meeting record.</span>'),
-    ('            <strong>Общее хранилище</strong>\n            <span>Здесь же владелец ведёт заметки, состав команд, задачи и планы. Для каждого вопроса нужны свои записи.</span>', '            <strong>Shared vault</strong>\n            <span>The owner also keeps notes, team membership, tasks and plans here. Each question calls for different records.</span>'),
-    ('          <h3>Как используются записи хранилища</h3>', '          <h3>How the records are used</h3>'),
-    ('              <div class="map-basis">Выбранная команда<br>+ роль из протокола</div>', '              <div class="map-basis">Selected team<br>+ role from the meeting</div>'),
-    ('                <strong>Ответ Codex</strong>\n                <span>К кому обратиться? Одна ссылка ведёт к составу команды, другая — к словам о роли.</span>', '                <strong>Answer from Codex</strong>\n                <span>Who should I ask? One link identifies the team member, another gives the evidence for their role.</span>'),
-    ('              <div class="map-basis">Карточка задачи<br>+ её ID в планах</div>', '              <div class="map-basis">Task card<br>+ its ID in plans</div>'),
-    ('                <strong>Планы и Гант</strong>\n                <span>Одна задача видна в нескольких планах. Правка прогноза в Ганте сохраняется в задаче.</span>', '                <strong>Plans and Gantt</strong>\n                <span>Several plans can show one task. Changing its forecast in Gantt updates the task itself.</span>'),
-    ('              <div class="map-basis">Снимок закрытого плана<br>+ события за период</div>', '              <div class="map-basis">Closed plan snapshot<br>+ events in the period</div>'),
-    ('                <strong>Недельный обзор</strong>\n                <span>Выводы с источниками. По просьбе владельца выпуск сохраняется в <code>Reports/</code>.</span>', '                <strong>Weekly review</strong>\n                <span>Findings cite their sources. At the owner’s request, an issue is saved in <code>Reports/</code>.</span>'),
-    ('              <div class="map-basis">Карточка результата<br>+ протокол замера</div>', '              <div class="map-basis">Key result card<br>+ measurement record</div>'),
-    ('                <strong>Измерение OKR</strong>\n                <span>Восстановление базы заняло 18 минут по протоколу. Ориентир в карточке — 15 минут.</span>', '                <strong>OKR measurement</strong>\n                <span>Database recovery took 18 minutes according to the test record. The target on the card is 15 minutes.</span>'),
-    ('          <span><strong>Правка владельца возвращается в исходную карточку</strong>\n            <span>Например, владелец сверяет вывод обзора, открывает задачу и уточняет прогноз. Новую дату видно в активных планах, а снимок закрытого цикла сохраняет прежнюю.</span></span>', '          <span><strong>Owner corrections reach the source card</strong>\n            <span>The owner checks a finding in a review, opens the task and corrects its forecast. Active plans show the new date. The closed cycle retains the forecast known at closure.</span></span>'),
-    ('      <nav class="about-toc" aria-label="Содержание руководства">\n        <h2>Содержание</h2>', '      <nav class="about-toc" aria-label="Guide contents">\n        <h2>Contents</h2>'),
-    ('          <li><a href="#system-map">Карта движения информации</a></li>\n          <li><a href="#layers">Слои системы</a></li>\n          <li><a href="#flow">Путь одной записи</a></li>\n          <li><a href="#records">Что где хранится</a></li>\n          <li><a href="#interfaces">Codex, Obsidian и браузер</a></li>\n          <li><a href="#answers">Как получается ответ</a></li>\n          <li><a href="#plans">Планы, история и цели</a></li>\n          <li><a href="#integrity">Что происходит при правке</a></li>\n          <li><a href="#walkthrough">Как показать на примере</a></li>', '          <li><a href="#system-map">How information moves</a></li>\n          <li><a href="#layers">Layers of the system</a></li>\n          <li><a href="#flow">Follow one record</a></li>\n          <li><a href="#records">Where records live</a></li>\n          <li><a href="#interfaces">Codex, Obsidian and the browser</a></li>\n          <li><a href="#answers">How an answer is verified</a></li>\n          <li><a href="#plans">Plans, history and objectives</a></li>\n          <li><a href="#integrity">Edits, moves and recovery</a></li>\n          <li><a href="#walkthrough">Show someone how it works</a></li>'),
-    ('          <h2>Из каких слоёв состоит система</h2>\n          <p>В протоколе учебной встречи есть фраза «Лидия Белова отвечает за проверку переключения „Маяка“».\n            Протокол сохраняет формулировку, карточка Лидии связывает её с человеком, а список команды помогает понять, к кому обратиться. Для этого в системе есть несколько слоёв.</p>', '          <h2>Layers of the system</h2>\n          <p>In a fictional meeting, the team records that Lydia Belova is responsible for testing the Beacon cutover. The original preserves the statement, Lydia’s card connects it to her, and the team roster helps determine whom to ask.</p>'),
-    ('            <div><dt>Источники и знания</dt><dd>Оригинал сохраняет слова участника встречи. Заметка может содержать вывод владельца, а карточка человека — подтверждённую роль со ссылкой на исходную цитату.</dd></div>\n            <div><dt>Направления и правила</dt><dd>«Управление ИТ-проектами», «Личное» и «Парфюмерия» задают длительный контекст. Владелец определяет, как разбирать материалы каждой области, какие поля проектов обновлять и какие сведения о людях считать общими или личными.</dd></div>\n            <div><dt>Люди и связи</dt><dd>У Лидии одна карточка, даже если она входит в команду запуска и группу попутчиков. Состав команды, роль в проекте и личное наблюдение сохраняются раздельно. У каждого из них своё основание.</dd></div>\n            <div><dt>Организация работы</dt><dd>У проекта есть конечный результат. У задачи — собственная карточка. В плане периода можно завести цели и под каждой целью указать несколько измеримых результатов. Общий Гант собирает задачи всех этих результатов и работы, включённые в план напрямую.</dd></div>\n            <div><dt>Представления</dt><dd>Обзор показывает состояние проектов, карта — связи записей, Гант — сроки работ. Сохранённый недельный отчёт фиксирует выводы за период, и к каждому можно вернуться через источник.</dd></div>\n            <div><dt>Навыки для ИИ</dt><dd>Навык — короткая инструкция, какую операцию вызвать для конкретной просьбы. Для вопроса о человеке Codex запрашивает его карточку и цитату. Для переноса прогноза — задачу, затронутые планы и прочитанную версию записи.</dd></div>\n            <div><dt>Общее ядро</dt><dd>Модули Python читают и сохраняют файлы, проверяют типы связей, версии и источники. Командная строка и локальный веб-сервер вызывают эти же операции. Поэтому перенос срока из браузера виден при следующем чтении в Codex.</dd></div>', '            <div><dt>Sources and knowledge</dt><dd>The original preserves the participant’s words. A note can record the owner’s conclusion. A person card can record a confirmed role and cite the original quotation.</dd></div>\n            <div><dt>Areas and rules</dt><dd>IT project management, personal life and perfumery are ongoing areas of interest. For each area the owner chooses how incoming material is processed, which project fields it may update, and which facts about people are shared or personal.</dd></div>\n            <div><dt>People and relationships</dt><dd>Lydia has one card even if she belongs to both the launch team and a travel group. Team membership, project responsibility and a personal observation are distinct records, each with its own evidence.</dd></div>\n            <div><dt>Organizing work</dt><dd>A project has a finite outcome. A task has its own card. A period plan can have objectives with measurable key results. Its Gantt chart brings together tasks linked to those results and work added directly to the plan.</dd></div>\n            <div><dt>Views</dt><dd>The overview shows project status, the map shows links between records and the Gantt chart shows dates. A saved weekly report preserves findings for the period and links each one to evidence.</dd></div>\n            <div><dt>Skills for assistants</dt><dd>A skill is a short set of instructions for a specific request. For a question about a person, Codex reads their card and the relevant quotation. To move a forecast, it reads the task, affected plans and current revision.</dd></div>\n            <div><dt>Shared operations</dt><dd>Python modules read and write files and check link types, revisions and evidence. The CLI and local web server call those operations. A due date changed in the browser is visible the next time Codex reads the task.</dd></div>'),
-    ('          <h2>Путь одной записи</h2>', '          <h2>Follow one record</h2>'),
-    ('            <li id="capture"><strong>Сохранить материал.</strong>\n              <p>Во вкладку «Входящие» можно вставить текст, перетащить файл или вставить скриншот. Текст сохраняется как Markdown в <code>Inbox/</code>, вложение — в исходном формате. При совпадении имён разное содержимое сохраняется в отдельных файлах. После этого материал ждёт разбора.</p></li>\n            <li id="review"><strong>Определить смысл и адресата.</strong>\n              <p>По просьбе «Разбери всё новое» Codex читает очередь и правила направлений. В примере с «Маяком» он определяет направление, находит карточку Лидии и сверяет формулировку роли со строкой протокола. Для читаемого скриншота клиент с просмотром изображений может подготовить расшифровку со ссылкой на вложение.</p></li>\n            <li id="clarification"><strong>Разрешить неопределённость.</strong>\n              <p>Если написано «перенесли на пятницу», а проект не назван, фрагмент попадает в «Вопросы владельцу». После ответа при следующем разборе обновляется нужная запись. Остальные подтверждённые части встречи можно обработать раньше.</p></li>\n            <li id="source-records"><strong>Сохранить результат и основание.</strong>\n              <p>При разборе точная копия материала попадает в <code>Sources/Originals/</code>. В <code>Sources/Processed/</code> остаётся запись разбора, а новая роль появляется в карточке Лидии с цитатой и номером строки. После завершения разбора файл переходит в <code>Archive/Inbox/</code>. При повторной загрузке сервис сверяет SHA-256 содержимого и показывает путь к разобранному оригиналу.</p></li>\n            <li><strong>Использовать знание в другом разговоре.</strong>\n              <p>На вопрос «К кому из моей команды обратиться по переключению?» Codex читает текущий состав команды и проверяет роль по протоколу. Ссылки в ответе позволяют владельцу проверить оба утверждения независимо.</p></li>', '            <li id="capture"><strong>Capture the material.</strong>\n              <p>In Inbox, paste text, drag a file or paste a screenshot. Text is stored as Markdown in <code>Inbox/</code>. Attachments keep their original format. Files with the same name and different content get separate paths. The material waits for review.</p></li>\n            <li id="review"><strong>Identify the meaning and destination.</strong>\n              <p>Ask Codex to process the new material. It reads the queue and area rules. In the Beacon example it identifies the area, finds Lydia’s card and verifies the wording of her role against the meeting record. An assistant with image-reading support can transcribe a legible screenshot and link back to the attachment.</p></li>\n            <li id="clarification"><strong>Resolve ambiguity.</strong>\n              <p>If the notes say “moved to Friday” without identifying the project, the passage becomes a question for the owner. After the owner answers, the next review updates the appropriate card. Confirmed parts of the meeting can be processed earlier.</p></li>\n            <li id="source-records"><strong>Save the result and the evidence.</strong>\n              <p>An exact copy of the material is saved in <code>Sources/Originals/</code>. A receipt in <code>Sources/Processed/</code> records what was processed. Lydia’s card gains the role, its quotation and a line number. Once review is complete, the file moves to <code>Archive/Inbox/</code>. Re-uploading the same content checks its SHA-256 and returns the path of the processed original.</p></li>\n            <li><strong>Use the information in another conversation.</strong>\n              <p>When asked who on the team can help with the cutover, Codex reads current membership and verifies the role against the meeting record. The owner can follow separate links to check both claims.</p></li>'),
-    ('          <h2>Что где хранится</h2>\n          <p>Хранилище, или <em>vault</em>, — обычная папка. У управляемой карточки в начале Markdown-файла есть блок YAML с полями <code>type</code>, <code>id</code> и <code>title</code>. Ниже находится читаемый текст. По ID программа узнаёт карточку даже после переименования файла. Названия и дополнительные имена помогают найти её словами владельца.</p>\n          <div class="about-table-wrap" tabindex="0" role="region" aria-label="Папки хранилища и их назначение">', '          <h2>Where records live</h2>\n          <p>A <em>vault</em> is an ordinary folder. Managed Markdown cards start with YAML fields including <code>type</code>, <code>id</code> and <code>title</code>. The readable text follows. A stable ID identifies the card after a rename. Titles and aliases let you find it in your own words.</p>\n          <div class="about-table-wrap" tabindex="0" role="region" aria-label="Vault folders and contents">'),
-    ('              <thead><tr><th scope="col">Папка</th><th scope="col">Что искать внутри</th></tr></thead>', '              <thead><tr><th scope="col">Folder</th><th scope="col">What it contains</th></tr></thead>'),
-    ('                <tr><th scope="row"><code>Inbox/</code></th><td>Поступившие тексты, документы, изображения и расшифровки. Приём материала и разбор — два отдельных действия.</td></tr>\n                <tr><th scope="row"><code>Sources/</code></th><td>Оригиналы и записи их разбора. По ним можно восстановить, откуда появилась конкретная формулировка.</td></tr>\n                <tr><th scope="row"><code>Directions/</code>, <code>Notes/</code></th><td>Постоянные направления и самостоятельные заметки. Бытовую памятку или наблюдение за ароматом можно вести без проекта.</td></tr>\n                <tr><th scope="row"><code>People/</code></th><td>Карточки людей. В <code>People/Groups/</code> создаются группы со ссылками на участников.</td></tr>\n                <tr id="project-fields"><th scope="row"><code>Projects/</code>, <code>Tasks/</code></th><td>У проекта есть «Коротко» и своя история решений и событий. По умолчанию при разборе входящих можно записывать в них сведения с источником. Владелец может изменить это в правилах направления. В карточке отдельной задачи хранятся её собственные даты, сводка и события.</td></tr>\n                <tr><th scope="row"><code>Plans/</code>, <code>Reports/</code></th><td>Состав планов, снимки закрытых циклов и готовые отчёты. В <code>Plans/OKR/</code> лежат карточки ключевых результатов с историей измерений, в <code>Plans/OKR/Objectives/</code> — цели со ссылкой на план периода.</td></tr>\n                <tr><th scope="row"><code>Settings/</code></th><td>Правила разбора в <code>Intake/</code>, формат недельного отчёта в <code>Formats/Weekly.md</code>, выбор владельца и команды в <code>Owner.md</code>.</td></tr>\n                <tr><th scope="row"><code>Archive/</code></th><td>Материалы, отложенные на хранение. Снимок закрытого плана остаётся в файле плана.</td></tr>', '                <tr><th scope="row"><code>Inbox/</code></th><td>Incoming text, documents, images and transcripts. Capture and review are separate steps.</td></tr>\n                <tr><th scope="row"><code>Sources/</code></th><td>Originals and processing records that trace a statement to its source.</td></tr>\n                <tr><th scope="row"><code>Directions/</code>, <code>Notes/</code></th><td>Ongoing areas and standalone notes. You can keep a household reminder or fragrance observation without creating a project.</td></tr>\n                <tr><th scope="row"><code>People/</code></th><td>Person cards. Groups in <code>People/Groups/</code> link to their members.</td></tr>\n                <tr id="project-fields"><th scope="row"><code>Projects/</code>, <code>Tasks/</code></th><td>A project has a summary and a history of decisions and events. By default, intake can add information from a cited source. The owner can change this in the area rules. Individual tasks keep their own dates, summaries and events.</td></tr>\n                <tr><th scope="row"><code>Plans/</code>, <code>Reports/</code></th><td>Plan membership, closed-cycle snapshots and saved reports. Key result cards and their measurement histories live in <code>Plans/OKR/</code>. Objectives in <code>Plans/OKR/Objectives/</code> link to their period plans.</td></tr>\n                <tr><th scope="row"><code>Settings/</code></th><td>Intake rules in <code>Intake/</code>, the weekly report format in <code>Formats/Weekly.md</code>, and the owner and selected team in <code>Owner.md</code>.</td></tr>\n                <tr><th scope="row"><code>Archive/</code></th><td>Archived material. A closed plan’s snapshot stays in the plan file.</td></tr>'),
-    ('          <p>Знакомство с папкой в Obsidian можно начать с <code>Home.md</code> и <code>Start-Here.md</code>. Служебный каталог <code>.second-brain/</code> содержит, в частности, перестраиваемый поисковый индекс.</p>', '          <p>In Obsidian, start with <code>Home.md</code> and <code>Start-Here.md</code>. The internal directory <code>.second-brain/</code> holds the rebuildable search index and other service data.</p>'),
-    ('          <h2>Три способа работать с одной папкой</h2>', '          <h2>Three ways to work with one folder</h2>'),
-    ('            <figcaption>Каким путём действие доходит до хранилища</figcaption>', '            <figcaption>How an action reaches the vault</figcaption>'),
-    ('              <div><dt>Вопрос в ИИ-клиенте</dt><dd>Навык → CLI <code>second-brain</code> → чтение карточки и источника → выдержка для модели.</dd></div>\n              <div><dt>Правка в веб-оболочке</dt><dd>Редактор → локальный HTTP-сервер → операция Python → запись в Markdown и <code>Settings/State/</code>.</dd></div>\n              <div><dt>Правка текста в Obsidian</dt><dd>Редактор заметки → Markdown-файл. Ядро прочитает изменённый текст при следующем обращении.</dd></div>', '              <div><dt>Question in an AI client</dt><dd>Skill → CLI command → read the card and source → excerpt for the assistant.</dd></div>\n              <div><dt>Dashboard edit from a browser or Obsidian</dt><dd>Editor → local HTTP server → Python operation → Markdown file.</dd></div>\n              <div><dt>Direct edit in Obsidian</dt><dd>Note editor → Markdown file. The next operation reads the revised text.</dd></div>'),
-    ('          <h3>ИИ-клиенты — вопросы и поручения через навыки и CLI</h3>\n          <p>Вы задаёте вопрос обычными словами. ИИ выбирает инструкцию из <code>.agents/skills/</code> и запускает команду <code>second-brain --vault …</code>. Команды возвращают структурированные данные с путями, ID и номерами строк. Ответ своими словами составляет модель. CLI работает и при выключенном веб-сервере.</p>\n          <h3>Браузер — приём, навигация, Гант и редакторы</h3>\n          <p>Команда <code>work</code> запускает локальный HTTP-сервер на <code>127.0.0.1</code> для выбранной папки. Кнопки интерфейса вызывают операции через <code>/api/</code> — например, выбор «Моя команда», редактирование карточек или режим показа Ганта.</p>\n          <h3>Obsidian — прямое редактирование Markdown</h3>\n          <p>Владелец открывает папку как хранилище Obsidian, переходит по Markdown-ссылкам и редактирует файлы напрямую. Из веб-оболочки и Ганта ссылки <code>obsidian://</code> открывают нужную заметку сразу в настольном Obsidian.</p>', '          <h3>Questions and requests via skills and the CLI</h3>\n          <p>Ask a question in your own words. Your AI assistant selects the matching instructions in <code>.agents/skills/</code> and runs the <code>second-brain --vault …</code> CLI. Commands return structured data with paths, IDs and line numbers. The model uses that evidence to compose its answer. The CLI works even when the web server is stopped.</p>\n          <h3>Capture, navigation, Gantt and editing in the browser</h3>\n          <p>The <code>work</code> command starts a local HTTP server on <code>127.0.0.1</code> for the selected folder. Interface controls call the operations under <code>/api/</code> — for example choosing “My team,” editing cards, or sharing a Gantt chart in presentation mode.</p>\n          <h3>Direct Markdown editing in Obsidian</h3>\n          <p>Open the folder as an Obsidian vault, follow Markdown links and edit files directly. From the web dashboard and Gantt inspector, <code>obsidian://</code> links jump straight to the underlying note in Obsidian Desktop.</p>'),
-    ('          <h2>Как получается проверяемый ответ</h2>\n          <p><code>vault_search</code> (и CLI-команда <code>search</code>) ищет по словам, заголовкам, секциям и дополнительным именам через единый полнотекстовый индекс SQLite FTS5. В него входят направления, проекты, заметки, задачи, планы, OKR, отчёты, входящие, оригиналы и подтверждённые общие факты о людях. Индекс хранится в <code>.second-brain/search.sqlite3</code>. Поиск сверяет список файлов и обновляет записи изменённых карточек; после удаления кеша доступна полная сборка из Markdown.</p>\n          <p>Каждое совпадение возвращает путь и номер строки; ИИ проверяет точную формулировку через <code>read_lines</code> и <code>record_get</code>, а для сводок, событий, задач, команды и замеров OKR использует профильные инструменты чтения. Ссылку на статус, срок, следующий шаг или владельца проекта можно проверить прямо в шапке Markdown.</p>', '          <h2>How an answer is verified</h2>\n          <p><code>vault_search</code> (and the CLI <code>search</code> command) matches terms, titles, section headings, and aliases through one SQLite FTS5 index covering areas, projects, notes, tasks, plans, OKRs, reports, inbox items, originals, and confirmed shared facts about people. The index lives in <code>.second-brain/search.sqlite3</code>. Search checks which files exist and refreshes changed cards; you can rebuild the entire index from Markdown if the cache is removed.</p>\n          <p>Each hit returns a file path and line number; the assistant verifies exact wording with <code>read_lines</code> and <code>record_get</code>, and uses dedicated read tools for project updates, tasks, team membership, and OKR measurements. Verify a project’s status, due date, next step, or owner directly in its Markdown header.</p>'),
-    ('          <h3 id="environments">Как сопоставить несколько источников</h3>\n          <p>Для разового вопроса откройте «Карточки → Сравнить записи». Для повторных проверок откройте <a href="/#environments">«Окружения»</a> и выберите «Создать окружение». Настройки источников находятся на вкладке <a href="/#gateway">«Подключения»</a>. Укажите границы, документы и связанные проекты. Например, для поездки можно сопоставить две редакции брони по номеру рейса и часовому поясу.</p>\n          <p>Кнопка «Подготовить вопрос» показывает текст для ИИ-клиента. По умолчанию используются только записи хранилища. Внешние MCP доступны через Gateway в отдельном сеансе. Сохраните вывод отдельным разбором и добавьте ссылки на проверенные строки. Если версия источника изменилась, сверьте цитату заново.</p>', '          <h3 id="environments">How to compare several sources</h3>\n          <p>For a one-off question, open Cards → Compare notes. For recurring checks, open <a href="/en/#environments">Environments</a> and select Create environment. Find source settings on the <a href="/en/#gateway">Connections</a> tab. Specify the scope, documents and related projects. For a trip, you could compare two booking confirmations using the flight number and time zone.</p>\n          <p>Prepare a question shows a prompt for your AI client. It uses only vault records by default. Use Gateway in a separate session for approved external MCP servers. Save the findings as a separate analysis with links to verified source lines. If the source version changes, check the quotation again.</p>'),
-    ('            <h3>Почему рекомендация меняется при смене команды</h3>\n            <p>В учебном примере в <code>Settings/Owner.md</code> выбрана «Команда запуска». В составе группы записана Лидия Белова. В строке 3 протокола планёрки указано, что Лидия отвечает за проверку переключения «Маяка». Первые две записи отвечают на вопрос «кто из моих?», третья объясняет, почему стоит спросить именно её. Текущая загрузка Лидии потребовала бы отдельной записи.</p>', '            <h3>Why the answer changes when you choose another team</h3>\n            <p>In the practice vault, <code>Settings/Owner.md</code> identifies the launch team (“Команда запуска”). Its group card lists Lydia Belova (“Лидия Белова”). Line 3 of the planning meeting says she is responsible for the Beacon (“Маяк”) cutover test. The first two records establish membership. The third explains why to ask her. Her current availability would need its own evidence.</p>'),
-    ('              <summary>Что изменится, если моей командой станет «Мастерская»?</summary>\n              <p>В «Мастерской» записана Ева Ланская. Её подтверждённая роль касается разведения парфюмерных образцов. О проверке «Маяка» в этой команде данных нет. Роль Лидии в протоколе остаётся прежней, меняется состав людей, среди которых поставлен вопрос.</p>', '              <summary>What changes if I select the workshop team?</summary>\n              <p>The workshop (“Мастерская”) lists Eva Lanskaya. Her confirmed role involves diluting fragrance samples. This team has no recorded responsibility for the Beacon cutover. Lydia’s role stays on the meeting record. Changing the selected team changes who is in scope for the question.</p>'),
-    ('          <p id="people-facts">В рабочем контексте команда чтения человека возвращает общие факты. Личные наблюдения открываются по явному выбору. При проверке роли команда <code>evidence</code> сверяет цитату с оригиналом и возвращает разрешённый фрагмент. Владелец папки по-прежнему может открыть полный файл в Obsidian.</p>', '          <p id="people-facts">In a work context, reading a person’s card returns shared facts. Personal observations require an explicit choice. For a role, the <code>evidence</code> command checks the quotation against the original and returns the permitted passage. The owner can still open the entire file in Obsidian.</p>'),
-    ('          <h2>Одна задача, несколько планов, разные моменты времени</h2>\n          <p id="task-plans">«Проверить восстановление базы» может одновременно входить в план запуска и план недели. Оба хранят ID одной работы. В её карточке отдельно записаны согласованный срок <code>due</code>, текущий прогноз <code>forecast</code> и подтверждённая дата завершения <code>completed</code>. Если прогноз сдвинулся, оба активных плана покажут новую оценку. Согласованный срок меняется отдельным действием.</p>\n          <p>Для связанных работ и вех можно посмотреть, как сдвиг прогноза повлияет на последующие работы. Предпросмотр оставляет исходные файлы прежними. При закрытии цикла в Markdown плана сохраняется снимок состава и известных дат. Даже если на следующей неделе прогноз изменится снова, можно открыть прошлый план и увидеть, что было известно при закрытии.</p>\n          <p id="weekly-report">По закрытому плану Codex может подготовить недельный обзор и по просьбе владельца сохранить выпуск в <code>Reports/</code>. Обзор показывает, какие события произошли за выбранные даты и что было известно о работе на момент закрытия.</p>\n          <p id="okr-measurement">Цели и ключевые результаты (OKR) помогают следить за измеримым итогом работы. В учебной карточке результата владелец задал ориентир для восстановления базы — <strong>15 минут</strong>. Протокол от 22 ноября фиксирует фактическое время — <strong>18 минут</strong>. Карточка КР хранит значение, единицу, дату и цитату из протокола. Для качественного условия в ней можно записать проверку «да» или «нет» со своим основанием.</p>\n          <p>В разделе «Проекты и Гант» можно открыть проект на всём его горизонте или выбрать план периода. Например, Гант годового проекта показывает все его работы, а квартал включает выбранные задачи нескольких проектов. Одна карточка задачи хранит её сроки, прогноз и подтверждённое завершение для всех этих представлений.</p>\n          <p>Если план использует OKR, обзор периода показывает рядом результат проверок и готовность связанных работ. Готовность рассчитывается по весам инициатив и записанным процентам. Из карточки КР можно открыть его ветвь общего Ганта.</p>', '          <h2>One task across plans and over time</h2>\n          <p id="task-plans">The database recovery test (“Проверить восстановление базы”) can belong to both the launch plan and the weekly plan. Each references the same task ID. Its card independently records the agreed due date <code>due</code>, the current forecast <code>forecast</code> and the confirmed completion date <code>completed</code>. If the forecast moves, both active plans reflect the new estimate. The agreed date changes through a separate action.</p>\n          <p>For linked tasks and milestones, preview how a forecast change would affect successors. The preview leaves the files intact. Closing a cycle saves its membership and known dates in the plan’s Markdown. If the forecast changes again next week, the previous plan still shows what was known at closure.</p>\n          <p id="weekly-report">Codex can prepare a weekly review from a closed plan and save the issue at the owner’s request in <code>Reports/</code>. The review identifies events during the selected dates and the state of work at closure.</p>\n          <p id="okr-measurement">Objectives and key results (OKRs) track measurable outcomes. In the example KR the target for database recovery is <strong>15 minutes</strong>. The meeting record for 22 November gives the actual time as <strong>18 minutes</strong>. The KR card holds the value, unit, date and quotation. A qualitative criterion can record a sourced yes/no check.</p>\n          <p>In Projects and Gantt, open the full project or choose a period plan. An annual project chart shows all its tasks, while a quarter can include work from several projects. Both views use the same task card for dates, forecasts and confirmed completion.</p>\n          <p>For a plan with OKRs, the period board displays outcome checks alongside the progress of the linked work. Initiative weights and recorded percentages determine progress. Open the corresponding Gantt branch from a KR card.</p>'),
-    ('          <h2>Что происходит при правке, переносе и сбое</h2>\n          <h3 id="owner-correction">Владелец уточнил вывод обзора</h3>\n          <p>По ссылке из отчёта можно дойти до события или задачи и проверить исходную запись. Если изменился прогноз, владелец указывает новую дату в карточке задачи через Гант или Codex. История сохраняет изменение, активные планы читают новую дату. По закрытому плану по-прежнему можно узнать, что было известно в конце цикла.</p>\n          <h3>Два редактора открыли одну карточку</h3>\n          <p>При чтении сервис вычисляет ревизию по содержимому файла. Перед сохранением изменения он сверяет прочитанную версию. Если владелец успел поправить запись в Obsidian, операция с устаревшей версией сообщает о конфликте. Можно перечитать карточку, сверить свою правку и повторить сохранение. Команды программы используют общую блокировку, а новые байты файла публикуются атомарной заменой.</p>\n          <h3>Источник переименовали или передвинули строку</h3>\n          <p>В ссылке на цитату есть ID записи, номер строки и контрольная сумма текста. После переименования запись находится по ID. Если текст сдвинулся, сервис ищет ту же строку. Когда однозначно подтвердить фрагмент уже нельзя, требуется повторная сверка. Так старая ссылка не выдаёт случайный новый текст за прежнее основание.</p>\n          <h3>Нужно перенести хранилище на другой диск</h3>\n          <p>Для резервной копии завершите операции записи и скопируйте всю папку, включая вложения, настройки и скрытые файлы. После переноса выберите новую папку в Obsidian и укажите её путь в команде запуска. Если диск не поддерживает жёсткие ссылки, при сохранении создаётся отдельная копия файла. Команда <code>rebuild</code> воссоздаёт поисковый индекс из сохранившихся файлов. Для восстановления утраченной заметки или вложения потребуется копия самого файла.</p>\n          <p>Прототип работает с локальным хранилищем одного владельца. Данные, переданные выбранному ИИ-клиенту, обрабатываются согласно настройкам этого клиента. Установка и восстановление на чистых macOS и Windows входят в план приёмки открытой альфы.</p>', '          <h2>Edits, moves and recovery</h2>\n          <h3 id="owner-correction">The owner corrects a finding</h3>\n          <p>Follow the report citation to the event or task to verify the evidence. To correct a forecast, edit the task card through Gantt or Codex. The history records the change and active plans use the new date. The closed plan still shows the state captured at the end of the cycle.</p>\n          <h3>Two editors open the same card</h3>\n          <p>On reading a file the service computes a revision from its contents. Saving checks that revision. If the owner has edited the card in Obsidian, the stale write reports a conflict. Reopen the card, compare the edits and retry. Program commands share a write lock and publish new file contents by atomic replacement.</p>\n          <h3>A source file was renamed or its line moved</h3>\n          <p>A citation includes the record ID, line number and a checksum of the text. After a rename the record is found by ID. If the text moved, the service looks for the same line. When it cannot identify the passage uniquely, the reference needs review.</p>\n          <h3>Moving the vault to another disk</h3>\n          <p>Finish any writes, then copy the entire folder, including attachments, settings and hidden files. Select the new folder in Obsidian and pass its path when starting the program. On drives without hard-link support, saving creates a separate copy of the file. The <code>rebuild</code> command rebuilds the search index from surviving files. Restoring a missing note or attachment requires a backup of that file.</p>\n          <p>The prototype works with a single owner’s local vault. Material sent to an AI client is handled under that client’s settings. Clean macOS and Windows installation and recovery tests are part of the open-alpha acceptance plan.</p>'),
-    ('          <h2>Как показать это другому человеку</h2>\n          <p>Удобно начать с одного вопроса и дать собеседнику самому проверить ответ. В примере ниже все люди, роли и записи вымышлены. Команды выполняются из папки программы. Для работы нужны Python 3.9 или новее и SQLite с поддержкой FTS5.</p>', '          <h2>Show someone how it works</h2>\n          <p>Start with a question and let the other person check the answer. This example uses fictional people, roles and records. Run the commands from the program folder, using Python 3.9+ with SQLite FTS5.</p>'),
-    ('            <li><p><strong>Подготовьте отдельный пример.</strong> Генератор создаст новое хранилище с ИТ-проектами, личными записями и парфюмерией. Выберите свободное имя папки.</p>', '            <li><p><strong>Prepare a separate example.</strong> The generator creates a new vault containing IT projects, personal notes and perfumery. Choose an unused folder name.</p>'),
-    ('            <li><p><strong>Задайте вопрос в Codex.</strong> «В <code>local/InfoPractice</code> у кого из моей команды спросить о готовности переключения Маяка? Покажи состав и основание роли». Предложите собеседнику открыть обе ссылки и объяснить, что доказывает каждая запись.</p></li>\n            <li><p><strong>Поменяйте одно условие.</strong> Запустите оболочку для этой копии и откройте адрес, напечатанный в терминале. В разделе «Люди» выберите «Мастерскую» своей командой и повторите тот же вопрос. В протоколе остаётся тот же текст, но у вопроса теперь другой контекст. Для запуска выберите свободный порт.</p>', '            <li><p><strong>Ask Codex a question.</strong> “In <code>local/InfoPractice</code>, who on my team should I ask about readiness for the Маяк cutover? Show me the membership record and the evidence for the role.” Open both links and explain which claim each record supports.</p></li>\n            <li><p><strong>Change one condition.</strong> Start the dashboard for the copy and open the URL printed in the terminal. In People, select Мастерская as your team and ask the same question. The meeting record stays the same, but the selected team is different. Choose an available port when starting the server.</p>'),
-    ('          <h3>Где это реализовано в проекте</h3>\n          <p>В пакете <code>second_brain/</code> модуль <code>core/storage.py</code> отвечает за базовые карточки, <code>inbox/capture.py</code> и <code>inbox/batch.py</code> — за приём и разбор, <code>search/query.py</code> и <code>search/search.py</code> — за выдержки и поиск. Операции справочника людей находятся в <code>people/people.py</code> и <code>people/teams.py</code>, планов — в <code>planning/planning.py</code>. Команды подключены в <code>__main__.py</code>, локальные HTTP-маршруты — в <code>interfaces/web/webserver.py</code>. Инструкции Codex лежат в <code>.agents/skills/</code>, сценарии проверок — в <code>tests/</code>.</p>', '          <h3>Where to find the implementation</h3>\n          <p>In <code>second_brain/</code>, the <code>core/storage.py</code> module handles basic cards. <code>inbox/capture.py</code> and <code>inbox/batch.py</code> handle intake and processing. <code>search/query.py</code> and <code>search/search.py</code> implement excerpts and search. People operations live in <code>people/people.py</code> and <code>people/teams.py</code>, and planning in <code>planning/planning.py</code>. CLI commands are connected in <code>__main__.py</code> and local HTTP routes in <code>interfaces/web/webserver.py</code>. Codex instructions are under <code>.agents/skills/</code> and test scenarios under <code>tests/</code>.</p>'),
-)
+_I18N_ATTR_PREFIX = "data-i18n-"
+_TEXT_ATTR = "data-i18n"
+_HTML_ATTR = "data-i18n-html"
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
 
-_HTML_TRANSLATIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    "workspace.html": _WORKSPACE_EN,
-    "about.html": _ABOUT_EN,
+WORKSPACE_EN: dict[str, str] = {
+    "ws.title": "Workspace · Second Brain",
+    "ws.skip": "Skip to content",
+    "ws.sections_prefix": "Sections · ",
+    "ws.nav.label": "Workspace",
+    "ws.brand.aria": "Second Brain — vault overview",
+    "ws.brand": '<span class="brand-symbol" aria-hidden="true"></span>Second Brain',
+    "ws.nav.overview": "Overview",
+    "ws.nav.inbox": "Inbox",
+    "ws.nav.records": "Cards",
+    "ws.nav.activity": "Projects and Gantt",
+    "ws.nav.reports": "Reports",
+    "ws.nav.people": "People",
+    "ws.nav.map": "Relationship map",
+    "ws.nav.environments": "Environments",
+    "ws.nav.personalization": "Skills & Glossary",
+    "ws.nav.about_href": "/about.html?lang=en",
+    "ws.nav.about": "About",
+    "ws.back": "Back",
+    "ws.vault": "Vault",
+    "ws.loading": "Opening vault…",
+    "ws.noscript": "Enable JavaScript to open your workspace.",
 }
 
+ABOUT_EN: dict[str, str] = {
+    "about.title": "How Second Brain works · About",
+    "about.skip": "Skip to the guide",
+    "about.home.href": "/?lang=en",
+    "about.brand": '<span class="brand-symbol" aria-hidden="true"></span>Second Brain',
+    "about.home": '<span aria-hidden="true">←&nbsp;</span> Back to the app',
+    "about.intro.h1": "How Second Brain works",
+    "about.intro.p": (
+        "Second Brain keeps decisions, tasks and agreements in ordinary files on your computer. "
+        "Save a meeting record today. A month later, ask what you decided and who took responsibility. "
+        "Codex finds the answer in your files, and you can open the line that supports it."
+    ),
+    "about.map.title": "How information moves through the vault",
+    "about.map.desc": (
+        "Follow a decision from its meeting record to the people and plans that use it. "
+        "Select a box with a bold heading for details."
+    ),
+    "about.map.stage1.h3": "How incoming material is processed",
+    "about.map.inbox.title": "Inbox",
+    "about.map.inbox.desc": "Meeting notes, files and screenshots arrive in <code>Inbox/</code>.",
+    "about.map.process.title": "Area rules",
+    "about.map.process.desc": "When asked, Codex identifies the relevant card and checks the source passage.",
+    "about.map.question.title": "Question for the owner",
+    "about.map.question.desc": "If the project or person is unclear, the owner’s answer informs the next review.",
+    "about.map.branches.aria": "Records saved during processing",
+    "about.map.sources.title": "Original and processing record",
+    "about.map.sources.desc": "The exact original and a record of what was processed are stored in <code>Sources/</code>.",
+    "about.map.project.title": "Project card",
+    "about.map.project.desc": "Under the area’s rules, a quotation supports a project field, event or current summary.",
+    "about.map.person.title": "Person card",
+    "about.map.person.desc": "A recorded role carries its evidence. For Lydia, the source is line 3 of the Beacon meeting record.",
+    "about.map.vault.title": "Shared vault",
+    "about.map.vault.desc": "The owner also keeps notes, team membership, tasks and plans here. Each question calls for different records.",
+    "about.map.stage2.h3": "How the records are used",
+    "about.map.route.team.basis": "Selected team<br>+ role from the meeting",
+    "about.map.route.team.title": "Answer from Codex",
+    "about.map.route.team.desc": "Who should I ask? One link identifies the team member, another gives the evidence for their role.",
+    "about.map.route.gantt.basis": "Task card<br>+ its ID in plans",
+    "about.map.route.gantt.title": "Plans and Gantt",
+    "about.map.route.gantt.desc": "Several plans can show one task. Changing its forecast in Gantt updates the task itself.",
+    "about.map.route.weekly.basis": "Closed plan snapshot<br>+ events in the period",
+    "about.map.route.weekly.title": "Weekly review",
+    "about.map.route.weekly.desc": "Findings cite their sources. At the owner’s request, an issue is saved in <code>Reports/</code>.",
+    "about.map.route.okr.basis": "Key result card<br>+ measurement record",
+    "about.map.route.okr.title": "OKR measurement",
+    "about.map.route.okr.desc": "Database recovery took 18 minutes according to the test record. The target on the card is 15 minutes.",
+    "about.map.feedback.title": "Owner corrections reach the source card",
+    "about.map.feedback.desc": (
+        "The owner checks a finding in a review, opens the task and corrects its forecast. "
+        "Active plans show the new date. The closed cycle retains the forecast known at closure."
+    ),
+    "about.toc.aria": "Guide contents",
+    "about.toc.h2": "Contents",
+    "about.toc.map": "How information moves",
+    "about.toc.layers": "Layers of the system",
+    "about.toc.flow": "Follow one record",
+    "about.toc.records": "Where records live",
+    "about.toc.interfaces": "Codex, Obsidian and the browser",
+    "about.toc.answers": "How an answer is verified",
+    "about.toc.plans": "Plans, history and objectives",
+    "about.toc.integrity": "Edits, moves and recovery",
+    "about.toc.walkthrough": "Show someone how it works",
+    "about.layers.h2": "Layers of the system",
+    "about.layers.p": (
+        "In a fictional meeting, the team records that Lydia Belova is responsible for testing the Beacon cutover. "
+        "The original preserves the statement, Lydia’s card connects it to her, and the team roster helps determine whom to ask."
+    ),
+    "about.layers.sources.dt": "Sources and knowledge",
+    "about.layers.sources.dd": (
+        "The original preserves the participant’s words. A note can record the owner’s conclusion. "
+        "A person card can record a confirmed role and cite the original quotation."
+    ),
+    "about.layers.areas.dt": "Areas and rules",
+    "about.layers.areas.dd": (
+        "IT project management, personal life and perfumery are ongoing areas of interest. "
+        "For each area the owner chooses how incoming material is processed, which project fields it may update, "
+        "and which facts about people are shared or personal."
+    ),
+    "about.layers.people.dt": "People and relationships",
+    "about.layers.people.dd": (
+        "Lydia has one card even if she belongs to both the launch team and a travel group. "
+        "Team membership, project responsibility and a personal observation are distinct records, each with its own evidence."
+    ),
+    "about.layers.work.dt": "Organizing work",
+    "about.layers.work.dd": (
+        "A project has a finite outcome. A task has its own card. A period plan can have objectives with measurable key results. "
+        "Its Gantt chart brings together tasks linked to those results and work added directly to the plan."
+    ),
+    "about.layers.views.dt": "Views",
+    "about.layers.views.dd": (
+        "The overview shows project status, the map shows links between records and the Gantt chart shows dates. "
+        "A saved weekly report preserves findings for the period and links each one to evidence."
+    ),
+    "about.layers.skills.dt": "Skills for assistants",
+    "about.layers.skills.dd": (
+        "A skill is a short set of instructions for a specific request. For a question about a person, Codex reads their card "
+        "and the relevant quotation. To move a forecast, it reads the task, affected plans and current revision."
+    ),
+    "about.layers.core.dt": "Shared operations",
+    "about.layers.core.dd": (
+        "Python modules read and write files and check link types, revisions and evidence. The CLI and local web server call "
+        "those operations. A due date changed in the browser is visible the next time Codex reads the task."
+    ),
+    "about.flow.h2": "Follow one record",
+    "about.flow.capture.title": "Capture the material.",
+    "about.flow.capture.p": (
+        "In Inbox, paste text, drag a file or paste a screenshot. Text is stored as Markdown in <code>Inbox/</code>. "
+        "Attachments keep their original format. Files with the same name and different content get separate paths. "
+        "The material waits for review."
+    ),
+    "about.flow.review.title": "Identify the meaning and destination.",
+    "about.flow.review.p": (
+        "Ask Codex to process the new material. It reads the queue and area rules. In the Beacon example it identifies the area, "
+        "finds Lydia’s card and verifies the wording of her role against the meeting record. An assistant with image-reading "
+        "support can transcribe a legible screenshot and link back to the attachment."
+    ),
+    "about.flow.clarification.title": "Resolve ambiguity.",
+    "about.flow.clarification.p": (
+        "If the notes say “moved to Friday” without identifying the project, the passage becomes a question for the owner. "
+        "After the owner answers, the next review updates the appropriate card. Confirmed parts of the meeting can be processed earlier."
+    ),
+    "about.flow.sources.title": "Save the result and the evidence.",
+    "about.flow.sources.p": (
+        "An exact copy of the material is saved in <code>Sources/Originals/</code>. A receipt in <code>Sources/Processed/</code> "
+        "records what was processed. Lydia’s card gains the role, its quotation and a line number. Once review is complete, "
+        "the file moves to <code>Archive/Inbox/</code>. Re-uploading the same content checks its SHA-256 and returns the path "
+        "of the processed original."
+    ),
+    "about.flow.reuse.title": "Use the information in another conversation.",
+    "about.flow.reuse.p": (
+        "When asked who on the team can help with the cutover, Codex reads current membership and verifies the role against "
+        "the meeting record. The owner can follow separate links to check both claims."
+    ),
+    "about.records.h2": "Where records live",
+    "about.records.p1": (
+        "A <em>vault</em> is an ordinary folder. Managed Markdown cards start with YAML fields including <code>type</code>, "
+        "<code>id</code> and <code>title</code>. The readable text follows. A stable ID identifies the card after a rename. "
+        "Titles and aliases let you find it in your own words."
+    ),
+    "about.records.table.aria": "Vault folders and contents",
+    "about.records.col.folder": "Folder",
+    "about.records.col.desc": "What it contains",
+    "about.records.inbox": "Incoming text, documents, images and transcripts. Capture and review are separate steps.",
+    "about.records.sources": "Originals and processing records that trace a statement to its source.",
+    "about.records.directions": (
+        "Ongoing areas and standalone notes. You can keep a household reminder or fragrance observation without creating a project."
+    ),
+    "about.records.people": "Person cards. Groups in <code>People/Groups/</code> link to their members.",
+    "about.records.projects": (
+        "A project has a summary and a history of decisions and events. By default, intake can add information from a cited source. "
+        "The owner can change this in the area rules. Individual tasks keep their own dates, summaries and events."
+    ),
+    "about.records.plans": (
+        "Plan membership, closed-cycle snapshots and saved reports. Key result cards and their measurement histories live in "
+        "<code>Plans/OKR/</code>. Objectives in <code>Plans/OKR/Objectives/</code> link to their period plans."
+    ),
+    "about.records.settings": (
+        "Intake rules in <code>Intake/</code>, the weekly report format in <code>Formats/Weekly.md</code>, "
+        "and the owner and selected team in <code>Owner.md</code>."
+    ),
+    "about.records.archive": "Archived material. A closed plan’s snapshot stays in the plan file.",
+    "about.records.p2": (
+        "In Obsidian, start with <code>Home.md</code> and <code>Start-Here.md</code>. The internal directory "
+        "<code>.second-brain/</code> holds the rebuildable search index and other service data."
+    ),
+    "about.interfaces.h2": "Three ways to work with one folder",
+    "about.interfaces.caption": "How an action reaches the vault",
+    "about.interfaces.ai.dt": "Question in an AI client",
+    "about.interfaces.ai.dd": "Skill → CLI command → read the card and source → excerpt for the assistant.",
+    "about.interfaces.web.dt": "Dashboard edit from a browser or Obsidian",
+    "about.interfaces.web.dd": "Editor → local HTTP server → Python operation → Markdown file.",
+    "about.interfaces.obsidian.dt": "Direct edit in Obsidian",
+    "about.interfaces.obsidian.dd": "Note editor → Markdown file. The next operation reads the revised text.",
+    "about.interfaces.cli.h3": "Questions and requests via skills and the CLI",
+    "about.interfaces.cli.p": (
+        "Ask a question in your own words. Your AI assistant selects the matching instructions in <code>.agents/skills/</code> "
+        "and runs the <code>second-brain --vault …</code> CLI. Commands return structured data with paths, IDs and line numbers. "
+        "The model uses that evidence to compose its answer. The CLI works even when the web server is stopped."
+    ),
+    "about.interfaces.browser.h3": "Capture, navigation, Gantt and editing in the browser",
+    "about.interfaces.browser.p": (
+        "The <code>work</code> command starts a local HTTP server on <code>127.0.0.1</code> for the selected folder. "
+        "Interface controls call the operations under <code>/api/</code> — for example choosing “My team,” editing cards, "
+        "or sharing a Gantt chart in presentation mode."
+    ),
+    "about.interfaces.direct.h3": "Direct Markdown editing in Obsidian",
+    "about.interfaces.direct.p": (
+        "Open the folder as an Obsidian vault, follow Markdown links and edit files directly. From the web dashboard and Gantt "
+        "inspector, <code>obsidian://</code> links jump straight to the underlying note in Obsidian Desktop."
+    ),
+    "about.answers.h2": "How an answer is verified",
+    "about.answers.p1": (
+        "<code>vault_search</code> (and the CLI <code>search</code> command) matches terms, titles, section headings, and aliases "
+        "through one SQLite FTS5 index covering areas, projects, notes, tasks, plans, OKRs, reports, inbox items, originals, "
+        "and confirmed shared facts about people. The index lives in <code>.second-brain/search.sqlite3</code>. Search checks "
+        "which files exist and refreshes changed cards; you can rebuild the entire index from Markdown if the cache is removed."
+    ),
+    "about.answers.p2": (
+        "Each hit returns a file path and line number; the assistant verifies exact wording with <code>read_lines</code> and "
+        "<code>record_get</code>, and uses dedicated read tools for project updates, tasks, team membership, and OKR measurements. "
+        "Verify a project’s status, due date, next step, or owner directly in its Markdown header."
+    ),
+    "about.answers.env.h3": "How to compare several sources",
+    "about.answers.env.p1": (
+        "For a one-off question, open Cards → Compare notes. For recurring checks, open "
+        '<a href="/en/#environments">Environments</a> and select Create environment. Find source settings on the '
+        '<a href="/en/#gateway">Connections</a> tab. Specify the scope, documents and related projects. For a trip, '
+        "you could compare two booking confirmations using the flight number and time zone."
+    ),
+    "about.answers.env.p2": (
+        "Prepare a question shows a prompt for your AI client. It uses only vault records by default. Use Gateway in a separate "
+        "session for approved external MCP servers. Save the findings as a separate analysis with links to verified source lines. "
+        "If the source version changes, check the quotation again."
+    ),
+    "about.answers.team.h3": "Why the answer changes when you choose another team",
+    "about.answers.team.p": (
+        "In the practice vault, <code>Settings/Owner.md</code> identifies the launch team (“Команда запуска”). Its group card "
+        "lists Lydia Belova (“Лидия Белова”). Line 3 of the planning meeting says she is responsible for the Beacon (“Маяк”) "
+        "cutover test. The first two records establish membership. The third explains why to ask her. Her current availability "
+        "would need its own evidence."
+    ),
+    "about.answers.workshop.summary": "What changes if I select the workshop team?",
+    "about.answers.workshop.p": (
+        "The workshop (“Мастерская”) lists Eva Lanskaya. Her confirmed role involves diluting fragrance samples. This team has "
+        "no recorded responsibility for the Beacon cutover. Lydia’s role stays on the meeting record. Changing the selected team "
+        "changes who is in scope for the question."
+    ),
+    "about.answers.people.p": (
+        "In a work context, reading a person’s card returns shared facts. Personal observations require an explicit choice. "
+        "For a role, the <code>evidence</code> command checks the quotation against the original and returns the permitted "
+        "passage. The owner can still open the entire file in Obsidian."
+    ),
+    "about.plans.h2": "One task across plans and over time",
+    "about.plans.p1": (
+        "The database recovery test (“Проверить восстановление базы”) can belong to both the launch plan and the weekly plan. "
+        "Each references the same task ID. Its card independently records the agreed due date <code>due</code>, the current "
+        "forecast <code>forecast</code> and the confirmed completion date <code>completed</code>. If the forecast moves, "
+        "both active plans reflect the new estimate. The agreed date changes through a separate action."
+    ),
+    "about.plans.p2": (
+        "For linked tasks and milestones, preview how a forecast change would affect successors. The preview leaves the files "
+        "intact. Closing a cycle saves its membership and known dates in the plan’s Markdown. If the forecast changes again "
+        "next week, the previous plan still shows what was known at closure."
+    ),
+    "about.plans.p3": (
+        "Codex can prepare a weekly review from a closed plan and save the issue at the owner’s request in <code>Reports/</code>. "
+        "The review identifies events during the selected dates and the state of work at closure."
+    ),
+    "about.plans.p4": (
+        "Objectives and key results (OKRs) track measurable outcomes. In the example KR the target for database recovery is "
+        "<strong>15 minutes</strong>. The meeting record for 22 November gives the actual time as <strong>18 minutes</strong>. "
+        "The KR card holds the value, unit, date and quotation. A qualitative criterion can record a sourced yes/no check."
+    ),
+    "about.plans.p5": (
+        "In Projects and Gantt, open the full project or choose a period plan. An annual project chart shows all its tasks, "
+        "while a quarter can include work from several projects. Both views use the same task card for dates, forecasts and "
+        "confirmed completion."
+    ),
+    "about.plans.p6": (
+        "For a plan with OKRs, the period board displays outcome checks alongside the progress of the linked work. Initiative "
+        "weights and recorded percentages determine progress. Open the corresponding Gantt branch from a KR card."
+    ),
+    "about.integrity.h2": "Edits, moves and recovery",
+    "about.integrity.correction.h3": "The owner corrects a finding",
+    "about.integrity.correction.p": (
+        "Follow the report citation to the event or task to verify the evidence. To correct a forecast, edit the task card "
+        "through Gantt or Codex. The history records the change and active plans use the new date. The closed plan still shows "
+        "the state captured at the end of the cycle."
+    ),
+    "about.integrity.conflict.h3": "Two editors open the same card",
+    "about.integrity.conflict.p": (
+        "On reading a file the service computes a revision from its contents. Saving checks that revision. If the owner has "
+        "edited the card in Obsidian, the stale write reports a conflict. Reopen the card, compare the edits and retry. "
+        "Program commands share a write lock and publish new file contents by atomic replacement."
+    ),
+    "about.integrity.rename.h3": "A source file was renamed or its line moved",
+    "about.integrity.rename.p": (
+        "A citation includes the record ID, line number and a checksum of the text. After a rename the record is found by ID. "
+        "If the text moved, the service looks for the same line. When it cannot identify the passage uniquely, the reference "
+        "needs review."
+    ),
+    "about.integrity.move.h3": "Moving the vault to another disk",
+    "about.integrity.move.p": (
+        "Finish any writes, then copy the entire folder, including attachments, settings and hidden files. Select the new folder "
+        "in Obsidian and pass its path when starting the program. On drives without hard-link support, saving creates a separate "
+        "copy of the file. The <code>rebuild</code> command rebuilds the search index from surviving files. Restoring a missing "
+        "note or attachment requires a backup of that file."
+    ),
+    "about.integrity.scope.p": (
+        "The prototype works with a single owner’s local vault. Material sent to an AI client is handled under that client’s "
+        "settings. Clean macOS and Windows installation and recovery tests are part of the open-alpha acceptance plan."
+    ),
+    "about.walkthrough.h2": "Show someone how it works",
+    "about.walkthrough.p": (
+        "Start with a question and let the other person check the answer. This example uses fictional people, roles and records. "
+        "Run the commands from the program folder, using Python 3.9+ with SQLite FTS5."
+    ),
+    "about.walkthrough.step1": (
+        "<strong>Prepare a separate example.</strong> The generator creates a new vault containing IT projects, personal notes "
+        "and perfumery. Choose an unused folder name."
+    ),
+    "about.walkthrough.step2": (
+        "<strong>Ask Codex a question.</strong> “In <code>local/InfoPractice</code>, who on my team should I ask about readiness "
+        "for the Маяк cutover? Show me the membership record and the evidence for the role.” Open both links and explain which "
+        "claim each record supports."
+    ),
+    "about.walkthrough.step3": (
+        "<strong>Change one condition.</strong> Start the dashboard for the copy and open the URL printed in the terminal. "
+        "In People, select Мастерская as your team and ask the same question. The meeting record stays the same, but the "
+        "selected team is different. Choose an available port when starting the server."
+    ),
+    "about.walkthrough.impl.h3": "Where to find the implementation",
+    "about.walkthrough.impl.p": (
+        "In <code>second_brain/</code>, the <code>core/storage.py</code> module handles basic cards. "
+        "<code>inbox/capture.py</code> and <code>inbox/batch.py</code> handle intake and processing. "
+        "<code>search/query.py</code> and <code>search/search.py</code> implement excerpts and search. "
+        "People operations live in <code>people/people.py</code> and <code>people/teams.py</code>, and planning in "
+        "<code>planning/planning.py</code>. CLI commands are connected in <code>__main__.py</code> and local HTTP routes in "
+        "<code>interfaces/web/webserver.py</code>. Codex instructions are under <code>.agents/skills/</code> and test "
+        "scenarios under <code>tests/</code>."
+    ),
+}
+
+HTML_TRANSLATIONS: dict[str, dict[str, str]] = {
+    "workspace.html": WORKSPACE_EN,
+    "about.html": ABOUT_EN,
+}
+
+
+def _line_offsets(source: str) -> list[int]:
+    offsets = [0]
+    for line in source.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    return offsets
+
+
+def _format_start_tag(tag: str, attrs: list[tuple[str, str | None]], *, self_closing: bool = False) -> str:
+    parts = [tag]
+    for name, value in attrs:
+        if value is None:
+            parts.append(name)
+        else:
+            parts.append(f'{name}="{escape(value, quote=True)}"')
+    suffix = " />" if self_closing else ">"
+    return "<" + " ".join(parts) + suffix
+
+
+class _I18nKeyCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.keys: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._collect(attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._collect(attrs)
+
+    def _collect(self, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if not value:
+                continue
+            if name in (_TEXT_ATTR, _HTML_ATTR) or name.startswith(_I18N_ATTR_PREFIX):
+                self.keys.append(value)
+
+
+class _I18nHtmlRenderer(HTMLParser):
+    def __init__(self, source: str, messages: Mapping[str, str], *, translate: bool) -> None:
+        super().__init__(convert_charrefs=False)
+        self._source = source
+        self._offsets = _line_offsets(source)
+        self._messages = messages
+        self._translate = translate
+        self._cursor = 0
+        self._out: list[str] = []
+        self._skip_tag: str | None = None
+        self._skip_depth = 0
+        self._pending_inner: str | None = None
+
+    def _pos_index(self) -> int:
+        line, col = self.getpos()
+        return self._offsets[line - 1] + col
+
+    def _handle_open(self, tag: str, attrs: list[tuple[str, str | None]], *, self_closing: bool) -> None:
+        if self._skip_tag is not None:
+            if not self_closing and tag == self._skip_tag:
+                self._skip_depth += 1
+            return
+
+        start = self._pos_index()
+        raw_tag = self.get_starttag_text() or ""
+        end = start + len(raw_tag)
+
+        attr_overrides: dict[str, str] = {}
+        inner_key: tuple[str, str] | None = None
+        has_marker = False
+        cleaned_attrs: list[tuple[str, str | None]] = []
+
+        for name, value in attrs:
+            if name == _TEXT_ATTR:
+                has_marker = True
+                if value:
+                    inner_key = ("text", value)
+            elif name == _HTML_ATTR:
+                has_marker = True
+                if value:
+                    inner_key = ("html", value)
+            elif name.startswith(_I18N_ATTR_PREFIX):
+                has_marker = True
+                target_attr = name[len(_I18N_ATTR_PREFIX):]
+                if self._translate and value and value in self._messages:
+                    attr_overrides[target_attr] = self._messages[value]
+            else:
+                cleaned_attrs.append((name, value))
+
+        if tag == "html" and self._translate:
+            attr_overrides["lang"] = "en"
+
+        if not has_marker and not attr_overrides:
+            return
+
+        final_attrs: list[tuple[str, str | None]] = []
+        seen_attrs: set[str] = set()
+        for name, value in cleaned_attrs:
+            seen_attrs.add(name)
+            final_attrs.append((name, attr_overrides.get(name, value)))
+        for name, value in attr_overrides.items():
+            if name not in seen_attrs:
+                final_attrs.append((name, value))
+
+        self._out.append(self._source[self._cursor:start])
+        self._out.append(_format_start_tag(tag, final_attrs, self_closing=self_closing))
+        self._cursor = end
+
+        if self._translate and inner_key is not None and not self_closing and tag not in _VOID_TAGS:
+            mode, key = inner_key
+            if key in self._messages:
+                translated = self._messages[key]
+                self._pending_inner = translated if mode == "html" else escape(translated)
+                self._skip_tag = tag
+                self._skip_depth = 1
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._handle_open(tag, attrs, self_closing=False)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._handle_open(tag, attrs, self_closing=True)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._skip_tag is None or tag != self._skip_tag:
+            return
+        self._skip_depth -= 1
+        if self._skip_depth == 0:
+            end_pos = self._pos_index()
+            if self._pending_inner is not None:
+                self._out.append(self._pending_inner)
+            self._cursor = end_pos
+            self._skip_tag = None
+            self._pending_inner = None
+
+    def render(self) -> str:
+        self.feed(self._source)
+        self.close()
+        self._out.append(self._source[self._cursor:])
+        return "".join(self._out)
+
+
+def extract_html_i18n_keys(html: str) -> list[str]:
+    """Return every data-i18n* key referenced in an HTML template in document order."""
+    collector = _I18nKeyCollector()
+    collector.feed(html)
+    collector.close()
+    return collector.keys
+
+
 def translate_html(name: str, html: str, language: str) -> str:
-    if language != "en":
+    """Render static HTML for the requested language and strip template i18n marker attributes."""
+    messages = HTML_TRANSLATIONS.get(name)
+    if messages is None:
         return html
-    pairs = _HTML_TRANSLATIONS.get(name)
-    if pairs is None:
-        return html
-    for source, target in pairs:
-        html = html.replace(source, target, 1)
-    return html
+    return _I18nHtmlRenderer(html, messages, translate=(language == "en")).render()

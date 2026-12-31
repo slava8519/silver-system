@@ -9,33 +9,18 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, cast
 
 from ..core import storage
-from ..core.types import PLAN_SCALARS, Record
+from ..core.types import Record
 from ..okr import api as okr_api
 from ..people import api as people_api
 from ..planning import api as planning
 from ..reports import api as reports
 from . import check_record_links as record_links
-from . import state_sync
+from . import record_registry, state_sync
 
 
-_FOLDERS = (*storage.KINDS.values(), "Tasks", "Plans", "People", "Reports",
-            reports.TEMPLATES, reports.SERIES)
-_FIELDS: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(storage.KINDS, ()),
-    "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"), "team": storage.TEAM_OPTIONAL_SCALARS,
-    "task": planning.TASK_SCALARS,
-    "plan": PLAN_SCALARS, "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
-    "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
-    "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
-}
-_SCOPES: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(storage.KINDS, tuple(storage.KINDS.values())),
-    "task": ("Tasks",), "plan": ("Plans",), "person": ("People",), "team": ("People",),
-    "key_result": ("Plans/OKR",), "objective": ("Plans/OKR",),
-    "gantt_group": (planning.GROUP_FOLDER,),
-    "weekly_review": ("Reports",), "report_issue": ("Reports",),
-    "report_series": (reports.SERIES,), "report_template": (reports.TEMPLATES,),
-}
+_FOLDERS = record_registry.RECORD_FOLDERS
+_FIELDS = record_registry.RECORD_OPTIONAL_SCALARS
+_SCOPES = record_registry.RECORD_SCOPES
 _REFS: dict[str, dict[str, str]] = {
     "note": {"direction": "direction"}, "project": {"direction": "direction"},
     "task": {"direction": "direction", "project": "project"},
@@ -162,7 +147,7 @@ def _error_line(error: BaseException, record: Mapping[str, Any], data: bytes) ->
         raw_line = getattr(error.__cause__, "line", None)
     if type(raw_line) is int and raw_line >= 1:
         return raw_line
-    return min(record["body_start"], len(data.splitlines()))
+    return int(min(record["body_start"], len(data.splitlines())))
 
 
 def check_records(root: Path, report: Any, *, coverage: dict[str, int] | None = None) -> int:

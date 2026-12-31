@@ -10,10 +10,13 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 from urllib.parse import quote, unquote
 
-from ..core import brief, plan_transaction, state_store, storage
+from ..core import brief, state_store, storage
 from ..okr.api import KeyResults, manual_wording, visible_snapshot
-from ..work.api import CardEntry, ENTRY_KINDS, GroupEntry, closed_metadata, frozen_rows, group_title, outline
-from .gantt_core import empty_brief, prepare_history, row_fields, write_entry
+from ..work.api import (
+    CardEntry, ENTRY_KINDS, GroupEntry, closed_metadata, frozen_rows, group_title, outline,
+    read_review_token, write_review_token,
+)
+from .gantt_core import commit_gantt_entry_edit, empty_brief, row_fields, write_entry
 from .gantt_group_cards import group_entry, iter_group_entries
 
 _KINDS = {"plan", "objective", "key_result", "group"}
@@ -216,22 +219,21 @@ class GanttGroups:
                 if data["actor"] == "ai" and data["field"] == "brief" and change["after"] != change["before"]:
                     from .gantt_brief_format import validate_group_brief
                     validate_group_brief(change["after"])
-                history_entry = {**change, "field": data["field"], "actor": data["actor"], "updated": updated}
-                s_path, s_before, s_after = prepare_history(
-                    self.root, record, lines, history_entry, gantt_entries=state_out.get("ganttEntries")
+                def _check_unchanged() -> None:
+                    if plan is None or path != plan[0]:
+                        if plan is not None and plan[0].read_bytes() != plan[1]:
+                            raise storage.ConflictError("План изменился. Перечитайте строку перед сохранением.")
+                        # Markdown editors can move an objective to another period, change a group’s membership
+                        # or rename its file while this process holds the application lock.
+                        checked = self._active_entry(plan, kind, identifier)
+                        if checked[0] != path or checked[2]["revision"] != record["revision"]:
+                            raise storage.ConflictError("Строка изменилась. Перечитайте её перед сохранением.")
+
+                saved = commit_gantt_entry_edit(
+                    self.root, path, before, record, header, lines, change,
+                    field=data["field"], actor=data["actor"], updated=updated,
+                    gantt_entries=state_out.get("ganttEntries"), pre_publish=_check_unchanged,
                 )
-                after = header + "".join(lines).encode()
-                saved, _ = storage.parse_record(path, after, kinds=(record["type"],))
-                if plan is None or path != plan[0]:
-                    if plan is not None and plan[0].read_bytes() != plan[1]:
-                        raise storage.ConflictError("План изменился. Перечитайте строку перед сохранением.")
-                    # Markdown editors can move an objective to another period, change a group’s membership
-                    # or rename its file while this process holds the application lock.
-                    checked = self._active_entry(plan, kind, identifier)
-                    if checked[0] != path or checked[2]["revision"] != record["revision"]:
-                        raise storage.ConflictError("Строка изменилась. Перечитайте её перед сохранением.")
-                plan_transaction.publish(self.root, [(path, before, after), (s_path, s_before, s_after, path)])
-                state_store.apply_revision(self.root, saved, state_bytes=s_after)
                 values = _fields(saved, root=self.root)
                 record = saved
             else:
@@ -255,9 +257,8 @@ class GanttGroups:
                 journals.setdefault(kind, {})[identifier] = fields
         return journals
 
-    def _receipt(self, plan_id: str, kind: str, identifier: str) -> Path:
-        key = hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
-        return storage.inside_vault(self.root, f"Settings/Reviews/GanttGroups/{key}.txt")
+    def _review_key(self, plan_id: str, kind: str, identifier: str) -> str:
+        return hashlib.sha256(json.dumps([plan_id, kind, identifier], ensure_ascii=False).encode()).hexdigest()
 
     def _manual_decisions(self, plan_id: str, kind: str, identifier: str) -> list[list[str]]:
         if not plan_id or kind == "group":
@@ -290,8 +291,7 @@ class GanttGroups:
         wording = manual_wording(record, root=self.root)
         decisions.extend(["wording", text] for _, text in wording)
         decisions.extend(self._manual_decisions(plan_id, kind, identifier))
-        receipt = self._receipt(plan_id, kind, identifier)
-        previous = receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
+        previous = read_review_token(self.root, "GanttGroups", self._review_key(plan_id, kind, identifier))
         key = [plan_id, kind, identifier, decisions]
         digest = hashlib.sha256(json.dumps(key, ensure_ascii=False).encode()).hexdigest()
         token = _PREFIX + quote(plan_id, safe="") + ":" + kind + ":" + digest
@@ -357,8 +357,5 @@ class GanttGroups:
             if current != token or (not count and previous is None):
                 raise storage.ConflictError("После чтения изменилась строка Ганта. Перечитайте ручные правки.")
             if previous != current:
-                path = self._receipt(plan_id, kind, identifier)
-                before = path.read_bytes() if path.exists() else None
-                path.parent.mkdir(parents=True, exist_ok=True)
-                storage.replace_bytes(path, before, (token + "\n").encode("ascii"))
+                write_review_token(self.root, "GanttGroups", self._review_key(plan_id, kind, identifier), token)
             return {"id": identifier, "reviewed": True, "changed": previous != current}

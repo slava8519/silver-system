@@ -5,7 +5,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
-import uuid
 
 from ..core import storage
 from .glossary_cards import (
@@ -33,6 +32,7 @@ from .glossary_schemas import (
     validate_state_item as validate_state_item,
     walk_glossary_dir,
 )
+from .repo_fs import prepare_sealed_publish
 
 ScopeResolver = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 
@@ -177,15 +177,10 @@ class GlossaryBook:
 
     def prepare_publish(self) -> tuple[list[tuple[Path, bytes | None, bytes | None]], list[Path]]:
         """Prepare atomic publish_transaction updates."""
-        need(not self.fatal)
-        if not self.changes:
-            return [], []
-        ctrl = {k: v for k, v in self.control.items() if k != "seal"}
-        ctrl["generation"] = self.control["generation"] = str(uuid.uuid4())
-        ctrl["seal"] = self.control["seal"] = glossary_digest(ctrl)
-        staged = {**self.changes, storage.inside_vault(self.root, GLOSSARY_CONTROL_PATH): serialize_glossary_json(ctrl)}
-        return [(storage.inside_vault(self.root, p.relative_to(self.root)), self.raw.get(p), after)
-                for p, after in staged.items() if self.raw.get(p) != after], []
+        updates = prepare_sealed_publish(
+            self.root, self.control, GLOSSARY_CONTROL_PATH, self.changes, self.raw, fatal=self.fatal,
+        )
+        return updates, []
 
     def publish(self) -> None:
         """Commit staged changes atomically via storage.publish_transaction."""

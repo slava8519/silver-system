@@ -29,21 +29,25 @@ class _ContextPanel(Protocol):
     def clear_context_tokens(self) -> None: ...
 
 
-_ERROR_STATUS: dict[str, int] = {
+SHARED_ERROR_STATUS: dict[str, int] = {
     "disabled": 403,
     "stale_revision": 409,
     "review_required": 409,
     "conflict": 409,
     "needs_review": 409,
-    "incompatible": 409,
     "queue_full": 409,
     "damaged": 409,
     "invalid_fields": 400,
-    "invalid_decisions": 400,
     "invalid_scope": 400,
     "invalid_transition": 400,
     "missing": 400,
     "gone": 400,
+}
+
+_ERROR_STATUS: dict[str, int] = {
+    **SHARED_ERROR_STATUS,
+    "incompatible": 409,
+    "invalid_decisions": 400,
     "over_budget": 400,
     "ambiguous": 400,
 }
@@ -79,19 +83,67 @@ def _has_cyrillic(text: str) -> bool:
     return any("А" <= ch <= "я" or ch in "Ёё" for ch in text)
 
 
-def _token_digest(root: Path, payload: Mapping[str, Any], revision: str) -> bytes:
+def token_digest(
+    root: Path,
+    payload: Mapping[str, Any],
+    revision: str,
+    *,
+    domain: str = "",
+) -> bytes:
+    """Compute SHA-256 token digest bound to vault path/inode, domain, payload, and revision."""
     stat = root.stat()
-    body = json.dumps(
-        [str(root), stat.st_dev, stat.st_ino, payload, revision],
-        sort_keys=True,
-        allow_nan=False,
-        ensure_ascii=False,
-    )
+    parts: list[Any] = [str(root), stat.st_dev, stat.st_ino, payload, revision]
+    if domain:
+        parts.insert(0, domain)
+    body = json.dumps(parts, sort_keys=True, allow_nan=False, ensure_ascii=False)
     return hashlib.sha256(body.encode("utf-8")).digest()
 
 
+def format_error_payload(
+    code: str,
+    messages: Mapping[str, str],
+    message: str | None = None,
+) -> dict[str, Any]:
+    """Build standard web error JSON envelope with code, error, and localized message."""
+    return {"error": code, "code": code, "message": message or messages[code]}
+
+
+def parse_preview_envelope(
+    data: Mapping[str, Any],
+    *,
+    allowed_actions: frozenset[str] | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Validate a personalization preview request envelope ({payload, revision})."""
+    if set(data.keys()) != _PREVIEW_KEYS:
+        raise ValueError("invalid_fields")
+    payload, revision = data["payload"], data["revision"]
+    if not isinstance(payload, dict) or not isinstance(revision, str):
+        raise ValueError("invalid_fields")
+    if allowed_actions is not None and payload.get("action") not in allowed_actions:
+        raise ValueError("invalid_fields")
+    return payload, revision
+
+
+def parse_apply_envelope(
+    data: Mapping[str, Any],
+    *,
+    allowed_actions: frozenset[str] | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    """Validate a personalization apply request envelope ({payload, revision, token})."""
+    if set(data.keys()) != _APPLY_KEYS:
+        raise ValueError("invalid_fields")
+    payload, revision, token = data["payload"], data["revision"], data["token"]
+    if not isinstance(payload, dict) or not isinstance(revision, str):
+        raise ValueError("invalid_fields")
+    if allowed_actions is not None and payload.get("action") not in allowed_actions:
+        raise ValueError("invalid_fields")
+    if not isinstance(token, str):
+        raise ValueError("review_required")
+    return payload, revision, token
+
+
 def _error_payload(code: str, message: str | None = None) -> dict[str, Any]:
-    return {"error": code, "code": code, "message": message or _ERROR_MESSAGES[code]}
+    return format_error_payload(code, _ERROR_MESSAGES, message)
 
 
 def _dispatch_context_route(
@@ -142,13 +194,9 @@ def _dispatch_context_route(
             return _ERROR_STATUS[sel_status], {**sel, **_error_payload(sel_status)}
         return 200, sel
     if route == "preview":
-        if set(data.keys()) != _PREVIEW_KEYS:
-            raise ValueError("invalid_fields")
-        payload, revision = data["payload"], data["revision"]
-        if not isinstance(payload, dict) or not isinstance(revision, str):
-            raise ValueError("invalid_fields")
+        payload, revision = parse_preview_envelope(data)
         preview_res = vault_api.context_owner_preview(root, payload, revision)
-        digest = _token_digest(root, payload, revision)
+        digest = token_digest(root, payload, revision, domain="context")
         reserved_ids = preview_res.get("reservedIds") or {}
         target_fp = preview_res.get("targetFingerprint")
         token = panel.issue_context_token(digest, reserved_ids, target_fp)
@@ -156,14 +204,8 @@ def _dispatch_context_route(
         out["token"] = token
         return 200, out
     if route == "apply":
-        if set(data.keys()) != _APPLY_KEYS:
-            raise ValueError("invalid_fields")
-        payload, revision, token = data["payload"], data["revision"], data["token"]
-        if not isinstance(payload, dict) or not isinstance(revision, str):
-            raise ValueError("invalid_fields")
-        if not isinstance(token, str):
-            raise ValueError("review_required")
-        digest = _token_digest(root, payload, revision)
+        payload, revision, token = parse_apply_envelope(data)
+        digest = token_digest(root, payload, revision, domain="context")
         reserved_ids, target_fp = panel.consume_context_token(token, digest)
         result = vault_api.context_owner_apply(
             root,

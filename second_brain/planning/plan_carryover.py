@@ -12,35 +12,16 @@ from typing import Any, cast
 import uuid
 
 from ..core import state_store, storage
+from ..core.api import build_file_guards as _file_guards, build_tx_entry as _tx_entry
 from ..core.types import PLAN_PERIOD_FIELD, PLAN_SCALARS, PLAN_STATUS_FIELD, TASK_SCALARS, project_status_group, task_terminal_state
 from ..okr import api as okr_api
-from ..work.api import FileChange, closed_metadata, validate_period
+from ..work.api import FileChange, KR_KINDS as _KR_KINDS, OBJECTIVE_KINDS as _OBJECTIVE_KINDS, closed_metadata, validate_period
 from .planning import Planning
 from .report_metrics import plan_bounds
 from .schedule import payload_hash
 
-_OBJECTIVE_KINDS = {"objective": "Plans/OKR/Objectives"}
-_KR_KINDS = {"key_result": "Plans/OKR"}
 DEFAULT_EXCLUDE_TASK_STATUSES: tuple[str, ...] = ("completed", "cancelled", "archived")
 _VALID_MODES = ("keep", "new_kr")
-
-
-def _tx_entry(root: Path, path: Path, before: bytes | None, after: bytes | None, *, record_kind: str, record_id: str, paired_path: Path | None = None) -> dict[str, Any]:
-    return {
-        "rel_path": path.relative_to(root).as_posix(), "record_kind": record_kind, "record_id": record_id,
-        "action": "create" if before is None else ("delete" if after is None else "update"),
-        "before_bytes": before, "after_bytes": after, "paired_path": paired_path.relative_to(root).as_posix() if paired_path else None,
-    }
-
-
-def _file_guards(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    return [
-        {"guard_type": "file_absent", "target_kind": e["record_kind"], "target_id": e["record_id"], "rel_path": e["rel_path"], "expected": {"absent": True}}
-        if e["after_bytes"] is None else
-        {"guard_type": "file_sha256", "target_kind": e["record_kind"], "target_id": e["record_id"], "rel_path": e["rel_path"],
-         "expected": {"sha256": hashlib.sha256(e["after_bytes"]).hexdigest(), "byteLen": len(e["after_bytes"])}}
-        for e in entries
-    ]
 
 
 def _archive_task_ids(root: Path) -> set[str]:
@@ -73,7 +54,6 @@ def _classify_task_skip(
     status_group = task.get("statusGroup") or (project_status_group(task.get("status")) if raw_status else "active")
     if excl & {"cancelled", "canceled"} and (
         term_kind == "cancelled" or raw_res == "cancelled" or status_group == "cancelled"
-        or raw_status in ("cancelled", "canceled", "отмена", "отменено", "отменен", "отменена")
     ):
         return "cancelled"
     if excl & {"completed", "done", "finished", "closed"} and (
@@ -288,7 +268,7 @@ def _stage_kr_carryover(
 ) -> dict[str, Any]:
     kr_title = str(res_sel["carryTitle"])
     raw_kind = str(src_kr.get("krKind") or okr_api.effective_kr_kind(src_kr.get("outcome"), src_kr.get("criteria"), src_kr))
-    kr_kind = raw_kind if raw_kind in ("deadline", "monthly_metric", "quarterly_metric", "metric") else "deadline"
+    kr_kind = raw_kind if raw_kind in okr_api.KR_OUTCOME_MODES else "deadline"
     candidate_tids = list(src_kr.get("taskIds", ())) if res_sel["taskIds"] is None else list(res_sel["taskIds"])
     kept_tids, kr_skipped, kr_stale = [], [], []
     for tid in candidate_tids:
@@ -318,42 +298,18 @@ def _stage_kr_carryover(
         **({"unit": kr_unit} if kr_unit is not None else {}),
         **({"target": kr_target} if kr_target is not None else {}),
     }
-    kr_folder = storage.inside_vault(vault_root, _KR_KINDS["key_result"])
-    body_lines = [
-        f"# {storage.markdown_label(kr_title)}", "",
-        storage.markdown_link(dir_rec["title"], dir_path, kr_folder), "",
-        storage.markdown_link(obj_title, obj_path, kr_folder), "",
-    ]
     ctx_projs = [p for cp in src_kr.get("contextProjects", ()) if isinstance(cp, Mapping) and isinstance(cp.get("id"), str)
                  for p in [proj_lookup(cp["id"])] if p is not None]
-    if ctx_projs:
-        body_lines.extend(["## Контекстные проекты", "",
-                           *("- " + storage.markdown_link(cp["title"], vault_root / cp["path"], kr_folder) for cp in ctx_projs), ""])
-    task_members = [{"id": tid, "path": str(live_task_summaries[tid]["path"])} for tid in kept_tids]
-    body_lines.extend([
-        "## Связанные работы", "",
-        *("- " + storage.markdown_link(live_task_summaries[tid]["title"], vault_root / str(live_task_summaries[tid]["path"]), kr_folder)
-          for tid in kept_tids), "",
-    ])
-    kr_path, kr_bytes = _unique_staged_path(vault_root, kr_fields, "\n".join(body_lines), _KR_KINDS, used_paths)
-    saved_kr, _ = okr_api.parse_key_result(kr_path, kr_bytes)
-    kr_state: dict[str, Any] = {
-        **({"members": task_members} if task_members else {}),
-        **({"contextProjects": [{"id": cp["id"], "path": cp["path"]} for cp in ctx_projs]} if ctx_projs else {}),
-        **({"criteriaEvents": criteria_events} if criteria_events else {}),
-    }
+    task_items = [{"id": tid, "title": live_task_summaries[tid]["title"], "path": str(live_task_summaries[tid]["path"])}
+                  for tid in kept_tids]
     norm_weight = str(src_kr["weight"]) if src_kr.get("weight") is not None else None
-    if norm_weight is not None:
-        kr_state["weights"] = okr_api.weights_to_state({("objective", new_obj_id): (None, norm_weight)})
-        kr_state["linksHistory"] = [{"updated": now_iso, "kind": "objectiveWeight", "id": new_obj_id, "previousWeight": None, "weight": norm_weight}]
-    kr_tx: list[FileChange] = [(kr_path, None, kr_bytes)]
-    kr_entries = [_tx_entry(vault_root, kr_path, None, kr_bytes, record_kind="key_result", record_id=new_kr_id)]
-    if kr_state:
-        kr_s_path = state_store.state_path(vault_root, "key_result", new_kr_id)
-        kr_s_bytes = state_store.serialize("key_result", new_kr_id, kr_state)
-        state_store.apply_revision(vault_root, saved_kr, state_bytes=kr_s_bytes)
-        kr_tx.append((kr_s_path, None, kr_s_bytes, kr_path))
-        kr_entries.append(_tx_entry(vault_root, kr_s_path, None, kr_s_bytes, record_kind="key_result", record_id=new_kr_id, paired_path=kr_path))
+    rendered = okr_api.render_kr_card_and_state(
+        vault_root, fields=kr_fields, area_title=dir_rec["title"], dir_path=dir_path,
+        parent_title=obj_title, parent_path=obj_path, context_projects=ctx_projs,
+        tasks=task_items, criteria_events=criteria_events,
+        weight=norm_weight, weight_objective_id=new_obj_id, now_iso=now_iso, used_paths=used_paths,
+    )
+    kr_path, kr_tx, kr_entries = rendered["kr_path"], rendered["tx_ops"], rendered["entries"]
     out_payload: dict[str, Any] = {
         "mode": kr_kind, "start": None, "due": None, "dueQuarter": None, "completed": None, "confirmedOnTime": False,
         "reason": "Перенос в новый квартал", "actor": actor, "sources": [], "changedOn": today_str, "ownerConfirmed": True,
@@ -392,7 +348,7 @@ def _validate_exclude_statuses(raw: Sequence[str] | None) -> tuple[str, ...]:
 
 def _criterion_options(kind: str, period: object, mode: object, ratio: object) -> dict[str, Any]:
     p, m = str(period or ("check" if kind == "boolean" else "point")), str(mode or "once")
-    return {"period": p if p in ("point", "month", "quarter", "test", "check") else ("check" if kind == "boolean" else "point"), "mode": m if m in ("once", "every") else "once", "ratio": bool(ratio)}
+    return {"period": p if p in okr_api.CRITERION_PERIODS else ("check" if kind == "boolean" else "point"), "mode": m if m in ("once", "every") else "once", "ratio": bool(ratio)}
 
 def _stage_carryover_items(
     vault_root: Path, *, okr: okr_api.KeyResults, planning: Planning, dest_plan_id: str,

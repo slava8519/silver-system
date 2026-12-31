@@ -1,10 +1,13 @@
 import {uiText} from "../shared/i18n.js";
 import {
-  dateRangeText, dateText, dayOf, intervalEnd, isoDay, buildTimelineLane, progressText, progressValue,
-  scheduleMarks, scheduleState, renderTimeAxisHeader, timelineDates, visibleFill,
+  dateRangeText, dateText, dayOf, isoDay, buildTimelineLane, progressText, progressValue,
+  scheduleState, renderTimeAxisHeader, timelineDates,
 } from "./gantt-axis.js";
 import {appendGroupLabel, appendWorkCount, taskDueText, branchDates, chartRows, initialFolds, initiativeIndex, revealTask, treeRows} from "./gantt-tree.js";
-import {recordedSpan} from "./gantt-rows.js";
+import {
+  appendScheduleMarks, appendSpanBand, handleTimelineKeydown, makeFoldToggle,
+  recordedSpan, renderPercentCell, renderProgressBand,
+} from "./gantt-rows.js";
 import {planScopeLabel} from "./gantt-scope.js";
 import {attachColResizer} from "./gantt-present.js";
 export {openQuickMeasureModal} from "./gantt-present.js";
@@ -12,7 +15,10 @@ import {editorDialogOpen} from "../shared/editor-dialog.js";
 
 import {krTypeBadge, outcomeOwner, readinessLabel, renderMetricGanttTrack, renderResultOutcome, renderRowMetrics, resolveKrKind} from "./gantt-metrics.js";
 
-export {appendGroupLabel, initialFolds, buildTimelineLane, renderTimeAxisHeader, resolveKrKind};
+export {
+  appendGroupLabel, appendScheduleMarks, appendSpanBand, buildTimelineLane, handleTimelineKeydown,
+  initialFolds, makeFoldToggle, renderPercentCell, renderProgressBand, renderTimeAxisHeader, resolveKrKind,
+};
 
 export function goalProgress(node, value, estimated, className) {
   if (progressValue(value) === null) return null;
@@ -32,92 +38,45 @@ export function revealTaskInTree(plan, scope, folded, rootKey, grouping, id) {
 
 function handleBoardKeydown(ctx, board, event) {
   const {stage, folded, onChoose, onRedraw} = ctx;
-  const current = event.target.closest("[data-selection]");
-  if (!current) return;
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-    const controls = [...board.querySelectorAll("[data-selection]")];
-    const next = controls[controls.indexOf(current) + (event.key === "ArrowDown" ? 1 : -1)];
-    event.preventDefault();
-    if (next) { next.focus(); onChoose(next.dataset.selection, undefined, true); }
-    return;
-  }
-  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    const tr = current.closest?.("tr");
-    const toggle = tr?.querySelector?.("[data-group]");
-    const key = toggle?.dataset?.group;
-    if (!key) return;
-    const isClosed = folded.has(key);
-    if ((event.key === "ArrowLeft" && !isClosed) || (event.key === "ArrowRight" && isClosed)) {
-      event.preventDefault();
-      if (isClosed) folded.delete(key); else folded.add(key);
-      const sel = current.dataset.selection;
-      onRedraw();
-      [...stage.querySelectorAll("[data-selection]")].find(c => c.dataset.selection === sel)?.focus?.({preventScroll: true});
-    }
-  }
+  handleTimelineKeydown(board, event, {
+    onSelect: sel => onChoose(sel, undefined, true),
+    onToggle(current, ev) {
+      const key = current.closest?.("tr")?.querySelector?.("[data-group]")?.dataset?.group;
+      if (!key) return;
+      const isClosed = folded.has(key);
+      if ((ev.key === "ArrowLeft" && !isClosed) || (ev.key === "ArrowRight" && isClosed)) {
+        ev.preventDefault();
+        if (isClosed) folded.delete(key); else folded.add(key);
+        const sel = current.dataset.selection;
+        onRedraw();
+        [...stage.querySelectorAll("[data-selection]")].find(c => c.dataset.selection === sel)?.focus?.({preventScroll: true});
+      }
+    },
+  });
 }
 
 function makeToggleButton(ctx, key, label, className = "gantt-fold") {
   const {ui, stage, folded, onRedraw} = ctx;
-  const open = !folded.has(key);
-  const toggle = ui.button("", className, () => {
-    if (folded.has(key)) folded.delete(key); else folded.add(key);
-    onRedraw();
-    [...stage.querySelectorAll("[data-group]")].find(b => b.dataset.group === key)?.focus();
+  return makeFoldToggle(ui, {
+    key, label, collapsed: folded.has(key), className,
+    onToggle: () => {
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
+      onRedraw();
+      [...stage.querySelectorAll("[data-group]")].find(b => b.dataset.group === key)?.focus();
+    },
   });
-  toggle.dataset.group = key;
-  toggle.setAttribute("aria-expanded", String(open));
-  toggle.setAttribute("aria-label", (open ? uiText("Свернуть ") : uiText("Раскрыть ")) + label);
-  toggle.append(ui.node("span", "gantt-disclosure", open ? "▾" : "▸"));
-  return toggle;
 }
 
 function renderPercentageCell(ctx, tr, value, estimated, context = "", row = null, entryKey = null, planned = false) {
   const {ui, closed, presenting, draftShowMode, onChoose} = ctx;
-  const cell = tr.insertCell();
-  cell.className = "gantt-percent";
-  if (draftShowMode) {
-    cell.textContent = planned ? uiText("Запланировано") : "—";
-    if (planned) cell.classList.add("is-planned");
-    cell.setAttribute("aria-label", cell.textContent);
-    return cell;
-  }
-  const known = progressValue(value) !== null;
-  const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
-  const descriptor = known ? (estimated ? uiText("Оценка готовности") : uiText("Готовность")) + " " + progressText(value) : uiText("Готовность не записана");
-  cell.title = descriptor + (context ? " · " + context : "");
-  if (row && !closed && !presenting && !row.missing) {
-    const edit = ui.button(known ? text : uiText("Указать"), "gantt-percent-edit", event =>
-      onChoose(row.id, {field: "readiness", trigger: event.currentTarget}, false, entryKey));
-    edit.dataset.readinessTask = row.id;
-    if (entryKey) edit.dataset.entryKey = entryKey;
-    edit.title = cell.title + uiText(" · изменить");
-    edit.setAttribute("aria-label", uiText("Изменить готовность · ") + row.title + " · " + descriptor);
-    cell.append(edit);
-  } else {
-    cell.textContent = text;
-    cell.setAttribute("aria-label", cell.title);
-  }
-  return cell;
-}
-
-export function renderProgressBand(ui, period, className, left, right, start, end, value, draftShowMode = false) {
-  const band = ui.node("span", "gantt-mark " + className);
-  band.dataset.layer = "range";
-  band.style.left = left * 100 + "%";
-  band.style.width = (right - left) * 100 + "%";
-  if (draftShowMode) {
-    band.classList.add("is-planned");
-    return band;
-  }
-  const filled = visibleFill(start, end, period, value);
-  if (filled === null) band.classList.add("is-unknown");
-  else {
-    const fill = ui.node("span", "gantt-fill");
-    fill.style.width = filled + "%";
-    band.append(fill);
-  }
-  return band;
+  const editable = Boolean(row && !closed && !presenting && !row.missing);
+  return renderPercentCell(ui, tr, value, {
+    estimated, context, draftShowMode, planned,
+    taskId: editable ? row.id : null,
+    taskTitle: editable ? row.title : "",
+    entryKey,
+    onEdit: editable ? trigger => onChoose(row.id, {field: "readiness", trigger}, false, entryKey) : null,
+  });
 }
 
 function attachDateDrag(ctx, event, grip, lane, row, field) {
@@ -227,18 +186,7 @@ function renderGroupRow(ctx, body, {key, label, depth, kind = "", meta = "", spa
         lane.addEventListener("click", e => { e.stopPropagation(); ctx.onMeasureKr(owner, lane); });
       }
     } else if (span) {
-      const start = Math.max(period.start, dayOf(span.start)), end = Math.min(period.start + period.size, dayOf(span.end) + 1);
-      lane.title = (planned ? "" : uiText("Диапазон известных дат работ · ")) + dateRangeText(span.start, span.end);
-      if (end > start) {
-        const band = renderProgressBand(ui, period, "gantt-tree-span", (start - period.start) / period.size,
-          (end - period.start) / period.size, span.start, span.end, value, ctx.draftShowMode);
-        if (planned) {
-          band.classList.add("gantt-range", "gantt-result-range");
-          band.classList.toggle("cut-start", dayOf(span.start) < period.start);
-          band.classList.toggle("cut-end", dayOf(span.end) >= period.start + period.size);
-        }
-        lane.append(band);
-      }
+      appendSpanBand(ui, lane, period, span.start, span.end, value, {planned, draftShowMode: ctx.draftShowMode});
     } else if (!result && (kind === "objective" || kind === "result") &&
         !commitment?.due && !commitment?.dueQuarter && !commitment?.completed) {
       const note = node("span", "gantt-mark gantt-undated", uiText("Без дат"));
@@ -347,39 +295,6 @@ function renderTaskRow(ctx, body, row, entry) {
     cell.append(lane);
   }
   tr.addEventListener("click", event => { if (!event.target.closest("button,.gantt-grip")) onChoose(row.id, null, false, occurrence); });
-}
-
-export function appendScheduleMarks(ui, lane, row, period, value, {standaloneStartLayer = "range", draftShowMode = false, onDrag = null} = {}) {
-  const {node} = ui;
-  const signs = {
-    earlier: uiText("← Раньше"), later: uiText("Позже →"), outside: uiText("За пределами окна"),
-    undated: uiText("Без дат"), invalid: uiText("Проверить даты"),
-  };
-  const marks = scheduleMarks(row, period);
-  const range = marks.find(mark => mark.kind === "range");
-  if (range && !range.before) marks.push({kind: "start", at: range.at + 0.5 / period.size});
-  const soleStart = marks.length === 1 && marks[0].kind === "start";
-  for (const mark of marks) {
-    const symbol = mark.kind === "range"
-      ? renderProgressBand(ui, period, "gantt-range", mark.at, mark.end, row.start, intervalEnd(row), value, draftShowMode)
-      : node("span", "gantt-mark gantt-" + mark.kind, signs[mark.kind]);
-    symbol.dataset.layer = soleStart ? standaloneStartLayer : signs[mark.kind] ? "notes" : mark.kind;
-    if (mark.at !== undefined) symbol.style.left = mark.at * 100 + "%";
-    if (timelineDates[mark.kind]) symbol.title = timelineDates[mark.kind] + " · " + dateText(row[mark.kind]);
-    if (mark.kind === "range") {
-      symbol.classList.toggle("cut-start", mark.before);
-      symbol.classList.toggle("cut-end", mark.after);
-    }
-    lane.append(symbol);
-    if (onDrag && (mark.kind === "due" || mark.kind === "forecast")) {
-      const grip = node("span", "gantt-grip grip-" + mark.kind);
-      grip.dataset.layer = mark.kind;
-      grip.title = symbol.title + uiText(" · перетащить");
-      grip.style.left = symbol.style.left;
-      grip.addEventListener("pointerdown", event => onDrag(event, grip, mark.kind));
-      lane.append(grip);
-    }
-  }
 }
 
 export function renderGanttBoard(ctx) {

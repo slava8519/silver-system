@@ -1,18 +1,13 @@
 import {uiText} from "../shared/i18n.js";
-import {obsidianOpenUrl} from "../shared/obsidian.js";
+import {cardLinks, renderSourceCitation} from "../shared/record-document.js";
 import {originalURL} from "../shared/note-links.js";
 import {readinessLabel, resultURL} from "./gantt-okr-values.js";
 import {recordedSpan} from "./gantt-rows.js";
 import {progressText, progressValue, dateLabels, timelineDates, dateRangeText, dateText, dayOf, terminalState} from "./gantt-axis.js";
 import {byline, readinessText} from "./gantt-detail-text.js";
-import {planScopeLabel} from "./gantt-scope.js";
+import {planScopeLabel, withDraftParam} from "./gantt-scope.js";
 
-export function cardLinks(ui, root) {
-  return function markdownLink(name, path, source, line, subpath) {
-    const href = obsidianOpenUrl({root, path, subpath});
-    return ui.link(name, href, "text-link");
-  };
-}
+export {cardLinks, resultURL, withDraftParam};
 
 export function evidenceLink(ui, root, source, label) {
   if (!source?.path || source.unavailable || source.available === false) return null;
@@ -43,16 +38,10 @@ export function evidence(ui, root, entry) {
       sources.append(node("p", "gantt-byline", uiText("Исходная строка недоступна.")));
       continue;
     }
-    const details = node("details");
-    const name = source.path.startsWith("Sources/Originals/") ? uiText("Оригинал") : source.path.split("/").pop().replace(/\.md$/i, "");
-    const summary = node("summary", "", name + uiText(" · строка ") + source.line);
-    summary.title = source.path;
-    details.append(summary);
-    if (source.quote) details.append(node("blockquote", "", source.quote));
-    if (source.unavailable) details.append(node("p", "gantt-byline", uiText("Исходная строка недоступна.")));
-    const a = evidenceLink(ui, root, source);
-    if (a) details.append(a);
-    sources.append(details);
+    const body = [];
+    if (source.unavailable) body.push(node("p", "gantt-byline", uiText("Исходная строка недоступна.")));
+    body.push(evidenceLink(ui, root, source));
+    sources.append(renderSourceCitation(ui, source, {body}));
   }
   return sources;
 }
@@ -95,10 +84,9 @@ export function appendGroupFacts(ui, facts, {group, readOnly, cardActions, setti
   const actions = work ? node("div", "work-tools") : cardActions;
   if (group.kind === "key_result") {
     const dp = settings.plan?.draftParam;
-    const withDraft = href => dp === "1" || dp === "0" ? href + (href.includes("?") ? "&" : "?") + "draft=" + dp : href;
-    actions.append(link(uiText("Критерии и замеры"), withDraft(resultURL(group.id, settings.plan.id)), "text-link"));
+    actions.append(link(uiText("Критерии и замеры"), withDraftParam(resultURL(group.id, settings.plan.id), dp), "text-link"));
     if (!readOnly && !settings.presenting) actions.append(link(uiText("Инициативы и веса"),
-      withDraft(resultURL(group.id, settings.plan.id, "initiatives")), "text-link"));
+      withDraftParam(resultURL(group.id, settings.plan.id, "initiatives"), dp), "text-link"));
   }
   facts.append(measures, cardActions);
   if (group.rows.length) {

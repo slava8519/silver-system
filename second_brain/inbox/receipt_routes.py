@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
 from pathlib import Path
-import re
 from typing import Any
 
 from ..core import state_store, storage
+from ..core.api import UNSET, is_hex64
 from ..core.project_layout import parse_layout
 from ..project_records import api as records
 from . import inbox_core
+from .inbox_markers import match_stream_event, project_event_key
 
 
 Row = dict[str, Any]
 
 
 def _identifier(value: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+    if not is_hex64(value):
         raise ValueError("Укажите полный идентификатор оригинала или события Inbox.")
     return value
 
@@ -38,12 +38,13 @@ def _decisions(root: Path, source: str) -> dict[str, list[Row]]:
             if step["kind"] != "project_event":
                 continue
             action = job["actions"][index]
-            identity = [source, action["line"], action["quote"], step["project"]]
-            if "fact_key" in action:
-                identity.append(action["fact_key"])
+            expected_key = project_event_key(
+                source, action["line"], action["quote"], step["project"],
+                fact_key=action["fact_key"] if "fact_key" in action else UNSET,
+            )
             if (action.get("project") != step["project"] or action.get("visibility", "shared") != "shared"
                     or action.get("personal") or action.get("skip") or not action.get("direction")
-                    or inbox_core.bytes_digest(json.dumps(identity).encode()) != step["eventId"]):
+                    or expected_key != step["eventId"]):
                 raise storage.ConflictError("Не подтверждена исходная запись события Inbox.")
             decisions.setdefault(step["eventId"], []).append(action)
     return decisions
@@ -74,16 +75,17 @@ def _verified(
     if previous == card:
         raise storage.ConflictError("Укажите другой проект с уже перенесённой записью.")
     text = action.get("text") or action["quote"]
-    key = (source, action["line"], action["quote"])
-
-    def cites(row: Row) -> bool:
-        return any((ref["id"], ref["line"], ref["quote"]) == key for ref in row["sources"])
-
     old_direction, original = _project(root, previous)
-    if old_direction != action["direction"] or any(row["text"] == text or cites(row) for row in original):
+    if old_direction != action["direction"] or any(
+        row["text"] == text or match_stream_event(row, source_id=source, line=action["line"], quote=action["quote"])
+        for row in original
+    ):
         raise storage.ConflictError("Проверьте прежний проект. Прежняя запись должна отсутствовать и в архиве.")
     direction, current = _project(root, card)
-    matches = [row for row in current if row["text"] == text and cites(row)]
+    matches = [
+        row for row in current
+        if match_stream_event(row, source_id=source, line=action["line"], quote=action["quote"], text=text)
+    ]
     if (len(matches) != 1 or matches[0].get("entryId") != entry or matches[0].get("archiveId")
             or matches[0]["manual"] or matches[0]["author"] != "ai"
             or (action.get("date") and matches[0]["date"] != action["date"])):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from ..core import storage
 from ..personalization import api as personalization_api
@@ -12,32 +12,6 @@ from . import context_targets
 
 def _vault_root(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
-
-
-def _resolve_target(root: Path, target: object) -> dict[str, Any]:
-    return context_targets.resolve_target_chain(root, target, use_lock=False)
-
-
-def _make_scope_checker(root: Path) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
-    def _check(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
-        target = (
-            target_or_binding["target"]
-            if "target" in target_or_binding and "kind" not in target_or_binding
-            else target_or_binding
-        )
-        return _resolve_target(root, target)
-
-    return _check
-
-
-def _load_book(vault_root: Path, now: str | None, *, require_scopes: bool) -> personalization_api.ContextBook:
-    return personalization_api.load_context_book(
-        vault_root,
-        now=now,
-        scope_checker=_make_scope_checker(vault_root) if require_scopes else None,
-        require_scopes=require_scopes,
-        use_lock=False,
-    )
 
 
 def _parse_common(payload: Any, required: frozenset[str], optional: frozenset[str]) -> tuple[str, bool]:
@@ -90,7 +64,8 @@ def context_preview(
             return {"status": "disabled"}
         if not _check_control_enabled(vault_root):
             return {"status": "disabled"}
-        book = _load_book(vault_root, now, require_scopes=True)
+        session = context_targets.TargetResolverSession(vault_root)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, require_scopes=True)
         if book.fatal:
             raise ValueError("damaged")
         if mode == "lookup":
@@ -109,13 +84,13 @@ def context_preview(
                 require_future=True,
             )
             if norm_change["action"] in ("save_binding", "save_pair"):
-                _resolve_target(vault_root, norm_change["binding"]["target"])
+                session.resolve(norm_change["binding"]["target"])
             return personalization_api.context_preview_proposal(
                 book,
                 change=payload["change"],
                 audience=audience,
                 without_personalization=without_p,
-                scope_resolver=_make_scope_checker(vault_root),
+                scope_resolver=session.scope_checker(),
             )
         except (context_targets.ContextScopeError, ValueError) as exc:
             if isinstance(exc, context_targets.ContextScopeError) or str(exc) == "invalid_scope":
@@ -144,7 +119,8 @@ def context_propose(
             return {"status": "disabled"}
         if not _check_control_enabled(vault_root):
             return {"status": "disabled"}
-        book = _load_book(vault_root, now, require_scopes=True)
+        session = context_targets.TargetResolverSession(vault_root)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, require_scopes=True)
         try:
             res = personalization_api.context_propose_change(
                 book,
@@ -153,7 +129,7 @@ def context_propose(
                 request_id=payload["requestId"],
                 audience=audience,
                 without_personalization=without_p,
-                scope_resolver=_make_scope_checker(vault_root),
+                scope_resolver=session.scope_checker(),
                 channel=channel,
             )
         except (context_targets.ContextScopeError, ValueError) as exc:
@@ -184,7 +160,7 @@ def context_receipt(
         personalization_api.validate_uuidv4(payload["requestId"])
         if not _check_control_enabled(vault_root):
             return {"status": "disabled"}
-        book = _load_book(vault_root, now, require_scopes=False)
+        book = personalization_api.load_context_book(vault_root, now=now, require_scopes=False, use_lock=False)
         return personalization_api.context_read_receipt(
             book,
             request_id=payload["requestId"],

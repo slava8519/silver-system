@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence, TypedDict
 
 from ..core import evidence, state_store, storage
+from ..core.api import UNSET, is_hex64, sha256_bytes
 from . import project_updates as updates
-from ..inbox.api import Batch, Routing, receipt_routes
+from ..inbox.api import (
+    Batch,
+    FIELD_LABELS as _LABELS,
+    INBOX_CHANGE_MARKER_PREFIX,
+    INBOX_EVENT_MARKER_PREFIX,
+    Routing,
+    field_change_key,
+    match_stream_event,
+    project_event_key,
+    receipt_routes,
+)
 from ..core.markdown_sections import prose_lines
 
 
-_LABELS = {"status": "Статус", "next_step": "Следующий шаг", "due": "Срок"}
 _STATE = "<!-- brain-project-refresh: "
 _LEGACY_MARK = re.compile(rb"(?:^|  )# project-refresh-(event|brief) ([a-f0-9]{64})(?=\s|$)")
 
@@ -47,7 +56,7 @@ def _state_line(body: str) -> tuple[int | None, str | None]:
 
 def validate_state(state: object) -> RefreshState:
     if (not isinstance(state, dict) or not isinstance(state.get("events"), list)
-            or not all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s)
+            or not all(is_hex64(s)
                        for s in state["events"] + ([state["brief"]] if "brief" in state else []))):
         raise ValueError("Проверьте отметку обновления истории проекта.")
     result: RefreshState = {"events": list(state["events"])}
@@ -84,7 +93,7 @@ def _refresh_state(root: Path, header: bytes, record: Mapping[str, Any]) -> tupl
 
 
 def _hash(value: str) -> str:
-    return sha256(value.encode("utf-8")).hexdigest()
+    return sha256_bytes(value.encode("utf-8"))
 
 
 def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list[dict[str, Any]]]:
@@ -114,14 +123,14 @@ def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list
                     continue
                 source = {"id": digest, "path": job["source_path"], "line": action["line"], "quote": action["quote"]}
                 if kind == "project_event":
-                    identity = [digest, action["line"], action["quote"], result["project"]]
-                    if "fact_key" in action:
-                        identity.append(action["fact_key"])
-                    key = _hash(json.dumps(identity))
+                    key = project_event_key(
+                        digest, action["line"], action["quote"], result["project"],
+                        fact_key=action["fact_key"] if "fact_key" in action else UNSET,
+                    )
                     if result["eventId"] != key or key in routes:
                         continue
                     item = {"source": source, "text": action.get("text") or action["quote"],
-                            "date": action.get("date"), "inboxMarker": "# inbox-event " + key + " ",
+                            "date": action.get("date"), "inboxMarker": INBOX_EVENT_MARKER_PREFIX + key + " ",
                             "inboxEventKey": key,
                             "summary": action.get("summary") if result.get("summaryStatus") == "updated" else None}
                 else:
@@ -131,9 +140,9 @@ def _receipts(root: Path, issues: list[dict[str, str]]) -> defaultdict[str, list
                         continue
                     # The field value was published; the rest of the source line may be personal.
                     source["quote"] = value
-                    key = _hash(json.dumps([digest, action["line"], action.get("direction"), result["project"], field]))
+                    key = field_change_key(digest, action["line"], action.get("direction"), result["project"], field)
                     item = {"source": source, "text": f"{_LABELS[field]} — {value}", "date": None,
-                            "fieldMarker": f"# inbox-change {key} {_hash(value)} ",
+                            "fieldMarker": f"{INBOX_CHANGE_MARKER_PREFIX}{key} {_hash(value)} ",
                             "fieldChangeKey": key, "fieldChangeSig": _hash(value)}
                 grouped[result["project"]].append({**item, "direction": action.get("direction"), "kind": kind})
     return grouped
@@ -312,8 +321,12 @@ def _apply_card(
         sources = [updates.verify_source(root, s, resolve=True) for s in event["sources"]]
         summary_date = event["date"]
         # A header or corroborating quote can be shared by otherwise unrelated decisions.
-        text = next((r["summary"] for r in reviewed if r.get("summary") and r["text"] == event["text"]
-                     and all(r["source"][k] == sources[0][k] for k in ("id", "line", "quote"))), event["text"])
+        text = next((
+            r["summary"] for r in reviewed
+            if r.get("summary") and match_stream_event(
+                r, source_id=sources[0]["id"], line=sources[0]["line"], quote=sources[0]["quote"], text=event["text"],
+            )
+        ), event["text"])
     body, status, brief_change, entries_state = updates.apply_changes(
         root, path, record, actor="ai", sources=sources, date=summary_date, summary=text
     )

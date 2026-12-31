@@ -5,10 +5,10 @@ import {readSessionJson, writeSessionJson} from "../shared/storage.js";
 import {checkSummary, issueLocation} from "../overview/vault-check.js";
 import {icon} from "../shared/icons.js";
 import {mountTargetContextSkills} from "../personalization/context-card.js";
+import {personURL} from "./team-context.js";
 
 const kinds = {role: uiText("Роль"), fact: uiText("Факт"), observation: uiText("Наблюдение")};
 const access = {personal: uiText("Личное"), shared: uiText("Для общего поиска")};
-const personURL = id => "#person/" + encodeURIComponent(id);
 const paramsFor = data => new URLSearchParams(data).toString();
 
 export function personRow(helpers, person, direction) {

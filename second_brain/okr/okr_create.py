@@ -5,16 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import date as calendar_date, datetime, timezone
 from decimal import Decimal, localcontext
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from ..core import state_store, storage
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry, sha256_bytes as _sha256_bytes
 from ..core.types import Record
 from ..work import api as plan_core
 from . import okr_links, plan_outcomes, readiness_api
-from .contracts import Objective
+from .contracts import CANONICAL_KR_KINDS, KR_OUTCOME_MODES, Objective
 from .metric_bindings import metric_bindings
 from .metric_periods import options
 from .monthly_metrics import effective_kr_kind
@@ -38,8 +38,6 @@ from .okr_criteria_events import (
     event_to_state,
     normalize_short_label,
     replay_event,
-    tx_entry,
-    tx_guards,
     weight_value,
 )
 from .okr_criteria_summary import summarize as summarize_criteria
@@ -52,11 +50,89 @@ _ALLOWED_OUTCOME_KEYS = frozenset({
     "mode", "start", "due", "dueMonth", "dueQuarter",
     "completed", "confirmedOnTime", "reason", "ownerConfirmed", "sources", "date_basis",
 })
-_VALID_KR_KINDS = (None, "deadline", "monthly_metric", "quarterly_metric")
+_VALID_KR_KINDS = (None, *CANONICAL_KR_KINDS)
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def render_kr_card_and_state(
+    root: Path,
+    *,
+    fields: Mapping[str, Any],
+    area_title: str,
+    dir_path: Path,
+    parent_title: str | None = None,
+    parent_path: Path | None = None,
+    context_projects: Sequence[Mapping[str, Any]] = (),
+    tasks: Sequence[Mapping[str, Any]] = (),
+    criteria_events: Sequence[Mapping[str, Any]] = (),
+    weight: str | None = None,
+    weight_objective_id: str | None = None,
+    now_iso: str | None = None,
+    used_paths: set[Path] | None = None,
+    stage: bool = True,
+) -> dict[str, Any]:
+    """Build canonical KR Markdown body, Settings/State payload, and optional staged tx ops."""
+    folder = storage.inside_vault(root, KR_KINDS["key_result"])
+    body_lines = [
+        f'# {storage.markdown_label(fields["title"])}', "",
+        storage.markdown_link(area_title, dir_path, folder), "",
+        *([storage.markdown_link(parent_title, parent_path, folder), ""]
+          if parent_title is not None and parent_path is not None else []),
+    ]
+    if context_projects:
+        body_lines.extend([
+            "## Контекстные проекты", "",
+            *(f"- {storage.markdown_link(cp['title'], root / str(cp['path']), folder)}" for cp in context_projects), "",
+        ])
+    body_lines.extend([
+        plan_core.LINKED_TASKS_HEADING, "",
+        *(f"- {storage.markdown_link(t['title'], root / str(t['path']), folder)}" for t in tasks), "",
+    ])
+    body = "\n".join(body_lines)
+    kr_state: dict[str, Any] = {}
+    if tasks:
+        kr_state["members"] = [{"id": str(t["id"]), "path": str(t["path"])} for t in tasks]
+    if context_projects:
+        kr_state["contextProjects"] = [{"id": str(cp["id"]), "path": str(cp["path"])} for cp in context_projects]
+    if criteria_events:
+        kr_state["criteriaEvents"] = list(criteria_events)
+    if weight is not None and weight_objective_id is not None:
+        kr_state["weights"] = weights_to_state({("objective", weight_objective_id): (None, weight)})
+        kr_state["linksHistory"] = [{
+            "updated": now_iso or datetime.now(timezone.utc).isoformat(),
+            "kind": "objectiveWeight",
+            "id": weight_objective_id,
+            "previousWeight": None,
+            "weight": weight,
+        }]
+    if not stage:
+        return {"body": body, "kr_state": kr_state}
+    identifier = str(fields["id"])
+    kr_path, kr_bytes = storage.prepare_record_bytes(root, dict(fields), body, kinds=KR_KINDS)
+    if used_paths is not None:
+        n = 2
+        while kr_path in used_paths or kr_path.exists():
+            kr_path = kr_path.with_name(f"{kr_path.stem.rsplit('-', 1)[0] if n > 2 else kr_path.stem}-{n}{kr_path.suffix}")
+            n += 1
+        used_paths.add(kr_path)
+    saved_kr, _ = parse_key_result(kr_path, kr_bytes)
+    tx_ops: list[tuple[Any, ...]] = [(kr_path, None, kr_bytes)]
+    entries: list[dict[str, Any]] = [
+        tx_entry(root, kr_path, None, kr_bytes, record_kind="key_result", record_id=identifier),
+    ]
+    if kr_state:
+        kr_s_path = state_store.state_path(root, "key_result", identifier)
+        kr_s_bytes = state_store.serialize("key_result", identifier, kr_state)
+        state_store.apply_revision(root, saved_kr, state_bytes=kr_s_bytes)
+        tx_ops.append((kr_s_path, None, kr_s_bytes, kr_path))
+        entries.append(tx_entry(
+            root, kr_s_path, None, kr_s_bytes, record_kind="key_result", record_id=identifier, paired_path=kr_path,
+        ))
+    else:
+        state_store.apply_revision(root, saved_kr, state_bytes=None)
+    return {
+        "body": body, "kr_state": kr_state, "kr_path": kr_path, "kr_bytes": kr_bytes,
+        "saved_kr": saved_kr, "tx_ops": tx_ops, "entries": entries,
+    }
 
 
 def _validate_reason_text(reason: object) -> str:
@@ -166,7 +242,7 @@ def _build_criteria_events(
             span = checked.get("literal_span")
             params.append([obs["value"], obs["date"], checked["id"], checked["ref"], checked["quote"], *([span] if span is not None else ())])
             baseline_events.append({"id": cid, "event": "baseline", **obs})
-        definition["requestHash"] = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+        definition["requestHash"] = _sha256_bytes(json.dumps(params, sort_keys=True).encode())
         raw_events = [definition, *baseline_events]
         if d.get("shortLabel"):
             raw_events.append({
@@ -198,7 +274,7 @@ def _validate_outcome_input(
     if kr_kind is not None and raw.get("mode") is not None and raw.get("mode") != kr_kind:
         raise ValueError("Тип КР krKind расходится с outcome.mode.")
     mode = kr_kind or raw.get("mode") or "deadline"
-    if mode not in ("deadline", "monthly_metric", "quarterly_metric", "metric"):
+    if mode not in KR_OUTCOME_MODES:
         raise ValueError("Укажите корректный тип КР: deadline, monthly_metric или quarterly_metric.")
     if mode in ("monthly_metric", "quarterly_metric") and (raw.get("due") or raw.get("dueMonth") or raw.get("proposedMonth")):
         raise ValueError("Для ежемесячной или квартальной метрики срок сдачи (due, dueMonth, proposedMonth) запрещён.")
@@ -394,14 +470,11 @@ def _stage_create_tx(
         if proj_rec["type"] != "project":
             raise ValueError("Выберите существующий проект для контекста КР.")
 
-    folder = storage.inside_vault(vault_root, KR_KINDS["key_result"])
     tasks_info: list[dict[str, Any]] = []
-    task_links: list[tuple[str, str]] = []
     for tid in ids:
         t_info = planning.task(tid)
         tasks_info.append({"id": t_info["id"], "title": t_info["title"], "path": t_info["path"],
                            **({"project": t_info["project"]} if t_info.get("project") else {})})
-        task_links.append((f"- {storage.markdown_link(t_info['title'], vault_root / t_info['path'], folder)}", t_info["path"]))
 
     now_iso = datetime.now(timezone.utc).isoformat()
     criteria_events, staged_criteria, new_bindings = _build_criteria_events(
@@ -421,40 +494,19 @@ def _stage_create_tx(
         }
         outcome_event = plan_outcomes.prepare_outcome(vault_root, payload, {})
 
-    body_lines = [
-        f'# {storage.markdown_label(fields["title"])}', "", storage.markdown_link(area["title"], dir_path, folder), "",
-        *([storage.markdown_link(parent["title"], vault_root / parent["path"], folder), ""] if parent else []),
-    ]
     proj_receipt: list[dict[str, Any]] = []
     if clean_project_id is not None and proj_path is not None and proj_rec is not None:
-        proj_rel = proj_path.relative_to(vault_root).as_posix()
-        body_lines.extend(["## Контекстные проекты", "", f"- {storage.markdown_link(proj_rec['title'], proj_path, folder)}", ""])
-        proj_receipt.append({"id": clean_project_id, "title": proj_rec["title"], "path": proj_rel})
-    body_lines.extend(["## Связанные работы", "", *(line for line, _ in task_links), ""])
-
-    kr_path, kr_bytes = storage.prepare_record_bytes(vault_root, fields, "\n".join(body_lines), kinds=KR_KINDS)
-    saved_kr, _ = parse_key_result(kr_path, kr_bytes)
-    kr_state: dict[str, Any] = {}
-    if ids:
-        kr_state["members"] = [{"id": tid, "path": tpath} for tid, (_, tpath) in zip(ids, task_links)]
-    if proj_receipt:
-        kr_state["contextProjects"] = [{"id": proj_receipt[0]["id"], "path": proj_receipt[0]["path"]}]
-    if criteria_events:
-        kr_state["criteriaEvents"] = criteria_events
-    if norm_weight is not None and parent is not None:
-        kr_state["weights"] = weights_to_state({("objective", parent["id"]): (None, norm_weight)})
-        kr_state["linksHistory"] = [{"updated": now_iso, "kind": "objectiveWeight", "id": parent["id"], "previousWeight": None, "weight": norm_weight}]
-
-    tx_ops: list[tuple[Any, ...]] = [(kr_path, None, kr_bytes)]
-    entries: list[dict[str, Any]] = [tx_entry(vault_root, kr_path, None, kr_bytes, record_kind="key_result", record_id=identifier)]
-    if kr_state:
-        kr_s_path = state_store.state_path(vault_root, "key_result", identifier)
-        kr_s_bytes = state_store.serialize("key_result", identifier, kr_state)
-        state_store.apply_revision(vault_root, saved_kr, state_bytes=kr_s_bytes)
-        tx_ops.append((kr_s_path, None, kr_s_bytes, kr_path))
-        entries.append(tx_entry(vault_root, kr_s_path, None, kr_s_bytes, record_kind="key_result", record_id=identifier, paired_path=kr_path))
-    else:
-        state_store.apply_revision(vault_root, saved_kr, state_bytes=None)
+        proj_receipt.append({"id": clean_project_id, "title": proj_rec["title"], "path": proj_path.relative_to(vault_root).as_posix()})
+    rendered = render_kr_card_and_state(
+        vault_root, fields=fields, area_title=area["title"], dir_path=dir_path,
+        parent_title=parent["title"] if parent else None,
+        parent_path=(vault_root / parent["path"]) if parent else None,
+        context_projects=proj_receipt, tasks=tasks_info, criteria_events=criteria_events,
+        weight=norm_weight, weight_objective_id=parent["id"] if parent else None, now_iso=now_iso,
+    )
+    kr_path, saved_kr = rendered["kr_path"], rendered["saved_kr"]
+    tx_ops: list[tuple[Any, ...]] = rendered["tx_ops"]
+    entries: list[dict[str, Any]] = rendered["entries"]
 
     if parent is not None and plan_record is not None:
         plan_updates: dict[str, Any] = {}

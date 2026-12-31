@@ -18,7 +18,7 @@ from ..core.text_utils import require_line as require_line
 from ..core import evidence, state_store, storage
 from ..people.visibility_api import require_shared_sources, resolve_event_source
 from ..work import api as plan_core
-from .contracts import CardEntry, Objective
+from .contracts import CRITERION_HISTORY_KEYS, CardEntry, Objective
 from .metric_periods import DEFINITION_FIELDS, options, window_key
 from .okr_evidence import (
     parse_number as parse_number,
@@ -27,8 +27,8 @@ from .okr_evidence import (
 )
 
 
-KR_KINDS = {"key_result": "Plans/OKR"}
-OBJECTIVE_KINDS = {"objective": "Plans/OKR/Objectives"}
+KR_KINDS = plan_core.KR_KINDS
+OBJECTIVE_KINDS = plan_core.OBJECTIVE_KINDS
 KR_LABELS = ("id", "title", "objective", "direction", "unit")
 
 
@@ -292,7 +292,7 @@ def visible_snapshot(root: Path, value: Any, *, compact_metrics: bool = False) -
         # Skip only metric histories, retaining outcome decisions and unrelated journals.
         omit: tuple[str, ...] = ()
         if compact_metrics and ("criteria" in item or "primary" in item):
-            omit = ("history", "baselineHistory", "resolutionHistory", "targetHistory")
+            omit = CRITERION_HISTORY_KEYS
         return protect_evidence_text({key: project(v) for key, v in item.items() if key not in omit})
 
     return project(value)
@@ -453,9 +453,10 @@ def read_ledger(
                 if "displayNote" in item:
                     validate_display_note(item["displayNote"])
                 span = item.get("literal_span")
+                source_span = source.get("literal_span")
                 if span is None:
-                    span = source.get("literal_span")
-                elif source.get("literal_span") is not None and list(validate_literal_span(source["quote"], span)) != source["literal_span"]:
+                    span = source_span
+                elif source_span is not None and list(validate_literal_span(source["quote"], span)) != source_span:
                     raise ValueError
                 if item.get("ratio"):
                     check_observation_date(date, source["quote"])

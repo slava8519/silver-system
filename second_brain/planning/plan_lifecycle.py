@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from datetime import date
-import hashlib
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import state_store, storage
+from ..core.api import build_camel_tx_entry, build_file_guards
 from ..core.types import PLAN_PERIOD_FIELD, PLAN_SCALARS, PLAN_STATUS_FIELD
 from ..okr.api import KeyResults
 from ..work.api import FileChange, closed_metadata, validate_period
@@ -56,53 +56,6 @@ def _validate_title(title: object) -> str:
     ):
         raise ValueError("Укажите непустое название плана в одну строку.")
     return title.strip()
-
-
-def _tx_entry(
-    root: Path,
-    op: FileChange,
-    *,
-    record_kind: str,
-    record_id: str,
-) -> dict[str, Any]:
-    path, before, after = op[0], op[1], op[2]
-    paired = op[3] if len(op) == 4 else None
-    action = "create" if before is None else ("delete" if after is None else "update")
-    return {
-        "relPath": path.relative_to(root).as_posix(),
-        "recordKind": record_kind,
-        "recordId": record_id,
-        "action": action,
-        "beforeBytes": before,
-        "afterBytes": after,
-        "pairedPath": paired.relative_to(root).as_posix() if paired is not None else None,
-    }
-
-
-def _file_guards(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    guards: list[dict[str, Any]] = []
-    for entry in entries:
-        after = entry["afterBytes"]
-        if after is None:
-            guards.append({
-                "guard_type": "file_absent",
-                "target_kind": entry["recordKind"],
-                "target_id": entry["recordId"],
-                "rel_path": entry["relPath"],
-                "expected": {"absent": True},
-            })
-        else:
-            guards.append({
-                "guard_type": "file_sha256",
-                "target_kind": entry["recordKind"],
-                "target_id": entry["recordId"],
-                "rel_path": entry["relPath"],
-                "expected": {
-                    "sha256": hashlib.sha256(after).hexdigest(),
-                    "byteLen": len(after),
-                },
-            })
-    return guards
 
 
 def prepare_activate_plan(
@@ -190,8 +143,8 @@ def prepare_activate_plan(
     tx_ops: list[FileChange] = [(path, original, updated)]
     if s_after != s_before:
         tx_ops.append((s_path, s_before, s_after, path))
-    entries = [_tx_entry(vault_root, op, record_kind="plan", record_id=plan_id) for op in tx_ops]
-    guards = _file_guards(entries)
+    entries = [build_camel_tx_entry(vault_root, op, record_kind="plan", record_id=plan_id) for op in tx_ops]
+    guards = build_file_guards(entries)
     saved_summary = planning.plan_summary(path, saved_record, None)
     return {
         "tx_ops": tx_ops,
@@ -321,8 +274,8 @@ def prepare_rename_plan(
         saved_record = plan
         tx_ops = []
 
-    entries = [_tx_entry(vault_root, op, record_kind="plan", record_id=plan_id) for op in tx_ops]
-    guards = _file_guards(entries)
+    entries = [build_camel_tx_entry(vault_root, op, record_kind="plan", record_id=plan_id) for op in tx_ops]
+    guards = build_file_guards(entries)
     saved_summary = planning.plan_summary(path, saved_record, None)
     return {
         "tx_ops": tx_ops,

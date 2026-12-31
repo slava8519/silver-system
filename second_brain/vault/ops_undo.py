@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 from contextlib import suppress
-import difflib
-import hashlib
-import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 from typing import Any, Mapping, Sequence
 
-from ..core import op_log, storage
-from . import ops_recovery, ops_undo_drafts, ops_visibility
+from ..core import op_log, primitives, storage
+from . import ops_common, ops_recovery, ops_undo_drafts, ops_visibility
 from .lifecycle import references as lifecycle_refs
 
 SUPPORTED_UNDO_COMMANDS = frozenset({
@@ -23,36 +19,6 @@ SUPPORTED_UNDO_COMMANDS = frozenset({
     "plan.scope", "plan.activate", "plan.rename", "plan.delete",
     "plan.carryover", "gantt.outcome", "task.readiness", "plan.close",
 })
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _utf8_chunk(raw: bytes, *, offset: int, limit: int) -> dict[str, Any]:
-    total = len(raw)
-    if offset >= total:
-        return {"text": "", "offset": offset, "nextOffset": total, "limit": limit, "total": total, "truncated": False}
-    start = offset
-    while start < total and (raw[start] & 0xC0) == 0x80:
-        start += 1
-    end = min(total, start + limit)
-    if end < total:
-        while end > start and (raw[end] & 0xC0) == 0x80:
-            end -= 1
-        if end == start:
-            end = start + 1
-            while end < total and (raw[end] & 0xC0) == 0x80:
-                end += 1
-    return {
-        "text": raw[start:end].decode("utf-8"),
-        "offset": start,
-        "nextOffset": end,
-        "limit": limit,
-        "total": total,
-        "truncated": end < total,
-    }
 
 
 def _open_ro_db(root: Path, *, state_home: Path | str | None = None) -> tuple[sqlite3.Connection | None, str, Path]:
@@ -70,25 +36,6 @@ def _find_child_undo(conn: sqlite3.Connection, op_id: str) -> str | None:
         (op_id,),
     ).fetchone()
     return str(row[0]) if row else None
-
-
-def _check_no_vault_symlink(root: Path, rel_path: str) -> None:
-    cur = root
-    for part in Path(rel_path).parts:
-        cur = cur / part
-        if os.path.islink(cur):
-            raise op_log.OpLogConflictError(f"Символическая ссылка в пути хранилища: {rel_path}")
-
-
-def _verify_exact_case(root: Path, rel_path: str) -> bool:
-    cur = root
-    for part in Path(rel_path).parts:
-        if not os.path.lexists(cur / part):
-            return True
-        if os.path.islink(cur / part) or part not in os.listdir(cur):
-            return False
-        cur = cur / part
-    return True
 
 
 def _is_original_entry(entry: Mapping[str, Any]) -> bool:
@@ -124,15 +71,15 @@ def _inbox_undo_tx_args(
         elif act == "delete" and rel.startswith(("Sources/Processed/", "Settings/State/receipts/", "Settings/State/history_links/")):
             tx_reasons[p] = "undo_inbox_consume"
     tid = str(raw_op.get("targetId") or "")
-    orig_hash = Path(preserved_originals[0]).stem if preserved_originals else (tid if _HEX64_RE.fullmatch(tid) else None)
+    orig_hash = Path(preserved_originals[0]).stem if preserved_originals else (tid if primitives.is_hex64(tid) else None)
     return (tx_reasons or None), orig_hash
 
 
-def _build_diff_bytes(
+def _collect_diff_entries(
     conn: sqlite3.Connection, entries: Sequence[Mapping[str, Any]],
     *, root: Path | None = None, target_kind: str = "", target_id: str = "",
-) -> bytes:
-    chunks: list[str] = []
+) -> list[tuple[str, bytes | None, bytes | None]]:
+    pairs: list[tuple[str, bytes | None, bytes | None]] = []
     for entry in entries:
         if _is_original_entry(entry):
             continue
@@ -144,12 +91,8 @@ def _build_diff_bytes(
                 b_raw = _read_op_blob(conn, root or Path("."), target_kind, target_id, rel, str(entry["beforeSha"]), ()) if root else op_log.read_blob_verified(conn, entry["beforeSha"])
             if entry.get("afterSha"):
                 a_raw = _read_op_blob(conn, root or Path("."), target_kind, target_id, rel, str(entry["afterSha"]), ()) if root else op_log.read_blob_verified(conn, entry["afterSha"])
-        b_lines = b_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if b_raw is not None else []
-        a_lines = a_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if a_raw is not None else []
-        diff_lines = list(difflib.unified_diff(b_lines, a_lines, fromfile=f"a/{rel}", tofile=f"b/{rel}"))
-        if diff_lines:
-            chunks.append("".join(diff_lines))
-    return ("\n".join(chunks)).encode("utf-8")
+        pairs.append((rel, b_raw, a_raw))
+    return pairs
 
 
 def _evaluate_undo(
@@ -213,9 +156,9 @@ def _evaluate_undo(
             rel = str(entry["relPath"])
             b_sha, a_sha = entry.get("beforeSha"), entry.get("afterSha")
             try:
-                _check_no_vault_symlink(root, rel)
+                ops_common.check_no_vault_symlink(root, rel, islink=os.path.islink)
                 if entry.get("pairedPath"):
-                    _check_no_vault_symlink(root, str(entry["pairedPath"]))
+                    ops_common.check_no_vault_symlink(root, str(entry["pairedPath"]), islink=os.path.islink)
                 b_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(b_sha), preserved_originals) if b_sha is not None else None
                 if a_sha is not None:
                     _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(a_sha), preserved_originals)
@@ -223,7 +166,7 @@ def _evaluate_undo(
                 conflicts.append({"code": "integrity_error", "relPath": rel, "message": str(error)})
                 continue
 
-            if not _verify_exact_case(root, rel):
+            if not ops_common.verify_exact_case(root, rel, listdir=os.listdir, islink=os.path.islink):
                 conflicts.append({"code": "case_mismatch", "relPath": rel, "message": f"Несовпадение регистра пути на диске: {rel}"})
                 continue
 
@@ -238,7 +181,7 @@ def _evaluate_undo(
                     conflicts.append({"code": "missing_file", "relPath": rel, "message": f"Ожидаемый файл отсутствует: {rel}"})
                     continue
                 cur_bytes = disk_path.read_bytes()
-                if _sha256(cur_bytes) != a_sha:
+                if primitives.sha256_bytes(cur_bytes) != a_sha:
                     conflicts.append({"code": "file_modified", "relPath": rel, "message": f"Файл {rel} был изменён после операции."})
                     continue
 
@@ -278,11 +221,11 @@ def _evaluate_undo(
         can_undo = len(conflicts) == 0 and len(inverse_plan) > 0
         rev_src = [
             binding, op_id, raw_op["command"], child_undo,
-            [(i["relPath"], _sha256(i["beforeBytes"]) if i["beforeBytes"] is not None else None, _sha256(i["afterBytes"]) if i["afterBytes"] is not None else None) for i in inverse_plan],
+            [(i["relPath"], primitives.sha256_bytes(i["beforeBytes"]) if i["beforeBytes"] is not None else None, primitives.sha256_bytes(i["afterBytes"]) if i["afterBytes"] is not None else None) for i in inverse_plan],
             raw_op.get("guards") or [],
             [c["code"] for c in conflicts],
         ]
-        preview_rev = _sha256(json.dumps(rev_src, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        preview_rev = primitives.sha256_json(rev_src)
         return {
             "opId": op_id,
             "targetCommand": raw_op["command"],
@@ -304,19 +247,11 @@ def _evaluate_undo(
 
 
 def _undo_request_fingerprint(op_id: str, apply_revision: str) -> str:
-    return _sha256(
-        json.dumps({"command": "ops.undo", "opId": op_id, "applyRevision": apply_revision}, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    )
+    return primitives.sha256_json({"command": "ops.undo", "opId": op_id, "applyRevision": apply_revision}, ensure_ascii=True)
 
 
 def _inverse_guards(raw_op: Mapping[str, Any], inverse_plan: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    guards: list[dict[str, Any]] = []
-    for item in inverse_plan:
-        after_bytes = item["afterBytes"]
-        if after_bytes is None:
-            guards.append({"guard_type": "file_absent", "target_kind": item["recordKind"], "target_id": item["recordId"], "rel_path": item["relPath"], "expected": {"absent": True}})
-        else:
-            guards.append({"guard_type": "file_sha256", "target_kind": item["recordKind"], "target_id": item["recordId"], "rel_path": item["relPath"], "expected": {"sha256": _sha256(after_bytes), "byteLen": len(after_bytes)}})
+    guards = ops_common.build_file_guards(inverse_plan)
     for g in raw_op.get("guards") or ():
         if g.get("guardType") not in ("file_sha256", "file_absent"):
             guards.append({
@@ -391,24 +326,23 @@ def ops_show(
         "ownerReviewRequired": preview["ownerReviewRequired"],
     }
     if diff:
-        if op.get("private") and not personal:
-            result["diff"] = {
-                "suppressed": True, "reason": "Содержимое скрыто политикой приватности.",
-                "text": "", "offset": offset, "nextOffset": offset, "limit": limit, "total": 0, "truncated": False,
-            }
-        else:
+        suppressed = bool(op.get("private") and not personal)
+        diff_entries: list[tuple[str, bytes | None, bytes | None]] = []
+        if not suppressed:
             with ops_recovery.translate_op_log_errors():
                 conn, _, _ = _open_ro_db(vault_root, state_home=state_home)
                 if conn is None:
                     raise FileNotFoundError(f"Операция не найдена: {op_id}")
                 try:
-                    raw_diff = _build_diff_bytes(
+                    diff_entries = _collect_diff_entries(
                         conn, op.get("entries") or (), root=vault_root,
                         target_kind=str(op.get("targetKind") or ""), target_id=str(op.get("targetId") or ""),
                     )
                 finally:
                     conn.close()
-            result["diff"] = {"suppressed": False, **_utf8_chunk(raw_diff, offset=offset, limit=limit)}
+        result["diff"] = ops_common.build_unified_diff_payload(
+            diff_entries, offset=offset, limit=limit, suppressed=suppressed,
+        )
     return result
 
 
@@ -440,22 +374,19 @@ def ops_undo(
 
     if not isinstance(apply_revision, str) or not apply_revision.strip():
         raise ValueError("Укажите корректный apply_revision.")
-    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
-        raise ValueError("Для применения отмены требуется непустой request_id.")
+    req_id = ops_common.validate_request_id(request_id, required=True, message="Для применения отмены требуется непустой request_id.")
+    assert req_id is not None
     fp = _undo_request_fingerprint(op_id, apply_revision)
 
     with storage.write_lock(vault_root), ops_recovery.translate_op_log_errors():
         ops_recovery.reconcile_before_write(vault_root, state_home=state_home)
-        cached = op_log.check_request(vault_root, "ops.undo", request_id, fp, state_home=state_home)
+        cached = op_log.check_request(vault_root, "ops.undo", req_id, fp, state_home=state_home)
         if cached is not None:
-            if cached["outcome"] == "INCOMPLETE":
-                raise ops_recovery.OpLogOutcomeUnknownError("Предыдущая попытка отмены завершилась в состоянии INCOMPLETE.")
-            if cached["outcome"] == "ABORTED":
-                raise op_log.OpLogConflictError("Предыдущая попытка отмены была прервана (ABORTED). Используйте новый request_id.")
-            receipt = dict(cached["receipt"])
-            receipt["replayed"] = True
-            receipt["replayUntil"] = cached["replayUntil"]
-            return receipt
+            return ops_common.replay_simple_receipt(
+                cached,
+                incomplete_msg="Предыдущая попытка отмены завершилась в состоянии INCOMPLETE.",
+                aborted_msg="Предыдущая попытка отмены была прервана (ABORTED). Используйте новый request_id.",
+            )
 
         preview = _evaluate_undo(vault_root, op_id, personal=personal, state_home=state_home)
         if preview["ownerReviewRequired"]:
@@ -477,8 +408,8 @@ def ops_undo(
                 "action": it["action"], "before_bytes": it["beforeBytes"], "after_bytes": it["afterBytes"],
                 "paired_path": it["pairedPath"],
                 **({"skip_blob": True} if (is_inbox_batch and it["relPath"].startswith(("Inbox/", "Archive/Inbox/")) and (
-                    (it["beforeBytes"] is not None and _sha256(it["beforeBytes"]) == target_id)
-                    or (it["afterBytes"] is not None and _sha256(it["afterBytes"]) == target_id)
+                    (it["beforeBytes"] is not None and primitives.sha256_bytes(it["beforeBytes"]) == target_id)
+                    or (it["afterBytes"] is not None and primitives.sha256_bytes(it["afterBytes"]) == target_id)
                 )) else {}),
             }
             for it in inverse_plan

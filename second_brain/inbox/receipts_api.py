@@ -9,17 +9,13 @@ from typing import BinaryIO, TypedDict
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import re
 import stat
-from urllib.parse import unquote
 
 from ..core import brief, storage
+from ..core.api import HEX64_RE as _DIGEST
 from . import inbox_core, receipt_authors
+from .inbox_markers import parse_receipt_link_marker
 from ..people import api as people
-
-
-_DIGEST = re.compile(r"[0-9a-f]{64}")
-_DESTINATION = re.compile(r"<!-- (person|fact)-id: (.+) -->")
 
 
 class Finding(TypedDict):
@@ -185,10 +181,10 @@ def _check_receipt(root: Path, receipt: Path, original: Path | None, report: Sou
     markers = []
     md_has_fact = False
     for number, row in enumerate(lines, 1):
-        destination = _DESTINATION.fullmatch(row)
+        destination = parse_receipt_link_marker(row)
         if destination:
-            report.destination(receipt, number, destination[1], unquote(destination[2]))
-            if destination[1] == "fact":
+            report.destination(receipt, number, destination[0], destination[1])
+            if destination[0] == "fact":
                 md_has_fact = True
         elif row.startswith(inbox_core.BATCH_MARKER):
             markers.append((number, row))

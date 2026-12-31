@@ -1,10 +1,12 @@
 import {uiText} from "../shared/i18n.js";
 import {formatProjectStatus, projectStatusGroup} from "../shared/project-status.js";
 import {
-  dateRangeText, dateText, dayOf, progressText, progressValue,
-  scheduleState, timelineDates,
+  dateRangeText, dateText, dayOf, scheduleState, timelineDates,
 } from "./gantt-axis.js";
-import {appendGroupLabel, appendScheduleMarks, buildTimelineLane, renderProgressBand, renderTimeAxisHeader} from "./gantt-board.js";
+import {
+  appendGroupLabel, appendScheduleMarks, appendSpanBand, buildTimelineLane,
+  handleTimelineKeydown, makeFoldToggle, renderPercentCell, renderTimeAxisHeader,
+} from "./gantt-board.js";
 import {buildGanttLegend} from "./gantt-links.js";
 import {attachColResizer} from "./gantt-present.js";
 import {buildOffplanToolbar} from "./offplan-toolbar.js";
@@ -36,29 +38,6 @@ function groupSpan(projects) {
   return start ? {start, end} : null;
 }
 
-function makeFoldToggle(ui, {key, label, collapsed, onToggle}) {
-  const toggle = ui.button("", "gantt-group-toggle", onToggle);
-  toggle.dataset.group = key;
-  toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.setAttribute("aria-label", (collapsed ? uiText("Раскрыть ") : uiText("Свернуть ")) + label);
-  toggle.append(ui.node("span", "gantt-disclosure", collapsed ? "▸" : "▾"));
-  return toggle;
-}
-
-function appendSpanBand(ui, lane, period, startVal, endVal, value = null) {
-  const s = dayOf(startVal), e = dayOf(endVal);
-  if (s === null || e === null) return;
-  const visStart = Math.max(period.start, s), visEnd = Math.min(period.start + period.size, e + 1);
-  lane.title = uiText("Диапазон известных дат работ · ") + dateRangeText(startVal, endVal);
-  if (visEnd > visStart) {
-    lane.append(renderProgressBand(
-      ui, period, "gantt-tree-span",
-      (visStart - period.start) / period.size, (visEnd - period.start) / period.size,
-      startVal, endVal, value,
-    ));
-  }
-}
-
 function attachRowInteractions(tr, key, {onSelect, onHover}) {
   tr.addEventListener("click", event => {
     if (!event.target.closest("button")) onSelect?.(key, null, false);
@@ -66,28 +45,6 @@ function attachRowInteractions(tr, key, {onSelect, onHover}) {
   if (!onHover) return;
   tr.addEventListener("mouseenter", () => onHover(key));
   tr.addEventListener("focusin", () => onHover(key));
-}
-
-function renderPercentCell(ui, tr, value, {estimated = false, context = "", onEdit = null, taskId = null, taskTitle = ""} = {}) {
-  const cell = tr.insertCell();
-  cell.className = "gantt-percent";
-  const known = progressValue(value) !== null;
-  const text = known ? (estimated ? "≈" : "") + progressText(value) : "—";
-  const descriptor = known
-    ? (estimated ? uiText("Оценка готовности") : uiText("Готовность")) + " " + progressText(value)
-    : uiText("Готовность не записана");
-  cell.title = descriptor + (context ? " · " + context : "");
-  if (onEdit && taskId) {
-    const edit = ui.button(known ? text : uiText("Указать"), "gantt-percent-edit", event => onEdit(event.currentTarget));
-    edit.dataset.readinessTask = taskId;
-    edit.title = cell.title + uiText(" · изменить");
-    edit.setAttribute("aria-label", uiText("Изменить готовность · ") + taskTitle + " · " + descriptor);
-    cell.append(edit);
-  } else {
-    cell.textContent = text;
-    cell.setAttribute("aria-label", cell.title);
-  }
-  return cell;
 }
 
 function renderTaskRow(ctx, tbody, task, depth) {
@@ -332,22 +289,18 @@ function renderStandaloneGroup(ctx, tbody) {
 }
 
 function handleOffplanKeydown(ctx, body, event) {
-  const current = event.target.closest?.("[data-selection]");
-  if (!current) return;
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-    const controls = [...body.querySelectorAll("[data-selection]")];
-    const next = controls[controls.indexOf(current) + (event.key === "ArrowDown" ? 1 : -1)];
-    event.preventDefault();
-    if (next) { next.focus(); ctx.onSelect?.(next.dataset.selection, null, true); }
-  } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    const toggle = current.closest?.("tr")?.querySelector?.(".gantt-group-toggle");
-    if (!toggle) return;
-    const expanded = toggle.getAttribute("aria-expanded") === "true";
-    if ((event.key === "ArrowLeft" && expanded) || (event.key === "ArrowRight" && !expanded)) {
-      event.preventDefault();
-      toggle.click();
-    }
-  }
+  handleTimelineKeydown(body, event, {
+    onSelect: sel => ctx.onSelect?.(sel, null, true),
+    onToggle(current, ev) {
+      const toggle = current.closest?.("tr")?.querySelector?.(".gantt-group-toggle");
+      if (!toggle) return;
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      if ((ev.key === "ArrowLeft" && expanded) || (ev.key === "ArrowRight" && !expanded)) {
+        ev.preventDefault();
+        toggle.click();
+      }
+    },
+  });
 }
 
 export function renderOffplanTimeline(ctx, host) {

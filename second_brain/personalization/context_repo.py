@@ -6,16 +6,27 @@ from collections import Counter
 from dataclasses import dataclass, field
 import os
 from pathlib import Path, PurePath
-import re
 import stat
 from typing import Any, Callable, Mapping
-import unicodedata
-import uuid
 
 from ..core import storage
 from .context_cards import inspect_context_card, parse_context_card
-from .context_model import RECORD_KINDS, UUIDV4_LOWER_RE, context_digest, context_now_utc, parse_strict_utc, record_revision, registry_revision
+from .context_model import RECORD_KINDS, context_digest, context_now_utc, parse_strict_utc, record_revision, registry_revision
 from .context_schemas import default_context_control as default_context_control, parse_json_bytes, serialize_context_json as serialize_context_json, validate_control_dict, validate_state_item
+from .repo_fs import (
+    IGNORED_NAMES as IGNORED_NAMES,
+    VERSION_FILE_RE as VERSION_FILE_RE,
+    ContextUnreadableError as ContextUnreadableError,
+    check_safe_dir_entry as check_safe_dir_entry,
+    check_scandir_file as check_scandir_file,
+    lstat_optional as lstat_optional,
+    prepare_sealed_publish,
+    read_bytes_fast as read_bytes_fast,
+    record_unique_name as record_unique_name,
+    safe_inside_vault as safe_inside_vault,
+    walk_flat_dir as walk_flat_dir,
+    walk_versions_metadata as walk_versions_metadata,
+)
 
 CONTEXT_WORKFLOW_DIR = "Settings/Workflows/Context"
 SKILLS_DIR = "Settings/Workflows/Context/Skills"
@@ -25,9 +36,6 @@ PROPOSALS_DIR = "Settings/Workflows/Context/Proposals"
 CONTEXT_STATE_DIR = "Settings/State/preferences/context"
 CONTEXT_CONTROL_PATH = "Settings/State/preferences/context/control.json"
 CARD_FOLDERS = {"context_skill": SKILLS_DIR, "context_binding": BINDINGS_DIR, "context_proposal": PROPOSALS_DIR}
-VERSION_FILE_RE = re.compile(r"^[1-9][0-9]*\.md$")
-IGNORED_NAMES = frozenset({".DS_Store"})
-_ORIG_PATH_ITERDIR = Path.iterdir
 
 ScopeChecker = Callable[[Mapping[str, Any]], "str | Mapping[str, Any]"]
 
@@ -50,10 +58,6 @@ def card_path_for(root: Path, kind: str, record_id: str) -> Path: return root / 
 
 def _record_snapshot_hashes(item: Mapping[str, Any]) -> list[Any]:
     return [[e["version"], e.get("digest"), bool(e.get("unavailable", False))] for e in item.get("versions", [])]
-
-
-class ContextUnreadableError(ValueError):
-    """Damaged directory/symlink/non-directory structure that also makes context unreadable."""
 
 
 @dataclass
@@ -117,27 +121,10 @@ class ContextBook:
 
     def prepare_publish(self) -> tuple[list[tuple[Path, bytes | None, bytes | None]], list[Path]]:
         """Prepare atomic publish_transaction updates and post-commit cleanup directories."""
-        if self.fatal:
-            raise ValueError("damaged")
-        ctrl_path = storage.inside_vault(self.root, CONTEXT_CONTROL_PATH)
-        if not self.changes:
-            return [], []
-        ctrl = {k: v for k, v in self.control.items() if k != "seal"}
-        new_gen = str(uuid.uuid4())
-        ctrl["generation"] = new_gen
-        ctrl["seal"] = context_digest(ctrl)
-        self.control["generation"] = new_gen
-        self.control["seal"] = ctrl["seal"]
-        staged = dict(self.changes)
-        staged[ctrl_path] = serialize_context_json(ctrl)
-
-        updates: list[tuple[Path, bytes | None, bytes | None]] = []
-        for path, after in staged.items():
-            safe = storage.inside_vault(self.root, path.relative_to(self.root))
-            before = self.raw.get(path)
-            if before != after:
-                updates.append((safe, before, after))
-        return updates, sorted(self.cleanup_dirs)
+        updates = prepare_sealed_publish(
+            self.root, self.control, CONTEXT_CONTROL_PATH, self.changes, self.raw, fatal=self.fatal,
+        )
+        return updates, (sorted(self.cleanup_dirs) if updates else [])
 
     def publish(self) -> None:
         """Commit staged changes via storage.publish_transaction and remove empty deleted version dirs post-commit."""
@@ -147,136 +134,6 @@ class ContextBook:
         for directory in cleanup_dirs:
             if directory.exists() and not directory.is_symlink() and directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()
-
-
-def record_unique_name(name: str, seen: set[str]) -> None:
-    folded = name if (name.isascii() and name.islower()) else unicodedata.normalize("NFC", name).casefold()
-    if folded in seen:
-        raise ValueError("damaged")
-    seen.add(folded)
-
-
-def read_bytes_fast(path: Path, versions: storage.PreviousVersions) -> bytes:
-    if not versions:
-        with open(path, "rb") as stream:
-            return stream.read()
-    return storage.read_version(path, versions)
-
-
-def lstat_optional(path: Path) -> os.stat_result | None:
-    try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-
-
-def safe_inside_vault(root: Path, relative: str) -> Path:
-    cur = root
-    for part in Path(relative).parts:
-        cur = cur / part
-        info = lstat_optional(cur)
-        if info is not None and stat.S_ISLNK(info.st_mode):
-            raise ContextUnreadableError("damaged")
-    return storage.inside_vault(root, relative)
-
-
-def check_safe_dir_entry(entry: Path) -> bool:
-    info = entry.lstat()
-    if stat.S_ISLNK(info.st_mode):
-        raise ContextUnreadableError("damaged")
-    if stat.S_ISDIR(info.st_mode):
-        return True
-    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-        return False
-    if stat.S_ISREG(info.st_mode):
-        raise ValueError("damaged")
-    raise ContextUnreadableError("damaged")
-
-
-def check_scandir_file(entry: os.DirEntry[str]) -> None:
-    if entry.is_symlink():
-        raise ContextUnreadableError("damaged")
-    if not entry.is_file(follow_symlinks=False):
-        raise ValueError("damaged") if entry.is_dir(follow_symlinks=False) else ContextUnreadableError("damaged")
-    if entry.stat(follow_symlinks=False).st_nlink != 1:
-        raise ValueError("damaged")
-
-
-def _validate_flat_name(
-    name: str, expected_suffix: str, suf_len: int, require_uuid_stem: bool, allow_control: bool, seen_folded: set[str],
-) -> bool:
-    record_unique_name(name, seen_folded)
-    if name in IGNORED_NAMES:
-        return False
-    if name.startswith(".") or not name.endswith(expected_suffix):
-        raise ValueError("damaged")
-    if not (allow_control and name == "control.json") and require_uuid_stem and UUIDV4_LOWER_RE.fullmatch(name[:-suf_len]) is None:
-        raise ValueError("damaged")
-    return True
-
-
-def walk_flat_dir(
-    folder: Path, versions: storage.PreviousVersions, *, expected_suffix: str, require_uuid_stem: bool, allow_control: bool = False,
-) -> list[Path]:
-    disk_files: list[Path] = []
-    if lstat_optional(folder) is not None:
-        if not check_safe_dir_entry(folder):
-            raise ContextUnreadableError("damaged")
-        seen_folded: set[str] = set()
-        suf_len = len(expected_suffix)
-        if Path.iterdir is _ORIG_PATH_ITERDIR:
-            with os.scandir(folder) as stream:
-                for entry in stream:
-                    check_scandir_file(entry)
-                    if _validate_flat_name(entry.name, expected_suffix, suf_len, require_uuid_stem, allow_control, seen_folded):
-                        disk_files.append(folder / entry.name)
-        else:
-            for p in folder.iterdir():
-                if check_safe_dir_entry(p):
-                    raise ValueError("damaged")
-                if _validate_flat_name(p.name, expected_suffix, suf_len, require_uuid_stem, allow_control, seen_folded):
-                    disk_files.append(p)
-    return disk_files if not versions else list(storage.visible_paths(disk_files, versions, (folder,)))
-
-
-def walk_versions_metadata(versions_root: Path, versions: storage.PreviousVersions) -> set[Path]:
-    found_files: list[Path] = []
-    if lstat_optional(versions_root) is not None:
-        if not check_safe_dir_entry(versions_root):
-            raise ContextUnreadableError("damaged")
-        seen_dirs: set[str] = set()
-        with os.scandir(versions_root) as top_stream:
-            for entry in top_stream:
-                if entry.is_symlink():
-                    raise ContextUnreadableError("damaged")
-                if not entry.is_dir(follow_symlinks=False):
-                    if entry.name in IGNORED_NAMES and entry.is_file(follow_symlinks=False):
-                        if entry.stat(follow_symlinks=False).st_nlink != 1:
-                            raise ValueError("damaged")
-                        continue
-                    raise ValueError("damaged") if entry.is_file(follow_symlinks=False) else ContextUnreadableError("damaged")
-                if UUIDV4_LOWER_RE.fullmatch(entry.name) is None or entry.name in seen_dirs:
-                    raise ValueError("damaged")
-                seen_dirs.add(entry.name)
-                seen_files: set[str] = set()
-                entry_dir = versions_root / entry.name
-                with os.scandir(entry.path) as ver_stream:
-                    for ver_entry in ver_stream:
-                        check_scandir_file(ver_entry)
-                        if ver_entry.name in IGNORED_NAMES:
-                            continue
-                        if VERSION_FILE_RE.fullmatch(ver_entry.name) is None or ver_entry.name in seen_files:
-                            raise ValueError("damaged")
-                        seen_files.add(ver_entry.name)
-                        found_files.append(entry_dir / ver_entry.name)
-    if not versions:
-        return set(found_files)
-    visible: set[Path] = set()
-    for vp in storage.visible_paths(found_files, versions, (versions_root,)):
-        if vp.parent.parent != versions_root or UUIDV4_LOWER_RE.fullmatch(vp.parent.name) is None or VERSION_FILE_RE.fullmatch(vp.name) is None:
-            raise ValueError("damaged")
-        visible.add(vp)
-    return visible
 
 
 def _walk_versions_dir(versions_root: Path, versions: storage.PreviousVersions) -> dict[Path, bytes]:

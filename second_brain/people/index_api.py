@@ -11,6 +11,11 @@ from .contracts import IndexOrgMeta
 from .people import MANAGER_HEADING, People, person_placement, read_person_manager
 
 
+_PARENT_LABEL = team_links.PARENT_HEADING.removeprefix("## ")
+_LEADS_LABEL = team_links.LEADS_HEADING.removeprefix("## ")
+_ROSTER_LABEL = team_links.ROSTER_HEADING.removeprefix("## ")
+
+
 def link_dependents(
     root: Path,
     changed: Iterable[tuple[str, str | None, str | None]],
@@ -75,13 +80,13 @@ def index_record(
                     summary_lines.append((base + idx, body_lines[idx].strip()))
         link_lines = []
         if parent_id is not None and parent_idx is not None and parent_idx >= 0:
-            link_lines.append(("Подчинение", base + parent_idx))
+            link_lines.append((_PARENT_LABEL, base + parent_idx))
         for _, idx in leads.values():
             if idx >= 0:
-                link_lines.append(("Руководитель", base + idx))
+                link_lines.append((_LEADS_LABEL, base + idx))
         for _, idx in members.values():
             if idx >= 0:
-                link_lines.append(("Участники", base + idx))
+                link_lines.append((_ROSTER_LABEL, base + idx))
         team_rec["raw"] = raw_bytes.decode("utf-8")
         team: dict[str, Any] = dict(team_rec)
         org_meta: IndexOrgMeta = {

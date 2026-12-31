@@ -1,5 +1,5 @@
 import {icon} from "../shared/icons.js";
-import {english, uiText} from "../shared/i18n.js";
+import {guideURL, uiText} from "../shared/i18n.js";
 import {
   MAP_PAGE_SIZE,
   pathWith,
@@ -34,7 +34,7 @@ export async function mountRelationMap(view, ui) {
   const panel = node("div", "work-panel rm-panel");
   const warnings = node("aside", "rm-warnings");
   warnings.hidden = true;
-  const helpHref = english ? "/guide?page=guide&lang=en#relationship-map" : "/guide?page=guide&lang=ru#карта-связей";
+  const helpHref = guideURL("relationship-map", "карта-связей");
   const help = link(uiText("О разделе"), helpHref, "text-link activity-help-link");
   help.prepend(icon("help", 16));
   const header = pageHead("", uiText("Карта связей"), help);

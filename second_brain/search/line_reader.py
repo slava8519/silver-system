@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import os
-import stat
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from ..core import archive_reader, storage
+from ..core import archive_reader, evidence, storage
 from ..core.types import TASK_SCALARS
 from ..planning.api import redact_task
 from ..project_records.api import redact_card
@@ -64,35 +62,38 @@ def validate_read_path(path: Any) -> tuple[str, str]:
 
 
 def _read_regular_text(target: Path, relative_posix: str) -> tuple[str, bytes]:
-    if not target.exists() and not target.is_symlink():
-        raise FileNotFoundError(f"Файл не найден: {relative_posix}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError as error:
-        if target.is_symlink():
-            raise ValueError("Путь к фрагменту содержит символическую ссылку.") from error
-        if not target.exists():
-            raise FileNotFoundError(f"Файл не найден: {relative_posix}") from error
-        raise ValueError(f"Не удалось открыть файл: {relative_posix}") from error
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"Ожидался обычный файл: {relative_posix}")
-        if info.st_size > MAX_READ_BYTES:
-            raise ValueError("Файл слишком большой для построчного чтения.")
-        data = stream.read(MAX_READ_BYTES + 1)
-    if len(data) > MAX_READ_BYTES:
-        raise ValueError("Файл слишком большой для построчного чтения.")
-    if b"\x00" in data:
-        raise ValueError("Двоичный файл нельзя читать построчно.")
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise ValueError("Файл не является корректным текстом UTF-8.") from error
-    if "\0" in text:
-        raise ValueError("Двоичный файл нельзя читать построчно.")
-    return text, data
+    return evidence.read_regular_utf8_file(
+        target,
+        max_bytes=MAX_READ_BYTES,
+        symlink_error="Путь к фрагменту содержит символическую ссылку.",
+        not_found_error=f"Файл не найден: {relative_posix}",
+        open_error=f"Не удалось открыть файл: {relative_posix}",
+        non_regular_error=f"Ожидался обычный файл: {relative_posix}",
+        too_large_error="Файл слишком большой для построчного чтения.",
+        binary_error="Двоичный файл нельзя читать построчно.",
+        encoding_error="Файл не является корректным текстом UTF-8.",
+    )
+
+
+def read_shared_person_line(
+    root: Path,
+    relative: PurePosixPath | Path,
+    start: int,
+    end: int,
+    *,
+    check_people: bool = True,
+) -> str:
+    """Resolve one confirmed shared line from People/ or Settings/Owner.md via the People facade."""
+    from ..people.api import People, Teams
+    link = Teams(root).link_fragment(relative, start, end)
+    if link is not None:
+        return str(link)
+    if check_people and start == end and start > 0:
+        rel_posix = relative.as_posix()
+        for fact in People(root).shared_facts(skipped=lambda _: None):
+            if rel_posix == fact["path"] and start == fact["cardLine"]:
+                return str(fact["text"])
+    raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
 
 
 def document_text(
@@ -139,18 +140,15 @@ def read_lines(root: Path, path: str, start: int, end: int, *, numbered: bool = 
             raise ValueError("Для карточки человека или профиля владельца укажите одну строку (start == end).")
         if not target.is_file() or target.stat().st_size > MAX_READ_BYTES:
             raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
-        from ..people.api import Teams
-        link = Teams(resolved_root).link_fragment(PurePosixPath(relative_posix), start, end)
-        if link is not None:
-            rendered = f"{start}: {link}" if numbered else link
-            return {"path": relative_posix, "start": start, "end": start, "text": rendered}
-        if category == "people":
-            from ..people.api import People
-            for fact in People(resolved_root).shared_facts(skipped=lambda _: None):
-                if relative_posix == fact["path"] and start == fact["cardLine"]:
-                    rendered = f"{start}: {fact['text']}" if numbered else fact["text"]
-                    return {"path": relative_posix, "start": start, "end": start, "text": rendered}
-        raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
+        shared = read_shared_person_line(
+            resolved_root,
+            PurePosixPath(relative_posix),
+            start,
+            end,
+            check_people=(category == "people"),
+        )
+        rendered = f"{start}: {shared}" if numbered else shared
+        return {"path": relative_posix, "start": start, "end": start, "text": rendered}
     original = relative_posix.startswith(("Inbox/", "Sources/Originals/", "Sources/Extracted/"))
     with storage.vault_lock(resolved_root, write=False):
         if original:

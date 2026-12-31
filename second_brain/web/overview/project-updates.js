@@ -3,7 +3,7 @@ import {isConflictError} from "../shared/conflict.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
 import {dateText} from "../gantt/gantt-axis.js";
-import {recordDocument} from "../shared/record-document.js";
+import {recordDocument, renderSourceCitation} from "../shared/record-document.js";
 import {updateByline, updateDocument} from "../shared/update-document.js";
 
 // Each mounted workspace has its own vault-bound API. A desk can be
@@ -169,25 +169,19 @@ function appendSources({node, link}, parent, entry) {
   if (!entry.sources?.length) return;
   const sources = node("div", "project-sources");
   for (const source of entry.sources) {
-    const evidence = node("details", "project-source");
-    const title = source.path.split("/").pop();
     const archived = source.path.startsWith("Sources/Originals/");
-    const label = archived ? uiText("Оригинал") : title.replace(/\.md$/i, "");
-    const summary = node("summary", "", label + uiText(" · строка ") + source.line);
-    summary.title = source.path;
-    evidence.append(summary);
-    if (source.quote) evidence.append(node("blockquote", "", source.quote));
-    if (source.sectionState === "legacy") evidence.append(node("small", "", uiText("Строка совпала. Исходный раздел в прежней ссылке не записан.")));
+    const body = [];
+    if (source.sectionState === "legacy") body.push(node("small", "", uiText("Строка совпала. Исходный раздел в прежней ссылке не записан.")));
     if (source.available === false) {
-      evidence.append(node("small", "", uiText("Источник изменился или недоступен.")));
+      body.push(node("small", "", uiText("Источник изменился или недоступен.")));
       if (source.reviewRecordId) {
-        evidence.append(link(uiText("Открыть карточку для сверки"), "#record/" + encodeURIComponent(source.reviewRecordId) + "?view=full", "text-link"),
+        body.push(link(uiText("Открыть карточку для сверки"), "#record/" + encodeURIComponent(source.reviewRecordId) + "?view=full", "text-link"),
           node("small", "", uiText("После сверки укажите в Codex путь, строку и цитату. Если у записи несколько оснований, попросите сохранить остальные.")));
       }
     } else if (/^\/(?:original|source)\//.test(source.href || "")) {
-      evidence.append(link(archived ? uiText("Открыть полный оригинал") : uiText("Открыть источник"), source.href, "text-link"));
+      body.push(link(archived ? uiText("Открыть полный оригинал") : uiText("Открыть источник"), source.href, "text-link"));
     }
-    sources.append(evidence);
+    sources.append(renderSourceCitation({node}, source, {detailsClass: "project-source", body}));
   }
   parent.append(sources);
 }

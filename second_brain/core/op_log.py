@@ -402,23 +402,34 @@ def check_request(
         }
 
 
-def _row_to_op(row: Sequence[Any]) -> dict[str, Any]:
-    return {
-        "opId": str(row[0]), "seq": int(row[1]), "schemaVersion": int(row[2]), "binding": str(row[3]),
-        "status": str(row[4]), "nonce": str(row[5]), "command": str(row[6]), "interface": str(row[7]),
-        "actor": str(row[8]), "ownerConfirmed": bool(row[9]), "targetKind": str(row[10]),
-        "targetId": str(row[11]), "summary": json.loads(str(row[12])), "private": bool(row[13]),
-        "draftId": row[14], "generation": row[15], "undoesOpId": row[16], "resolution": row[17],
-        "resolutionIncidentId": row[18], "resolutionNote": json.loads(str(row[19])) if row[19] is not None else None,
-        "createdAt": str(row[20]), "committedAt": row[21],
-    }
-
-
-_OP_SELECT = (
-    "SELECT op_id, seq, schema_version, binding, status, nonce, command, interface, actor,"
-    " owner_confirmed, target_kind, target_id, summary_json, private, draft_id,"
-    " generation, undoes_op_id, resolution, resolution_incident_id, resolution_note_json, created_at, committed_at FROM operations"
-)
+def read_recovery_snapshot(vault_root: Path | str, *, state_home: Path | str | None = None) -> dict[str, Any]:
+    """Read pending/incomplete operations and committed operations by nonce for crash recovery."""
+    root = Path(vault_root)
+    empty: dict[str, Any] = {"exists": False, "binding": None, "bindingMismatch": False, "dbError": None, "ops": [], "committedByNonce": {}}
+    try:
+        binding, _, _ = compute_directory_binding(root)
+        db_path = resolve_op_log_db_path(root, state_home=state_home)
+    except OpLogError as error:
+        return {**empty, "dbError": str(error)}
+    if not os.path.lexists(db_path):
+        return {**empty, "binding": binding}
+    try:
+        conn = connect_op_log(db_path, readonly=True, expected_binding=binding, allow_binding_mismatch=True)
+    except (OpLogError, sqlite3.Error, OSError) as error:
+        return {**empty, "exists": True, "binding": binding, "dbError": str(error)}
+    try:
+        mismatch = op_log_db.is_binding_mismatch(conn, binding)
+        pending_rows = conn.execute(f"{op_log_db.OP_SELECT} WHERE status IN ('PREPARED','INCOMPLETE') ORDER BY seq ASC").fetchall()
+        committed_rows = conn.execute(f"{op_log_db.OP_SELECT} WHERE status = 'COMMITTED' ORDER BY seq ASC").fetchall()
+        return {
+            "exists": True, "binding": binding, "bindingMismatch": mismatch, "dbError": None,
+            "ops": [op_log_db.hydrate_op(conn, r) for r in pending_rows],
+            "committedByNonce": {str(r[5]): op_log_db.hydrate_op(conn, r) for r in committed_rows},
+        }
+    except (sqlite3.Error, ValueError, TypeError) as error:
+        return {**empty, "exists": True, "binding": binding, "dbError": str(error)}
+    finally:
+        conn.close()
 
 
 def list_operations(
@@ -426,19 +437,21 @@ def list_operations(
     status: str | None = None, visibility_policy: VisibilityPolicy | None = None,
     include_personal: bool = False, allow_binding_mismatch: bool = False,
 ) -> dict[str, Any]:
-    if type(limit) is not int or not (1 <= limit <= 100) or type(offset) is not int or offset < 0:
-        raise ValueError("Параметры limit (1..100) и offset (>=0) должны быть целыми числами.")
+    op_log_db.validate_page_bounds(limit, offset)
     if status is not None and status not in OP_STATUSES:
         raise ValueError(f"Некорректный статус операции: {status}")
     with op_log_db.read_db(vault_root, state_home=state_home, allow_binding_mismatch=allow_binding_mismatch) as (conn, binding, _):
         if conn is None:
-            return {"items": [], "total": 0, "truncated": False, "limit": limit, "offset": offset, "bindingMismatch": False}
-        meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
+            return op_log_db.empty_page(limit, offset)
         where, params = ("WHERE status = ?", (status,)) if status is not None else ("", ())
-        total = int(conn.execute(f"SELECT COUNT(*) FROM operations {where}", params).fetchone()[0])
-        rows = conn.execute(f"{_OP_SELECT} {where} ORDER BY seq DESC LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
-        items = [visibility_policy.redact_operation(_row_to_op(r), include_personal=include_personal) if visibility_policy else _row_to_op(r) for r in rows]
-        return {"items": items, "total": total, "truncated": offset + len(items) < total, "limit": limit, "offset": offset, "bindingMismatch": meta.get("directory_binding") != binding}
+        mapper = (
+            (lambda r: visibility_policy.redact_operation(op_log_db.row_to_op(r), include_personal=include_personal))
+            if visibility_policy else op_log_db.row_to_op
+        )
+        return op_log_db.paginated_query(
+            conn, binding, table="operations", columns=op_log_db.OP_COLS, order_by="seq DESC",
+            where=where, params=params, limit=limit, offset=offset, row_mapper=mapper,
+        )
 
 
 def get_operation(
@@ -449,20 +462,10 @@ def get_operation(
     with op_log_db.read_db(vault_root, state_home=state_home, allow_binding_mismatch=allow_binding_mismatch) as (conn, _, _):
         if conn is None:
             return None
-        row = conn.execute(f"{_OP_SELECT} WHERE op_id = ?", (op_id,)).fetchone()
+        row = conn.execute(f"{op_log_db.OP_SELECT} WHERE op_id = ?", (op_id,)).fetchone()
         if row is None:
             return None
-        op = _row_to_op(row)
-        if include_entries:
-            op["entries"] = [
-                {"seq": int(r[0]), "relPath": str(r[1]), "recordKind": r[2], "recordId": r[3], "action": str(r[4]), "beforeSha": r[5], "afterSha": r[6], "pairedPath": r[7], "private": bool(r[8])}
-                for r in conn.execute("SELECT seq,rel_path,record_kind,record_id,action,before_sha,after_sha,paired_path,private FROM entries WHERE op_id=? ORDER BY seq ASC", (op_id,)).fetchall()
-            ]
-        if include_guards:
-            op["guards"] = [
-                {"guardType": str(r[0]), "targetKind": r[1], "targetId": r[2], "relPath": r[3], "expected": json.loads(str(r[4]))}
-                for r in conn.execute("SELECT guard_type,target_kind,target_id,rel_path,expected_json FROM guards WHERE op_id=? ORDER BY guard_id ASC", (op_id,)).fetchall()
-            ]
+        op = op_log_db.hydrate_op(conn, row, include_entries=include_entries, include_guards=include_guards)
         return visibility_policy.redact_operation(op, include_personal=include_personal) if visibility_policy else op
 
 
@@ -616,11 +619,7 @@ def apply_gc(
                     pending.pop(oid)
         conn.execute("DELETE FROM requests WHERE replay_until < ?", (now_str,))
         keep_shas = op_log_db.draft_protected_blob_shas(conn) | _kept_entry_blob_shas(conn)
-        all_shas = {str(r[0]) for r in conn.execute("SELECT sha256 FROM blobs").fetchall()}
-        dead_shas = sorted(all_shas - keep_shas)
-        for idx in range(0, len(dead_shas), 500):
-            batch = dead_shas[idx:idx + 500]
-            conn.execute(f"DELETE FROM blobs WHERE sha256 IN ({','.join('?' for _ in batch)})", tuple(batch))
+        op_log_db.gc_unreferenced_blobs(conn, keep_shas)
     if vacuum:
         conn = connect_op_log(db_path, readonly=False, expected_binding=binding)
         try:

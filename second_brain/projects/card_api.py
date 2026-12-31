@@ -14,6 +14,7 @@ from . import project_updates
 # Public API spelling and the corresponding user-editable YAML fields.
 FIELDS = {"title": "title", "aliases": "aliases", "direction": "direction",
           "status": "status", "due": "due", "projectStart": "project_start", "nextStep": "next_step"}
+PROJECT_STATE_KEYS: tuple[str, ...] = ("status", "projectStart", "due", "nextStep")
 
 
 class CardReader:

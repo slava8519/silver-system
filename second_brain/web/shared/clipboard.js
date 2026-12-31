@@ -1,6 +1,7 @@
 import {uiText} from "./i18n.js";
 import {button as domButton, labelled as domLabelled, node as domNode} from "./dom.js";
 import {showToast} from "./toast.js";
+import {editorDialogOpen, openEditorDialog} from "./editor-dialog.js";
 
 /**
  * Copy text via Clipboard API with hidden-textarea execCommand fallback.
@@ -144,4 +145,96 @@ export function copyControls(ui = {}, options = [], additionalActions = []) {
   actions.append(...additionalActions);
   group.append(actions, feedback, manual);
   return group;
+}
+
+/**
+ * @typedef {Object} PromptCopyDialog
+ * @property {HTMLTextAreaElement} preview
+ * @property {HTMLElement} status
+ * @property {HTMLButtonElement} copy
+ * @property {HTMLButtonElement} close
+ * @property {{close: () => void, requestClose: (after?: () => void) => void}} session
+ * @property {boolean} busy
+ * @property {string} copied
+ * @property {(value: string) => void} setText
+ */
+
+/**
+ * Open a compact dialog with a read-only prompt preview, a copy button and a
+ * close button. A failed clipboard write selects the preview for manual copying.
+ * `onInput` runs once before the dialog opens and again on every input event.
+ * @param {{
+ *   title: string, context?: string, trigger?: Element | null, content?: HTMLElement,
+ *   label?: string, text?: string, rows?: number, previewClass?: string, statusClass?: string,
+ *   copyLabel?: string, success?: string, manual?: string, toast?: boolean,
+ *   initialFocus?: (dialog: PromptCopyDialog) => HTMLElement | null,
+ *   isDirty?: (dialog: PromptCopyDialog) => boolean,
+ *   onInput?: (dialog: PromptCopyDialog) => void
+ * }} options
+ * @returns {PromptCopyDialog | null}
+ */
+export function openPromptCopyDialog({
+  title, context, trigger, content = domNode("div", "dialog-form"), label = uiText("Текст для ИИ-клиента"),
+  text = "", rows = 7, previewClass = "", statusClass = "muted", copyLabel = uiText("Скопировать для чата"),
+  success = uiText("Скопировано. Вставьте запрос в ИИ-клиент."), manual = uiText("Скопируйте выделенный текст."),
+  toast = false, initialFocus = null, isDirty = null, onInput = null,
+}) {
+  if (editorDialogOpen()) return null;
+  const preview = domNode("textarea", previewClass);
+  preview.readOnly = true;
+  preview.rows = rows;
+  preview.value = text;
+  const status = domNode("p", statusClass);
+  status.setAttribute("role", "status");
+  const state = {busy: false, copied: ""};
+  const copy = domButton(copyLabel, "button button-primary", async () => {
+    if (state.busy || copy.disabled) return;
+    const value = preview.value;
+    state.busy = copy.disabled = true;
+    try {
+      const {ok} = await copyText(value, {focusTarget: copy});
+      if (preview.value !== value) return;
+      if (ok) {
+        state.copied = value;
+        status.textContent = success;
+        if (toast) showToast(success, {kind: "ok", doc: content.ownerDocument || globalThis.document});
+      } else {
+        preview.focus();
+        preview.select();
+        status.textContent = manual;
+      }
+    } finally {
+      state.busy = false;
+      copy.disabled = !preview.value;
+    }
+  });
+  const close = domButton(uiText("Закрыть"), "button button-secondary", () => dialog.session.requestClose());
+  const actions = domNode("div", "work-tools");
+  actions.append(copy, close);
+  content.append(domLabelled(label, preview), actions, status);
+  /** @type {PromptCopyDialog} */
+  const dialog = {
+    preview, status, copy, close, session: null,
+    get busy() { return state.busy; },
+    get copied() { return state.copied; },
+    setText(value) {
+      preview.value = value;
+      copy.disabled = state.busy || !value;
+    },
+  };
+  dialog.setText(preview.value);
+  if (onInput) {
+    const run = () => onInput(dialog);
+    content.addEventListener("input", run);
+    run();
+  }
+  const initial = preview.value;
+  dialog.session = openEditorDialog({
+    title, context, content, trigger, size: "compact",
+    initialFocus: (initialFocus && initialFocus(dialog)) || preview,
+    isBusy: () => state.busy,
+    isDirty: isDirty ? () => isDirty(dialog)
+      : () => Boolean(preview.value && preview.value !== initial && preview.value !== state.copied),
+  });
+  return dialog;
 }

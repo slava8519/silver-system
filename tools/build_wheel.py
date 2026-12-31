@@ -100,7 +100,8 @@ def inspect_wheel(wheel_path: Path) -> dict[str, Any]:
         }
 
 
-def _run_wheel_build(staged_src: Path, tmp_dist: Path) -> Path:
+def run_wheel_build(staged_src: Path, tmp_dist: Path) -> Path:
+    """Build a wheel from an already-staged source tree using `uv` or offline `pip wheel`."""
     uv = find_uv()
     if uv:
         subprocess.run(
@@ -127,7 +128,7 @@ def build_clean_wheel(
         staged = stage_clean_source(src_root, tmp / "src")
         tmp_dist = tmp / "dist"
         tmp_dist.mkdir(parents=True, exist_ok=True)
-        built = _run_wheel_build(staged, tmp_dist)
+        built = run_wheel_build(staged, tmp_dist)
         report = inspect_wheel(built)
         target_dir.mkdir(parents=True, exist_ok=True)
         dest = target_dir / built.name

@@ -2,10 +2,10 @@ import {uiText} from "../shared/i18n.js";
 import {isConflictError, renderConflictAction} from "../shared/conflict.js";
 import {documentForm} from "../shared/document-form.js";
 import {markdownEditor} from "../shared/markdown-editor.js";
-import {cardLinks, mountTargetContextSkills} from "../gantt/gantt-detail.js";
+import {mountTargetContextSkills} from "../personalization/context-card.js";
 import {copyControls, reportPlainText} from "../shared/report-document.js";
 import {sourceList} from "./report-forms.js";
-import {editionBadge, issueStatusNames, period, route} from "./reports-catalog.js";
+import {cardLinks, editionBadge, issueStatusNames, period, route} from "./reports-catalog.js";
 
 const primary = "button button-primary", secondary = "button button-secondary";
 

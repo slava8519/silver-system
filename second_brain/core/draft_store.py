@@ -281,14 +281,12 @@ def list_drafts(
     vault_root: Path | str, *, status: str | None = None, kind: str | None = None,
     limit: int = 20, offset: int = 0, state_home: Path | str | None = None, allow_binding_mismatch: bool = False,
 ) -> dict[str, Any]:
-    if type(limit) is not int or not (1 <= limit <= 100) or type(offset) is not int or offset < 0:
-        raise ValueError("Параметры limit (1..100) и offset (>=0) должны быть целыми числами.")
+    op_log_db.validate_page_bounds(limit, offset)
     if status is not None and status not in DRAFT_STATUSES:
         raise ValueError(f"Некорректный статус черновика: {status}")
     with op_log_db.read_db(vault_root, state_home=state_home, allow_binding_mismatch=allow_binding_mismatch) as (conn, binding, _):
         if conn is None or not _draft_tables_present(conn):
-            return {"items": [], "total": 0, "truncated": False, "limit": limit, "offset": offset, "bindingMismatch": False}
-        meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
+            return op_log_db.empty_page(limit, offset)
         clauses: list[str] = []
         params: list[Any] = []
         if status is not None:
@@ -298,16 +296,10 @@ def list_drafts(
             clauses.append("kind = ?")
             params.append(kind)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        total = int(conn.execute(f"SELECT COUNT(*) FROM drafts {where}", tuple(params)).fetchone()[0])
-        rows = conn.execute(
-            f"SELECT {_DRAFT_COLS} FROM drafts {where} ORDER BY updated_at DESC, draft_id ASC LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        ).fetchall()
-        items = [_row_to_draft(r) for r in rows]
-        return {
-            "items": items, "total": total, "truncated": offset + len(items) < total,
-            "limit": limit, "offset": offset, "bindingMismatch": meta.get("directory_binding") != binding,
-        }
+        return op_log_db.paginated_query(
+            conn, binding, table="drafts", columns=_DRAFT_COLS, order_by="updated_at DESC, draft_id ASC",
+            where=where, params=params, limit=limit, offset=offset, row_mapper=_row_to_draft,
+        )
 
 
 def read_blob(
@@ -529,10 +521,7 @@ def prune_drafts(
                     keep_shas.add(str(bsha))
                 if asha is not None:
                     keep_shas.add(str(asha))
-            dead = sorted({str(r[0]) for r in conn.execute("SELECT sha256 FROM blobs").fetchall()} - keep_shas)
-            for idx in range(0, len(dead), 500):
-                batch = dead[idx:idx + 500]
-                conn.execute(f"DELETE FROM blobs WHERE sha256 IN ({','.join('?' for _ in batch)})", tuple(batch))
+            op_log_db.gc_unreferenced_blobs(conn, keep_shas)
         plan["applied"] = True
         plan["prunedCount"] = len(candidates)
         return plan

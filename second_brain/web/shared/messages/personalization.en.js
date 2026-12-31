@@ -314,7 +314,7 @@ export const personalizationMessages = {
   "Это действие недоступно для текущего статуса термина.": "This action is unavailable for the current term status.",
   "Словарь изменился. Обновите ревизию, сохранив введённый текст.": "Glossary changed. Refresh the revision while keeping your draft.",
   "Предпросмотр устарел или уже использован. Проверьте изменение заново.": "Preview expired or was already used. Check the change again.",
-  "Такой алиас или термин уже используется в выбранной области.": "This alias or term is already used in the selected scope.",
+  "Такой алиас или термин уже используется в выбранной области.": "This alias or term is already in use in the selected scope.",
   "Термин с таким каноническим именем уже есть в выбранной области.": "A term with this canonical name already exists in the selected scope.",
   "Карточка термина была изменена вручную и требует сверки.": "The term card was edited manually and requires review.",
   "Связанное направление или проект в архиве. Сначала уточните область или архивируйте термин.": "The linked area or project is archived. Rebind its scope or archive the term first.",

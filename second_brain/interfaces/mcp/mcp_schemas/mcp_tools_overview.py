@@ -7,6 +7,7 @@ from typing import Any
 from ....personalization import api as personalization_api
 from ....search import api as search
 from ....vault import api as vault_api
+from ...projections import APPROVAL_MODES, DRAFT_STATUSES
 from .mcp_tools_common import WEB_VIEWS, compact_option
 from .mcp_tools_personalization import context_selection_properties
 
@@ -341,7 +342,7 @@ def tool_vault_inspect() -> dict[str, Any]:
                 "generation": {"type": "integer", "minimum": 0, "description": "Optional draft generation for draft_diff or draft_validate."},
                 "status": {
                     "type": "string",
-                    "enum": ["open", "validated", "conflicted", "committing", "committed", "discarded"],
+                    "enum": list(DRAFT_STATUSES),
                     "description": "Optional status filter for action='draft_list'.",
                 },
                 "kind": {"type": "string", "description": "Optional scenario kind filter for action='draft_list'."},
@@ -392,7 +393,7 @@ def tool_draft_manage() -> dict[str, Any]:
                 },
                 "scenario": {"type": "string", "description": "Draft scenario for action='create' (e.g. 'weekly-review')."},
                 "intent": {"type": "string", "description": "Short safe intent description for action='create'."},
-                "approval_mode": {"type": "string", "enum": ["owner_review", "interactive"]},
+                "approval_mode": {"type": "string", "enum": list(APPROVAL_MODES)},
                 "draft_id": {"type": "string", "description": "Draft ID."},
                 "id": {"type": "string", "description": "Alias for draft_id."},
                 "generation": {"type": "integer", "minimum": 0, "description": "Target draft generation."},

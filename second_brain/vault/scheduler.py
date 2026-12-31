@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
 
-from ..core import op_log_db, schedule_store, storage
+from ..core import api as core_api, op_log_db, primitives, schedule_store, storage
 from ..personalization import api as personalization_api
 from ..planning import api as planning_api
 from ..reports import api as reports_api
 from . import draft_tx, egress_policy, ops_recovery, vault_check
 
-SUPPORTED_JOBS = ("health-check", "weekly-review", "nightly-inbox")
+SUPPORTED_JOBS = core_api.VALID_JOBS
 
 
 def _zone(tz_name: str) -> ZoneInfo | timezone:
@@ -216,39 +216,64 @@ def _has_existing_original_or_processed(root: Path, digest: str) -> bool:
     )
 
 
-def _scan_inbox_candidates(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def scan_nightly_inbox_files(
+    root: Path,
+    *,
+    check_utf8: bool = False,
+    include_raw: bool = False,
+) -> list[dict[str, Any]]:
+    """Walk Inbox/ (excluding Inbox/Transcripts and dotfiles) and classify files for nightly-inbox & attention."""
     inbox_dir = storage.inside_vault(root, "Inbox")
-    if not inbox_dir.is_dir():
-        return [], []
-    candidates: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
+    if not inbox_dir.is_dir() or inbox_dir.is_symlink():
+        return []
+    found: list[dict[str, Any]] = []
     for parent_name, dirs, files in os.walk(inbox_dir):
         parent = Path(parent_name)
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not (parent / d).is_symlink()
-                         and (parent / d).relative_to(root).as_posix() != "Inbox/Transcripts")
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith(".") and not (parent / d).is_symlink()
+            and (parent / d).relative_to(root).as_posix() != "Inbox/Transcripts"
+        )
         for fname in sorted(files):
             if fname.startswith("."):
                 continue
             fpath = parent / fname
             rel = fpath.relative_to(root).as_posix()
             if fpath.is_symlink() or not fpath.is_file():
-                skipped.append({"path": rel, "reason": "unknown_visibility"})
+                found.append({"path": rel, "kind": "unknown_visibility", "sourceId": None, "hasArrival": False, "raw": None})
                 continue
             if fpath.suffix.lower() != ".md":
-                skipped.append({"path": rel, "reason": "unsupported_material"})
+                found.append({"path": rel, "kind": "unsupported_material", "sourceId": None, "hasArrival": False, "raw": None})
                 continue
             try:
                 raw = fpath.read_bytes()
-                if "\0" in raw.decode("utf-8-sig"):
+                if check_utf8 and "\0" in raw.decode("utf-8-sig"):
                     raise UnicodeDecodeError("utf-8", b"", 0, 1, "nul")
             except (OSError, UnicodeDecodeError):
-                skipped.append({"path": rel, "reason": "unsupported_material"})
-                continue
-            digest = hashlib.sha256(raw).hexdigest()
+                if check_utf8:
+                    found.append({"path": rel, "kind": "unsupported_material", "sourceId": None, "hasArrival": False, "raw": None})
+                    continue
+                raise
+            digest = primitives.sha256_bytes(raw)
+            has_arrival = (root / "Sources" / "Arrivals" / f"{digest}.md").is_file()
             if _has_existing_original_or_processed(root, digest):
-                skipped.append({"path": rel, "sourceId": digest, "reason": "duplicate_original"})
+                found.append({"path": rel, "kind": "duplicate_original", "sourceId": digest, "hasArrival": has_arrival, "raw": None})
             else:
-                candidates.append({"path": rel, "sourceId": digest, "raw": raw})
+                found.append({"path": rel, "kind": "candidate", "sourceId": digest, "hasArrival": has_arrival, "raw": raw if include_raw else None})
+    return found
+
+
+def _scan_inbox_candidates(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    candidates: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for entry in scan_nightly_inbox_files(root, check_utf8=True, include_raw=True):
+        kind = entry["kind"]
+        if kind == "candidate":
+            candidates.append({"path": entry["path"], "sourceId": entry["sourceId"], "raw": entry["raw"]})
+        elif entry["sourceId"] is not None:
+            skipped.append({"path": entry["path"], "sourceId": entry["sourceId"], "reason": kind})
+        else:
+            skipped.append({"path": entry["path"], "reason": kind})
     return candidates, skipped
 
 

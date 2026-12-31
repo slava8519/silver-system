@@ -1,7 +1,8 @@
 import {uiText} from "../shared/i18n.js";
 import {initiativeIndex} from "./gantt-initiatives.js";
 export {appendWorkCount, initiativeIndex, taskDueText} from "./gantt-initiatives.js";
-import {dayOf} from "./gantt-axis.js";
+import {dayOf, kindPrefix} from "./gantt-axis.js";
+export {kindPrefix};
 import {resolveKrKind} from "./kr-type-badge.js";
 
 const KR_BAND_RANK = {monthly_metric: 0, quarterly_metric: 1, deadline: 2};
@@ -43,11 +44,6 @@ function sortRowsByKrBand(plan, rows) {
     for (const g of groups) out.push(...g.block);
   }
   return out;
-}
-
-export function kindPrefix(kind, title) {
-  const head = ["КР", "KR"].includes(kind) ? /^(?:кр|ключевой результат|kr|key result)(?=$|[\s.·:—–№\d-])/iu : /^(?:цель|objective)(?=$|[\s.·:—–№\d-])/iu;
-  return kind && !head.test(title.trim()) ? kind : "";
 }
 
 // Open a full OKR plan at result level. A link to a task must still reveal

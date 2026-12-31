@@ -2,6 +2,7 @@ import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {actionDialog, openKrForm, resultLink, taskPicker} from "./gantt-okr-forms.js";
 export {openKrForm};
+export {krKindFilter} from "./gantt-layers.js";
 export {draftModeBadge, draftToggleControl, isDraftShowMode, quarterMonths, readDraftParam, withDraftParam} from "./draft-mode.js";
 
 export function planScopeLabel(exclusion) {

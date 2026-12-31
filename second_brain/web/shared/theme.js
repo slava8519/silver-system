@@ -45,7 +45,7 @@ export function applyTheme(mode, doc = globalThis.document, matchMedia = globalT
     root.dataset.resolvedTheme = dark ? "dark" : "light";
   }
   const meta = doc?.querySelector?.('meta[name="theme-color"]');
-  meta?.setAttribute?.("content", dark ? "#141916" : "#f8f8f3");
+  meta?.setAttribute?.("content", dark ? "#141916" : "#fdfdfc");
   return {mode: normalized, dark};
 }
 

@@ -9,6 +9,9 @@ from ...planning.api import filter_plan_scope, outline
 from . import mcp_budgets, mcp_compact, mcp_compact_metrics
 
 DEFAULT_PLAN_MAX_CHARS = 8800
+MIN_BUDGET_CHARS = mcp_budgets.MIN_BUDGET_CHARS
+MAX_BUDGET_CHARS = mcp_budgets.MAX_BUDGET_CHARS
+json_utf8_bytes = mcp_budgets.json_utf8_bytes
 clip_text = mcp_compact.clip_text
 compact_project_gantt = mcp_compact.compact_project_gantt
 
@@ -101,40 +104,15 @@ def budget_inbox_rules(
             **({"nextOffset": offset + len(shaped)} if base_truncated else {}),
         }
 
-    shell: dict[str, Any] = {
-        "items": [],
-        "total": len(shaped),
-        "totalMatching": total_matching,
-        "offset": offset,
-        "truncated": True,
-        "nextOffset": offset + len(shaped),
-        "budgetTruncated": True,
-    }
-    used = mcp_budgets.json_utf8_bytes(shell)
-    kept: list[dict[str, Any]] = []
-    budget_truncated = False
-    for idx, item in enumerate(shaped):
-        item_b = mcp_budgets.json_utf8_bytes(item) + (1 if idx > 0 else 0)
-        if kept and used + item_b > max_chars:
-            budget_truncated = True
-            break
-        kept.append(item)
-        used += item_b
-
-    truncated = base_truncated or budget_truncated or (offset + len(kept)) < total_matching
-    out: dict[str, Any] = {
-        "items": kept,
-        "total": len(kept),
-        "totalMatching": total_matching,
-        "offset": offset,
-        "truncated": truncated,
-    }
-    if truncated:
-        out["nextOffset"] = offset + len(kept)
-    if budget_truncated:
-        out["budgetTruncated"] = True
-    _require_fit(out, max_chars)
-    return out
+    return _fit_paged_items(
+        {},
+        shaped,
+        list_key="items",
+        total_matching=total_matching,
+        base_truncated=base_truncated,
+        offset=offset,
+        max_chars=max_chars,
+    )
 
 
 def _include_readiness(row: dict[str, Any], progress: object) -> None:
@@ -344,6 +322,56 @@ def budget_unpackaged_activity(
     return budget_columns(shaped, ("items", "openDesk"), offset=offset, limit=limit, max_chars=max_chars)
 
 
+def _fit_paged_items(
+    envelope: Mapping[str, Any],
+    rows: Sequence[Any],
+    *,
+    list_key: str,
+    total_matching: int,
+    base_truncated: bool,
+    offset: int,
+    max_chars: int,
+) -> dict[str, Any]:
+    """Pack as many complete rows as fit in `max_chars` UTF-8 bytes with exact pagination metadata."""
+    base_fields = {k: v for k, v in envelope.items() if k != list_key}
+    shell: dict[str, Any] = {
+        **base_fields,
+        list_key: [],
+        "total": len(rows),
+        "totalMatching": total_matching,
+        "offset": offset,
+        "truncated": True,
+        "nextOffset": offset + len(rows),
+        "budgetTruncated": True,
+    }
+    used = mcp_budgets.json_utf8_bytes(shell)
+    kept: list[Any] = []
+    budget_truncated = False
+    for idx, row in enumerate(rows):
+        row_bytes = mcp_budgets.json_utf8_bytes(row) + (1 if idx > 0 else 0)
+        if kept and used + row_bytes > max_chars:
+            budget_truncated = True
+            break
+        kept.append(row)
+        used += row_bytes
+
+    truncated = base_truncated or budget_truncated or (offset + len(kept)) < total_matching
+    out: dict[str, Any] = {
+        **base_fields,
+        list_key: kept,
+        "total": len(kept),
+        "totalMatching": total_matching,
+        "offset": offset,
+        "truncated": truncated,
+    }
+    if truncated:
+        out["nextOffset"] = offset + len(kept)
+    if budget_truncated:
+        out["budgetTruncated"] = True
+    _require_fit(out, max_chars)
+    return out
+
+
 def budget_paged_list(
     payload: Mapping[str, Any],
     *,
@@ -363,39 +391,15 @@ def budget_paged_list(
         return out
     orig_total = int(out.get("totalMatching") or out.get(list_key + "Total") or out.get("total") or len(rows))
     orig_truncated = bool(out.get("truncated"))
-
-    shell = {
-        **{k: v for k, v in out.items() if k != list_key},
-        list_key: [],
-        "totalMatching": orig_total,
-        "offset": offset,
-        "truncated": True,
-        "nextOffset": offset + len(rows),
-        "budgetTruncated": True,
-    }
-    used = mcp_budgets.json_utf8_bytes(shell)
-    kept: list[Any] = []
-    budget_truncated = False
-    for idx, row in enumerate(rows):
-        rb = mcp_budgets.json_utf8_bytes(row) + (1 if idx > 0 else 0)
-        if kept and used + rb > max_chars:
-            budget_truncated = True
-            break
-        kept.append(row)
-        used += rb
-
-    truncated = orig_truncated or budget_truncated or (offset + len(kept)) < orig_total
-    out[list_key] = kept
-    out["total"] = len(kept)
-    out["totalMatching"] = orig_total
-    out["offset"] = offset
-    out["truncated"] = truncated
-    if truncated:
-        out["nextOffset"] = offset + len(kept)
-    if budget_truncated:
-        out["budgetTruncated"] = True
-    _require_fit(out, max_chars)
-    return out
+    return _fit_paged_items(
+        out,
+        rows,
+        list_key=list_key,
+        total_matching=orig_total,
+        base_truncated=orig_truncated,
+        offset=offset,
+        max_chars=max_chars,
+    )
 
 
 def _compact_task_entry(entry: Mapping[str, Any]) -> dict[str, Any]:

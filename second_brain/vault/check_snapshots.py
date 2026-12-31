@@ -4,38 +4,32 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
-import sys
 from typing import Any
 import uuid
 
+from ..core.op_log_db import (
+    BUSY_TIMEOUT_MS,
+    CONNECT_TIMEOUT,
+    resolve_system_cache_dir,
+)
+
 
 _KEEP = 8
-_CONNECT_TIMEOUT = 15.0
-_BUSY_TIMEOUT_MS = 15000
 _MISSING = "Сохранённая проверка недоступна. Запустите новую проверку."
 _READ_ERROR = "Не удалось прочитать сохранённый снимок проверки."
 
 
 def _database(root: Path) -> Path:
-    configured = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
-    if configured and Path(configured).is_absolute():
-        base = Path(configured)
-    elif os.name == "nt":
-        base = Path.home() / "AppData/Local"
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library/Caches"
-    else:
-        base = Path.home() / ".cache"
-    vault_key = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
-    folder = (base / "second-brain" / "checks" / vault_key).resolve()
-    if folder == root or root in folder.parents:
-        raise ValueError("Для сохранённой проверки укажите каталог кеша вне хранилища.")
+    folder = resolve_system_cache_dir(
+        root,
+        "checks",
+        outside_error="Для сохранённой проверки укажите каталог кеша вне хранилища.",
+    )
     return folder / "results.sqlite3"
 
 
@@ -47,9 +41,9 @@ def _connect(path: Path, *, readonly: bool) -> sqlite3.Connection:
     if readonly:
         if path.is_symlink() or not path.exists() or not path.is_file():
             raise OSError("Snapshot database is unavailable.")
-    db = sqlite3.connect(path, timeout=_CONNECT_TIMEOUT)
+    db = sqlite3.connect(path, timeout=CONNECT_TIMEOUT)
     try:
-        db.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+        db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         if readonly:
             db.execute("PRAGMA query_only = ON")
     except Exception:

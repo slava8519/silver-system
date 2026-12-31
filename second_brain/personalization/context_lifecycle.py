@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .context_cards import parse_context_card
 from .context_model import (
-    RETENTION_DAYS,
     context_digest,
-    parse_strict_utc,
     validate_proposal_change,
     validate_uuidv4,
 )
@@ -35,15 +32,47 @@ from .context_stage import (
     save_skill,
     stage_state,
 )
+from .primitives import is_fresh_retention
+
+
+def snapshot_card(
+    book: ContextBook,
+    rec_id: str,
+    *,
+    kind: str = "context_binding",
+    version: int | None = None,
+) -> dict[str, Any] | None:
+    """Read verified approved snapshot before falling back to inspected card fields."""
+    item = book.items.get(rec_id)
+    if item is None or item["kind"] != kind:
+        return None
+    if version is None:
+        if kind in ("context_skill", "context_binding"):
+            snap = approved_snapshot_card(book, item)
+            if snap is not None:
+                return snap
+        if rec_id in book.cards:
+            return book.cards[rec_id]
+        insp = book.inspected.get(rec_id)
+        return dict(insp["fields"]) if insp and isinstance(insp.get("fields"), dict) else None
+    if kind in ("context_skill", "context_binding"):
+        entry = next((v for v in item["versions"] if v["version"] == version), None)
+        if entry is not None and not entry.get("unavailable"):
+            vp = version_path(book.root, rec_id, version)
+            raw = book.changes.get(vp, book.raw.get(vp))
+            if isinstance(raw, bytes) and context_digest(raw) == entry["digest"]:
+                try:
+                    return parse_context_card(raw, expected_kind=kind, expected_id=rec_id, expected_version=version)
+                except ValueError:
+                    pass
+    return None
 
 
 def _prune_gone(book: ContextBook) -> None:
-    cutoff = parse_strict_utc(book.now) - timedelta(days=RETENTION_DAYS)
-    now_dt = parse_strict_utc(book.now)
     book.control["gone"] = {
         req_id: at
         for req_id, at in book.control["gone"].items()
-        if cutoff < parse_strict_utc(at) <= now_dt
+        if is_fresh_retention(book.now, at)
     }
 
 

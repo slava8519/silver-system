@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Iterator
 
-from ..core import linked_facts, storage
-from ..core.types import IntakeStepError
+from ..core import linked_facts, state_store, storage
+from ..core.types import IntakeStepError, ReasonCode
 from .inbox import Inbox
 from .linked_targets import TARGET_FIELDS
 from .routing import Routing
@@ -74,7 +74,7 @@ def validated_targets(action: Row) -> list[Row]:
 
 
 def _history_path(root: Path, source: str, job: str) -> Path:
-    return storage.inside_vault(root, "Settings/State/history_links/" + digest(encode([source, job])) + ".json")
+    return storage.inside_vault(root, f"{state_store.HISTORY_LINKS_REL_DIR}/{digest(encode([source, job]))}.json")
 
 
 def _read_history(path: Path, job: Row) -> Row:
@@ -184,7 +184,7 @@ def _saved_fact(root: Path, source: str, action: Row, options: Row) -> Row:
                and any((r["id"], r["line"], r["quote"]) == (source, action["line"], action["quote"])
                        for r in e["sources"])]
     if len(matches) != 1:
-        code = "ambiguous_target" if len(matches) > 1 else "revision_conflict"
+        code: ReasonCode = "ambiguous_target" if len(matches) > 1 else "revision_conflict"
         raise StepConflictError(
             "Нет однозначной действующей записи. Сверьте архив, перенос и ручные правки.",
             reason_code=code,

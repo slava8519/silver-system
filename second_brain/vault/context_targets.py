@@ -4,43 +4,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..core import environment_notes, state_store, storage
-from ..core.types import PLAN_SCALARS
+from ..core import environment_notes, primitives, state_store, storage
 from ..okr import api as okr_api
 from ..people import api as people_api
+from ..personalization import api as personalization_api
 from ..planning import api as planning_api
 from ..reports import api as reports_api
+from . import record_registry
 
-TARGET_KINDS: tuple[str, ...] = (
-    "vault", "direction", "project", "task", "note", "source", "person", "team",
-    "plan", "objective", "key_result", "gantt_group", "weekly_review",
-    "report_issue", "report_series", "report_template",
-)
-_TARGET_KIND_SET: frozenset[str] = frozenset(TARGET_KINDS)
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
-_NON_PEOPLE_FOLDERS: tuple[str, ...] = (
-    *storage.KINDS.values(), "Tasks", "Plans", "Reports", reports_api.SERIES, reports_api.TEMPLATES,
-)
-_SCOPES: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(storage.KINDS, tuple(storage.KINDS.values())),
-    "task": ("Tasks",), "plan": ("Plans",), "key_result": ("Plans/OKR",),
-    "objective": ("Plans/OKR",), "gantt_group": (planning_api.GROUP_FOLDER,),
-    "weekly_review": ("Reports",), "report_issue": ("Reports",),
-    "report_series": (reports_api.SERIES,), "report_template": (reports_api.TEMPLATES,),
-}
-_OPTIONAL_SCALARS: dict[str, tuple[str, ...]] = {
-    "direction": (), "note": (), "project": (), "task": planning_api.TASK_SCALARS,
-    "plan": PLAN_SCALARS, "objective": ("plan_id",),
-    "gantt_group": planning_api.GROUP_FIELDS, "weekly_review": (*storage.WEEKLY_REPORT_FIELDS, "closed_at"),
-    "report_issue": reports_api.ISSUE_FIELDS, "report_series": reports_api.SERIES_FIELDS,
-}
+TARGET_KINDS: tuple[str, ...] = personalization_api.TARGET_KINDS
+_NON_PEOPLE_FOLDERS = record_registry.NON_PEOPLE_RECORD_FOLDERS
+_SCOPES = record_registry.RECORD_SCOPES
+_OPTIONAL_SCALARS = record_registry.RECORD_OPTIONAL_SCALARS
 _PARENT_FIELDS_BY_KIND: dict[str, tuple[str, ...]] = {
     "direction": (),
     "project": ("direction",),
@@ -51,7 +32,7 @@ _PARENT_FIELDS_BY_KIND: dict[str, tuple[str, ...]] = {
     "weekly_review": ("plan_id",),
     "plan": (),
 }
-_MANAGED_TYPES: frozenset[str] = frozenset(_SCOPES)
+_MANAGED_TYPES: frozenset[str] = record_registry.NON_PEOPLE_RECORD_TYPES
 
 
 class ContextScopeError(ValueError):
@@ -83,46 +64,13 @@ class _ChainAcc:
         self.add({"kind": kind, "id": identifier}, revision, {"kind": kind, "id": identifier, **struct_fields})
 
 
-def _validate_target_id(value: object) -> str:
-    if not isinstance(value, str) or not value or not value.strip() or len(value) > 128:
-        raise ValueError("Target id must be 1..128 non-empty characters.")
-    if _CONTROL_CHARS_RE.search(value) or value.splitlines() != [value]:
-        raise ValueError("Target id must be a single line without control characters.")
-    return value
-
-
 def validate_target_dict(target: object) -> dict[str, Any]:
     """Validate and normalize a Target JSON mapping without inspecting the vault."""
-    if not isinstance(target, Mapping):
-        raise ValueError("Target must be a JSON object.")
-    kind = target.get("kind")
-    if not isinstance(kind, str) or kind not in _TARGET_KIND_SET:
-        raise ValueError("Unsupported target kind.")
-    keys = set(target.keys())
-    if kind == "vault":
-        if keys != {"kind"}:
-            raise ValueError("Vault target must contain only 'kind'.")
-        return {"kind": "vault"}
-    if kind == "source":
-        if keys != {"kind", "id", "sourceKey"}:
-            raise ValueError("Source target must contain exact keys 'kind', 'id', 'sourceKey'.")
-        return {"kind": "source", "id": _validate_target_id(target["id"]),
-                "sourceKey": environment_notes.validate_source_key(target["sourceKey"])}
-    if kind == "report_template":
-        if keys != {"kind", "id", "version"}:
-            raise ValueError("Report template target must contain exact keys 'kind', 'id', 'version'.")
-        version = target["version"]
-        if type(version) is not int or version < 1:
-            raise ValueError("Report template version must be an integer >= 1.")
-        return {"kind": "report_template", "id": _validate_target_id(target["id"]), "version": version}
-    if keys != {"kind", "id"}:
-        raise ValueError("Target must contain exact keys 'kind' and 'id'.")
-    return {"kind": kind, "id": _validate_target_id(target["id"])}
+    return personalization_api.validate_target_shape(target)
 
 
 def _scope_fingerprint(entries: list[dict[str, Any]]) -> str:
-    payload = json.dumps(["context-scope-v1", entries], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    return primitives.sha256_json(["context-scope-v1", entries])
 
 
 def _nonempty_str(value: object) -> str | None:
@@ -438,17 +386,6 @@ def _resolve_key_result(session: TargetResolverSession, target_id: str, acc: _Ch
         _append_direction(session, kr_dir, acc)
 
 
-def _target_cache_key(norm: Mapping[str, Any]) -> tuple[Any, ...]:
-    kind = norm["kind"]
-    if kind == "vault":
-        return ("vault",)
-    if kind == "source":
-        return ("source", norm["id"], norm["sourceKey"])
-    if kind == "report_template":
-        return ("report_template", norm["id"], norm["version"])
-    return (kind, norm["id"])
-
-
 def _copy_resolution(res: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "target": dict(res["target"]),
@@ -549,7 +486,7 @@ class TargetResolverSession:
             norm = validate_target_dict(target)
         except ValueError as error:
             raise ContextScopeError(str(error)) from error
-        key = _target_cache_key(norm)
+        key = personalization_api.target_key(norm)
         cached = self._chain_cache.get(key)
         if cached is not None:
             if isinstance(cached, ContextScopeError):
@@ -563,7 +500,7 @@ class TargetResolverSession:
         self._chain_cache[key] = result
         return _copy_resolution(result)
 
-    def scope_checker(self) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
+    def scope_checker(self, *, normalize_error_code: bool = False) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
         """Return a scope checker callable backed by this TargetResolverSession."""
         def _check(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
             target = (
@@ -571,9 +508,32 @@ class TargetResolverSession:
                 if "target" in target_or_binding and "kind" not in target_or_binding
                 else target_or_binding
             )
-            return self.resolve(target)
+            try:
+                return self.resolve(target)
+            except ContextScopeError as exc:
+                if normalize_error_code:
+                    raise ContextScopeError(exc.code, code=exc.code) from exc
+                raise
 
         return _check
+
+
+def load_context_book_for_session(
+    vault_root: Path,
+    session: TargetResolverSession,
+    *,
+    now: str | None = None,
+    require_scopes: bool = True,
+    normalize_error_code: bool = False,
+) -> personalization_api.ContextBook:
+    """Load ContextBook under caller's lock sharing one TargetResolverSession."""
+    return personalization_api.load_context_book(
+        vault_root,
+        now=now,
+        scope_checker=session.scope_checker(normalize_error_code=normalize_error_code) if require_scopes else None,
+        require_scopes=require_scopes,
+        use_lock=False,
+    )
 
 
 def make_target_resolver_session(root: str | Path) -> TargetResolverSession:

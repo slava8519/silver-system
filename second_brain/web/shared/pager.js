@@ -2,6 +2,20 @@ import {uiText} from "./i18n.js";
 import {button as domButton, link as domLink, node as domNode} from "./dom.js";
 
 /**
+ * Format a "first–last<separator>total" page range; empty when nothing is shown.
+ * The default separator is the localized " из " (" of " in English).
+ * @param {number} offset
+ * @param {number} shown
+ * @param {number} total
+ * @param {string} [separator]
+ * @returns {string}
+ */
+export function pagerRangeText(offset, shown, total, separator = uiText(" из ")) {
+  if (!(total > 0 && shown > 0)) return "";
+  return `${offset + 1}–${Math.min(offset + shown, total)}${separator}${total}`;
+}
+
+/**
  * Render a reusable prev/next pagination bar using caller-provided or shared `.pager` classes.
  * Returns `null` when no pagination controls or range need rendering.
  * @param {{
@@ -30,6 +44,8 @@ import {button as domButton, link as domLink, node as domNode} from "./dom.js";
  *   onPrev?: () => any,
  *   onNext?: () => any,
  *   rangeText?: string,
+ *   localizedRange?: boolean,
+ *   rangeSeparator?: string,
  *   nodeFn?: any,
  *   linkFn?: any,
  *   buttonFn?: any
@@ -62,6 +78,8 @@ export function renderPager({
   onPrev,
   onNext,
   rangeText,
+  localizedRange = false,
+  rangeSeparator = localizedRange ? uiText(" из ") : " / ",
   nodeFn = domNode,
   linkFn = domLink,
   buttonFn = domButton
@@ -81,9 +99,7 @@ export function renderPager({
   }
   const computedRange = rangeText !== undefined
     ? rangeText
-    : total > 0 && shown > 0
-      ? `${offset + 1}–${Math.min(offset + shown, total)} / ${total}`
-      : "";
+    : pagerRangeText(offset, shown, total, rangeSeparator);
   if (computedRange) nav.append(nodeFn("span", rangeClass, computedRange));
   if (hasNext || showDisabled) {
     if (nextHref && !nextDisabled) nav.append(linkFn(nextLabel, nextHref, buttonClass));

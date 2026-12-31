@@ -10,6 +10,8 @@ from ..work.api import (
     SNAPSHOT_META as SNAPSHOT_META,
     SNAPSHOT_ROW as SNAPSHOT_ROW,
     TASK_SCALARS as TASK_SCALARS,
+    TASK_DATE_FIELDS as TASK_DATE_FIELDS,
+    TASK_DATE_LABELS as TASK_DATE_LABELS,
     check_parents as check_parents,
     closed_metadata as closed_metadata,
     decisions as decisions,
@@ -63,6 +65,7 @@ from .gantt_outcomes import prepare_set_outcome as prepare_set_outcome
 from .gantt_outcomes import set_outcome as set_outcome
 from .gantt_outcomes import task_due_at as task_due_at
 from .gantt_core import changes_for as changes_for
+from .gantt_core import commit_gantt_entry_edit as commit_gantt_entry_edit
 from .gantt_core import read_entries as read_gantt_entries
 from .gantt_core import row_fields as row_fields
 from .gantt_core import source_keys as source_keys
@@ -78,6 +81,7 @@ from .gantt_groups import GanttGroups as GanttGroups
 from .gantt_report import GanttReport as GanttReport, report_integrity as report_integrity
 from .gantt_report import redact_gantt_report as redact_gantt_report
 from .offplan_gantt import OffplanGantt as OffplanGantt
+from .offplan_gantt import enrich_gantt_task_row as enrich_gantt_task_row
 from .plan_dates import Deadlines as Deadlines
 from .plan_dates import date_event as date_event
 from .plan_dates import read_history as read_history
@@ -128,6 +132,8 @@ __all__ = [
     "SNAPSHOT_ROW",
     "Schedule",
     "TASK_SCALARS",
+    "TASK_DATE_FIELDS",
+    "TASK_DATE_LABELS",
     "activate_plan",
     "changes_for",
     "check_parents",
@@ -136,6 +142,7 @@ __all__ = [
     "build_quarter_metrics",
     "carryover_plan",
     "closed_metadata",
+    "commit_gantt_entry_edit",
     "decisions",
     "date_event",
     "date_entries",
@@ -143,6 +150,7 @@ __all__ = [
     "delivery_lines",
     "delivery_report",
     "dependency_history",
+    "enrich_gantt_task_row",
     "entry_to_state",
     "frozen_rows",
     "group_card_id",

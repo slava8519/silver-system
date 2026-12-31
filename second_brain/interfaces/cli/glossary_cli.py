@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from ...vault import api as vault_api
-from .stdin_json import read_stdin_json_object
+from .stdin_json import DEFAULT_FIELDS_HINT as _DEFAULT_FIELDS_HINT, read_stdin_json_object
 
 _ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1")
 _SCOPE_CHOICES = ("vault", "direction", "project")
@@ -37,10 +37,6 @@ _EPILOGS: dict[str, str] = {
     "check": "No stdin required:\n{}",
     "migrate-v1": "Flags (preview by default; confirm mutation with --apply):\n{}",
 }
-
-_DEFAULT_FIELDS_HINT = (
-    "expected a single UTF-8 JSON object via --stdin without duplicate keys or NaN/Infinity"
-)
 
 _SCHEMA_HINTS: dict[str, str] = {
     "lookup": (
@@ -76,11 +72,6 @@ _SCOPE_HINT = (
     "scope must be vault (without scopeId), direction (with verified direction scopeId), "
     "or project (with verified project scopeId)"
 )
-
-
-def _call_vault_glossary(fn_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
-    fn = getattr(vault_api, fn_name)
-    return cast("dict[str, Any]", fn(*args, **kwargs))
 
 
 def _lookup_payload(args: argparse.Namespace) -> dict[str, Any]:
@@ -220,14 +211,14 @@ def _migrate_v1(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     if rollback_dir is not None:
         if not rollback_dir or apply_flag or backup_dir is not None:
             raise ValueError("invalid_fields")
-        return _call_vault_glossary("glossary_migrate_v1_rollback", root, backup_dir=Path(rollback_dir))
+        return vault_api.glossary_migrate_v1_rollback(root, backup_dir=Path(rollback_dir))
     if apply_flag:
         if not backup_dir:
             raise ValueError("invalid_fields")
-        return _call_vault_glossary("glossary_migrate_v1_apply", root, backup_dir=Path(backup_dir))
+        return vault_api.glossary_migrate_v1_apply(root, backup_dir=Path(backup_dir))
     if backup_dir is not None:
         raise ValueError("invalid_fields")
-    return _call_vault_glossary("glossary_migrate_v1_preview", root)
+    return vault_api.glossary_migrate_v1_preview(root)
 
 
 def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -237,17 +228,17 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
         if action not in _ACTIONS:
             raise ValueError("invalid_fields")
         if action == "lookup":
-            return _call_vault_glossary("glossary_lookup", root, _lookup_payload(args))
+            return vault_api.glossary_lookup(root, _lookup_payload(args))
         if action == "search":
-            return _call_vault_glossary("glossary_search", root, _search_payload(args))
+            return vault_api.glossary_search(root, _search_payload(args))
         if action == "preview":
             if not getattr(args, "stdin", False):
                 raise ValueError("invalid_fields")
-            return _call_vault_glossary("glossary_preview", root, read_stdin_json_object())
+            return vault_api.glossary_preview(root, read_stdin_json_object())
         if action == "propose":
             if not getattr(args, "stdin", False):
                 raise ValueError("invalid_fields")
-            return _call_vault_glossary("glossary_propose", root, read_stdin_json_object(), channel="cli")
+            return vault_api.glossary_propose(root, read_stdin_json_object(), channel="cli")
         if action == "receipt":
             if getattr(args, "stdin", False):
                 data = read_stdin_json_object()
@@ -255,9 +246,9 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
                 data = {"audience": "owner", "requestId": args.request_id}
             else:
                 raise ValueError("invalid_fields")
-            return _call_vault_glossary("glossary_receipt", root, data)
+            return vault_api.glossary_receipt(root, data)
         if action == "check":
-            return _call_vault_glossary("glossary_check", root)
+            return vault_api.glossary_check(root)
         return _migrate_v1(root, args)
     except ValueError as exc:
         code = str(exc).split(":", 1)[0].strip()

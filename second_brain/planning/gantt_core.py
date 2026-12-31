@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
 import re
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 import uuid
 
 from ..people.visibility_api import require_shared_sources
-from ..core import entry_matcher, state_store, storage
+from ..core import entry_matcher, plan_transaction, state_store, storage
+from ..core.types import Record
 from ..core.event_calendar import remap_event_basis
 from ..core.evidence import SourceIdentity, require_event_date, source_identity, verify_sources
 from ..core.markdown_sections import fenced_lines
@@ -96,6 +97,38 @@ def prepare_history(
     if gantt_entries is not None:
         updates["ganttEntries"] = gantt_entries
     return state_store.prepare_domains(Path(root), record["type"], record["id"], updates)
+
+
+def commit_gantt_entry_edit(
+    root: Path,
+    path: Path,
+    before: bytes | None,
+    record: Mapping[str, Any],
+    header: bytes,
+    lines: Sequence[str],
+    change: Mapping[str, Any],
+    *,
+    field: str,
+    actor: str,
+    updated: str,
+    gantt_entries: dict[str, Any] | None = None,
+    optional_scalars: Sequence[str] = (),
+    pre_publish: Callable[[], None] | None = None,
+) -> Record:
+    """Persist a Gantt brief/latest/start edit atomically with its Settings/State history."""
+    history_entry = {**change, "field": field, "actor": actor, "updated": updated}
+    s_path, s_before, s_after = prepare_history(
+        root, record, lines, history_entry, gantt_entries=gantt_entries,
+    )
+    after = header + "".join(lines).encode()
+    saved, _ = storage.parse_record(
+        path, after, kinds=(record["type"],), optional_scalars=tuple(optional_scalars),
+    )
+    if pre_publish is not None:
+        pre_publish()
+    plan_transaction.publish(root, [(path, before, after), (s_path, s_before, s_after, path)])
+    state_store.apply_revision(root, saved, state_bytes=s_after)
+    return saved
 
 
 def deleted_brief() -> dict[str, Any]:

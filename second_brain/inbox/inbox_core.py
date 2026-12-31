@@ -25,12 +25,13 @@ from ..core.originals import (
     original_text as original_text,
 )
 from ..people import api as people
+from .inbox_markers import parse_receipt_link_marker
 
 
 REMAINDER_MARKER = "<!-- inbox-remaining: "
 TRANSCRIPT_HEADING_RE = re.compile(
     r"# Расшифровка \[исходного вложения\]\(\.\./\.\./Sources/Originals/([0-9a-f]{64})\.[a-z0-9]{1,16}\)")
-KINDS = {"role": "Роль", "fact": "Факт", "observation": "Наблюдение"}
+KINDS = people.FACT_KINDS
 INITIAL_JOB = "initial"
 _WINDOW_JOB = re.compile(r"^window:(\d+)-(\d+)$")
 DECISION_FIELDS = {
@@ -591,20 +592,17 @@ def manual_remainder(raw: bytes | None, *, root: Path | None = None, digest: str
 
 def receipt_participants_and_facts(root: Path, previous: bytes | None, digest: str) -> tuple[set[str], set[str]]:
     """Return (participant_ids, fact_ids) from Settings/State/receipts/ + legacy receipt markers."""
-    participants = set()
-    facts = set()
+    participants: set[str] = set()
+    facts: set[str] = set()
     if previous:
         for line in previous.decode("utf-8", errors="replace").splitlines():
-            if line.startswith("<!-- person-id: ") and line.endswith(" -->"):
-                participants.add(line[len("<!-- person-id: "):-4].strip())
-            elif line.startswith("<!-- fact-id: ") and line.endswith(" -->"):
-                facts.add(line[len("<!-- fact-id: "):-4].strip())
+            parsed = parse_receipt_link_marker(line)
+            if parsed is not None:
+                (participants if parsed[0] == "person" else facts).add(parsed[1])
     state_data = load_receipt_state(root, digest)
     if state_data is not None:
-        if isinstance(state_data.get("participants"), list):
-            participants.update(x for x in state_data["participants"] if isinstance(x, str) and x)
-        if isinstance(state_data.get("facts"), list):
-            facts.update(x for x in state_data["facts"] if isinstance(x, str) and x)
+        participants.update(x for x in (state_data.get("participants") or ()) if isinstance(x, str) and x)
+        facts.update(x for x in (state_data.get("facts") or ()) if isinstance(x, str) and x)
     return participants, facts
 
 

@@ -15,7 +15,12 @@ from . import (
     mcp_task_tools,
     mcp_vault_tools,
 )
-from .mcp_schemas import optional_bool, require_str
+from .mcp_schemas import (
+    OKR_READ_ACTIONS,
+    PLAN_READ_GANTT_ACTIONS,
+    optional_bool,
+    require_str,
+)
 from ...vault import api as vault_api
 
 
@@ -63,23 +68,7 @@ def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("history_offsets and field='all' apply only to task_history.")
     if "as_of" in args and action not in ("view", "report", "task_history", "metrics"):
         raise ValueError("as_of applies only to view, report, task_history, and metrics.")
-    plan_actions = {
-        "list",
-        "summary",
-        "view",
-        "project_gantt",
-        "offplan_gantt",
-        "report",
-        "metrics",
-        "outcomes",
-        "feedback",
-        "tree",
-        "project_history",
-        "activity",
-        "unpackaged_activity",
-        "work_suggestions",
-    }
-    if action in plan_actions:
+    if action in PLAN_READ_GANTT_ACTIONS:
         return mcp_planning.tool_plan_gantt(root, args)
     if action == "task_list":
         if args.get("project_id"):
@@ -107,8 +96,7 @@ def _plan_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
 
 def _okr_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
-    allowed = {"board", "list", "show", "progress", "criterion_show", "unpackaged_activity", "work_suggestions"}
-    if action not in allowed:
+    if action not in OKR_READ_ACTIONS:
         raise ValueError(f"Action '{action}' is not read-only; use okr_manage for writes.")
     return mcp_planning.tool_okr_manage(root, args)
 

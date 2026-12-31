@@ -1,24 +1,16 @@
 """Domain guard verifiers and draft-commit undo helpers for ops_undo."""
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
-import re
 from typing import Any, Mapping, Sequence
 
-from ..core import op_log, state_store, storage
+from ..core import op_log, primitives, state_store, storage
 from ..inbox import api as inbox_api
 from ..okr import api as okr_api
 from ..planning import api as planning
 from ..reports import api as reports_api
-from ..search import api as search_api
+from . import ops_common
 from .lifecycle import references as lifecycle_refs
-
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _check_plan_guard(
@@ -193,7 +185,7 @@ def verify_weekly_review_undo_guards(
 
 def resolve_original_bytes(root: Path, digest: str, preserved_originals: Sequence[str] = ()) -> bytes:
     """Read and verify immutable original bytes from Sources/Originals/<sha>.<ext> on disk."""
-    if not _HEX64_RE.fullmatch(digest):
+    if not primitives.is_hex64(digest):
         raise storage.ConflictError("Некорректный SHA-256 оригинала.")
     candidates = [rel for rel in preserved_originals if Path(rel).stem == digest]
     for ext in (".md", ".txt"):
@@ -212,7 +204,7 @@ def resolve_original_bytes(root: Path, digest: str, preserved_originals: Sequenc
         if not op_path.is_file():
             raise storage.ConflictError(f"Ожидался обычный файл оригинала: {rel}")
         raw = op_path.read_bytes()
-        if _sha256(raw) != digest:
+        if primitives.sha256_bytes(raw) != digest:
             raise storage.ConflictError(f"Контрольная сумма оригинала не совпадает: {rel}")
         return raw
     raise storage.ConflictError(f"Отсутствует оригинал: Sources/Originals/{digest}.md")
@@ -233,7 +225,7 @@ def verify_inbox_batch_undo_guards(
             conflicts.append(dict(c))
             seen.add(key)
     tid = str(op.get("targetId") or "")
-    if not preserved and _HEX64_RE.fullmatch(tid):
+    if not preserved and primitives.is_hex64(tid):
         for ext in (".md", ".txt"):
             rel = f"Sources/Originals/{tid}{ext}"
             cand = root / rel
@@ -242,7 +234,7 @@ def verify_inbox_batch_undo_guards(
                 if cand.is_symlink() or not cand.is_file():
                     if ("original_missing", rel) not in seen:
                         conflicts.append({"code": "original_missing", "relPath": rel, "message": f"Отсутствует оригинал: {rel}"})
-                elif _sha256(cand.read_bytes()) != tid:
+                elif primitives.sha256_bytes(cand.read_bytes()) != tid:
                     if ("original_digest_mismatch", rel) not in seen:
                         conflicts.append({"code": "original_digest_mismatch", "relPath": rel, "message": f"Контрольная сумма оригинала не совпадает: {rel}"})
                 break
@@ -420,14 +412,7 @@ def verify_domain_guards(
                 except (FileNotFoundError, ValueError, storage.ConflictError):
                     conflicts.append({"code": "remaining_task_missing", "relPath": item.get("path"), "message": "Связанная открытая задача не найдена."})
         elif gtype == "source_revision" and isinstance(exp, Mapping):
-            src_rel = exp.get("path")
-            if isinstance(src_rel, str):
-                try:
-                    src_path = storage.inside_vault(root, src_rel)
-                    if src_path.is_symlink() or not src_path.is_file() or (exp.get("sha256") and _sha256(src_path.read_bytes()) != exp["sha256"]):
-                        conflicts.append({"code": "source_changed", "relPath": src_rel, "message": "Файл-основание изменился или удалён."})
-                except (ValueError, OSError):
-                    conflicts.append({"code": "source_changed", "relPath": src_rel, "message": "Не удалось проверить файл-основание."})
+            ops_common.verify_source_revision_guard(root, exp, conflicts, require_sha=False, include_path_in_message=False)
         elif gtype == "cascade_inputs" and isinstance(exp, Mapping):
             _check_cascade_scope_guard(root, plan_svc, exp, affected_task_ids, remaining_task_ids, conflicts)
 
@@ -439,8 +424,4 @@ def verify_domain_guards(
 
 def refresh_search_after_undo(vault_root: Path) -> str | None:
     """Best-effort post-commit search index refresh that never rolls back a committed undo."""
-    try:
-        search_api.refresh_index(vault_root)
-    except Exception as error:
-        return str(error)
-    return None
+    return ops_common.refresh_search_best_effort(vault_root)

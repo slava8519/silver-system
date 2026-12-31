@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
 import posixpath
 import re
-from typing import Mapping
+import site
+import sys
+import sysconfig
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 SKILLS_PREFIX = ".agents/skills/"
@@ -117,3 +122,59 @@ def rewrite_skill_markdown(data: bytes, source: str, locations: Mapping[str, str
             line = _INLINE_RE.sub(rewrite, line)
         lines.append(line)
     return "".join(lines).encode("utf-8")
+
+
+def build_skills_manifest_payload(
+    read_source: Callable[[str], bytes],
+    *,
+    inv: Mapping[str, str] | None = None,
+) -> tuple[dict[str, bytes], dict[str, Any], bytes]:
+    """Build rewritten skill payloads, manifest dict, and canonical UTF-8 manifest JSON bytes."""
+    sources = skill_inventory() if inv is None else inv
+    locations = skill_locations(sources)
+    payload: dict[str, bytes] = {}
+    files: dict[str, str] = {}
+    source_files: dict[str, str] = {}
+    for source in sorted(sources):
+        dest = sources[source]
+        raw = read_source(source)
+        data = rewrite_skill_markdown(raw, source, locations) if source.endswith(".md") else raw
+        payload[dest] = data
+        files[dest] = hashlib.sha256(data).hexdigest()
+        if data != raw:
+            source_files[dest] = hashlib.sha256(raw).hexdigest()
+    manifest_doc: dict[str, Any] = {
+        "schema_version": 1,
+        "files": files,
+        "source_files": source_files,
+    }
+    manifest_bytes = (
+        json.dumps(manifest_doc, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    ).encode("utf-8")
+    return payload, manifest_doc, manifest_bytes
+
+
+def resolve_shared_data_dir(
+    subdir: str,
+    *,
+    local_candidates: Sequence[Path],
+    markers: Sequence[str],
+    fallback: Path | None = None,
+    missing_error: str | None = None,
+) -> Path:
+    """Locate a shipped `share/second-brain/<subdir>` directory across checkouts and installs."""
+    candidates = list(local_candidates)
+    candidates.append(Path(sys.prefix) / "share" / "second-brain" / subdir)
+    data_dir = sysconfig.get_path("data")
+    if data_dir:
+        candidates.append(Path(data_dir) / "share" / "second-brain" / subdir)
+    candidates.append(Path(sys.base_prefix) / "share" / "second-brain" / subdir)
+    user_base = site.getuserbase()
+    if user_base:
+        candidates.append(Path(user_base) / "share" / "second-brain" / subdir)
+    for candidate in candidates:
+        if any((candidate / marker).is_file() for marker in markers):
+            return candidate
+    if fallback is not None:
+        return fallback
+    raise FileNotFoundError(missing_error or f"Shared data directory not found: {subdir}")

@@ -12,7 +12,7 @@ from .markdown_sections import headings, prose_lines
 
 
 _ARCHIVE_LINK = re.compile(r"^\[(?:Открыть запись в архиве|[0-9]{4}-(?:Q[1-4]|[0-9]{2}))\]\([^)]*/Archive/(?:ProjectHistory|DirectionHistory)/")
-_THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
+THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
 _HISTORY = re.compile(
     r"(?:история(?:\s+(?:статус\w*|изменени\w*|верси\w*|свод\w*|событи\w*|решени\w*|закрытых)\b.*)?"
     r"|журнал(?:\s+(?:изменений|событий|статусов|решений))?"
@@ -83,7 +83,7 @@ def source_lines(
     found_current = False
     for number, line, history in lines(record, hidden=hidden, root=root):
         stripped = line.strip()
-        if stripped and stripped != "# " + record["title"] and not _THEMATIC_BREAK.fullmatch(stripped):
+        if stripped and stripped != "# " + record["title"] and not THEMATIC_BREAK.fullmatch(stripped):
             if not history:
                 found_current = True
             yield number, line, history

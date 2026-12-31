@@ -15,36 +15,14 @@ from .context_model import (
     validate_title,
     validate_uuidv4,
 )
+from .primitives import (
+    CONTROL_CHARS_RE as _CONTROL_CHARS_RE,
+    parse_json_strict as parse_json_strict,
+)
 
 BINDING_H1 = "Связанный навык"
 PROPOSAL_BINDING_H1 = "context_proposal"
 _SKILL_LINK_RE = re.compile(r"^\[\[Settings/Workflows/Context/Skills/([^\]]+)\]\]$")
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
-
-
-def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, val in pairs:
-        if key in out:
-            raise ValueError("invalid_fields")
-        out[key] = val
-    return out
-
-
-def _reject_non_finite(token: str) -> Any:
-    raise ValueError("invalid_fields")
-
-
-def parse_json_strict(text: str) -> Any:
-    """Parse JSON rejecting duplicate object keys and NaN/Infinity constants."""
-    try:
-        return json.loads(
-            text,
-            object_pairs_hook=_no_duplicate_pairs,
-            parse_constant=_reject_non_finite,
-        )
-    except ValueError as exc:
-        raise ValueError("invalid_fields") from exc
 
 
 def _dump_json_inline(value: Any, *, sort_keys: bool = False) -> str:

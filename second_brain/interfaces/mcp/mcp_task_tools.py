@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from ...core import api as core
+from .. import projections
 from . import mcp_budgets, mcp_plan_budgets
 from .mcp_arguments import TASK_PLAN_HINT, task_card_has_plan
 from .mcp_planning_common import call_close_with_cascade, change_revision, int_arg, resolve_plan_id
@@ -32,22 +33,14 @@ from ...vault import api as vault_api
 
 
 def task_list(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    plan_svc = Planning(root)
-    project_id = optional_str(args, "project")
-    direction_id = optional_str(args, "direction")
-    query = core.normalize((optional_str(args, "match") or "").strip())
-    rows = (
-        item
-        for item in plan_svc.tasks()
-        if (not project_id or item["project"] == project_id)
-        and (not direction_id or item["direction"] == direction_id)
-        and query in core.normalize(item["title"])
+    return projections.project_tasks_page(
+        root,
+        project=optional_str(args, "project"),
+        direction=optional_str(args, "direction"),
+        match_raw=optional_str(args, "match"),
+        limit=limit,
+        offset=offset,
     )
-    page = core.page(rows, limit, offset)
-    for item in page["items"]:
-        core.clip_fields(item, ("title",))
-        item.pop("revision", None)
-    return page
 
 
 def _date_field(args: dict[str, Any]) -> str:

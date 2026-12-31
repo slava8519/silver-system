@@ -5,9 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import site
-import sys
-import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +13,8 @@ from . import vault_starter
 from .skills_manifest import (
     SKILLS_INVENTORY as SKILLS_INVENTORY,
     SKILLS_PREFIX as SKILLS_PREFIX,
-    rewrite_skill_markdown,
-    skill_inventory,
-    skill_locations,
+    build_skills_manifest_payload,
+    resolve_shared_data_dir,
 )
 
 
@@ -28,23 +24,16 @@ MANIFEST_PATH = ".agents/second-brain-manifest.json"
 def skills_source_dir() -> Path:
     """Locate shipped agent skills in repo checkouts, editable installs, and installed wheels."""
     here = Path(__file__).resolve()
-    candidates = [
-        here.parents[2] / ".agents" / "skills",
-        here.parents[1] / "skills",
-        here.parents[2] / "share" / "second-brain" / "skills",
-        Path(sys.prefix) / "share" / "second-brain" / "skills",
-    ]
-    data_dir = sysconfig.get_path("data")
-    if data_dir:
-        candidates.append(Path(data_dir) / "share" / "second-brain" / "skills")
-    candidates.append(Path(sys.base_prefix) / "share" / "second-brain" / "skills")
-    user_base = site.getuserbase()
-    if user_base:
-        candidates.append(Path(user_base) / "share" / "second-brain" / "skills")
-    for candidate in candidates:
-        if (candidate / "brain-start" / "SKILL.md").is_file():
-            return candidate
-    raise FileNotFoundError("Установленные навыки Second Brain не найдены в составе пакета.")
+    return resolve_shared_data_dir(
+        "skills",
+        local_candidates=(
+            here.parents[2] / ".agents" / "skills",
+            here.parents[1] / "skills",
+            here.parents[2] / "share" / "second-brain" / "skills",
+        ),
+        markers=("brain-start/SKILL.md",),
+        missing_error="Установленные навыки Second Brain не найдены в составе пакета.",
+    )
 
 
 def _sha256(data: bytes | None) -> str | None:
@@ -92,33 +81,14 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
     locale = language or storage.vault_language(root)
     source_root = skills_source_dir()
 
-    inv = skill_inventory()
-    locations = skill_locations(inv)
-
-    payload: dict[str, bytes] = {}
-    manifest_files: dict[str, str] = {}
-    source_hashes: dict[str, str] = {}
-    for rel in sorted(inv):
+    def _read_skill(rel: str) -> bytes:
         sub_rel = rel[len(SKILLS_PREFIX):]
         src_path = source_root / sub_rel
         if not src_path.is_file() or src_path.is_symlink():
             raise FileNotFoundError(f"Отсутствует файл навыка в пакете: {sub_rel}")
-        raw = src_path.read_bytes()
-        data = rewrite_skill_markdown(raw, rel, locations) if rel.endswith(".md") else raw
-        payload[rel] = data
-        manifest_files[rel] = hashlib.sha256(data).hexdigest()
-        if data != raw:
-            source_hashes[rel] = hashlib.sha256(raw).hexdigest()
+        return src_path.read_bytes()
 
-    manifest_bytes = (
-        json.dumps(
-            {"schema_version": 1, "files": manifest_files, "source_files": source_hashes},
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
-    ).encode("utf-8")
+    payload, _manifest_doc, manifest_bytes = build_skills_manifest_payload(_read_skill)
 
     with storage.write_lock(root):
         manifest_target = storage.inside_vault(root, MANIFEST_PATH)
@@ -160,23 +130,15 @@ def install_skills(root: Path, *, language: str | None = None, force: bool = Fal
             planned.append((agents_path, None, agents_block))
         elif upgraded is not None and upgraded != agents_before:
             planned.append((agents_path, agents_before, upgraded))
-        elif first_install and agents_before is not None and not (
-            b".agents/skills" in agents_before and any(marker in agents_before for marker in (
-                b"second-brain", b"second_brain", b"./brain", b".runtime"))
-        ):
-            nl = b"\r\n" if b"\r\n" in agents_before else b"\n"
-            extra_bytes = agents_block.replace(b"\n", nl)
-            planned.append((agents_path, agents_before, agents_before + (nl * 2 if agents_before else b"") + extra_bytes))
+        elif first_install and agents_before is not None and not vault_starter.agents_instructions_linked(agents_before):
+            planned.append((agents_path, agents_before, vault_starter.append_instruction_block(agents_before, agents_block)))
 
         claude_path = storage.inside_vault(root, "CLAUDE.md")
         claude_before = claude_path.read_bytes() if claude_path.is_file() else None
         if claude_before is None and manifest_before is None:
             planned.append((claude_path, None, b"@AGENTS.md\n"))
-        elif first_install and claude_before is not None and not any(
-            line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in claude_before.splitlines()
-        ):
-            nl = b"\r\n" if b"\r\n" in claude_before else b"\n"
-            planned.append((claude_path, claude_before, claude_before + (nl * 2 if claude_before else b"") + b"@AGENTS.md" + nl))
+        elif first_install and claude_before is not None and not vault_starter.claude_instructions_linked(claude_before):
+            planned.append((claude_path, claude_before, vault_starter.append_instruction_block(claude_before, b"@AGENTS.md\n")))
 
         for target, before, after in planned:
             target.parent.mkdir(parents=True, exist_ok=True)

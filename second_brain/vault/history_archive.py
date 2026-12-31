@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -16,13 +15,15 @@ from .history_types import (
 )
 from ..core.types import EvidenceRef, Record
 
-from ..core import archive_reader, entry_matcher, evidence, state_store, storage
+from ..core import archive_reader, entry_matcher, evidence, primitives, state_store, storage
 from ..projects import api as project_updates
-from ..core.archive_reader import ORIGIN, POINTER, original_lines
 from ..core.markdown_sections import fenced_lines, headings
 
 
 ARCHIVE_SECTION = "## Архив истории"
+DIRECTION_KEEP_DAYS = 14
+DIRECTION_MIN_KEPT = 5
+DIRECTION_MAX_LIVE = 12
 _LEGACY = ("Журнал", "История статусов")
 _NATIVE = "Последнее"
 # Short dotted numbers can be software versions. Only an explicit date label
@@ -34,10 +35,8 @@ _BLOCK_ID = re.compile(r"^\s*\^[\w-]+\s*$")
 _TASK_MARKER = re.compile(r"^( {0,3}[-+*] {1,4})\[[ xX]\](?=[ \t]+\S)", re.M)
 _WIKI = re.compile(r"!?\[\[([^\[\]\n]+)\]\]")
 _EXTERNAL = re.compile(r"!?\[[^\[\]\n]*\]\(<?(?:https?://|mailto:)[^\n()]+>?\)", re.I)
-
-
-def _hash(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+_hash = primitives.sha256_bytes
+original_lines = archive_reader.original_lines
 
 
 def _dated(label: str) -> date | None:
@@ -332,12 +331,10 @@ def _verify(data: bytes, meta: Origin, record: Record, source_lines: list[str]) 
     archived = data.decode().splitlines(keepends=True)
     if (meta["id"], meta["revision"]) != (record["id"], record["revision"]):
         raise storage.ConflictError("Архив относится к другой версии карточки.")
-    original = original_lines(archived, meta)
-    for span in meta["ranges"]:
-        start, end, archived_start = span["start"] - 1, span["end"], span["archiveStart"] - 1
-        moved = original[archived_start:archived_start + end-start]
-        if moved != source_lines[start:end] or _hash("".join(moved).encode()) != span["sha256"]:
-            raise storage.ConflictError("Строки архива отличаются от исходной карточки.")
+    try:
+        archive_reader.verify_archive_origin_ranges(archived, meta, source_lines=source_lines)
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise storage.ConflictError("Строки архива отличаются от исходной карточки.") from exc
 
 
 def _receipt(root: Path, previous: Sequence[Mapping[str, object]], folder: Path, owner_type: str) -> list[ArchivePart]:
@@ -417,7 +414,7 @@ def _reviewed_entries(root: Path, source: Path, record: Record, lines: list[str]
 
 
 def rotate(root: Path | str, card_id: str | None, *, as_of: date | str | None = None,
-           keep_days: int | None = None, min_kept: int = 5, max_live: int | None = None,
+           keep_days: int | None = None, min_kept: int = DIRECTION_MIN_KEPT, max_live: int | None = None,
            apply: str | None = None, reviewed_links: object = None, auto_archive: bool = False) -> dict[str, object]:
     """Preview one project/direction or publish exactly the preview revision under an exclusive lock."""
     if not card_id:
@@ -444,8 +441,8 @@ def rotate(root: Path | str, card_id: str | None, *, as_of: date | str | None = 
     with storage.write_lock(root) if writing else storage.vault_lock(root, write=False):
         source, original, record, _ = project_updates.load_stream_card(root, card_id)
         is_direction = record["type"] == "direction"
-        eff_keep_days = (14 if is_direction else 60) if keep_days is None else keep_days
-        eff_max_live = (12 if is_direction else None) if max_live is None else max_live
+        eff_keep_days = (DIRECTION_KEEP_DAYS if is_direction else 60) if keep_days is None else keep_days
+        eff_max_live = (DIRECTION_MAX_LIVE if is_direction else None) if max_live is None else max_live
         relative = source.relative_to(root).as_posix()
         folder = archive_reader.base_for(record["type"]) / archive_reader.owner_folder(card_id)
         lines = original.decode().splitlines(keepends=True)

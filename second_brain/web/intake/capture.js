@@ -3,6 +3,37 @@ import {showToast} from "../shared/toast.js";
 import {icon} from "../shared/icons.js";
 
 export const supportsOcr = path => /\.(?:png|jpe?g|webp|heic|heif|tiff?|bmp|gif|pdf)$/i.test(path);
+
+/**
+ * Build a shared OCR trigger button for an Inbox attachment path.
+ * @param {{button: Function, api: Function}} helpers
+ * @param {{path: string, binding?: string, onSuccess?: (out: any, btn: HTMLElement) => void | Promise<void>, onDone?: () => void | Promise<void>}} options
+ * @returns {HTMLButtonElement}
+ */
+export function createOcrButton({button, api}, {path, binding, onSuccess, onDone}) {
+  const title = uiText("Распознать текст (OCR)");
+  const action = button(title, "intake-action", async () => {
+    if (action.disabled) return;
+    action.disabled = true;
+    action.textContent = uiText("Распознаём текст…");
+    let succeeded = false;
+    try {
+      const out = await api("inbox/ocr", {path}, binding);
+      succeeded = true;
+      showToast(uiText("Текст распознан и сохранён в Inbox"), {kind: "ok"});
+      if (onSuccess) await onSuccess(out, action);
+      if (onDone) await onDone();
+    } catch (error) {
+      showToast(error.message, {kind: "error"});
+    } finally {
+      if (!succeeded || action.isConnected) {
+        action.disabled = false;
+        action.textContent = title;
+      }
+    }
+  });
+  return action;
+}
 const boundPasteDocs = new WeakSet();
 
 /** @param {{path: string, alreadyProcessed?: boolean, revision?: string}} saved */
@@ -105,22 +136,13 @@ export function capturePanel({node, link, button, notice, api}, onSaved) {
       line.append(source);
     } else line.append(path);
     if (!saved.alreadyProcessed && supportsOcr(saved.path)) {
-      const ocrBtn = button(uiText("Распознать текст (OCR)"), "intake-action", async () => {
-        if (ocrBtn.disabled) return;
-        ocrBtn.disabled = true;
-        ocrBtn.textContent = uiText("Распознаём текст…");
-        try {
-          const out = await api("inbox/ocr", {path: saved.path});
+      line.append(" ", createOcrButton({button, api}, {
+        path: saved.path,
+        onSuccess(out, ocrBtn) {
           ocrBtn.replaceWith(node("span", "capture-help", " · " + uiText("Текст: ") + out.path));
-          showToast(uiText("Текст распознан и сохранён в Inbox"), {kind: "ok"});
-          if (grid.isConnected) await onSaved();
-        } catch (error) {
-          ocrBtn.disabled = false;
-          ocrBtn.textContent = uiText("Распознать текст (OCR)");
-          showToast(error.message, {kind: "error"});
-        }
-      });
-      line.append(" ", ocrBtn);
+        },
+        onDone: async () => { if (grid.isConnected) await onSaved(); },
+      }));
     }
     return line;
   }

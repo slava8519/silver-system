@@ -23,6 +23,7 @@ from ...search.api import WorkspaceQuery
 from ...vault.api import OpLogStorageUnavailableError, OpLogVisibilityError, Workspace
 
 WEB = Path(__file__).resolve().parents[2] / "web"
+DEFAULT_WEB_PORT = 8766
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -474,7 +475,7 @@ class WorkHandler(Handler):
     timeout = 10
 
 
-def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: str | None = None) -> VaultHTTPServer:
+def server(root: str | Path, port: int = DEFAULT_WEB_PORT, *, mode: str = "work", language: str | None = None) -> VaultHTTPServer:
     if language is not None and language not in web_language.LANGUAGES:
         raise ValueError("Choose English (en) or Russian (ru).")
     if not 0 <= port <= 65535:
@@ -501,7 +502,7 @@ def server(root: str | Path, port: int = 8765, *, mode: str = "work", language: 
 
 
 def serve(
-    root: str | Path, port: int = 8766, *, mode: str = "work",
+    root: str | Path, port: int = DEFAULT_WEB_PORT, *, mode: str = "work",
     language: str | None = None, open_browser: bool = False,
 ) -> None:
     with server(root, port, mode=mode, language=language) as httpd, work_control.enable(httpd):

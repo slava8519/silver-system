@@ -28,9 +28,9 @@ test("theme-init.js resolves dark/light/auto/SecurityError across localStorage a
   // Matrix via vm.runInNewContext
   const source = await readFile(THEME_INIT_PATH, "utf8");
   const cases = [
-    {stored: "light", matches: true, expectTheme: "light", expectResolved: "light", expectColor: "#f8f8f3"},
+    {stored: "light", matches: true, expectTheme: "light", expectResolved: "light", expectColor: "#fdfdfc"},
     {stored: "auto", matches: true, expectTheme: undefined, expectResolved: "dark", expectColor: "#141916"},
-    {stored: null, matches: false, expectTheme: undefined, expectResolved: "light", expectColor: "#f8f8f3"},
+    {stored: null, matches: false, expectTheme: undefined, expectResolved: "light", expectColor: "#fdfdfc"},
     {stored: "bogus", matches: true, expectTheme: undefined, expectResolved: "dark", expectColor: "#141916"},
   ];
   for (const c of cases) {

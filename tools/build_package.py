@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib.util
-import json
 import os
 from pathlib import Path, PurePosixPath
 import stat
@@ -84,22 +82,18 @@ def source_bytes(root: Path, name: str) -> bytes:
 
 
 def build_package(root: Path, output: Path) -> None:
-    sources = inventory()
-    locations = _MANIFEST.skill_locations(sources)
-
-    archive = {"install.py": source_bytes(root, "tools/install.py"), "START-HERE.md": QUICK_START.encode()}
-    archive["vault_starter.py"] = source_bytes(root, "second_brain/vault/vault_starter.py")
-    files, source_files = {}, {}
-    for source, dest in sources.items():
-        raw = source_bytes(root, source)
-        data = installed_markdown(raw, source, locations) if source.endswith(".md") else raw
-        digest = hashlib.sha256(data).hexdigest()
+    archive = {
+        "install.py": source_bytes(root, "tools/install.py"),
+        "START-HERE.md": QUICK_START.encode(),
+        "vault_starter.py": source_bytes(root, "second_brain/vault/vault_starter.py"),
+    }
+    payload, _manifest_doc, manifest_bytes = _MANIFEST.build_skills_manifest_payload(
+        lambda rel: source_bytes(root, rel),
+        inv=inventory(),
+    )
+    for dest, data in payload.items():
         archive["payload/" + dest] = data
-        files[dest] = digest
-        if data != raw:
-            source_files[dest] = hashlib.sha256(raw).hexdigest()
-    manifest = dict(schema_version=1, files=files, source_files=source_files)
-    archive["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    archive["manifest.json"] = manifest_bytes
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, prefix=".second-brain-", delete=False) as stream:

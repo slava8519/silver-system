@@ -1,8 +1,7 @@
 import {uiText} from "../shared/i18n.js";
-import {copyControls} from "../shared/report-document.js";
+import {copyControls, openPromptCopyDialog} from "../shared/clipboard.js";
 import {renderAiPromptCard} from "../shared/ai-prompt-card.js";
 import {icon} from "../shared/icons.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 /**
  * @typedef {object} ReportPromptValues
@@ -43,17 +42,11 @@ export function reportRequestText(vault, {template, series, start, end, title, a
 }
 
 function previewPrompt(ui, trigger, copy) {
-  if (editorDialogOpen()) return;
-  const content = ui.node("div", "dialog-form report-request-review");
-  const text = ui.node("textarea");
-  text.readOnly = true;
-  text.rows = 13;
-  const snapshot = copy.text();
-  text.value = snapshot;
-  const close = ui.button(uiText("Закрыть"), "button button-secondary", () => session.close());
-  content.append(ui.labelled(uiText("Текст для ИИ-клиента"), text),
-    copyControls(ui, [{...copy, text: () => snapshot, primary: true}], [close]));
-  const session = openEditorDialog({title: uiText("Предпросмотр запроса"), content, trigger, size: "compact"});
+  openPromptCopyDialog({
+    title: uiText("Предпросмотр запроса"),
+    content: ui.node("div", "dialog-form report-request-review"),
+    trigger, rows: 13, text: copy.text(), copyLabel: copy.label, success: copy.success, toast: true,
+  });
 }
 
 /** @param {() => ReportPromptValues} [values] */

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-import argparse
 from datetime import date, timedelta
 from pathlib import Path
 import sys
-import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __package__:
+    from ._scaffold import atomic_vault, create_cited_note, ensure_repo_on_path, markdown_link, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, create_cited_note, ensure_repo_on_path, markdown_link, run_vault_cli
+
+ensure_repo_on_path()
 from examples.planning_vault import generate as generate_plans
-from second_brain.core import storage
+from second_brain.core import api as core
 from second_brain.okr.api import KeyResults
 from second_brain.planning.api import GanttReport, Planning, set_outcome, transfer_result
 
@@ -48,8 +52,10 @@ def _seed_v2_okr(
         ("2026-11-21", 9, 10, "Ноябрьский прогон Маяка"),
     ):
         quote = f"{obs_day}. Через стенд без ручных шагов прошло {num} из {den} прогонов."
-        note = storage.create(root, "note", title, quote, direction=it_direction, request_id="v2-obs/" + obs_day)
-        src = {"path": note.relative_to(root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        _, src = create_cited_note(
+            root, title, quote, direction=str(it_direction),
+            request_id="v2-obs/" + obs_day, include_quote=False,
+        )
         it_kr = results.observe_criterion(
             str(it_kr["id"]), ratio_cid, date=obs_day, numerator=num, denominator=den,
             revision=str(it_kr["revision"]), source=src,
@@ -73,8 +79,10 @@ def _seed_v2_okr(
         (today_iso, 9, 10, "Текущий прогон доставки"),
     ):
         quote = f"{obs_day}. Через стенд без ручных шагов прошло {num} из {den} сборок."
-        note = storage.create(root, "note", title, quote, direction=it_direction, request_id="v2-del-obs/" + obs_day)
-        src = {"path": note.relative_to(root).as_posix(), "line": storage.read_record(note)["body_start"]}
+        _, src = create_cited_note(
+            root, title, quote, direction=str(it_direction),
+            request_id="v2-del-obs/" + obs_day, include_quote=False,
+        )
         v2_kr = results.observe_criterion(
             v2_kr["id"], v2_cid, date=obs_day, numerator=num, denominator=den,
             revision=v2_kr["revision"], source=src,
@@ -87,10 +95,10 @@ def _seed_v2_okr(
         start=start_day, due_month=agreed_month, revision=planning.view(delivery_plan["id"])["revision"],
     )
     prop_text = f"{today_iso}. Закупка весов задерживается, предлагаем сдвиг на {proposed_month}."
-    prop_note = storage.create(root, "note", "Основание переноса набора", prop_text,
-                               direction=personal_direction, request_id="v2-outcome/prop")
-    prop_src = {"path": prop_note.relative_to(root).as_posix(),
-                "line": storage.read_record(prop_note)["body_start"], "quote": prop_text}
+    _, prop_src = create_cited_note(
+        root, "Основание переноса набора", prop_text,
+        direction=str(personal_direction), request_id="v2-outcome/prop",
+    )
     set_outcome(
         root, delivery_plan["id"], "result/" + prop_kr["id"], mode="deadline",
         proposed_month=proposed_month, actor="ai", reason="Ожидаем завершения сборов",
@@ -98,15 +106,15 @@ def _seed_v2_okr(
     )
 
     esc_text = f"{today_iso}. Доступ к стенду закрыт, нужен пропуск от службы безопасности."
-    esc_note = storage.create(root, "note", "Доступ к стенду Маяка", esc_text,
-                              direction=it_direction, request_id="v2-report/esc")
-    esc_src = {"path": esc_note.relative_to(root).as_posix(),
-               "line": storage.read_record(esc_note)["body_start"], "quote": esc_text}
+    _, esc_src = create_cited_note(
+        root, "Доступ к стенду Маяка", esc_text,
+        direction=str(it_direction), request_id="v2-report/esc",
+    )
     sum_text = f"{today_iso}. Доля успешных сборок выросла до 90% при цели 80%."
-    sum_note = storage.create(root, "note", "Сводка этапа Маяка", sum_text,
-                              direction=it_direction, request_id="v2-report/sum")
-    sum_src = {"path": sum_note.relative_to(root).as_posix(),
-               "line": storage.read_record(sum_note)["body_start"], "quote": sum_text}
+    _, sum_src = create_cited_note(
+        root, "Сводка этапа Маяка", sum_text,
+        direction=str(it_direction), request_id="v2-report/sum",
+    )
 
     # 3. gantt_transfer scenario: create next-period plan + objective and transfer a dedicated KR.
     transfer_task = planning.create_task("Подготовить стенд отката", direction=it_direction, due=f"{proposed_month}-20")
@@ -116,10 +124,10 @@ def _seed_v2_okr(
     next_plan = planning.create_plan(f"Следующий период v2 · {next_year}")
     next_goal = results.create_objective("Развитие надёжности", plan_id=next_plan["id"], direction=it_direction)
     decision_text = f"{today_iso}. Заказчик согласовал перенос стенда отката на {transfer_month}."
-    decision_note = storage.create(root, "note", "Согласование переноса стенда отката", decision_text,
-                                   direction=it_direction, request_id="v2-transfer/decision")
-    decision_src = {"path": decision_note.relative_to(root).as_posix(),
-                    "line": storage.read_record(decision_note)["body_start"], "quote": decision_text}
+    _, decision_src = create_cited_note(
+        root, "Согласование переноса стенда отката", decision_text,
+        direction=str(it_direction), request_id="v2-transfer/decision",
+    )
     preview = transfer_result(
         root, delivery_plan["id"], moving_kr["id"],
         target_plan_id=next_plan["id"], target_objective_id=next_goal["id"],
@@ -153,10 +161,10 @@ def _seed_v2_okr(
     snapshot = report.save(delivery_plan["id"], today_iso, revision=edited["revision"])
     with (root / "Home.md").open("a", encoding="utf-8") as home:
         home.write("\n## Сценарии v2: отчёт, доли и перенос КР\n\n")
-        home.write("- " + storage.markdown_link(delivery_plan["title"], root / delivery_plan["path"], root) +
+        home.write("- " + markdown_link(delivery_plan["title"], root / delivery_plan["path"], root) +
                    " — план Delivery v2 и долевых критериев.\n")
-        home.write("- " + storage.markdown_link("Снимок доклада v2", root / snapshot["snapshots"][0]["path"], root) + "\n")
-        home.write("- " + storage.markdown_link(next_plan["title"], root / next_plan["path"], root) +
+        home.write("- " + markdown_link("Снимок доклада v2", root / snapshot["snapshots"][0]["path"], root) + "\n")
+        home.write("- " + markdown_link(next_plan["title"], root / next_plan["path"], root) +
                    " — план назначения после переноса КР (`gantt_transfer`).\n")
 
 
@@ -181,7 +189,7 @@ def _populate(root: Path, *, legacy: bool = False, v2: bool = False) -> None:
          "2026-11-22. Кедровая нота на контрольном блоттере различалась 3,5 ч."),
     ):
         task = tasks[task_title]
-        source = storage.create(root, "note", note_title, observation, direction=task["direction"])
+        _, source_ref = create_cited_note(root, note_title, observation, direction=task["direction"])
         if legacy:
             parent: dict[str, object] = {"objective": objective, "direction": task["direction"]}
         else:
@@ -190,18 +198,17 @@ def _populate(root: Path, *, legacy: bool = False, v2: bool = False) -> None:
         card = results.create(metric, unit=unit, target=target, task_ids=[task["id"]], **parent)
         cards.append(results.measure(
             card["id"], value=actual, date="2026-11-22", revision=card["revision"],
-            source={"path": source.relative_to(root).as_posix(),
-                    "line": storage.read_record(source)["body_start"], "quote": observation},
+            source=source_ref,
         ))
     with (root / "Home.md").open("a", encoding="utf-8") as home:
         home.write("\n## Цели и ключевые результаты\n\n"
                    "Все замеры учебные. Откройте результат, чтобы сверить значение с протоколом "
                    "и перейти к связанной задаче.\n\n")
         for card in cards:
-            home.write("- " + storage.markdown_link(card["title"], root / card["path"], root) + "\n")
+            home.write("- " + markdown_link(card["title"], root / card["path"], root) + "\n")
         if not legacy:
             home.write("\n## Общий Гант квартала\n\n")
-            home.write(storage.markdown_link(quarter["title"], root / quarter["path"], root) +
+            home.write(markdown_link(quarter["title"], root / quarter["path"], root) +
                        " объединяет три цели. Откройте этот план в рабочей оболочке, чтобы увидеть "
                        "две проектные работы, личное дело и отдельную задачу без связи с КР.\n")
     if v2 and not legacy:
@@ -209,26 +216,22 @@ def _populate(root: Path, *, legacy: bool = False, v2: bool = False) -> None:
 
 
 def generate(destination: Path | str, *, legacy: bool = False, v2: bool = False) -> Path:
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
-        root = generate_plans(Path(staging) / "vault", v2=v2)
+    with atomic_vault(
+        destination,
+        busy_message="Каталог учебного хранилища уже занят: {target}",
+    ) as (staged, target):
+        root = generate_plans(staged, v2=v2)
         _populate(root, legacy=legacy, v2=v2)
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--v2", action="store_true",
-                        help="добавить долевые критерии, доклад v2, перенос КР, card_question и защиту прогноза")
-    args = parser.parse_args()
-    try:
-        print(generate(args.destination, v2=args.v2))
-    except (ValueError, OSError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination, v2=args.v2),
+        configure=lambda parser: parser.add_argument(
+            "--v2",
+            action="store_true",
+            help="добавить долевые критерии, доклад v2, перенос КР, card_question и защиту прогноза",
+        ),
+    )

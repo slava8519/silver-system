@@ -9,6 +9,7 @@ import uuid
 
 from . import op_log_db
 
+VALID_JOBS: tuple[str, ...] = ("health-check", "weekly-review", "nightly-inbox")
 SCHEDULE_RUN_STATUSES = (
     "running",
     "completed",
@@ -274,16 +275,14 @@ def list_schedule_runs(
     allow_binding_mismatch: bool = False,
 ) -> dict[str, Any]:
     """List schedule_runs records with pagination without creating a missing database."""
-    if type(limit) is not int or not (1 <= limit <= 100) or type(offset) is not int or offset < 0:
-        raise ValueError("Параметры limit (1..100) и offset (>=0) должны быть целыми числами.")
+    op_log_db.validate_page_bounds(limit, offset)
     if status is not None and status not in SCHEDULE_RUN_STATUSES:
         raise ValueError(f"Некорректный статус запуска: {status}")
     with op_log_db.read_db(
         vault_root, state_home=state_home, allow_binding_mismatch=allow_binding_mismatch
     ) as (conn, binding, _):
         if conn is None or not op_log_db.table_exists(conn, "schedule_runs"):
-            return {"items": [], "total": 0, "truncated": False, "limit": limit, "offset": offset, "bindingMismatch": False}
-        meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
+            return op_log_db.empty_page(limit, offset)
         clauses: list[str] = []
         params: list[Any] = []
         if job is not None:
@@ -293,20 +292,18 @@ def list_schedule_runs(
             clauses.append("status = ?")
             params.append(status)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        total = int(conn.execute(f"SELECT COUNT(*) FROM schedule_runs {where}", tuple(params)).fetchone()[0])
-        rows = conn.execute(
-            f"SELECT {_RUN_COLS} FROM schedule_runs {where} ORDER BY started_at DESC, run_id ASC LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        ).fetchall()
-        items = [_enrich_linkage_in_tx(conn, _row_to_run(r)) for r in rows]
-        return {
-            "items": items,
-            "total": total,
-            "truncated": offset + len(items) < total,
-            "limit": limit,
-            "offset": offset,
-            "bindingMismatch": meta.get("directory_binding") != binding,
-        }
+        return op_log_db.paginated_query(
+            conn,
+            binding,
+            table="schedule_runs",
+            columns=_RUN_COLS,
+            order_by="started_at DESC, run_id ASC",
+            where=where,
+            params=params,
+            limit=limit,
+            offset=offset,
+            row_mapper=lambda r: _enrich_linkage_in_tx(conn, _row_to_run(r)),
+        )
 
 
 def record_egress_audit(
@@ -352,25 +349,19 @@ def list_egress_audit(
     allow_binding_mismatch: bool = False,
 ) -> dict[str, Any]:
     """List minimal egress audit entries without creating a missing database."""
-    if type(limit) is not int or not (1 <= limit <= 100) or type(offset) is not int or offset < 0:
-        raise ValueError("Параметры limit (1..100) и offset (>=0) должны быть целыми числами.")
+    op_log_db.validate_page_bounds(limit, offset)
     with op_log_db.read_db(
         vault_root, state_home=state_home, allow_binding_mismatch=allow_binding_mismatch
     ) as (conn, binding, _):
         if conn is None or not _schedule_tables_present(conn):
-            return {"items": [], "total": 0, "truncated": False, "limit": limit, "offset": offset, "bindingMismatch": False}
-        meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
-        total = int(conn.execute("SELECT COUNT(*) FROM egress_audit").fetchone()[0])
-        rows = conn.execute(
-            f"SELECT {_AUDIT_COLS} FROM egress_audit ORDER BY timestamp DESC, audit_id ASC LIMIT ? OFFSET ?",
-            (limit, offset),
-        ).fetchall()
-        items = [_row_to_audit(r) for r in rows]
-        return {
-            "items": items,
-            "total": total,
-            "truncated": offset + len(items) < total,
-            "limit": limit,
-            "offset": offset,
-            "bindingMismatch": meta.get("directory_binding") != binding,
-        }
+            return op_log_db.empty_page(limit, offset)
+        return op_log_db.paginated_query(
+            conn,
+            binding,
+            table="egress_audit",
+            columns=_AUDIT_COLS,
+            order_by="timestamp DESC, audit_id ASC",
+            limit=limit,
+            offset=offset,
+            row_mapper=_row_to_audit,
+        )

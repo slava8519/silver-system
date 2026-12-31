@@ -10,6 +10,7 @@ import re
 from typing import Any, Mapping
 
 from ..core import state_store, storage
+from ..core.api import build_file_guards, build_tx_entry
 from ..core.entry_dates import validate_due
 from ..okr.api import (
     KeyResults, commitment, effective_outcome, observation_reference, outcome_events,
@@ -97,44 +98,6 @@ def delivery_context(root: Path, plan_id: str, goals: list[Row]) -> Row:
             row.update(reason="", customerDecision=False, evidenceUnavailable=True)
         rows.append(protect_evidence_text(row))
     return {"transfers": rows, "composition": composition}
-
-
-def _tx_entry(
-    root: Path,
-    path: Path,
-    before: bytes | None,
-    after: bytes | None,
-    *,
-    record_kind: str,
-    record_id: str,
-) -> Row:
-    return {
-        "rel_path": path.relative_to(root).as_posix(),
-        "record_kind": record_kind,
-        "record_id": record_id,
-        "action": "create" if before is None else ("delete" if after is None else "update"),
-        "before_bytes": before,
-        "after_bytes": after,
-        "paired_path": None,
-    }
-
-
-def _tx_guards(entries: list[Row]) -> list[Row]:
-    guards: list[Row] = []
-    for entry in entries:
-        after_bytes = entry["after_bytes"]
-        if after_bytes is None:
-            guards.append({
-                "guard_type": "file_absent", "target_kind": entry["record_kind"],
-                "target_id": entry["record_id"], "rel_path": entry["rel_path"], "expected": {"absent": True},
-            })
-        else:
-            guards.append({
-                "guard_type": "file_sha256", "target_kind": entry["record_kind"],
-                "target_id": entry["record_id"], "rel_path": entry["rel_path"],
-                "expected": {"sha256": hashlib.sha256(after_bytes).hexdigest(), "byteLen": len(after_bytes)},
-            })
-    return guards
 
 
 def _outcome_fingerprint(
@@ -283,11 +246,11 @@ def prepare_set_outcome(
             vault_root, "plan", plan_id, record["md_revision"], state_bytes=s_after,
         )
         tx_ops = [(s_path, s_before, s_after)] if s_before != s_after else []
-        entries = [_tx_entry(vault_root, s_path, s_before, s_after, record_kind="plan", record_id=plan_id)] if tx_ops else []
+        entries = [build_tx_entry(vault_root, s_path, s_before, s_after, record_kind="plan", record_id=plan_id)] if tx_ops else []
         return {
             "tx_ops": tx_ops,
             "entries": entries,
-            "guards": _tx_guards(entries),
+            "guards": build_file_guards(entries),
             "target_kind": "plan",
             "target_id": plan_id,
             "summary": {

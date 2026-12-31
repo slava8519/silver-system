@@ -166,10 +166,6 @@ def okr_manage_extra_properties() -> dict[str, Any]:
             "default": False,
             "description": "Allow weight sum <= 1.0 in draft for action='set_weights'.",
         },
-        "as_of": {
-            "type": "string",
-            "description": "Optional cutoff date YYYY-MM-DD for board, progress, or show.",
-        },
         "month_targets": {
             "type": "object",
             "additionalProperties": {"type": ["string", "number"]},

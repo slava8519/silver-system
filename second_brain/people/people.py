@@ -35,6 +35,7 @@ from ..core.types import Record
 
 MANAGER_HEADING = "## Руководитель"
 PLACEMENTS = ("root", "directory")
+PERSON_EDIT_FIELDS = ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
 DIRECTORY_FOLDER = "People/Directory"
 _SHARED_PROFILE_HEADER_KEYS = ("title", "aliases", "role", "focus", "contacts", "status")
 
@@ -302,8 +303,7 @@ class People:
 
     def update(self, person_id: str, revision: str, **changes: Any) -> dict[str, Any]:
         """Update shared profile YAML fields and/or explicit ## Руководитель without touching facts or private notes."""
-        allowed_keys = {"role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name"}
-        unknown = set(changes) - allowed_keys
+        unknown = set(changes) - set(PERSON_EDIT_FIELDS)
         if unknown:
             raise ValueError(f"Неподдерживаемые поля карточки человека: {', '.join(sorted(unknown))}.")
         if not changes:

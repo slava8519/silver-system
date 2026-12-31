@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,9 +11,10 @@ from typing import Any, Mapping
 import uuid
 
 from ..core import evidence, state_store, storage
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry
 from ..work import api as plan_core
 from ..core.types import Record, validate_literal_span
-from .contracts import CardEntry, ResultService
+from .contracts import CardEntry, OPERATOR_SYMBOLS, ResultService
 from .metric_bindings import metric_bindings
 from .metric_periods import PERIOD_FIELDS, options, observation_fields
 from .okr_core import (
@@ -59,8 +59,8 @@ def active_weight(criteria: Mapping[str, Mapping[str, Any]]) -> Decimal:
 
 _BEGIN, _END = "<!-- okr-criteria -->", "<!-- /okr-criteria -->"
 _PREFIX = " <!-- okr-criterion: "
-_OPERATORS = ("<=", ">=", "=")
-_SYMBOLS = {"<=": "≤", ">=": "≥", "=": "="}
+_OPERATORS = tuple(OPERATOR_SYMBOLS)
+_SYMBOLS = OPERATOR_SYMBOLS
 
 
 def criterion_id(identifier: str, request_id: str) -> str:
@@ -98,12 +98,13 @@ def check_observation(
     note = validate_display_note(display_note)
     if baseline and note is not None:
         raise ValueError("Подпись контекста применима только к фактическому замеру.")
-    checked, line = verify_observation_source(root, source)
+    checked_raw, line = verify_observation_source(root, source)
+    checked: dict[str, Any] = dict(checked_raw)
     if literal_span is not None:
         start, end = validate_literal_span(checked["quote"], literal_span)
         if checked.get("literal_span") is not None and checked["literal_span"] != [start, end]:
             raise ValueError("Укажите единый участок literal_span без расхождений.")
-        checked = {**checked, "literal_span": [start, end]}
+        checked["literal_span"] = [start, end]
     effective_span = checked.get("literal_span")
     details = observation_fields(criterion, day)
     if "period" in details:
@@ -402,9 +403,10 @@ def replay_event(
             if note is not None:
                 details["displayNote"] = note
         span = event.get("literal_span")
+        source_span = source.get("literal_span")
         if span is None:
-            span = source.get("literal_span")
-        elif source.get("literal_span") is not None and list(validate_literal_span(source["quote"], span)) != source["literal_span"]:
+            span = source_span
+        elif source_span is not None and list(validate_literal_span(source["quote"], span)) != source_span:
             raise ValueError
         if criterion.get("ratio") and action == "measure":
             check_observation_date(date, source["quote"])
@@ -413,14 +415,14 @@ def replay_event(
                 ratio_observation(event["numerator"], event["denominator"], date, source["quote"], literal_span=span)
             details.update(value=value, numerator=int(str(event["numerator"])), denominator=int(str(event["denominator"])))
         else:
-            value = _value(criterion, event["value"])
+            obs_value: str | bool = _value(criterion, event["value"])
             check_observation_date(date, source["quote"])
             if criterion["kind"] == "numeric":
-                assert isinstance(value, str)
-                check_quote(value, criterion["unit"], date, source["quote"], allow_counts=True, literal_span=span)
+                assert isinstance(obs_value, str)
+                check_quote(obs_value, criterion["unit"], date, source["quote"], allow_counts=True, literal_span=span)
             elif span is not None:
                 raise ValueError
-            details["value"] = value
+            details["value"] = obs_value
         ledger = criterion["baselineHistory" if action == "baseline" else "history"]
         ledger.append({**details, "date": date, "source": source})
         if source_lines is not None:
@@ -491,45 +493,6 @@ def read_criteria(
 ) -> tuple[Criteria, None]:
     criteria, _ = read_events(record, root=root, source_lines=source_lines)
     return criteria, None
-
-
-def tx_entry(
-    root: Path,
-    path: Path,
-    before: bytes | None,
-    after: bytes | None,
-    *,
-    record_kind: str,
-    record_id: str,
-    paired_path: Path | None = None,
-) -> dict[str, Any]:
-    return {
-        "rel_path": path.relative_to(root).as_posix(),
-        "record_kind": record_kind,
-        "record_id": record_id,
-        "action": "create" if before is None else ("delete" if after is None else "update"),
-        "before_bytes": before,
-        "after_bytes": after,
-        "paired_path": paired_path.relative_to(root).as_posix() if paired_path is not None else None,
-    }
-
-
-def tx_guards(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    guards: list[dict[str, Any]] = []
-    for entry in entries:
-        after_bytes = entry["after_bytes"]
-        if after_bytes is None:
-            guards.append({
-                "guard_type": "file_absent", "target_kind": entry["record_kind"],
-                "target_id": entry["record_id"], "rel_path": entry["rel_path"], "expected": {"absent": True},
-            })
-        else:
-            guards.append({
-                "guard_type": "file_sha256", "target_kind": entry["record_kind"],
-                "target_id": entry["record_id"], "rel_path": entry["rel_path"],
-                "expected": {"sha256": hashlib.sha256(after_bytes).hexdigest(), "byteLen": len(after_bytes)},
-            })
-    return guards
 
 
 def normalize_short_label(short_label: object) -> str | None:

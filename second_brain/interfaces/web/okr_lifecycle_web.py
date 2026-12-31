@@ -6,6 +6,12 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
+from .http_params import (
+    parse_bool_field,
+    parse_optional_str,
+    parse_str_or_empty as _str_req,
+    validate_keys,
+)
 from ...core import api as core
 from ...okr.api import KeyResults
 from ...planning.api import Planning
@@ -37,31 +43,15 @@ LIFECYCLE_PATHS = frozenset({
 
 
 def _check_fields(data: Mapping[str, Any], required: Collection[str], optional: Collection[str] = ()) -> None:
-    if not set(required) <= data.keys() or data.keys() - set(required) - set(optional):
-        raise ValueError("Проверьте поля операции и версию карточки.")
+    validate_keys(data, required=required, optional=optional)
 
 
 def _bool_opt(data: Mapping[str, Any], key: str, default: bool = False) -> bool:
-    if key not in data:
-        return default
-    value = data[key]
-    if type(value) is not bool:
-        raise ValueError("Проверьте поля операции и версию карточки.")
-    return value
+    return parse_bool_field(data, key, default, message="Проверьте поля операции и версию карточки.")
 
 
 def _str_opt(data: Mapping[str, Any], key: str) -> str | None:
-    if key not in data or data[key] is None:
-        return None
-    value = data[key]
-    if not isinstance(value, str):
-        raise ValueError("Проверьте поля операции и версию карточки.")
-    return value
-
-
-def _str_req(data: Mapping[str, Any], key: str) -> str:
-    value = data.get(key)
-    return value if isinstance(value, str) else ""
+    return parse_optional_str(data, key)
 
 
 def okr_options(root: Path, data: Mapping[str, Any]) -> dict[str, Any]:

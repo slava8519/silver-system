@@ -6,34 +6,26 @@ from html import escape
 from pathlib import Path
 import posixpath
 import re
-import site
-import sys
-import sysconfig
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
+from ...vault import api as vault_api
 from .web_language import switch_link
 
 
 def _docs_dir() -> Path:
     """Locate shipped Markdown guides in checkouts, editable installs, and installed packages."""
     here = Path(__file__).resolve()
-    candidates = [
+    local_candidates = (
         here.parents[3] / "docs",
         here.parents[2] / "docs",
         here.parents[3] / "share" / "second-brain" / "docs",
-        Path(sys.prefix) / "share" / "second-brain" / "docs",
-    ]
-    data_dir = sysconfig.get_path("data")
-    if data_dir:
-        candidates.append(Path(data_dir) / "share" / "second-brain" / "docs")
-    candidates.append(Path(sys.base_prefix) / "share" / "second-brain" / "docs")
-    user_base = site.getuserbase()
-    if user_base:
-        candidates.append(Path(user_base) / "share" / "second-brain" / "docs")
-    for candidate in candidates:
-        if (candidate / "guide.md").is_file() or (candidate / "guide.en.md").is_file():
-            return candidate
-    return candidates[0]
+    )
+    return vault_api.resolve_shared_data_dir(
+        "docs",
+        local_candidates=local_candidates,
+        markers=("guide.md", "guide.en.md"),
+        fallback=local_candidates[0],
+    )
 
 
 DOCS = _docs_dir()
@@ -204,7 +196,7 @@ def handbook(page: str, language: str, request_path: str) -> str:
     switch = switch_link(request_path, language)
     back = "Back to the app" if en else "В приложение"
     return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f8f3"><title>{escape(title)}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#fdfdfc"><title>{escape(title)}</title>
 <link rel="icon" href="/shared/mark.svg"><script src="/theme-init.js"></script><link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/docs/about.css">
 <script type="module" src="/language-switch.js"></script>
 </head><body><main class="handbook"><header><a href="/?lang={language}">← {back}</a>{switch}</header>

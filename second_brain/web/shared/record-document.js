@@ -1,7 +1,45 @@
 import {uiText} from "./i18n.js";
-import {obsidianOpenUrl} from "./obsidian.js";
+import {node as domNode} from "./dom.js";
+import {cardLinks, obsidianOpenUrl} from "./obsidian.js";
 import {reportDocument} from "./report-document.js";
 import {localNote, originalURL, planSourceLink} from "./note-links.js";
+
+export {cardLinks};
+
+export const typeNames = {
+  direction: uiText("Направление"),
+  project: uiText("Проект"),
+  note: uiText("Заметка"),
+};
+
+export const recordFields = {
+  status: uiText("Статус"),
+  projectStart: uiText("Согласованное начало"),
+  due: uiText("Срок"),
+  nextStep: uiText("Следующий шаг"),
+};
+
+/**
+ * Render a collapsible source citation (`<details>` with summary, optional quote, and extra body nodes).
+ * @param {{node?: typeof domNode}} ui
+ * @param {{path: string, line?: number | string, quote?: string}} source
+ * @param {{detailsClass?: string, body?: Array<Node | string | null | undefined>}} [options]
+ * @returns {HTMLElement}
+ */
+export function renderSourceCitation(ui, source, {detailsClass = "", body = []} = {}) {
+  const makeNode = ui?.node || domNode;
+  const details = makeNode("details", detailsClass);
+  const archived = source.path.startsWith("Sources/Originals/");
+  const label = archived ? uiText("Оригинал") : source.path.split("/").pop().replace(/\.md$/i, "");
+  const summary = makeNode("summary", "", label + uiText(" · строка ") + source.line);
+  summary.title = source.path;
+  details.append(summary);
+  if (source.quote) details.append(makeNode("blockquote", "", source.quote));
+  for (const item of body) {
+    if (item) details.append(item);
+  }
+  return details;
+}
 
 // A numbered link locates a passage. Only a pinned revision can detect that
 // another version of the same card has replaced the cited one.

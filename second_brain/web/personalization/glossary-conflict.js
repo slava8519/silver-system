@@ -5,6 +5,8 @@ import {
   buildScopeTitleMap, describeGlossaryError, formatLineList, formatScopeLabel, glossaryFieldLabels,
   parseLineList, parseScopeCode, scopeCode,
 } from "./glossary-labels.js";
+import {mergeThreeWayRecords, renderFieldConflictResolution} from "./context-conflict.js";
+import {mountPaginatedPicker} from "./context-picker.js";
 
 const TERM_FIELDS = ["term", "scope", "aliases", "definition", "outputForm", "sources"];
 const normList = raw => Array.isArray(raw) ? raw.map(s => String(s || "").trim()).filter(Boolean) : parseLineList(raw);
@@ -41,21 +43,23 @@ function cloneField(field, snap) {
 export function mergeGlossaryFields(base, server, draft, mode = "edit") {
   const aliasOnly = mode === "add_alias" || (mode === "accept" && draft?.term === undefined && server?.term === undefined);
   const sub = aliasOnly ? "add_alias" : "edit";
-  const fields = aliasOnly ? ["aliases"] : TERM_FIELDS;
-  const baseS = extractGlossarySnapshot(base, sub), srvS = extractGlossarySnapshot(server, sub), locS = extractGlossarySnapshot(draft, sub);
-  const hasBase = Boolean(baseS), merged = {}, autoMerged = [], keptLocal = [], conflicts = [];
-
-  for (const field of fields) {
-    const baseVal = hasBase ? cloneField(field, baseS) : undefined;
-    const srvVal = cloneField(field, srvS), locVal = cloneField(field, locS);
-    const baseN = hasBase ? normField(field, baseS) : null, srvN = normField(field, srvS), locN = normField(field, locS);
-    const set = val => { if (field === "scope") { merged.scope = val.scope; merged.scopeId = val.scopeId; } else merged[field] = val; };
-    if (locN === srvN) set(locVal);
-    else if (hasBase && locN === baseN) { set(srvVal); autoMerged.push({field, from: baseVal, to: srvVal}); }
-    else if (hasBase && srvN === baseN) { set(locVal); keptLocal.push({field, value: locVal}); }
-    else { set(locVal); conflicts.push({field, base: baseVal, server: srvVal, local: locVal}); }
-  }
-  return {mode, merged, autoMerged, keptLocal, conflicts, hasConflicts: conflicts.length > 0};
+  return mergeThreeWayRecords({
+    mode,
+    fields: aliasOnly ? ["aliases"] : TERM_FIELDS,
+    base: extractGlossarySnapshot(base, sub),
+    server: extractGlossarySnapshot(server, sub),
+    draft: extractGlossarySnapshot(draft, sub),
+    normalize: normField,
+    readValue: cloneField,
+    writeValue(target, field, val) {
+      if (field === "scope") {
+        target.scope = val.scope;
+        target.scopeId = val.scopeId;
+      } else {
+        target[field] = val;
+      }
+    },
+  });
 }
 
 export function checkGlossaryConflictStatus(item, mode = "edit") {
@@ -101,42 +105,22 @@ function formatConflictVal(field, val, titleMap) {
 }
 
 export function renderGlossaryConflictResolution(previewBox, {mergeResult, serverSnapshot, draftSnapshot, titleMap, onChoose}) {
-  previewBox.replaceChildren();
-  previewBox.append(mergeResult.hasConflicts
-    ? notice(uiText("Обнаружены расхождения по полям. Выберите вариант для каждого конфликта и нажмите «Проверить изменение»."))
-    : node("p", "muted", mergeResult.autoMerged.length
-      ? uiText("Изменения других полей подтянуты из хранилища. Проверьте форму и нажмите «Проверить изменение».")
-      : uiText("Ревизия обновлена. Нажмите «Проверить изменение».")));
-  if (mergeResult.autoMerged.length) {
-    previewBox.append(node("p", "muted", `${uiText("Подтянуты изменения из хранилища: ")}${mergeResult.autoMerged.map(m => glossaryFieldLabels[m.field] || m.field).join(", ")}`));
-  }
-  let curDraft = {...draftSnapshot};
-  const diffHost = el("div", {className: "ctx-conflict-diff"});
-  const updateDiff = () => diffHost.replaceChildren(renderGlossaryDiff(uiText("В хранилище сейчас"), serverSnapshot, uiText("Ваш черновик"), curDraft, titleMap));
-  if (mergeResult.conflicts.length) {
-    const box = el("div", {className: "ctx-conflict-box"});
-    for (const c of mergeResult.conflicts) {
-      let chosen = "local";
-      const localBtn = button(uiText("Мой вариант"), "button button-secondary"), serverBtn = button(uiText("Из хранилища"), "button button-secondary");
-      const sync = () => { localBtn.setAttribute("aria-pressed", String(chosen === "local")); serverBtn.setAttribute("aria-pressed", String(chosen === "server")); };
-      const pick = (which, val) => {
-        chosen = which;
-        curDraft = c.field === "scope" ? {...curDraft, scope: val.scope, scopeId: val.scopeId} : {...curDraft, [c.field]: val};
-        sync(); updateDiff(); onChoose?.(c.field, which, val);
-      };
-      localBtn.addEventListener("click", () => pick("local", c.local));
-      serverBtn.addEventListener("click", () => pick("server", c.server));
-      sync();
-      box.append(el("div", {className: "ctx-conflict-item", dataset: {glConflictField: c.field}},
-        node("strong", "", glossaryFieldLabels[c.field] || c.field),
-        node("p", "muted", `${uiText("В хранилище сейчас")}: ${formatConflictVal(c.field, c.server, titleMap)}`),
-        node("p", "muted", `${uiText("Ваш черновик")}: ${formatConflictVal(c.field, c.local, titleMap)}`),
-        el("div", {className: "ctx-conflict-choices"}, localBtn, serverBtn)));
-    }
-    previewBox.append(box);
-  }
-  updateDiff();
-  previewBox.append(diffHost);
+  renderFieldConflictResolution(previewBox, {
+    mergeResult,
+    serverSnapshot,
+    draftSnapshot,
+    getFieldLabel: field => glossaryFieldLabels[field] || field,
+    formatValue: (field, val) => formatConflictVal(field, val, titleMap),
+    renderDiff: (leftLabel, leftSnap, rightLabel, rightSnap) => renderGlossaryDiff(leftLabel, leftSnap, rightLabel, rightSnap, titleMap),
+    applyField: (draft, field, val) => (field === "scope" ? {...draft, scope: val.scope, scopeId: val.scopeId} : {...draft, [field]: val}),
+    datasetKey: "glConflictField",
+    messages: {
+      hasConflicts: uiText("Обнаружены расхождения по полям. Выберите вариант для каждого конфликта и нажмите «Проверить изменение»."),
+      autoMerged: uiText("Изменения других полей подтянуты из хранилища. Проверьте форму и нажмите «Проверить изменение»."),
+      refreshed: uiText("Ревизия обновлена. Нажмите «Проверить изменение»."),
+    },
+    onChoose,
+  });
 }
 
 export async function resolveGlossaryConflict({ctx, mode, item, previewBox, readDraft, applyDraft, getBase, onRevision, onMerged}) {
@@ -172,7 +156,10 @@ export async function resolveGlossaryConflict({ctx, mode, item, previewBox, read
   renderGlossaryConflictResolution(previewBox, {
     mergeResult, serverSnapshot: serverSnap, draftSnapshot: mergeResult.merged,
     titleMap: buildScopeTitleMap(ctx.directions, ctx.projects),
-    onChoose: (field, _choice, val) => { applyDraft(field === "scope" ? {scope: val.scope, scopeId: val.scopeId} : {[field]: val}); onMerged?.(serverSnap, mergeResult, field); },
+    onChoose: (field, _choice, val) => {
+      applyDraft(field === "scope" ? {scope: val.scope, scopeId: val.scopeId} : {[field]: val});
+      onMerged?.(serverSnap, mergeResult, field);
+    },
   });
   return {ok: true, mergeResult};
 }
@@ -184,58 +171,49 @@ export function mountGlossaryMergePicker(fieldsBox, ctx, item, onReady) {
   const aliasesArea = el("textarea", {name: "aliases", required: true, rows: 3, value: formatLineList(defaultAliases)});
   const statusNote = node("p", "muted", uiText("Загружаем подтверждённые термины…"));
   const moreBtn = button(uiText("Показать ещё"), "pager-action");
-  moreBtn.hidden = true;
-  const titleMap = buildScopeTitleMap(ctx.directions, ctx.projects), selfId = item?.id || item?.proposalId || "";
-  const st = {loaded: [], nextOffset: null, loading: false, pickSeq: 0, timer: null, pageSize: 50};
+  const titleMap = buildScopeTitleMap(ctx.directions, ctx.projects);
+  const selfId = item?.id || item?.proposalId || "";
+  const isCandidate = t => t.status === "active" && t.id !== selfId;
 
-  const renderOptions = () => {
+  const renderOptions = loaded => {
     const prev = targetSel.value;
     targetSel.replaceChildren();
-    if (!st.loaded.length) {
+    if (!loaded.length) {
       targetSel.append(option("", uiText("Нет подтверждённых терминов")));
-      statusNote.textContent = searchInput.value.trim() ? uiText("Нет подходящих подтверждённых терминов.") : uiText("Сначала подтвердите или создайте хотя бы один термин.");
+      statusNote.textContent = searchInput.value.trim()
+        ? uiText("Нет подходящих подтверждённых терминов.")
+        : uiText("Сначала подтвердите или создайте хотя бы один термин.");
       onReady(false);
       return;
     }
-    for (const t of st.loaded) targetSel.append(option(t.id, `${t.term} (${formatScopeLabel(t, titleMap)})`));
-    const preferred = [prev, item?.targetTermId].find(id => id && st.loaded.some(t => t.id === id));
+    for (const t of loaded) targetSel.append(option(t.id, `${t.term} (${formatScopeLabel(t, titleMap)})`));
+    const preferred = [prev, item?.targetTermId].find(id => id && loaded.some(t => t.id === id));
     if (preferred) targetSel.value = preferred;
     statusNote.textContent = "";
     onReady(Boolean(targetSel.value));
   };
 
-  const loadPage = async (offset = 0, append = false) => {
-    const mySeq = ++st.pickSeq, q = searchInput.value.trim();
-    st.loading = true; moreBtn.disabled = true;
-    try {
-      const res = await glossaryView({status: "active", ...(q ? {query: q} : {}), limit: st.pageSize, offset}, ctx.api, ctx.binding);
-      if (mySeq !== st.pickSeq || !targetSel.isConnected) return;
-      const rows = (res?.items || []).filter(t => t.status === "active" && t.id !== selfId);
-      const seen = new Set(append ? st.loaded.map(t => t.id) : []);
-      const base = append ? [...st.loaded] : [];
-      for (const r of rows) if (r.id && !seen.has(r.id)) { seen.add(r.id); base.push(r); }
-      st.loaded = base;
-      st.nextOffset = res?.nextOffset != null && res.nextOffset > offset ? res.nextOffset : null;
-      moreBtn.hidden = st.nextOffset == null;
-      renderOptions();
-    } catch (err) {
-      if (mySeq === st.pickSeq && targetSel.isConnected) { statusNote.textContent = describeGlossaryError(err); onReady(false); }
-    } finally {
-      if (mySeq === st.pickSeq) { st.loading = false; moreBtn.disabled = false; }
-    }
-  };
+  const pager = mountPaginatedPicker({
+    search: searchInput,
+    select: targetSel,
+    moreBtn,
+    initialItems: (ctx.items || []).filter(isCandidate),
+    filterRow: isCandidate,
+    fetchPage: typeof ctx.api === "function"
+      ? ({query, offset, limit}) => glossaryView({status: "active", ...(query ? {query} : {}), limit, offset}, ctx.api, ctx.binding)
+      : null,
+    renderOptions,
+    onError: err => { statusNote.textContent = describeGlossaryError(err); onReady(false); },
+  });
 
-  searchInput.addEventListener("input", () => { clearTimeout(st.timer); st.timer = setTimeout(() => { if (targetSel.isConnected) loadPage(0, false); }, 180); });
-  searchInput.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); clearTimeout(st.timer); loadPage(0, false); } });
   targetSel.addEventListener("change", () => onReady(Boolean(targetSel.value)));
-  moreBtn.addEventListener("click", () => { if (st.nextOffset != null && !st.loading) loadPage(st.nextOffset, true); });
-
-  const preloaded = (ctx.items || []).filter(t => t.status === "active" && t.id !== selfId);
-  if (preloaded.length) { st.loaded = preloaded; renderOptions(); } else onReady(false);
-  if (typeof ctx.api === "function") loadPage(0, false);
+  if (pager.getLoaded().length) renderOptions(pager.getLoaded());
+  else onReady(false);
 
   fieldsBox.append(statusNote, labelled(uiText("Поиск целевого термина"), searchInput),
     labelled(uiText("Целевой подтверждённый термин"), targetSel), el("div", {className: "gl-picker-tools"}, moreBtn),
     labelled(uiText("Добавляемые алиасы (по одному в строке)"), aliasesArea));
+
+  if (typeof ctx.api === "function") pager.loadPage(0, false);
   return () => ({targetTermId: targetSel.value, aliasesText: aliasesArea.value});
 }

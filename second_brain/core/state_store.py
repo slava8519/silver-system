@@ -29,6 +29,10 @@ STATE_DIR = "Settings/State"
 ARCHIVE_STATE_DIR = "Archive/State"
 OP_RECEIPTS_SUBDIR = "op_receipts"
 OP_RECEIPTS_REL_DIR = f"{STATE_DIR}/{OP_RECEIPTS_SUBDIR}"
+HISTORY_LINKS_SUBDIR = "history_links"
+HISTORY_LINKS_REL_DIR = f"{STATE_DIR}/{HISTORY_LINKS_SUBDIR}"
+HISTORY_CORRECTIONS_SUBDIR = "history_corrections"
+HISTORY_CORRECTIONS_REL_DIR = f"{STATE_DIR}/{HISTORY_CORRECTIONS_SUBDIR}"
 SCHEMA_VERSION = 1
 
 BUCKETS = {
@@ -83,10 +87,14 @@ def filename_for(entity_id: str) -> str:
     return f"id-{digest}.json"
 
 
+def state_bucket_rel_dir(kind: str) -> str:
+    """Return the canonical relative directory Settings/State/<bucket> for one state kind."""
+    return f"{STATE_DIR}/{BUCKETS[_validate_kind(kind)]}"
+
+
 def state_path(root: str | Path, kind: str, entity_id: str) -> Path:
     """Resolve the canonical JSON path for one entity inside Settings/State/."""
-    kind = _validate_kind(kind)
-    return storage.inside_vault(Path(root), f"{STATE_DIR}/{BUCKETS[kind]}/{filename_for(entity_id)}")
+    return storage.inside_vault(Path(root), f"{state_bucket_rel_dir(kind)}/{filename_for(entity_id)}")
 
 
 def relative_path(root: Path, kind: str, entity_id: str) -> str:

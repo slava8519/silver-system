@@ -12,8 +12,8 @@ import stat
 from typing import Any, Collection, Mapping, Sequence
 import unicodedata
 
-from . import context_state_sync
-from ..core import archive_reader, linked_facts, project_layout, state_store, storage, types
+from . import context_state_sync, record_registry
+from ..core import archive_reader, linked_facts, primitives, project_layout, state_store, storage
 from ..inbox import api as inbox_api
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -21,9 +21,8 @@ from ..personalization import api as personalization
 from ..planning import api as planning
 from ..project_records import api as project_records
 from ..projects import api as projects
-from ..reports import api as reports
 
-_HEX64 = re.compile(r"[0-9a-f]{64}")
+_HEX64 = primitives.HEX64_RE
 _UNDO_HEX64 = re.compile(r"([0-9a-f]{64})\.undo")
 _SYNC_CONFLICT_PATTERNS = (
     re.compile(r"^(?P<base>.+?)\.sync-conflict-[A-Za-z0-9._-]+$", re.IGNORECASE),
@@ -34,33 +33,10 @@ _SYNC_CONFLICT_PATTERNS = (
 _PARENS_NUM = re.compile(r"^(?P<base>.+?)\s+\(\d+\)$")
 _PARENS_HOST = re.compile(r"^(?P<base>.+?)\s*\([A-Za-z0-9._' -]{2,64}\)$")
 _ARCHIVE_DISALLOWED_BUCKETS = frozenset({"preference", "capture", "receipt", "card_question", "owner"})
-_CARD_FIELDS: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(storage.KINDS, ()), "person": (*storage.PERSON_OPTIONAL_SCALARS, "contacts"),
-    "team": storage.TEAM_OPTIONAL_SCALARS, "task": planning.TASK_SCALARS, "plan": types.PLAN_SCALARS,
-    "objective": ("plan_id",), "key_result": okr_api.KR_FIELDS, "gantt_group": planning.GROUP_FIELDS,
-    "report_issue": reports.ISSUE_FIELDS, "report_series": reports.SERIES_FIELDS,
-    "weekly_review": ("plan_id",), "report_template": reports.TEMPLATE_FIELDS,
-}
-_ARCHIVE_SCOPES: dict[str, tuple[str, ...]] = {
-    "direction": ("Archive/Directions",), "note": ("Archive/Notes",), "project": ("Archive/Projects",),
-    "task": ("Archive/Tasks",), "plan": ("Archive/Plans",), "key_result": ("Archive/Plans/OKR",),
-    "objective": ("Archive/Plans/OKR",), "gantt_group": (f"Archive/{planning.GROUP_FOLDER}",),
-    "person": ("Archive/People",), "team": ("Archive/People",), "report_issue": ("Archive/Reports",),
-}
-
-
-def emit_finding(
-    report: Any, severity: str, code: str, path: Path, line: int, message: str,
-    *, group: str | None = None, area: str | None = None,
-) -> None:
-    """Emit a finding via grouped Findings.emit when available, or standard Report methods."""
-    if hasattr(report, "emit"):
-        report.emit(severity, code, path, line, message, group=group, area=area)
-    elif severity == "warn":
-        if hasattr(report, "warn"):
-            report.warn(code, path, line, message)
-    else:
-        (report.unreadable if severity == "unreadable" else report.add)(code, path, line, message)
+_CARD_FIELDS = record_registry.RECORD_OPTIONAL_SCALARS
+_ARCHIVE_SCOPES = record_registry.ARCHIVE_SCOPES
+emit_finding = context_state_sync.emit_finding
+_read_regular_bytes = context_state_sync.read_regular_bytes
 
 
 def _err(report: Any, code: str, path: Path, msg: str, group: str) -> None:
@@ -131,15 +107,6 @@ def _check_dir_chain(root: Path, relative: str) -> tuple[bool, Path | None]:
     except OSError:
         return False, cur
     return (False, cur) if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)) else (True, cur)
-
-
-def _read_regular_bytes(path: Path) -> bytes:
-    if os.path.islink(path):
-        raise OSError("symlink")
-    info = os.lstat(path)
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise OSError("not regular")
-    return path.read_bytes()
 
 
 def _scan_dir_entries(folder: Path, report: Any, *, area: str, group_prefix: str = "state:unreadable") -> tuple[list[os.DirEntry[str]], bool]:
@@ -317,16 +284,7 @@ def _validate_history_md_origin(md_raw: bytes, archive_rel: str, origin: Mapping
             return False
         if "entries" in origin:
             project_layout.validate_entries(origin["entries"])
-        original = archive_reader.original_lines(lines, origin)
-        occupied: set[int] = set()
-        for span in origin["ranges"]:
-            a, b, at = (span[k] for k in ("start", "end", "archiveStart"))
-            if any(type(n) is not int for n in (a, b, at)) or a < 1 or b < a or at < 2 or at + b - a > len(lines):
-                return False
-            seg = range(at, at + b - a + 1)
-            if occupied.intersection(seg) or sha256("".join(original[at - 1:at + b - a]).encode()).hexdigest() != span["sha256"]:
-                return False
-            occupied.update(seg)
+        archive_reader.verify_archive_origin_ranges(lines, origin)
     except (UnicodeDecodeError, ValueError, KeyError, TypeError, IndexError):
         return False
     return True
@@ -525,9 +483,9 @@ def _check_live_state_tree(
             context_state_sync.check_preferences_bucket(root, ep, report, raw_checker=_check_raw_readability)
         elif bucket == state_store.OP_RECEIPTS_SUBDIR:
             _check_raw_readability(root, ep, report, area="op_receipts")
-        elif bucket == "history_corrections":
+        elif bucket == state_store.HISTORY_CORRECTIONS_SUBDIR:
             _check_history_corrections_subtree(root, ep, report)
-        elif bucket == "history_links":
+        elif bucket == state_store.HISTORY_LINKS_SUBDIR:
             for lp, doc, _ in _read_json_dir(root, ep, report, area="settingsState")[0]:
                 if not (_HEX64.fullmatch(lp.stem) and _nfc(lp.name).lower().endswith(".json")):
                     _emit_unexpected_state_entry(root, lp, report, area="settingsState")

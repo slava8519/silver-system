@@ -10,3 +10,15 @@ export function obsidianOpenUrl({path = "", root = "", vault = "", file = "", su
   const fullPath = (root ? root + "/" : "") + path + (subpath || "");
   return "obsidian://open?" + new URLSearchParams({path: fullPath});
 }
+
+/**
+ * Return a link factory that opens vault-relative Markdown paths in Obsidian.
+ * @param {{link: (text: string, href: string, className?: string) => HTMLElement}} ui
+ * @param {string} root
+ * @returns {(name: string, path: string, source?: unknown, line?: unknown, subpath?: string) => HTMLElement}
+ */
+export function cardLinks(ui, root) {
+  return function markdownLink(name, path, source, line, subpath) {
+    return ui.link(name, obsidianOpenUrl({root, path, subpath}), "text-link");
+  };
+}

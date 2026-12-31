@@ -4,9 +4,7 @@ import {
   buildTargetLabel, contextCoverages, contextMatches, contextPurposes, describeContextError,
   formatContextDateTime, formatOperationsLabel, formatSnapshotSummary, mergeTargetTitles, targetKey,
 } from "./context-labels.js";
-import {renderContextDiff, renderContextPreview} from "./context-preview.js";
-
-export const CONFLICT_CODES = new Set(["stale_revision", "review_required", "conflict"]);
+import {renderContextDiff} from "./context-preview.js";
 
 const SKILL_FIELDS = ["title", "body"];
 const BINDING_FIELDS = ["skillId", "target", "coverage", "operations", "purpose", "match", "condition", "group", "order", "validUntil"];
@@ -61,36 +59,58 @@ function cloneValue(val) {
   return val;
 }
 
-export function mergeThreeWayFields(baseSnapshot, serverSnapshot, localDraft, mode) {
-  const fields = mode === "save_skill" ? SKILL_FIELDS : BINDING_FIELDS;
-  const hasBase = Boolean(baseSnapshot && typeof baseSnapshot === "object");
+/**
+ * Parameterized 3-way field merge shared by Context Skills and Glossary conflict resolvers.
+ */
+export function mergeThreeWayRecords({
+  mode,
+  fields,
+  base,
+  server,
+  draft,
+  normalize,
+  readValue = (field, snap) => cloneValue(snap?.[field]),
+  writeValue = (target, field, value) => { target[field] = value; },
+}) {
+  const hasBase = Boolean(base && typeof base === "object");
   const merged = {};
   const autoMerged = [];
   const keptLocal = [];
   const conflicts = [];
 
   for (const field of fields) {
-    const baseRaw = hasBase ? baseSnapshot[field] : undefined;
-    const serverRaw = serverSnapshot?.[field];
-    const localRaw = localDraft?.[field];
-    const baseNorm = hasBase ? normalizeField(field, baseSnapshot) : null;
-    const serverNorm = normalizeField(field, serverSnapshot);
-    const localNorm = normalizeField(field, localDraft);
+    const baseVal = hasBase ? readValue(field, base) : undefined;
+    const serverVal = readValue(field, server);
+    const localVal = readValue(field, draft);
+    const baseNorm = hasBase ? normalize(field, base) : null;
+    const serverNorm = normalize(field, server);
+    const localNorm = normalize(field, draft);
 
     if (localNorm === serverNorm) {
-      merged[field] = cloneValue(localRaw !== undefined ? localRaw : serverRaw);
+      writeValue(merged, field, localVal !== undefined ? localVal : serverVal);
     } else if (hasBase && localNorm === baseNorm) {
-      merged[field] = cloneValue(serverRaw);
-      autoMerged.push({field, from: cloneValue(baseRaw), to: cloneValue(serverRaw)});
+      writeValue(merged, field, serverVal);
+      autoMerged.push({field, from: baseVal, to: serverVal});
     } else if (hasBase && serverNorm === baseNorm) {
-      merged[field] = cloneValue(localRaw);
-      keptLocal.push({field, value: cloneValue(localRaw)});
+      writeValue(merged, field, localVal);
+      keptLocal.push({field, value: localVal});
     } else {
-      merged[field] = cloneValue(localRaw);
-      conflicts.push({field, base: cloneValue(baseRaw), server: cloneValue(serverRaw), local: cloneValue(localRaw)});
+      writeValue(merged, field, localVal);
+      conflicts.push({field, base: baseVal, server: serverVal, local: localVal});
     }
   }
   return {mode, merged, autoMerged, keptLocal, conflicts, hasConflicts: conflicts.length > 0};
+}
+
+export function mergeThreeWayFields(baseSnapshot, serverSnapshot, localDraft, mode) {
+  return mergeThreeWayRecords({
+    mode,
+    fields: mode === "save_skill" ? SKILL_FIELDS : BINDING_FIELDS,
+    base: baseSnapshot,
+    server: serverSnapshot,
+    draft: localDraft,
+    normalize: normalizeField,
+  });
 }
 
 export function checkDetailConflictStatus(detail) {
@@ -146,30 +166,35 @@ function buildDiffText(mode, snap, targetTitles) {
   return formatSnapshotSummary(snap, targetTitles);
 }
 
-export function renderConflictResolution(previewBox, {
-  mode, mergeResult, serverSnapshot, draftSnapshot, targetTitles, onChoose,
+/**
+ * Parameterized field-level conflict resolution UI shared by Context Skills and Glossary.
+ */
+export function renderFieldConflictResolution(previewBox, {
+  mergeResult,
+  serverSnapshot,
+  draftSnapshot,
+  getFieldLabel,
+  formatValue,
+  renderDiff,
+  applyField = (draft, field, val) => ({...draft, [field]: val}),
+  datasetKey = "conflictField",
+  messages,
+  onChoose,
 }) {
   previewBox.replaceChildren();
-  if (mergeResult.hasConflicts) {
-    previewBox.append(notice(uiText("Обнаружены расхождения по полям. Выберите вариант для каждого конфликта и нажмите «Проверить изменения».")));
-  } else if (mergeResult.autoMerged.length) {
-    previewBox.append(node("p", "muted", uiText("Изменения других полей подтянуты из хранилища. Проверьте форму и нажмите «Проверить изменения».")));
-  } else {
-    previewBox.append(node("p", "muted", uiText("Ревизия обновлена. Нажмите «Проверить изменения».")));
-  }
+  previewBox.append(mergeResult.hasConflicts
+    ? notice(messages.hasConflicts)
+    : node("p", "muted", mergeResult.autoMerged.length ? messages.autoMerged : messages.refreshed));
 
   if (mergeResult.autoMerged.length) {
-    const names = mergeResult.autoMerged.map(m => fieldLabel(m.field)).join(", ");
+    const names = mergeResult.autoMerged.map(m => getFieldLabel(m.field)).join(", ");
     previewBox.append(node("p", "muted", `${uiText("Подтянуты изменения из хранилища: ")}${names}`));
   }
 
   let currentDraft = {...draftSnapshot};
   const diffHost = el("div", {className: "ctx-conflict-diff"});
   const updateDiff = () => {
-    diffHost.replaceChildren(renderContextDiff(
-      uiText("В хранилище сейчас"), buildDiffText(mode, serverSnapshot, targetTitles),
-      uiText("Ваш черновик"), buildDiffText(mode, currentDraft, targetTitles),
-    ));
+    diffHost.replaceChildren(renderDiff(uiText("В хранилище сейчас"), serverSnapshot, uiText("Ваш черновик"), currentDraft));
   };
 
   if (mergeResult.conflicts.length) {
@@ -182,31 +207,49 @@ export function renderConflictResolution(previewBox, {
         localBtn.setAttribute("aria-pressed", String(chosen === "local"));
         serverBtn.setAttribute("aria-pressed", String(chosen === "server"));
       };
-      localBtn.addEventListener("click", () => {
-        chosen = "local";
-        currentDraft = {...currentDraft, [conflict.field]: conflict.local};
+      const pick = (which, val) => {
+        chosen = which;
+        currentDraft = applyField(currentDraft, conflict.field, val);
         syncBtns();
         updateDiff();
-        onChoose?.(conflict.field, "local", conflict.local);
-      });
-      serverBtn.addEventListener("click", () => {
-        chosen = "server";
-        currentDraft = {...currentDraft, [conflict.field]: conflict.server};
-        syncBtns();
-        updateDiff();
-        onChoose?.(conflict.field, "server", conflict.server);
-      });
+        onChoose?.(conflict.field, which, val);
+      };
+      localBtn.addEventListener("click", () => pick("local", conflict.local));
+      serverBtn.addEventListener("click", () => pick("server", conflict.server));
       syncBtns();
-      box.append(el("div", {className: "ctx-conflict-item", dataset: {conflictField: conflict.field}},
-        node("strong", "", fieldLabel(conflict.field)),
-        node("p", "muted", `${uiText("В хранилище сейчас")}: ${formatConflictValue(conflict.field, conflict.server, targetTitles)}`),
-        node("p", "muted", `${uiText("Ваш черновик")}: ${formatConflictValue(conflict.field, conflict.local, targetTitles)}`),
+      box.append(el("div", {className: "ctx-conflict-item", dataset: {[datasetKey]: conflict.field}},
+        node("strong", "", getFieldLabel(conflict.field)),
+        node("p", "muted", `${uiText("В хранилище сейчас")}: ${formatValue(conflict.field, conflict.server)}`),
+        node("p", "muted", `${uiText("Ваш черновик")}: ${formatValue(conflict.field, conflict.local)}`),
         el("div", {className: "ctx-conflict-choices"}, localBtn, serverBtn)));
     }
     previewBox.append(box);
   }
   updateDiff();
   previewBox.append(diffHost);
+}
+
+export function renderConflictResolution(previewBox, {
+  mode, mergeResult, serverSnapshot, draftSnapshot, targetTitles, onChoose,
+}) {
+  renderFieldConflictResolution(previewBox, {
+    mergeResult,
+    serverSnapshot,
+    draftSnapshot,
+    getFieldLabel: fieldLabel,
+    formatValue: (field, val) => formatConflictValue(field, val, targetTitles),
+    renderDiff: (leftLabel, leftSnap, rightLabel, rightSnap) => renderContextDiff(
+      leftLabel, buildDiffText(mode, leftSnap, targetTitles),
+      rightLabel, buildDiffText(mode, rightSnap, targetTitles),
+    ),
+    datasetKey: "conflictField",
+    messages: {
+      hasConflicts: uiText("Обнаружены расхождения по полям. Выберите вариант для каждого конфликта и нажмите «Проверить изменения»."),
+      autoMerged: uiText("Изменения других полей подтянуты из хранилища. Проверьте форму и нажмите «Проверить изменения»."),
+      refreshed: uiText("Ревизия обновлена. Нажмите «Проверить изменения»."),
+    },
+    onChoose,
+  });
 }
 
 export async function refreshConflictRevision({
@@ -251,76 +294,4 @@ export async function refreshConflictRevision({
     },
   });
   return {ok: true, mergeResult};
-}
-
-export function showContextActionError({previewBox, invalidate, error, onRefreshConflict}) {
-  invalidate(false);
-  previewBox.replaceChildren(notice(describeContextError(error)));
-  const code = error?.payload?.code || error?.payload?.error || error?.code || (error?.status === 409 ? "conflict" : "");
-  if (!CONFLICT_CODES.has(code)) return;
-  const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
-    refreshBtn.disabled = true;
-    try {
-      await onRefreshConflict();
-    } catch (err) {
-      if (previewBox.isConnected) previewBox.replaceChildren(notice(describeContextError(err)));
-    }
-  });
-  previewBox.append(refreshBtn);
-}
-
-export async function runContextPreview({
-  st, ctx, mode, opts = {}, host, previewBox, buildPayload, syncButtons, invalidate, onError, isBlocked = () => false,
-}) {
-  if (isBlocked() || st.previewing || st.applying) return;
-  const payload = buildPayload();
-  if (!payload) return;
-  const seqAtStart = st.editSeq, myPreview = ++st.previewSeq;
-  const payloadKey = JSON.stringify(payload);
-  st.previewing = true;
-  invalidate(false);
-  previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
-  try {
-    const res = await ctx.request("preview", {payload, revision: st.activeRevision});
-    if (!host.isConnected || myPreview !== st.previewSeq) return;
-    if (seqAtStart !== st.editSeq || JSON.stringify(buildPayload()) !== payloadKey) {
-      st.reviewed = null;
-      previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменения» снова.")));
-      return;
-    }
-    if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
-    st.activeRevision = res.revision || st.activeRevision;
-    st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.activeRevision, token: res.token};
-    renderContextPreview(previewBox, mode, res, ctx.targetTitles, opts);
-  } catch (error) {
-    if (host.isConnected && myPreview === st.previewSeq && seqAtStart === st.editSeq) onError(error);
-  } finally {
-    if (myPreview === st.previewSeq) { st.previewing = false; if (host.isConnected) syncButtons(); }
-  }
-}
-
-export async function runContextApply({
-  st, ctx, mode, host, session, buildPayload, syncButtons, invalidate, onError, onApplied = null, isBlocked = () => false, event = null,
-}) {
-  if (isBlocked() || st.previewing || st.applying || !st.reviewed || (event && event.isTrusted === false)) return;
-  if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildPayload()) !== st.reviewed.payloadKey) {
-    invalidate(false);
-    return;
-  }
-  st.applying = true;
-  syncButtons();
-  try {
-    const result = await ctx.request("apply", {
-      payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token,
-    });
-    if (result?.revision) ctx.revision = result.revision;
-    onApplied?.(result);
-    await ctx.refresh?.(mode, result);
-    session.close();
-  } catch (error) {
-    if (host.isConnected) onError(error);
-  } finally {
-    st.applying = false;
-    if (host.isConnected) syncButtons();
-  }
 }

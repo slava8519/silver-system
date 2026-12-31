@@ -8,11 +8,11 @@ function isEligibleSkill(row) {
   return Boolean(row && (!row.kind || row.kind === "context_skill") && (!row.status || ELIGIBLE_STATUSES.has(row.status)));
 }
 
-function mergeUniqueSkills(existing, incoming) {
-  const seen = new Set(existing.map(s => s.id));
+function mergeUniqueRows(existing, incoming, filterRow) {
+  const seen = new Set(existing.map(r => r.id));
   const next = [...existing];
   for (const row of incoming) {
-    if (isEligibleSkill(row) && row.id && !seen.has(row.id)) {
+    if (row?.id && (!filterRow || filterRow(row)) && !seen.has(row.id)) {
       seen.add(row.id);
       next.push(row);
     }
@@ -20,9 +20,104 @@ function mergeUniqueSkills(existing, incoming) {
   return next;
 }
 
+/**
+ * Shared async debounced search + paginated "Show more" picker controller
+ * used by Context Skills (`mountSkillPicker`) and Glossary (`mountGlossaryMergePicker`).
+ */
+export function mountPaginatedPicker({
+  search,
+  select,
+  moreBtn,
+  fetchPage = null,
+  filterRow = null,
+  renderOptions,
+  initialItems = [],
+  onError = null,
+  onLocalInput = null,
+  debounceMs = 180,
+  pageSize = 50,
+}) {
+  const isRemote = typeof fetchPage === "function";
+  const st = {
+    loaded: mergeUniqueRows([], initialItems, filterRow),
+    nextOffset: null,
+    loading: false,
+    listSeq: 0,
+    timer: null,
+  };
+
+  function syncMore() {
+    if (!moreBtn) return;
+    moreBtn.hidden = st.nextOffset == null;
+    moreBtn.disabled = st.loading;
+  }
+
+  async function loadPage(offset = 0, append = false) {
+    if (!isRemote) {
+      renderOptions(st.loaded);
+      return;
+    }
+    const mySeq = ++st.listSeq;
+    st.loading = true;
+    syncMore();
+    try {
+      const data = await fetchPage({query: search.value.trim(), offset, limit: pageSize});
+      if (!select.isConnected || mySeq !== st.listSeq) return;
+      const rows = (data?.items || []).filter(row => !filterRow || filterRow(row));
+      st.loaded = append ? mergeUniqueRows(st.loaded, rows, filterRow) : mergeUniqueRows([], rows, filterRow);
+      st.nextOffset = data?.nextOffset != null && data.nextOffset > offset ? data.nextOffset : null;
+      renderOptions(st.loaded);
+    } catch (err) {
+      if (!select.isConnected || mySeq !== st.listSeq) return;
+      st.nextOffset = null;
+      onError?.(err);
+    } finally {
+      if (mySeq === st.listSeq) {
+        st.loading = false;
+        syncMore();
+      }
+    }
+  }
+
+  moreBtn?.addEventListener("click", () => {
+    if (st.nextOffset != null && !st.loading) loadPage(st.nextOffset, true);
+  });
+
+  search.addEventListener("input", () => {
+    if (st.timer != null) clearTimeout(st.timer);
+    if (!isRemote) {
+      onLocalInput ? onLocalInput() : renderOptions(st.loaded);
+      return;
+    }
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      if (select.isConnected) loadPage(0, false);
+    }, debounceMs);
+  });
+
+  search.addEventListener("keydown", ev => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (st.timer != null) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      loadPage(0, false);
+    }
+  });
+
+  syncMore();
+  return {
+    getLoaded: () => st.loaded,
+    loadPage,
+    isLoading: () => st.loading,
+  };
+}
+
 function visiblePickerSkills(st) {
   const q = st.search.value.trim();
-  const base = !q && st.pinnedSkill ? mergeUniqueSkills([st.pinnedSkill], st.loadedItems) : [...st.loadedItems];
+  const loaded = st.pager.getLoaded();
+  const base = !q && st.pinnedSkill ? mergeUniqueRows([st.pinnedSkill], loaded, isEligibleSkill) : [...loaded];
   if (!q && st.pinningId && !base.some(s => s.id === st.pinningId)) {
     base.unshift({id: st.pinningId, title: st.pinningId, version: 1, status: "active"});
   }
@@ -48,9 +143,7 @@ function fillPickerOptions(st) {
     return;
   }
   const hasSelected = Boolean(prevSelected && visible.some(s => s.id === prevSelected));
-  if (!hasSelected) {
-    st.picker.append(option("", uiText("Выберите навык…")));
-  }
+  if (!hasSelected) st.picker.append(option("", uiText("Выберите навык…")));
   for (const s of visible) {
     const ver = s.version != null ? ` · v${s.version}` : "";
     st.picker.append(option(s.id, `${s.title || s.id}${ver}`));
@@ -61,11 +154,6 @@ function fillPickerOptions(st) {
     st.loadedSkillId = "";
     st.previewBox.textContent = "";
   }
-}
-
-function syncPickerMoreButton(st) {
-  st.moreBtn.hidden = st.nextOffset == null;
-  st.moreBtn.disabled = st.loadingPage;
 }
 
 async function loadPickerDetail(st, targetId, {pin = false} = {}) {
@@ -122,37 +210,6 @@ async function loadPickerDetail(st, targetId, {pin = false} = {}) {
   }
 }
 
-async function loadPickerPage(st, offset = 0, append = false) {
-  if (typeof st.ctx.request !== "function") {
-    fillPickerOptions(st);
-    return;
-  }
-  const mySeq = ++st.listSeq;
-  st.loadingPage = true;
-  syncPickerMoreButton(st);
-  const q = st.search.value.trim();
-  const payload = {kind: "context_skill", offset, limit: st.pageSize};
-  if (q) payload.query = q;
-  try {
-    const data = await st.ctx.request("view", payload);
-    if (!st.picker.isConnected || mySeq !== st.listSeq) return;
-    const rows = (data?.items || []).filter(isEligibleSkill);
-    st.loadedItems = append ? mergeUniqueSkills(st.loadedItems, rows) : mergeUniqueSkills([], rows);
-    st.nextOffset = data?.nextOffset != null && data.nextOffset > offset ? data.nextOffset : null;
-    const prev = st.selectedId;
-    fillPickerOptions(st);
-    if (prev !== st.selectedId) st.onSelectionChange?.();
-  } catch {
-    if (!st.picker.isConnected || mySeq !== st.listSeq) return;
-    st.nextOffset = null;
-  } finally {
-    if (mySeq === st.listSeq) {
-      st.loadingPage = false;
-      syncPickerMoreButton(st);
-    }
-  }
-}
-
 export function mountSkillPicker(form, ctx, initialSkillId = "", {
   onSelectionChange = null,
   debounceMs = 180,
@@ -161,50 +218,34 @@ export function mountSkillPicker(form, ctx, initialSkillId = "", {
   const search = el("input", {type: "search", name: "skillSearch", placeholder: uiText("Поиск навыка по названию…")});
   const picker = el("select", {name: "skillId", required: true});
   const previewBox = el("div", {className: "ctx-skill-preview muted"});
+  const moreBtn = button(uiText("Показать ещё"), "pager-action");
   const initialItems = (ctx.skills || []).filter(isEligibleSkill);
   const initialPinned = initialItems.find(s => s.id === initialSkillId) || null;
   const st = {
-    ctx, search, picker, previewBox, moreBtn: null,
-    initialSkillId, pageSize, onSelectionChange,
-    loadedItems: initialItems,
+    ctx, search, picker, previewBox, moreBtn, pager: null,
+    initialSkillId, onSelectionChange,
     pinnedSkill: initialPinned,
     selectedId: initialSkillId || "",
     pinningId: initialSkillId && !initialPinned && typeof ctx.request === "function" ? initialSkillId : "",
     loadedSkillId: "",
-    nextOffset: null,
-    loadingPage: false,
-    listSeq: 0,
     detailSeq: 0,
-    debounceTimer: null,
   };
-  st.moreBtn = button(uiText("Показать ещё"), "pager-action", () => {
-    if (st.nextOffset != null && !st.loadingPage) loadPickerPage(st, st.nextOffset, true);
-  });
-  st.moreBtn.hidden = true;
 
-  search.addEventListener("input", () => {
-    if (st.debounceTimer != null) clearTimeout(st.debounceTimer);
-    if (typeof ctx.request !== "function") {
-      const prev = st.selectedId;
-      fillPickerOptions(st);
-      if (prev !== st.selectedId) onSelectionChange?.();
-      return;
-    }
-    st.debounceTimer = setTimeout(() => {
-      st.debounceTimer = null;
-      if (picker.isConnected) loadPickerPage(st, 0, false);
-    }, debounceMs);
+  const syncAfterOptions = () => {
+    const prev = st.selectedId;
+    fillPickerOptions(st);
+    if (prev !== st.selectedId) onSelectionChange?.();
+  };
+
+  st.pager = mountPaginatedPicker({
+    search, select: picker, moreBtn, initialItems, filterRow: isEligibleSkill, debounceMs, pageSize,
+    fetchPage: typeof ctx.request === "function"
+      ? ({query, offset, limit}) => ctx.request("view", {kind: "context_skill", offset, limit, ...(query ? {query} : {})})
+      : null,
+    renderOptions: syncAfterOptions,
+    onLocalInput: syncAfterOptions,
   });
-  search.addEventListener("keydown", ev => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      if (st.debounceTimer != null) {
-        clearTimeout(st.debounceTimer);
-        st.debounceTimer = null;
-      }
-      loadPickerPage(st, 0, false);
-    }
-  });
+
   picker.addEventListener("change", () => {
     st.selectedId = picker.value;
     st.pinningId = "";
@@ -214,22 +255,19 @@ export function mountSkillPicker(form, ctx, initialSkillId = "", {
   form.append(el("div", {className: "pref-grid"},
     labelled(uiText("Поиск навыка"), search),
     labelled(uiText("Выбранный навык"), picker),
-    el("div", {className: "ctx-picker-tools"}, st.moreBtn),
+    el("div", {className: "ctx-picker-tools"}, moreBtn),
     previewBox));
 
   fillPickerOptions(st);
   if (typeof ctx.request === "function") {
-    loadPickerPage(st, 0, false);
+    st.pager.loadPage(0, false);
     if (initialSkillId) loadPickerDetail(st, initialSkillId, {pin: true});
   } else if (st.selectedId) {
     loadPickerDetail(st, st.selectedId);
   }
 
   return {
-    search,
-    picker,
-    previewBox,
-    moreBtn: st.moreBtn,
+    search, picker, previewBox, moreBtn,
     read: () => picker.value,
     isReady: () => Boolean(picker.value && st.loadedSkillId === picker.value),
     setValue: nextId => {

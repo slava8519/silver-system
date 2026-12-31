@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any, Mapping
+from typing import Any
 
-from .context_cards import parse_json_strict
 from .context_model import (
     CHANNEL_VALUES,
     CONTEXT_SCHEMA_VERSION,
@@ -17,6 +15,10 @@ from .context_model import (
     parse_strict_utc,
     validate_hex64,
     validate_uuidv4,
+)
+from .primitives import (
+    parse_json_bytes as parse_json_bytes,
+    serialize_pretty_json as serialize_context_json,
 )
 
 
@@ -32,25 +34,6 @@ def default_context_control() -> dict[str, Any]:
         "gone": {},
         "seal": "",
     }
-
-
-def serialize_context_json(data: Mapping[str, Any]) -> bytes:
-    """Serialize context state/control JSON deterministically."""
-    return (json.dumps(dict(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-
-
-def parse_json_bytes(raw: bytes) -> dict[str, Any]:
-    """Parse strict UTF-8 JSON object bytes without BOM, NUL, NaN, or duplicate keys."""
-    if raw.startswith(b"\xef\xbb\xbf") or b"\x00" in raw:
-        raise ValueError("damaged")
-    try:
-        text = raw.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise ValueError("damaged") from exc
-    parsed = parse_json_strict(text)
-    if not isinstance(parsed, dict):
-        raise ValueError("damaged")
-    return parsed
 
 
 def validate_control_dict(ctrl: dict[str, Any]) -> None:

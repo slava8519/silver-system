@@ -2,6 +2,19 @@ import {uiText} from "./i18n.js";
 
 /** @typedef {Error & {status?: number, payload?: any}} ApiError */
 
+function vaultMeta() {
+  return globalThis.document?.querySelector?.('meta[name="brain-vault"]') || null;
+}
+
+/**
+ * Whether the page was opened in an owner session. Only an explicit
+ * `data-owner="0"` on the vault meta tag marks a non-owner session.
+ * @returns {boolean}
+ */
+export function isOwnerSession() {
+  return vaultMeta()?.getAttribute?.("data-owner") !== "0";
+}
+
 /**
  * Call a backend `/api/...` endpoint with JSON or binary Blob payload.
  * @param {string} path
@@ -16,7 +29,7 @@ export async function api(path, payload, vaultBinding, signal) {
     const file = payload instanceof Blob;
     /** @type {Record<string, string>} */
     const headers = {"X-Brain-Language": globalThis.document?.documentElement?.lang || "ru"};
-    const binding = vaultBinding || globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("content");
+    const binding = vaultBinding || vaultMeta()?.getAttribute?.("content");
     if (binding) headers["X-Brain-Vault"] = binding;
     response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store", headers, signal} : {
       method: "POST",
@@ -302,4 +315,27 @@ export function glossaryPreview(payload, send = api, vaultBinding = undefined, s
  */
 export function glossaryApply(payload, send = api, vaultBinding = undefined, signal = undefined) {
   return send("glossary/apply", payload, vaultBinding, signal);
+}
+
+/**
+ * Fetch paginated Context Skills catalog view (`personalization/context/view`).
+ * @param {Record<string, any>} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function fetchContextCatalog(payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("personalization/context/view", payload, vaultBinding, signal);
+}
+
+/**
+ * Invoke a Context Skills endpoint (`personalization/context/<endpoint>`).
+ * @param {string} endpoint
+ * @param {Record<string, any>} [payload]
+ * @param {typeof api} [send]
+ * @param {string} [vaultBinding]
+ * @param {AbortSignal} [signal]
+ */
+export function postContextAction(endpoint, payload = {}, send = api, vaultBinding = undefined, signal = undefined) {
+  return send("personalization/context/" + endpoint, payload, vaultBinding, signal);
 }

@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any, Callable, Mapping
 import uuid
 
 from ..core import storage
 from .context_cards import serialize_context_card
 from .context_model import (
-    AUDIENCE_VALUES,
     CONTEXT_SCHEMA_VERSION,
     MAX_OPEN_PROPOSALS,
     MAX_RECEIPTS,
     PROPOSAL_CHANNELS,
-    RETENTION_DAYS,
     context_digest,
     normalize_group_key,
-    parse_strict_utc,
     proposal_evidence_fingerprint,
     proposal_preview_revision,
     validate_hex64,
@@ -32,20 +28,13 @@ from .context_repo import (
     serialize_context_json,
     state_path,
 )
+from .primitives import check_personalization_access as _check_channel_access, is_fresh_retention
 
 ScopeResolver = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 
 
 def _is_fresh_retention(book: ContextBook, at: str) -> bool:
-    now_dt = parse_strict_utc(book.now)
-    at_dt = parse_strict_utc(at)
-    return now_dt - timedelta(days=RETENTION_DAYS) < at_dt <= now_dt
-
-
-def _check_channel_access(audience: Any, without_personalization: Any) -> bool:
-    if audience not in AUDIENCE_VALUES or type(without_personalization) is not bool:
-        raise ValueError("invalid_fields")
-    return audience == "owner" and not without_personalization
+    return is_fresh_retention(book.now, at)
 
 
 def count_open_proposals(book: ContextBook) -> int:

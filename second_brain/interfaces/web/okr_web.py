@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .http_params import parse_page_params, validate_keys
 from ...core import api as core
 from ...core import archive_reader, citations
 from ...okr.api import KeyResults, Progress, parse_number
@@ -24,14 +25,15 @@ def periods(root: Path) -> dict[str, Any]:
 
 
 def _fields(data: Mapping[str, Any], required: Collection[str], optional: Collection[str] = ()) -> None:
-    if not set(required) <= data.keys() or data.keys() - set(required) - set(optional):
-        raise ValueError("Проверьте поля операции и версию карточки.")
+    validate_keys(data, required=required, optional=optional)
 
 
 def source_page(root: Path, action: str, data: Mapping[str, Any]) -> dict[str, Any]:
-    limit, offset = int(data.get("limit", 10)), int(data.get("offset", 0))
-    if not 1 <= limit <= 100 or offset < 0:
-        raise ValueError("Выберите от 1 до 100 строк и неотрицательное смещение.")
+    limit, offset = parse_page_params(
+        data,
+        default_limit=10,
+        message="Выберите от 1 до 100 строк и неотрицательное смещение.",
+    )
     match = str(data.get("match", "")).strip().casefold()
     if action == "sources":
         rows = ({"id": r["id"], "title": r["title"], "path": r["path"]}

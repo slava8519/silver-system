@@ -12,7 +12,7 @@ from . import batch_models, inbox, inbox_archive, inbox_core, intake_history, li
 from .batch_models import (
     Action, Journal, RevisionChain, format_batch_result, load_input, normalize_actions, sha256_hex, source_bytes,
 )
-from ..core import storage
+from ..core import state_store, storage
 from ..core.types import IntakeStepError
 from ..people import api as people, visibility_api
 
@@ -35,14 +35,8 @@ def transcribe_attachment(root: Path, source: Mapping[str, str], text: str) -> d
 
 
 def apply_person_step(
-    root: Path,
-    inbox_svc: inbox.Inbox,
-    routing_svc: routing.Routing,
-    action: Action,
-    source: Mapping[str, str],
-    incoming: Path,
-    raw: bytes,
-    owner_reviewed: bool,
+    root: Path, inbox_svc: inbox.Inbox, routing_svc: routing.Routing, action: Action,
+    source: Mapping[str, str], incoming: Path, raw: bytes, owner_reviewed: bool,
 ) -> dict[str, str]:
     routing_svc.validate_person(action)
     fact = {
@@ -63,16 +57,9 @@ def apply_person_step(
 
 
 def execute_step(
-    root: Path,
-    inbox_svc: inbox.Inbox,
-    routing_svc: routing.Routing,
-    action: Action,
-    source: dict[str, str],
-    incoming: Path,
-    raw: bytes | None,
-    chained: RevisionChain,
-    question: Mapping[str, Any] | None,
-    effects: list[tuple[Any, ...]],
+    root: Path, inbox_svc: inbox.Inbox, routing_svc: routing.Routing, action: Action,
+    source: dict[str, str], incoming: Path, raw: bytes | None, chained: RevisionChain,
+    question: Mapping[str, Any] | None, effects: list[tuple[Any, ...]],
 ) -> dict[str, Any]:
     kind = action["kind"]
     if kind not in ("transcript", "triage") and raw is not None and not (
@@ -121,14 +108,8 @@ def execute_step(
 
 
 def run_step(
-    step_fn: Callable[..., dict[str, Any]],
-    action: Action,
-    source: dict[str, str],
-    incoming: Path,
-    raw: bytes | None,
-    chained: RevisionChain,
-    owner_answer: Mapping[str, Any] | None,
-    effects: list[tuple[Any, ...]],
+    step_fn: Callable[..., dict[str, Any]], action: Action, source: dict[str, str], incoming: Path,
+    raw: bytes | None, chained: RevisionChain, owner_answer: Mapping[str, Any] | None, effects: list[tuple[Any, ...]],
 ) -> Action:
     base = {"kind": action["kind"], "line": action["line"], "quote": action["quote"]}
     try:
@@ -413,7 +394,9 @@ def collect_draft_guards_and_meta(
                 seen.add(("rule_revision", rule_rel))
             proj_rel = storage.find_record(stage, act["project"]).relative_to(stage).as_posix()
             record_meta[proj_rel] = {"record_kind": "project", "record_id": act["project"]}
-            record_meta[f"Settings/State/projects/{act['project']}.json"] = {"record_kind": "project_state", "record_id": act["project"]}
+            record_meta[state_store.relative_path(stage, "project", act["project"])] = {
+                "record_kind": "project_state", "record_id": act["project"],
+            }
             source_refs.append({"id": digest, "path": orig_rel, "line": act["line"], "quote": act["quote"]})
     if archive_copy and file_complete:
         live_inc = storage.inside_vault(live_root, source_path)
@@ -479,9 +462,9 @@ def build_cumulative_manifest(
             reasons[rel] = reason
         meta = batch_models.record_meta_for_path(rel, digest, record_meta, is_private)
         paired: str | None = None
-        if rel == f"Settings/State/receipts/{digest}.json" and f"Sources/Processed/{digest}.md" in touched_paths:
+        if rel == state_store.relative_path(stage, "receipt", digest) and f"Sources/Processed/{digest}.md" in touched_paths:
             paired = f"Sources/Processed/{digest}.md"
-        elif rel.startswith("Settings/State/projects/"):
+        elif rel.startswith(f"{state_store.state_bucket_rel_dir('project')}/"):
             pid = Path(rel).stem
             proj_rel = next((k for k, v in record_meta.items() if v.get("record_kind") == "project" and v.get("record_id") == pid), None)
             if proj_rel and proj_rel in touched_paths:

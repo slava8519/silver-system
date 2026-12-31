@@ -24,6 +24,7 @@ from . import (
 
 def add_subcommands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register domain CLI subparsers onto the root command parser."""
+    existing = set(commands.choices)
     intake_cli.add_commands(commands)
     planning_cli.add_commands(commands)
     okr_cli.add_commands(commands)
@@ -36,6 +37,9 @@ def add_subcommands(commands: argparse._SubParsersAction[argparse.ArgumentParser
     plan_tree.add_commands(commands)
     teams_cli.add_commands(commands)
     vault_cli.add_commands(commands)
+    for name, subparser in commands.choices.items():
+        if name not in existing:
+            subparser.set_defaults(_compact_json=True)
 
 
 def run_subcommand(root: Path, args: argparse.Namespace) -> tuple[bool, Any]:

@@ -35,9 +35,7 @@
 .project-updates .work-heading { font-size: 18px; margin: 0 0 6px; }
 .project-updates-heading { display: flex; gap: 12px; align-items: baseline; }
 .project-update-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
-.project-updates button.text-link {
-  background: transparent; padding: 3px 0; border: 0; text-decoration-line: underline;
-}
+.project-updates button.text-link { padding: 3px 0; text-decoration-line: underline; }
 .project-updates p { margin-block: 4px 8px; }
 .project-event-list { list-style: none; padding: 0; margin: 0 0 8px; }
 .project-event-list > li { padding: 5px 0 9px 13px; border-left: 2px solid var(--work-stroke); }
@@ -64,15 +62,12 @@
 .editor-feedback .record-body { font-size: 13px; background: var(--surface-tint); color: var(--ink); padding: 12px; max-height: 260px; overflow: auto; }
 
 .catalog-tools { padding-block: 8px 12px; background: var(--paper); }
-.catalog-tools .work-field:first-child { position: relative; }
-.catalog-tools .work-field:first-child .ui-icon { position: absolute; left: 12px; bottom: 11px; color: var(--muted); }
 .catalog-tools input[type=search] { padding-left: 38px; }
 .catalog-display, .catalog-views, .catalog-paths { display: flex; align-items: center; }
 .catalog-display { gap: 8px 12px; margin-top: 16px; flex-wrap: wrap; font-size: 13px; }
 .catalog-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.catalog-views { gap: 3px; padding: 3px; background: var(--surface-tint); border-radius: 9px; }
-.catalog-views button { min-width: 32px; min-height: 28px; padding: 6px; border-radius: 6px; }
-.catalog-views [aria-pressed=true] { color: var(--ink); background: var(--card); box-shadow: var(--shadow-sm); }
+.catalog-views { gap: 3px; padding: 3px; border-radius: 9px; }
+.catalog-views button { min-width: 32px; min-height: 28px; padding: 6px; border: 0; }
 .catalog-paths { gap: 6px; margin-left: auto; padding: 7px 10px; background: transparent; color: var(--muted); border: none; border-radius: 8px; }
 .catalog-paths:hover { color: var(--ink); background: var(--surface-hover); }
 .catalog-paths[aria-pressed=true] { color: var(--accent-text); background: var(--accent-soft); }
@@ -130,7 +125,7 @@ main > .record-head { display: grid; gap: 16px; }
 .record-panel .record-meta:empty { display: none; }
 
 @media (min-width: 901px) and (min-height: 640px) {
-  .catalog-tools { position: sticky; top: 60px; z-index: var(--z-sticky); }
+  .catalog-tools { position: sticky; top: var(--masthead-height); z-index: var(--z-sticky); }
   .catalog .record-row { scroll-margin-block-start: 155px; }
 }
 @media (max-width: 900px) {
@@ -163,3 +158,18 @@ main > .record-head { display: grid; gap: 16px; }
 .related-card { font-size: 14px; font-weight: 530; }
 .related-card .ui-icon:last-child { color: var(--muted); margin-left: auto; }
 .related-card:hover, .record-head .work-vault .ui-icon { color: var(--accent-text); }
+
+/* Rendered Markdown prose for cards, environments, and project updates */
+.record-prose { --report-secondary: var(--muted); --report-rule: var(--work-stroke); font: 400 15.5px/1.68 var(--sans); color: var(--ink); max-width: 78ch; }
+.record-prose :is(h1, h2, h3, h4, h5, h6) { font-family: var(--sans); font-weight: 650; color: var(--work-ink); letter-spacing: -.018em; }
+.record-prose h2 { font-size: 1.32em; padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+.record-prose h3 { font-size: 1.12em; }
+.record-prose :is(p,ul,ol) { margin-block: .5em; }
+.record-prose :is(h2,h3,h4,h5,h6) { margin-block: 1em .25em; scroll-margin-block-start: 12px; }
+.record-prose p, .record-prose li, .record-prose blockquote { white-space: normal; }
+.record-prose > :first-child { margin-block-start: 0; }
+.record-prose > :last-child { margin-block-end: 0; }
+.record-prose code { background: var(--surface-code); color: var(--work-ink); font-family: var(--mono); }
+.record-prose pre { background: var(--surface-code); color: var(--ink); border: 1px solid var(--work-stroke); font-family: var(--mono); }
+.record-prose blockquote { border-left: 3px solid var(--work-moss); background: var(--surface-subtle); padding: 8px 12px; border-radius: 0 6px 6px 0; color: var(--muted); }
+.project-updates .record-prose { font-size: 15px; }

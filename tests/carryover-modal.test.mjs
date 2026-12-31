@@ -14,8 +14,11 @@ test("nextQuarterPeriod and isFinishedTask handle quarter rollover and completio
   assert.equal(isFinishedTask({id: "t1", completed: "2026-12-02"}), true);
   assert.equal(isFinishedTask({id: "t2", statusGroup: "cancelled"}), true);
   assert.equal(isFinishedTask({id: "t3", terminalState: "completion"}), true);
+  assert.equal(isFinishedTask({id: "t3b", terminalState: {kind: "finished", source: "status"}}), true);
   assert.equal(isFinishedTask({id: "t4", path: "Archive/Tasks/done.md"}), true);
-  assert.equal(isFinishedTask({id: "t5", status: "выполнена"}), true);
+  assert.equal(isFinishedTask({id: "t5", status: "completed"}), true);
+  assert.equal(isFinishedTask({id: "t5b", resolution: {status: "cancelled"}}), true);
+  assert.equal(isFinishedTask({id: "t5c", archived: true}), true);
   assert.equal(isFinishedTask({id: "t6", statusGroup: "active", due: "2026-10-15"}), false);
 });
 

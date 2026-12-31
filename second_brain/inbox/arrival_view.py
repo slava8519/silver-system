@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-import json
 from typing import Any, Mapping, Sequence
+
+from ..core.api import json_utf8_bytes as _size
 
 
 _Row = Mapping[str, Any]
@@ -35,10 +36,6 @@ def _header(summary: _Row) -> dict[str, Any]:
         "limits": "Registered materials only. Coverage precedes date filters. Archive counts are global. "
                   "For receivedAt use dateSource or receiptPath. Receipt proves neither knowledge nor a complete day.",
     }
-
-
-def _size(value: object) -> int:
-    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
 
 def _page(

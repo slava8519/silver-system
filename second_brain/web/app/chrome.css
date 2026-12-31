@@ -70,7 +70,7 @@
   border-bottom: 1px solid var(--line); font-size: 14px;
 }
 .masthead-inner {
-  display: flex; align-items: center; min-height: 60px; padding-inline: clamp(16px, 2.2vw, 36px); gap: 10px;
+  display: flex; align-items: center; min-height: var(--masthead-height); padding-inline: clamp(16px, 2.2vw, 36px); gap: 10px;
 }
 .masthead :is(a,button) { text-decoration: none; }
 .masthead :is(a,button):focus-visible { outline-offset: 0; }
@@ -112,7 +112,7 @@
 .create-options {
   position: absolute; top: calc(100% + 8px); right: 0; padding: 6px; width: min(230px, calc(100vw - 32px));
   border: 1px solid var(--border-strong); background: var(--card); border-radius: 12px; box-shadow: var(--shadow-elevated);
-  max-height: calc(100dvh - 74px); overflow: auto;
+  max-height: calc(100dvh - var(--masthead-height) - 14px); overflow: auto;
 }
 .create-options a, .primary-pages a, .rail-controls a, .area-shortcut, .area-more {
   display: flex; align-items: center; gap: 12px; padding: 8px 12px; min-height: 38px;
@@ -126,7 +126,7 @@
   background: var(--rail); border-right: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain;
 }
 
-.brand-row { display: flex; align-items: center; gap: 6px; min-height: 60px; margin-bottom: 18px; padding: 0 8px; justify-content: space-between; }
+.brand-row { display: flex; align-items: center; gap: 6px; min-height: var(--masthead-height); margin-bottom: 18px; padding: 0 8px; justify-content: space-between; }
 .wordmark { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; line-height: 1.2; letter-spacing: -.04em; }
 .primary-pages, .rail-controls, .rail-areas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 #workspace-nav [data-page][aria-current], #workspace-nav [data-page][aria-current]:hover {
@@ -163,7 +163,7 @@
   }
 }
 @media (max-width: 900px) {
-  .masthead-inner { gap: 5px; min-height: 54px; }
+  .masthead-inner { gap: 5px; }
   .vault-name, .vault-crumbs > .ui-icon { display: none; }
   .palette-trigger { width: auto; min-height: 36px; margin: 0; }
   .palette-kbd { display: none; }

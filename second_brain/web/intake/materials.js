@@ -1,8 +1,8 @@
-import {catalogSearchText, uiLocale, uiText} from "../shared/i18n.js";
+import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {icon} from "../shared/icons.js";
-import {showToast} from "../shared/toast.js";
+import {formatBytes} from "../shared/date-format.js";
 import {renderShowMore} from "../shared/pager.js";
-import {supportsOcr} from "./capture.js";
+import {createOcrButton, supportsOcr} from "./capture.js";
 
 const pageSize = 30;
 const groups = {
@@ -11,34 +11,6 @@ const groups = {
   reviewed: {label: uiText("Разобранные"), include: item => item.processed && !item.remainingQueued},
   attachments: {label: uiText("Вложения"), include: item => item.attachment}
 };
-const sizes = ["byte", "kilobyte", "megabyte"].map(unit =>
-  new Intl.NumberFormat(uiLocale, {style: "unit", unit, unitDisplay: "narrow", maximumFractionDigits: 1}));
-
-function displaySize(size) {
-  if (!Number.isFinite(size)) return "";
-  const scale = size < 1000 ? 0 : size < 1_000_000 ? 1 : 2;
-  return sizes[scale].format(size / (1000 ** scale));
-}
-
-function recognizeAction({button, api}, binding, path, refresh) {
-  const title = uiText("Распознать текст (OCR)");
-  const action = button(title, "intake-action", async () => {
-    if (action.disabled) return;
-    action.disabled = true;
-    action.textContent = uiText("Распознаём текст…");
-    try {
-      await api("inbox/ocr", {path}, binding);
-      showToast(uiText("Текст распознан и сохранён в Inbox"), {kind: "ok"});
-      await refresh();
-    } catch (error) {
-      showToast(error.message, {kind: "error"});
-    } finally {
-      action.disabled = false;
-      action.textContent = title;
-    }
-  });
-  return action;
-}
 
 function materialRow(helpers, binding, item, refresh) {
   const {node, link} = helpers;
@@ -54,10 +26,10 @@ function materialRow(helpers, binding, item, refresh) {
     item.processed ? uiText("Оригинал сохранён") : uiText("Ожидает разбора");
   const label = node("span", "material-status", status);
   if (groups.reviewed.include(item)) label.classList.add("reviewed");
-  const bytes = node("span", "material-size", displaySize(size));
+  const bytes = node("span", "material-size", formatBytes(size, {emptyIfMissing: true}));
   if (attachment) bytes.prepend(uiText("Вложение · "));
   row.append(glyph, copy, bytes, label);
-  if (attachment && supportsOcr(path)) row.append(recognizeAction(helpers, binding, path, refresh));
+  if (attachment && supportsOcr(path)) row.append(createOcrButton(helpers, {path, binding, onDone: refresh}));
   else if (!attachment) row.append(icon("chevron-right", 16));
   return row;
 }

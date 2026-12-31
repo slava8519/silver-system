@@ -969,7 +969,6 @@ export async function findJsSizeViolations(webDir, baseline) {
   const maxFile = Number(baseline.max_js_file_lines ?? DEFAULT_MAX_JS_FILE_LINES);
   const hardCeiling = Number(baseline.hard_max_js_file_lines ?? HARD_MAX_JS_FILE_LINES);
   const maxFunc = Number(baseline.max_js_function_lines ?? DEFAULT_MAX_JS_FUNCTION_LINES);
-  const dataTables = baseline.data_table_js_files || {};
   const oversizedFiles = baseline.oversized_js_files || {};
   const oversizedFuncs = baseline.oversized_js_functions || {};
 
@@ -977,10 +976,7 @@ export async function findJsSizeViolations(webDir, baseline) {
   const funcViolations = [];
 
   for (const [rel, mod] of modules) {
-    if (Object.hasOwn(dataTables, rel)) {
-      const limit = Number(dataTables[rel]);
-      if (mod.lines > limit) fileViolations.push({ file: rel, lines: mod.lines, limit, kind: "data_table" });
-    } else if (Object.hasOwn(oversizedFiles, rel)) {
+    if (Object.hasOwn(oversizedFiles, rel)) {
       const limit = Number(oversizedFiles[rel]);
       if (mod.lines > limit) fileViolations.push({ file: rel, lines: mod.lines, limit, kind: "monolith" });
     } else {
@@ -1472,50 +1468,9 @@ export async function findDeadCssClasses(webDir, interfacesWebDir = null) {
   return { totalClasses: definedClasses.size, dead };
 }
 
-export function extractUiPolishCrossFileSelectors(cssFiles) {
-  const uiPolish = cssFiles.get("ui-polish.css");
-  if (!uiPolish) return [];
-  const otherClasses = new Set();
-  for (const [rel, entry] of cssFiles) {
-    if (rel === "ui-polish.css") continue;
-    for (const rule of entry.rules) {
-      for (const sel of rule.selectors) {
-        for (const cls of extractClassesFromSelector(sel)) otherClasses.add(cls);
-      }
-    }
-  }
-  const foreign = new Set();
-  for (const rule of uiPolish.rules) {
-    for (const sel of rule.selectors) {
-      const classes = extractClassesFromSelector(sel);
-      if (classes.length === 0 || classes.some(c => otherClasses.has(c))) {
-        foreign.add(sel);
-      }
-    }
-  }
-  return [...foreign].sort();
-}
-
-export async function findUiPolishViolations(webDir, baseline) {
+export async function findUiPolishViolations(webDir) {
   const cssFiles = await loadCssFiles(webDir);
-  const uiPolish = cssFiles.get("ui-polish.css");
-  if (!uiPolish) return { exists: false, lineViolation: null, ruleViolation: null, newCrossFileSelectors: [] };
-
-  const maxLines = Number(baseline.ui_polish_max_lines ?? 738);
-  const maxRules = Number(baseline.ui_polish_max_rules ?? 354);
-  const allowedCross = new Set(baseline.ui_polish_cross_file_selectors || []);
-
-  const currentCross = extractUiPolishCrossFileSelectors(cssFiles);
-  const newCrossFileSelectors = currentCross.filter(s => !allowedCross.has(s));
-
-  return {
-    exists: true,
-    lines: uiPolish.lines,
-    rules: uiPolish.rules.length,
-    lineViolation: uiPolish.lines > maxLines ? { lines: uiPolish.lines, limit: maxLines } : null,
-    ruleViolation: uiPolish.rules.length > maxRules ? { rules: uiPolish.rules.length, limit: maxRules } : null,
-    newCrossFileSelectors,
-  };
+  return { exists: cssFiles.has("ui-polish.css") };
 }
 
 export const CANONICAL_CSS_FILES = [
@@ -1914,7 +1869,6 @@ export async function buildBaseline(webDir = WEB_DIR) {
   const modules = await loadJsModules(webDir);
   const cssFiles = await loadCssFiles(webDir);
 
-  const dataTableJsFiles = {};
   const oversizedJsFiles = {};
   const oversizedJsFunctions = {};
   const fanoutExceptions = {};
@@ -1923,9 +1877,7 @@ export async function buildBaseline(webDir = WEB_DIR) {
   const entrypointSet = new Set(entrypoints);
 
   for (const [rel, mod] of [...modules.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (rel === "workspace-messages-en.js" || rel.endsWith(".en.js")) {
-      if (mod.lines > DEFAULT_MAX_JS_FILE_LINES) dataTableJsFiles[rel] = mod.lines;
-    } else if (mod.lines > DEFAULT_MAX_JS_FILE_LINES) {
+    if (mod.lines > DEFAULT_MAX_JS_FILE_LINES) {
       oversizedJsFiles[rel] = mod.lines;
     }
     for (const fn of mod.functions) {
@@ -1957,7 +1909,6 @@ export async function buildBaseline(webDir = WEB_DIR) {
   }
 
   const sortObj = obj => Object.fromEntries(Object.keys(obj).sort().map(k => [k, obj[k]]));
-  const uiPolish = cssFiles.get("ui-polish.css");
 
   return {
     schema_version: 1,
@@ -1983,15 +1934,11 @@ export async function buildBaseline(webDir = WEB_DIR) {
       "shared/note-links.js",
     ],
     entrypoint_files: entrypoints,
-    data_table_js_files: sortObj(dataTableJsFiles),
     oversized_js_files: sortObj(oversizedJsFiles),
     oversized_js_functions: sortObj(oversizedJsFunctions),
     oversized_css_files: sortObj(oversizedCssFiles),
     fanout_exceptions: sortObj(fanoutExceptions),
     raw_hex_counts: sortObj(rawHexCounts),
-    ui_polish_max_lines: uiPolish ? uiPolish.lines : 0,
-    ui_polish_max_rules: uiPolish ? uiPolish.rules.length : 0,
-    ui_polish_cross_file_selectors: extractUiPolishCrossFileSelectors(cssFiles),
   };
 }
 
@@ -2048,6 +1995,7 @@ test("frontend JS module graph has 0 circular imports, 0 dynamic imports, 0 glob
 
 test("frontend JS/CSS files and JS functions respect size ratchets", async () => {
   const baseline = await loadBaseline();
+  assert.equal(Object.hasOwn(baseline, "data_table_js_files"), false, "data_table_js_files exception must stay removed");
   const { fileViolations, funcViolations } = await findJsSizeViolations(WEB_DIR, baseline);
   assert.deepEqual(fileViolations, [], `JS file size ratchet exceeded: ${JSON.stringify(fileViolations)}`);
   assert.deepEqual(funcViolations, [], `JS function size ratchet exceeded: ${JSON.stringify(funcViolations)}`);
@@ -2076,16 +2024,26 @@ test("frontend CSS custom properties, !important, raw hex, dead CSS classes, and
   assert.equal(imp.exceedsNonPrint, false, `Non-print !important count ${imp.nonPrintImportantDecls} exceeds limit`);
 
   const hex = await findRawHexViolations(WEB_DIR, baseline);
+  const expectedNonTokenCss = CANONICAL_CSS_FILES.filter(f => f !== "tokens.css").sort();
+  assert.deepEqual(
+    Object.keys(baseline.raw_hex_counts || {}).sort(),
+    expectedNonTokenCss,
+    "raw_hex_counts must cover all 19 non-tokens.css canonical stylesheets",
+  );
+  for (const rel of expectedNonTokenCss) {
+    assert.equal(baseline.raw_hex_counts[rel], 0, `raw_hex_counts[${rel}] must be 0`);
+    assert.equal(hex.counts[rel], 0, `${rel} must have 0 raw hex/color literals`);
+  }
   assert.deepEqual(hex.violations, [], `Raw hex literal count increased: ${JSON.stringify(hex.violations)}`);
 
   const deadClasses = await findDeadCssClasses(WEB_DIR, INTERFACES_WEB_DIR);
   assert.deepEqual(deadClasses.dead, [], `Dead CSS classes detected: ${JSON.stringify(deadClasses.dead)}`);
 
-  const uiPolish = await findUiPolishViolations(WEB_DIR, baseline);
+  for (const deadKey of ["ui_polish_max_lines", "ui_polish_max_rules", "ui_polish_cross_file_selectors"]) {
+    assert.equal(Object.hasOwn(baseline, deadKey), false, `Dead ui-polish.css baseline key must stay removed: ${deadKey}`);
+  }
+  const uiPolish = await findUiPolishViolations(WEB_DIR);
   assert.equal(uiPolish.exists, false, "ui-polish.css must remain deleted after Wave 2");
-  assert.equal(uiPolish.lineViolation, null, `ui-polish.css line count exceeded: ${JSON.stringify(uiPolish.lineViolation)}`);
-  assert.equal(uiPolish.ruleViolation, null, `ui-polish.css rule count exceeded: ${JSON.stringify(uiPolish.ruleViolation)}`);
-  assert.deepEqual(uiPolish.newCrossFileSelectors, [], `New cross-file patch selectors in ui-polish.css forbidden: ${JSON.stringify(uiPolish.newCrossFileSelectors)}`);
 
   const cssFiles = await loadCssFiles(WEB_DIR);
   assert.equal(cssFiles.has("app.css"), false, "app.css must remain deleted after Wave 2");
@@ -2233,6 +2191,7 @@ test("ratchet rejects synthetic oversized JS/CSS files, oversized functions, lay
     {
       ...extraFiles,
       "big.js": bigJs,
+      "shared/messages/huge.en.js": bigJs,
       "mono.js": bigMono,
       "fn.js": bigFn,
       "tpl-fn.js": bigTemplateFn,
@@ -2244,7 +2203,7 @@ test("ratchet rejects synthetic oversized JS/CSS files, oversized functions, lay
     },
     async webDir => {
       const { fileViolations, funcViolations } = await findJsSizeViolations(webDir, baseline);
-      assert.deepEqual(fileViolations.map(v => v.file).sort(), ["big.js", "mono.js"]);
+      assert.deepEqual(fileViolations.map(v => v.file).sort(), ["big.js", "mono.js", "shared/messages/huge.en.js"]);
       assert.deepEqual(
         funcViolations.map(v => v.key).sort(),
         ["fn.js:tooLong", "tpl-fn.js:tooLongWithTemplate"],
@@ -2270,9 +2229,6 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
     max_print_important_decls: 19,
     max_non_print_important_decls: 4,
     raw_hex_counts: { "style.css": 1 },
-    ui_polish_max_lines: 5,
-    ui_polish_max_rules: 1,
-    ui_polish_cross_file_selectors: [".btn"],
   };
   await withTempFrontend(
     {
@@ -2321,9 +2277,8 @@ test("ratchet rejects synthetic CSS custom property defects, !important, raw hex
       const darkLeaks = await findUnscopedDarkThemeRules(webDir);
       assert.deepEqual(darkLeaks.map(d => d.header), [':root[data-resolved-theme="dark"] .btn']);
 
-      const uiPolish = await findUiPolishViolations(webDir, baseline);
-      assert.ok(uiPolish.ruleViolation);
-      assert.deepEqual(uiPolish.newCrossFileSelectors, [".gantt-dead-probe"]);
+      const uiPolish = await findUiPolishViolations(webDir);
+      assert.equal(uiPolish.exists, true);
 
       const parity = await findAssetAndModuleParityViolations(webDir, pyDir);
       assert.deepEqual(

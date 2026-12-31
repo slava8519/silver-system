@@ -6,6 +6,7 @@ from pathlib import Path
 from argparse import SUPPRESS, ArgumentParser, Namespace, _SubParsersAction
 from typing import Any
 from ...core import api as brief
+from .. import projections
 from .plan_changes import preview_options
 from ...okr.api import KeyResults
 from ...planning.api import (
@@ -183,15 +184,20 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command in ("gantt-outcome", "gantt-transfer"):
         return _outcome(root, args)
     if args.command == "gantt-metrics":
-        view = Gantt(root).view(args.id, as_of=getattr(args, "as_of", None), metric_month=getattr(args, "month", None))
-        metrics = [m for m in view["metrics"] if (args.result is None or m["resultId"] == args.result)
-                   and (args.objective is None or m["objectiveId"] == args.objective)]
-        page = brief.page(metrics, args.limit, args.offset)
-        for item in page["items"]:
-            for field in ("history", "baselineHistory", "targetHistory", "resolutionHistory"):
-                item.pop(field, None)
-            brief.clip_fields(item, ("title",))
-        return {"plan": args.id, "revision": view["revision"], "historical": view["status"] == "closed", **page}
+        return projections.project_gantt_metrics(
+            root,
+            args.id,
+            as_of=getattr(args, "as_of", None),
+            metric_month=getattr(args, "month", None),
+            result_id=args.result,
+            objective_id=args.objective,
+            limit=args.limit,
+            offset=args.offset,
+            strip_history=True,
+            clip_titles=True,
+            id_key="plan",
+            include_metric_month=False,
+        )
     if args.command == "gantt-metric":
         points = []
         for raw in args.point or ():
@@ -208,13 +214,4 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "plan-parent":
         return plan_edit(root, "set_parent", args.id, args.revision, task_id=args.task, parent_id=args.parent,
                          preview=args.preview, token=args.token)
-    board = KeyResults(root).board(args.id)
-    entries = outline(board)
-    if args.result:
-        entries = [e for e in entries if e["resultId"] == args.result]
-        if not entries:
-            raise ValueError("Результат не найден в этом плане.")
-    page = brief.page(entries, args.limit, args.offset)
-    for row in page["items"]:
-        brief.clip_fields(row, ("title",))
-    return {"plan": args.id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
+    return projections.project_plan_tree(root, args.id, result_id=args.result, limit=args.limit, offset=args.offset)

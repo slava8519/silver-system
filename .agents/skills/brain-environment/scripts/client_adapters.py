@@ -22,21 +22,19 @@ ENV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 GATEWAY_NAME_RE = re.compile(r"^second-brain-gateway(?:-[a-z0-9][a-z0-9-]{0,42})?$")
 AGENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 FORBIDDEN_AGENTS = frozenset({"default", "worker", "explorer", "self", "explore", "plan", "general-purpose"})
-VARIABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
+VARIABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 TOOL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 SERVE = ["-I", "-m", "second_brain_gateway", "serve"]
 REQUIRED_CLAUDE_DISALLOWED = (
     "Bash", "Edit", "Write", "MultiEdit", "Read", "Glob", "Grep",
     "WebFetch", "WebSearch", "NotebookEdit", "Agent", "Task",
 )
-VALID_ISOLATIONS = frozenset({
-    "separate_project", "isolated_subagent", "role_subagent", "shared_workspace_subagent",
-})
-VALID_WARNINGS = frozenset({
-    "shared_parent_permissions", "unprotected_main_window", "files_only",
-    "hook_fallback_risk", "unverified_client",
-})
+CLAUDE_ALLOWED_KEYS = frozenset({"name", "description", "omitClaudeMd", "tools", "disallowedTools", "mcpServers"})
+CODEX_REQUIRED_KEYS = frozenset({"name", "description", "developer_instructions"})
+CODEX_ALLOWED_KEYS = frozenset({"name", "description", "developer_instructions", "sandbox_mode", "approval_policy"})
+VALID_ISOLATIONS = frozenset({"separate_project", "isolated_subagent", "role_subagent", "shared_workspace_subagent"})
+VALID_WARNINGS = frozenset({"shared_parent_permissions", "unprotected_main_window", "files_only", "hook_fallback_risk", "unverified_client"})
 MAX_MAIN_CONFIG_BYTES = 1024 * 1024
 MAX_ARTIFACT_BYTES = 256 * 1024
 MAX_ARTIFACTS = 64
@@ -67,10 +65,12 @@ def unique_pairs(rows: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def is_vault_root(root: Path) -> bool:
-    has_home = ((root / "Home.md").exists() or (root / "Home.md").is_symlink()) and (
-        (root / "Settings").is_dir() or (root / "Settings").is_symlink())
-    return has_home or (root / ".agents" / "second-brain-manifest.json").exists() or (
-        root / ".agents" / "second-brain-manifest.json").is_symlink()
+    try:
+        home_md, settings_dir, manifest = root / "Home.md", root / "Settings", root / ".agents" / "second-brain-manifest.json"
+        has_home = (home_md.is_file() or home_md.is_symlink()) and (settings_dir.is_dir() or settings_dir.is_symlink())
+        return has_home or manifest.is_file() or manifest.is_symlink()
+    except OSError:
+        return False
 
 
 def safe_rel_path(rel: Any) -> PurePosixPath:
@@ -113,31 +113,33 @@ def is_gateway_token(arg: Any) -> bool:
 
 
 def parse_serve_options(tokens: list[str]) -> dict[str, Any]:
+    require(type(tokens) is list, "expected_external_gateway_profile")
     seen: dict[str, str] = {}
     idx = 0
     allowed = {"--home", "--revision", "--environment", "--session-units"}
     while idx < len(tokens):
         tok = tokens[idx]
-        require(isinstance(tok, str) and tok.startswith("--"), "expected_external_gateway_profile")
+        require(type(tok) is str and tok.startswith("--") and "\x00" not in tok, "expected_external_gateway_profile")
         if "=" in tok:
             flag, _, val = tok.partition("=")
-            require(flag == "--environment" and flag not in seen, "expected_external_gateway_profile")
+            require(flag == "--environment" and flag not in seen and bool(val), "expected_external_gateway_profile")
             seen[flag] = val
             idx += 1
         else:
             require(tok in allowed and tok not in seen and idx + 1 < len(tokens), "expected_external_gateway_profile")
             val = tokens[idx + 1]
-            if tok == "--environment":
-                require(not val.startswith("-"), "expected_external_gateway_profile")
+            require(type(val) is str and bool(val) and not val.startswith("-") and "\x00" not in val,
+                    "expected_external_gateway_profile")
             seen[tok] = val
             idx += 2
     require({"--home", "--revision", "--environment"} <= seen.keys(), "expected_external_gateway_profile")
     require(HEX64_RE.fullmatch(seen["--revision"]) and ENV_ID_RE.fullmatch(seen["--environment"]),
             "expected_external_gateway_profile")
-    raw_home = seen["--home"]
-    require("\x00" not in raw_home, "expected_private_gateway_home")
-    home = Path(raw_home)
-    require(home.is_absolute(), "expected_private_gateway_home")
+    try:
+        is_abs = Path(seen["--home"]).is_absolute()
+    except (OSError, ValueError):
+        is_abs = False
+    require(is_abs, "expected_private_gateway_home")
     units: int | None = None
     if "--session-units" in seen:
         raw_units = seen["--session-units"]
@@ -169,11 +171,8 @@ def gateway_details(name: str, entry: dict[str, Any], *, allow_native: bool = Fa
     identity = resolved.stat() if resolved.exists() else None
     if identity:
         require(stat.S_ISDIR(identity.st_mode), "expected_private_gateway_home")
-    return {
-        "profile": opts["environment"],
-        "lockRevision": opts["revision"],
-        "homeRevision": digest(str(resolved), (identity.st_dev, identity.st_ino) if identity else None),
-    }
+    return {"profile": opts["environment"], "lockRevision": opts["revision"],
+            "homeRevision": digest(str(resolved), (identity.st_dev, identity.st_ino) if identity else None)}
 
 
 _YAML_INT_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
@@ -402,7 +401,10 @@ def _parse_yaml_list(tokens: list[tuple[int, str]], idx: int, indent: int) -> tu
 
 
 def parse_limited_yaml_frontmatter(raw_bytes: bytes) -> tuple[dict[str, Any], str]:
-    text = raw_bytes.decode("utf-8")
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("invalid_yaml") from None
     lines = text.splitlines()
     require(bool(lines) and lines[0].rstrip() == "---", "invalid_yaml")
     end_idx = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), -1)
@@ -426,36 +428,32 @@ def validate_claude_agent_md(rel_path: str, raw_bytes: bytes) -> dict[str, Any]:
     require(match is not None, "unsafe_artifact_path")
     assert match is not None
     expected_agent = match.group(1)
-    require(AGENT_NAME_RE.fullmatch(expected_agent) and expected_agent.lower() not in FORBIDDEN_AGENTS,
-            "invalid_agent_name")
+    require(AGENT_NAME_RE.fullmatch(expected_agent) and expected_agent.lower() not in FORBIDDEN_AGENTS, "invalid_agent_name")
     require(len(raw_bytes) <= MAX_ARTIFACT_BYTES, "file_too_large")
     fm, body = parse_limited_yaml_frontmatter(raw_bytes)
-    require(set(fm.keys()) == {"name", "description", "omitClaudeMd", "tools", "disallowedTools", "mcpServers"},
+    require(set(fm.keys()) == CLAUDE_ALLOWED_KEYS and type(fm["description"]) is str and bool(fm["description"].strip())
+            and type(fm["name"]) is str and fm["name"] == expected_agent and fm["omitClaudeMd"] is True and bool(body),
             "invalid_claude_frontmatter")
-    for key in ("description",):
-        require(isinstance(fm[key], str) and fm[key].strip(), "invalid_claude_frontmatter")
-    require(fm["name"] == expected_agent and fm["omitClaudeMd"] is True and bool(body), "invalid_claude_frontmatter")
     disallowed = fm["disallowedTools"]
-    require(isinstance(disallowed, list) and all(isinstance(x, str) for x in disallowed)
+    require(type(disallowed) is list and all(type(x) is str for x in disallowed)
             and set(REQUIRED_CLAUDE_DISALLOWED) <= set(disallowed), "invalid_claude_disallowed_tools")
     servers = fm["mcpServers"]
-    require(isinstance(servers, list) and len(servers) == 1 and isinstance(servers[0], dict) and len(servers[0]) == 1,
+    require(type(servers) is list and len(servers) == 1 and type(servers[0]) is dict and len(servers[0]) == 1,
             "invalid_claude_mcp_servers")
     server_name, server_cfg = next(iter(servers[0].items()))
-    require(isinstance(server_name, str) and GATEWAY_NAME_RE.fullmatch(server_name) and isinstance(server_cfg, dict),
-            "invalid_claude_mcp_servers")
-    require(server_cfg.keys() <= {"type", "command", "args", "env"} and server_cfg.get("type") == "stdio",
+    require(type(server_name) is str and GATEWAY_NAME_RE.fullmatch(server_name) and type(server_cfg) is dict
+            and server_cfg.keys() <= {"type", "command", "args", "env"} and server_cfg.get("type") == "stdio",
             "invalid_claude_mcp_servers")
     if "env" in server_cfg:
         env = server_cfg["env"]
-        require(isinstance(env, dict) and all(
-            isinstance(k, str) and VARIABLE_RE.fullmatch(k) and v == "${" + k + "}" for k, v in env.items()
+        require(type(env) is dict and all(
+            type(k) is str and VARIABLE_RE.fullmatch(k) and type(v) is str and v == "${" + k + "}" for k, v in env.items()
         ), "invalid_claude_mcp_servers")
     gw = gateway_details(server_name, server_cfg)
     tools = fm["tools"]
     prefix = f"mcp__{server_name}__"
-    require(isinstance(tools, list) and bool(tools) and len(set(tools)) == len(tools)
-            and all(isinstance(t, str) and t.startswith(prefix) and TOOL_RE.fullmatch(t[len(prefix):]) for t in tools),
+    require(type(tools) is list and bool(tools) and len(set(tools)) == len(tools)
+            and all(type(t) is str and t.startswith(prefix) and TOOL_RE.fullmatch(t[len(prefix):]) for t in tools),
             "invalid_claude_tools")
     return {"agent": expected_agent, "server": server_name, "environment": gw["profile"],
             "gateway": gw, "tools": [t[len(prefix):] for t in tools]}
@@ -521,18 +519,12 @@ def render_antigravity_hook(server_name: str, agent_name: str, allowed_tools: li
 
 
 def _hook_targets_agent(entry: Any, agent_name: str) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    hooks = entry.get("hooks")
+    hooks = entry.get("hooks") if isinstance(entry, dict) else None
     if not isinstance(hooks, list):
         return False
     needle = f".agents/hooks/{agent_name}.py"
-    for item in hooks:
-        if isinstance(item, dict) and isinstance(item.get("command"), str):
-            cmd = item["command"]
-            if cmd == needle or cmd.endswith(" " + needle) or f" {needle} " in cmd:
-                return True
-    return False
+    return any(isinstance(item, dict) and isinstance(cmd := item.get("command"), str)
+               and (cmd == needle or cmd.endswith(" " + needle) or f" {needle} " in cmd) for item in hooks)
 
 
 def edit_antigravity_hooks_json(raw: bytes | None, *, agent_name: str, server_name: str | None,
@@ -559,9 +551,7 @@ def edit_antigravity_hooks_json(raw: bytes | None, *, agent_name: str, server_na
             del hooks["PreToolUse"]
         if not hooks:
             del doc["hooks"]
-        if not doc:
-            return None
-        return (json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        return None if not doc else (json.dumps(doc, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     require(server_name and python_cmd, "invalid_hooks_config")
     new_entry = {
         "matcher": f"^(?:call_mcp_tool|mcp_{re.escape(str(server_name))}_.*)$",
@@ -575,23 +565,33 @@ def edit_antigravity_hooks_json(raw: bytes | None, *, agent_name: str, server_na
     return raw if raw == encoded else encoded
 
 
+def validate_codex_agent_doc(expected_agent: str, parsed: Any) -> dict[str, Any]:
+    require(type(expected_agent) is str and AGENT_NAME_RE.fullmatch(expected_agent)
+            and expected_agent.lower() not in FORBIDDEN_AGENTS, "invalid_agent_name")
+    require(type(parsed) is dict and CODEX_REQUIRED_KEYS <= parsed.keys() <= CODEX_ALLOWED_KEYS, "invalid_codex_agent")
+    require(type(parsed["name"]) is str and parsed["name"] == expected_agent
+            and type(parsed["description"]) is str and bool(parsed["description"].strip())
+            and type(parsed["developer_instructions"]) is str and bool(parsed["developer_instructions"].strip()),
+            "invalid_codex_agent")
+    sandbox, approval = parsed.get("sandbox_mode", "read-only"), parsed.get("approval_policy", "never")
+    require(type(sandbox) is str and sandbox == "read-only" and type(approval) is str and approval == "never",
+            "invalid_codex_agent")
+    result: dict[str, Any] = parsed
+    return result
+
+
 def validate_codex_agent_toml(rel_path: str, raw_bytes: bytes) -> dict[str, Any]:
     match = CODEX_AGENT_RE.fullmatch(rel_path)
     require(match is not None, "unsafe_artifact_path")
     assert match is not None
     expected_agent = match.group(1)
-    require(AGENT_NAME_RE.fullmatch(expected_agent) and expected_agent.lower() not in FORBIDDEN_AGENTS,
-            "invalid_agent_name")
+    require(AGENT_NAME_RE.fullmatch(expected_agent) and expected_agent.lower() not in FORBIDDEN_AGENTS, "invalid_agent_name")
     require(len(raw_bytes) <= MAX_ARTIFACT_BYTES, "file_too_large")
-    parsed = client_config.load_toml_strict(raw_bytes)
-    allowed = {"name", "description", "developer_instructions", "sandbox_mode", "approval_policy"}
-    require({"name", "description", "developer_instructions"} <= parsed.keys() <= allowed, "invalid_codex_agent")
-    require(parsed["name"] == expected_agent and isinstance(parsed["description"], str)
-            and bool(parsed["description"].strip()) and isinstance(parsed["developer_instructions"], str)
-            and bool(parsed["developer_instructions"].strip()), "invalid_codex_agent")
-    require(parsed.get("sandbox_mode", "read-only") == "read-only"
-            and parsed.get("approval_policy", "never") == "never", "invalid_codex_agent")
-    return parsed
+    try:
+        parsed = client_config.load_toml_strict(raw_bytes)
+    except ValueError:
+        raise Refused("invalid_codex_agent") from None
+    return validate_codex_agent_doc(expected_agent, parsed)
 
 
 def validate_plan_spec(client: str, project_root: Path | None, spec: dict[str, Any]) -> dict[str, Any]:
@@ -605,35 +605,28 @@ def validate_plan_spec(client: str, project_root: Path | None, spec: dict[str, A
         warnings = spec.get("warnings", [])
         require(isinstance(warnings, list) and len(set(warnings)) == len(warnings)
                 and all(isinstance(w, str) and w in VALID_WARNINGS for w in warnings), "invalid_warnings")
-    changes_list = spec.get("changes")
-    files_list = spec.get("files", [])
-    roles_list = spec.get("agentRoles", [])
-    require(isinstance(changes_list, list) and isinstance(files_list, list) and isinstance(roles_list, list),
-            "expected_changes")
+    changes_list, files_list, roles_list = spec.get("changes"), spec.get("files", []), spec.get("agentRoles", [])
+    require(isinstance(changes_list, list) and isinstance(files_list, list) and isinstance(roles_list, list), "expected_changes")
     assert isinstance(changes_list, list) and isinstance(files_list, list) and isinstance(roles_list, list)
     require(bool(changes_list or files_list or roles_list), "expected_changes")
     require(len(files_list) <= MAX_ARTIFACTS, "too_many_artifacts")
-    mode = spec.get("mode", "separate")
+    mode, isolation = spec.get("mode", "separate"), spec.get("isolation")
     if mode == "subagent" or files_list or roles_list:
         require(project_root is not None, "subagent_requires_project")
-    isolation = spec.get("isolation")
     if mode == "separate":
         require(not files_list and not roles_list and bool(changes_list), "invalid_separate_plan")
         require(isolation in (None, "separate_project"), "invalid_isolation")
     else:
-        expected_iso = {"claude": "isolated_subagent", "codex": "role_subagent",
-                        "antigravity": "shared_workspace_subagent"}[client]
+        expected_iso = {"claude": "isolated_subagent", "codex": "role_subagent", "antigravity": "shared_workspace_subagent"}[client]
         require(isolation in (None, expected_iso), "invalid_isolation")
         opening = any(isinstance(c, dict) and c.get("op") in ("add", "replace", "enable") for c in changes_list)
         if client == "antigravity":
-            hooks = [f for f in files_list if isinstance(f, dict) and isinstance(f.get("path"), str)
-                     and AG_HOOK_RE.fullmatch(f["path"])]
+            hooks = [f for f in files_list if isinstance(f, dict) and isinstance(f.get("path"), str) and AG_HOOK_RE.fullmatch(f["path"])]
             require(bool(files_list) and bool(hooks), "antigravity_subagent_requires_hook")
             if opening:
                 require(any(f.get("op") in ("add", "replace") for f in hooks), "antigravity_subagent_requires_hook")
         elif client == "codex":
-            tomls = [f for f in files_list if isinstance(f, dict) and isinstance(f.get("path"), str)
-                     and CODEX_AGENT_RE.fullmatch(f["path"])]
+            tomls = [f for f in files_list if isinstance(f, dict) and isinstance(f.get("path"), str) and CODEX_AGENT_RE.fullmatch(f["path"])]
             require(bool(roles_list) or bool(tomls), "codex_subagent_requires_role")
             if opening:
                 require(any(isinstance(r, dict) and r.get("op") in ("add", "replace") for r in roles_list)
@@ -643,5 +636,4 @@ def validate_plan_spec(client: str, project_root: Path | None, spec: dict[str, A
     if client != "codex":
         require(not roles_list, "agent_roles_only_for_codex")
     return {"is_legacy": is_legacy, "mode": mode, "isolation": isolation,
-            "allow_antigravity_env": bool(project_root and client == "antigravity"
-                                          and isolation == "shared_workspace_subagent")}
+            "allow_antigravity_env": bool(project_root and client == "antigravity" and isolation == "shared_workspace_subagent")}

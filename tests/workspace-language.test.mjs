@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 // A tab chooses its language before importing any workspace modules.
 globalThis.document = { documentElement: { lang: "en" } };
-const { uiText, uiLocale, enMessages } = await import("../second_brain/web/shared/i18n.js");
+const { uiText, uiLocale, enMessages, guideURL } = await import("../second_brain/web/shared/i18n.js");
 const { scheduleState, dayOf, progressText } = await import("../second_brain/web/gantt/gantt-axis.js");
 const { formatMarkdown } = await import("../second_brain/web/shared/markdown-format.js");
 const { reportRequestText } = await import("../second_brain/web/reports/reports.js");
@@ -25,7 +25,13 @@ const SECOND_BRAIN_DIR = path.join(REPO_ROOT, "second_brain");
 const INTERFACES_WEB_DIR = path.join(REPO_ROOT, "second_brain", "interfaces", "web");
 const WEB_MESSAGES_PATH = path.join(REPO_ROOT, "second_brain", "web-messages.en.json");
 
-export const INDIRECT_SERVER_MESSAGE_ALLOWLIST = new Set([]);
+export const INDIRECT_SERVER_MESSAGE_ALLOWLIST = new Set([
+  // vault/ops_common.py verify_source_revision_guard constructs suffix/dot dynamically
+  "Файл-основание изменился или удалён.",
+  "Не удалось проверить файл-основание.",
+  "Файл-основание изменился или удалён: {0}",
+  "Не удалось проверить файл-основание: {0}",
+]);
 
 export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
   // relation-map-source.js (relationCaptions -> uiText(value))
@@ -48,11 +54,6 @@ export const INDIRECT_MESSAGE_ALLOWLIST = new Set([
   "В этом направлении",
   "В снимке плана",
   "Работа включена в план",
-  // org-tree.js (KIND_LABELS -> uiText(KIND_LABELS[unit.groupKind]))
-  "Компания",
-  "Дирекция",
-  "Отдел",
-  "Группа",
 ]);
 
 async function walkJsFiles(dir) {
@@ -624,6 +625,8 @@ export async function findDeadServerMessages(secondBrainDir, messages, allowlist
 test("English workspace formats measurements and dates while preserving recorded statuses", () => {
   assert.equal(uiLocale, "en-US");
   assert.equal(uiText("Направление"), "Area");
+  assert.equal(guideURL("project-activity", "проектная-деятельность"), "/guide?page=guide&lang=en#project-activity");
+  assert.equal(guideURL("relationship-map"), "/guide?page=guide&lang=en#relationship-map");
   assert.equal(progressText(12.5), "12.5%");
   assert.equal(quantity(1.25, "литра"), "1.25 литра");
   assert.equal(progressText(0.0001), "<0.01%");
@@ -694,8 +697,10 @@ test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file
     "common.en.js",
     "environment-editor.en.js",
     "environment.en.js",
+    "gantt-okr.en.js",
     "gantt.en.js",
     "gateway.en.js",
+    "index.en.js",
     "intake-people.en.js",
     "overview-map.en.js",
     "personalization.en.js",
@@ -730,6 +735,12 @@ test("web adapter server diagnostics have complete English parity in web-message
   assert.deepEqual(parity.missing, [], `Untranslated server diagnostics:\n${parity.missing.join("\n")}`);
 
   const messages = JSON.parse(await readFile(WEB_MESSAGES_PATH, "utf8"));
+  const duplicateCrossCatalog = Object.keys(messages).filter(k => Object.hasOwn(enMessages, k)).sort();
+  assert.deepEqual(
+    duplicateCrossCatalog,
+    [],
+    `Keys duplicated across web-messages.en.json and shared/messages/*.en.js: ${JSON.stringify(duplicateCrossCatalog)}`,
+  );
   const deadReport = await findDeadServerMessages(SECOND_BRAIN_DIR, messages, INDIRECT_SERVER_MESSAGE_ALLOWLIST);
   assert.ok(deadReport.scannedFiles >= 50, `Expected >= 50 Python modules scanned, got ${deadReport.scannedFiles}`);
   assert.deepEqual(deadReport.invalidAllowlistKeys, [], `Invalid server allowlist keys: ${JSON.stringify(deadReport.invalidAllowlistKeys)}`);

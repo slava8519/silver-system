@@ -1,13 +1,18 @@
 """Create a separate synthetic working vault for trying the normal product."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
 import sys
-import tempfile
 
-# Allow 'python3 examples/working_vault.py ...' from a source checkout.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain.core import storage
+if __package__:
+    from ._scaffold import atomic_vault, ensure_repo_on_path, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, ensure_repo_on_path, run_vault_cli
+
+ensure_repo_on_path()
+from second_brain.core import api as core
 from second_brain.inbox.api import Inbox
 from second_brain.vault.api import Workspace
 
@@ -37,12 +42,11 @@ def add_meetings(root, printshop, audio):
 
 
 def generate(destination):
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебных данных: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
-        root = storage.initialize(Path(temporary) / "vault")
+    with atomic_vault(
+        destination,
+        exists_message="Выберите новый каталог для учебных данных: {target}",
+    ) as (staged, target):
+        root = core.initialize(staged)
         workspace = Workspace(root)
 
         def create(kind, title, body, direction=None, **fields):
@@ -75,7 +79,7 @@ def generate(destination):
 
         # Synthetic extension fields model a working card with its own vocabulary.
         # Their values and all the records above were written specifically for this sample.
-        path = storage.find_record(root, atlas)
+        path = core.find_record(root, atlas)
         original = path.read_text(encoding="utf-8")
         path.write_text(original.replace("\n---\n", '\nphase: "Цветопроба"\nhealth: "Ожидаем образец"\n---\n', 1),
                         encoding="utf-8")
@@ -83,16 +87,8 @@ def generate(destination):
             "# Учебное хранилище\n\nВсе карточки, решения, статусы и сроки в этой папке вымышлены.\n\n"
             "Для проверки общего вопроса спросите: «Что решили по Меридиану и Палитре?»\n",
             encoding="utf-8")
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(destination)
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    try:
-        print(generate(parser.parse_args().destination))
-    except (ValueError, OSError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(__doc__, lambda args: generate(args.destination))

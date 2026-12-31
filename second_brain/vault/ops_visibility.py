@@ -10,7 +10,7 @@ import re
 from typing import Any, Mapping, Sequence
 import unicodedata
 
-from ..core import draft_store, evidence, op_log, receipts, storage
+from ..core import draft_store, evidence, op_log, primitives, receipts, storage
 from ..inbox import api as inbox_api
 from ..people import api as people_api
 
@@ -41,7 +41,7 @@ _PRIVATE_RECORD_KINDS = frozenset({
     "person", "owner", "preference", "glossary_term",
     "context_skill", "context_binding", "context_proposal",
 })
-_PRIVATE_LINK_RE = re.compile(
+PRIVATE_LINK_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/(?:preferences|glossary|workflows)/|settings/state/(?:people|owner|preferences)/"
 )
 _SOURCE_COMMENT_PREFIXES: dict[str, str] = {
@@ -52,10 +52,10 @@ _SOURCE_COMMENT_PREFIXES: dict[str, str] = {
     "<!-- brain-project-entry: ": "list",
     "<!-- brain-gantt: ": "list",
 }
-_ORIGINAL_HEX_RE = re.compile(r"Sources/Originals/([0-9a-f]{64})\.(?:md|txt)\Z")
 
 
-def _norm_rel(rel_path: str) -> str:
+def norm_rel(rel_path: str) -> str:
+    """Normalize a vault-relative path to NFC POSIX form without leading './'."""
     return unicodedata.normalize("NFC", rel_path.replace("\\", "/")).lstrip("./")
 
 
@@ -63,7 +63,7 @@ def is_private_path(rel_path: str | None) -> bool:
     """Return True if the vault-relative path belongs to a personal/private area."""
     if not rel_path or not isinstance(rel_path, str):
         return False
-    norm = _norm_rel(rel_path)
+    norm = norm_rel(rel_path)
     cf = norm.casefold()
     if cf in ("settings/owner.md", "archive/settings/owner.md"):
         return True
@@ -99,9 +99,8 @@ def is_source_private(
     if not evidence.is_original_path(src_path):
         return False
     source_id = ref.get("id")
-    if not isinstance(source_id, str) or not re.fullmatch(r"[0-9a-f]{64}", source_id):
-        match = _ORIGINAL_HEX_RE.fullmatch(_norm_rel(src_path))
-        source_id = match.group(1) if match else ""
+    if not isinstance(source_id, str) or not primitives.is_hex64(source_id):
+        source_id = evidence.match_original_digest(norm_rel(src_path)) or ""
     line = ref.get("line")
     quote = ref.get("quote")
     if not source_id or type(line) is not int:
@@ -125,7 +124,7 @@ def is_original_source_private(
     cache: dict[Path, Any] | None = None,
 ) -> bool:
     """Check whether a whole original (by 64-hex SHA) has any private fact or receipt line (fail-closed on corrupt state)."""
-    if not isinstance(source_id, str) or not re.fullmatch(r"[0-9a-f]{64}", source_id):
+    if not isinstance(source_id, str) or not primitives.is_hex64(source_id):
         return True
     try:
         if people_api.private_fact_lines(root, source_id, cache=cache):
@@ -155,10 +154,10 @@ def _whole_file_original_guard_private(
         return True
     if not evidence.is_original_path(path_str):
         return False
-    match = _ORIGINAL_HEX_RE.fullmatch(_norm_rel(path_str))
-    if not match:
+    digest = evidence.match_original_digest(norm_rel(path_str))
+    if not digest:
         return True
-    return is_original_source_private(root, match.group(1), cache=cache)
+    return is_original_source_private(root, digest, cache=cache)
 
 
 def _extract_sources_from_obj(obj: Any, out: list[Mapping[str, Any]]) -> None:
@@ -181,6 +180,32 @@ def _extract_sources_from_obj(obj: Any, out: list[Mapping[str, Any]]) -> None:
             _extract_sources_from_obj(item, out)
 
 
+def extract_comment_sources(line: str) -> list[Mapping[str, Any]]:
+    """Extract structured source citation dicts embedded in HTML source comments on one line."""
+    if not line.endswith(" -->"):
+        return []
+    refs: list[Mapping[str, Any]] = []
+    for prefix, mode in _SOURCE_COMMENT_PREFIXES.items():
+        idx = line.rfind(prefix)
+        if idx < 0:
+            continue
+        try:
+            payload = json.loads(line[idx + len(prefix):-4])
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if mode == "single":
+            refs.append(payload)
+        elif mode == "nested" and isinstance(payload.get("source"), dict):
+            refs.append(payload["source"])
+        elif mode == "list":
+            for item in payload.get("sources") or ():
+                if isinstance(item, dict):
+                    refs.append(item)
+    return refs
+
+
 def _extract_sources_from_bytes(raw: bytes | None) -> list[Mapping[str, Any]]:
     if not raw:
         return []
@@ -193,26 +218,9 @@ def _extract_sources_from_bytes(raw: bytes | None) -> list[Mapping[str, Any]]:
         except ValueError:
             pass
     for line in text.splitlines():
-        if not line.endswith(" -->"):
-            continue
-        for prefix, mode in _SOURCE_COMMENT_PREFIXES.items():
-            idx = line.rfind(prefix)
-            if idx < 0:
-                continue
-            try:
-                payload = json.loads(line[idx + len(prefix):-4])
-            except ValueError:
-                continue
-            if not isinstance(payload, dict):
-                continue
-            if mode == "single" and "path" in payload:
-                refs.append(payload)
-            elif mode == "nested" and isinstance(payload.get("source"), dict):
-                refs.append(payload["source"])
-            elif mode == "list":
-                for item in payload.get("sources") or ():
-                    if isinstance(item, dict) and "path" in item:
-                        refs.append(item)
+        for ref in extract_comment_sources(line):
+            if "path" in ref:
+                refs.append(ref)
     return refs
 
 
@@ -225,7 +233,7 @@ def _bytes_contain_private_data(
     if not raw:
         return False
     text = raw.decode("utf-8", errors="replace")
-    if _PRIVATE_LINK_RE.search(text):
+    if PRIVATE_LINK_RE.search(text):
         return True
     for ref in _extract_sources_from_bytes(raw):
         if is_source_private(root, ref, cache=cache):
@@ -344,7 +352,7 @@ def evaluate_draft_live_private(
         return True
     vis_cache = cache if cache is not None else {}
     target_key = draft.get("targetKey")
-    if isinstance(target_key, str) and re.fullmatch(r"[0-9a-f]{64}", target_key):
+    if isinstance(target_key, str) and primitives.is_hex64(target_key):
         if is_original_source_private(root, target_key, cache=vis_cache):
             return True
     scope = draft.get("scope")
@@ -354,7 +362,7 @@ def evaluate_draft_live_private(
                 return True
         for id_key in ("revision", "sourceId"):
             val = scope.get(id_key)
-            if isinstance(val, str) and re.fullmatch(r"[0-9a-f]{64}", val):
+            if isinstance(val, str) and primitives.is_hex64(val):
                 if is_original_source_private(root, val, cache=vis_cache):
                     return True
     active_gen = gen_data

@@ -10,7 +10,7 @@ from . import mcp_compact
 from ...core import api as brief
 from ..cli import report_cli
 from .mcp_arguments import int_arg, required_int_arg
-from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
+from .mcp_schemas import REPORT_READ_ACTIONS, int_param, optional_bool, optional_str, pick_id, require_str
 from ...projects import api as projects_api
 from ...reports import api as reports
 from ...vault import api as vault_api
@@ -288,8 +288,7 @@ def tool_report_manage(root: Path, args: dict[str, Any], *, default_compact: boo
 
 def tool_report_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
-    allowed = {"list", "show", "source", "templates", "series", "weekly_review", "period_events"}
-    if action not in allowed:
+    if action not in REPORT_READ_ACTIONS:
         raise ValueError(f"Action '{action}' is not read-only; use report_manage for writes.")
     if action == "templates" and args.get("body") is not None:
         raise ValueError("Saving a report template is not allowed in report_read; use report_manage.")

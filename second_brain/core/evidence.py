@@ -9,24 +9,72 @@ import stat
 from typing import Any, Mapping, Optional, Sequence, cast
 from urllib.parse import quote
 
-from . import archive_reader, citations, storage
-from . import originals, receipts
+from . import archive_reader, citations, originals, receipts, storage
+from .calendar_phrases import RUSSIAN_MONTHS
 from .event_calendar import check_expression_line, validate_event_basis
 from .markdown_sections import same_section
 from .types import EvidenceRef, validate_literal_span
 
 
-_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
-           "июля", "августа", "сентября", "октября", "ноября", "декабря")
 _DATE_PATTERNS = (
     re.compile(r"(?<!\d)(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?!\d)"),
     re.compile(r"(?<!\d)(?P<day>\d{1,2})\.(?P<month>\d{1,2})\.(?P<year>\d{4})(?!\d)"),
-    re.compile(r"(?<!\d)(?P<day>\d{1,2})\s+(?P<month>" + "|".join(_MONTHS) + r")\s+(?P<year>\d{4})(?!\d)", re.I),
+    re.compile(r"(?<!\d)(?P<day>\d{1,2})\s+(?P<month>" + "|".join(RUSSIAN_MONTHS) + r")\s+(?P<year>\d{4})(?!\d)", re.I),
 )
 _ORIGINAL = re.compile(r"Sources/Originals/([0-9a-f]{64})\.(?:txt|md)\Z")
+_ORIGINAL_CI = re.compile(r"Sources/Originals/([0-9a-f]{64})\.(?:txt|md)\Z", re.IGNORECASE)
 _NESTED_ORIGINAL_ROOTS = (("Sources", "Originals"), ("Sources", "Extracted"))
 _NESTED_ORIGINAL_EXTS = frozenset({".md", ".txt"})
 _MAX_ORIGINAL_BYTES = 16 * 1024 * 1024
+
+
+def match_original_digest(relative: str | PurePosixPath | Path, *, case_insensitive: bool = False) -> str | None:
+    """Return the lowercase 64-hex SHA-256 digest when relative is a content-addressed original path."""
+    rel_posix = relative.as_posix() if isinstance(relative, (PurePosixPath, Path)) else relative
+    match = (_ORIGINAL_CI if case_insensitive else _ORIGINAL).fullmatch(rel_posix)
+    return match[1].lower() if match else None
+
+
+def read_regular_utf8_file(
+    target: Path,
+    *,
+    max_bytes: int = _MAX_ORIGINAL_BYTES,
+    symlink_error: str = "Путь содержит символическую ссылку.",
+    not_found_error: str = "Файл не найден.",
+    open_error: str = "Не удалось открыть файл.",
+    non_regular_error: str = "Ожидался обычный файл.",
+    too_large_error: str = "Файл слишком большой.",
+    binary_error: str = "Файл нельзя прочитать как текст.",
+    encoding_error: str = "Файл не является корректным текстом UTF-8.",
+) -> tuple[str, bytes]:
+    """Read a regular UTF-8 text file with O_NOFOLLOW/O_NONBLOCK, size ceiling, and NUL rejection."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        if target.is_symlink():
+            raise ValueError(symlink_error) from exc
+        if not target.exists():
+            raise FileNotFoundError(not_found_error) from exc
+        raise ValueError(open_error) from exc
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(non_regular_error)
+        if info.st_size > max_bytes:
+            raise ValueError(too_large_error)
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(too_large_error)
+    if b"\x00" in raw:
+        raise ValueError(binary_error)
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(encoding_error) from exc
+    if "\0" in text:
+        raise ValueError(binary_error)
+    return text, raw
 
 
 def _is_nested_original(relative: str) -> bool:
@@ -45,7 +93,7 @@ def _is_nested_original(relative: str) -> bool:
 
 def is_original_path(relative: str | PurePosixPath | Path) -> bool:
     rel_posix = relative.as_posix() if isinstance(relative, (PurePosixPath, Path)) else relative
-    return _ORIGINAL.fullmatch(rel_posix) is not None or _is_nested_original(rel_posix)
+    return match_original_digest(rel_posix) is not None or _is_nested_original(rel_posix)
 
 
 SourceIdentity = tuple[str, str, str, Optional[int]]
@@ -64,26 +112,19 @@ def _read_nested_original(
     cache_key = target.with_name(target.name + "\0nested")
     if cache is not None and cache_key in cache:
         return cast("tuple[str, list[str]]", cache[cache_key])
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError as exc:
-        if target.is_symlink():
-            raise ValueError("Путь к оригиналу содержит символическую ссылку.") from exc
-        if not target.exists():
-            raise FileNotFoundError("Оригинал источника не найден.") from exc
-        raise ValueError("Не удалось открыть оригинал источника.") from exc
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("Ожидался обычный файл оригинала.")
-        if info.st_size > _MAX_ORIGINAL_BYTES:
-            raise ValueError("Файл оригинала слишком большой.")
-        raw = stream.read(_MAX_ORIGINAL_BYTES + 1)
-    if len(raw) > _MAX_ORIGINAL_BYTES or b"\x00" in raw:
-        raise ValueError("Файл оригинала нельзя прочитать как текст.")
+    text, raw = read_regular_utf8_file(
+        target,
+        max_bytes=_MAX_ORIGINAL_BYTES,
+        symlink_error="Путь к оригиналу содержит символическую ссылку.",
+        not_found_error="Оригинал источника не найден.",
+        open_error="Не удалось открыть оригинал источника.",
+        non_regular_error="Ожидался обычный файл оригинала.",
+        too_large_error="Файл оригинала слишком большой.",
+        binary_error="Файл оригинала нельзя прочитать как текст.",
+        encoding_error="Для разбора нужен текстовый файл в UTF-8.",
+    )
     digest = str(originals.bytes_digest(raw))
-    lines = originals.decode_lines(raw)
+    lines = text.splitlines()
     result = (digest, lines)
     if cache is not None:
         cache[cache_key] = result
@@ -102,7 +143,7 @@ def original_lines(root: Path, relative: str | PurePosixPath | Path, *, cache: d
     expected = root / rel_path
     if cache is not None and expected in cache:
         return cast("list[str]", cache[expected])
-    if _ORIGINAL.fullmatch(rel_posix) is not None:
+    if match_original_digest(rel_posix) is not None:
         path, lines = originals.original_text(root, rel_path.stem)
         if path != expected:
             raise storage.ConflictError("Путь не совпадает с сохранённым оригиналом.")
@@ -119,7 +160,7 @@ def original_identity_lines(
     root: Path, relative: PurePosixPath, *, cache: dict[Path, Any] | None = None,
 ) -> tuple[str, list[str]]:
     """Bind decoded source lines to the digest of the same original, before newline or BOM normalization."""
-    if _ORIGINAL.fullmatch(relative.as_posix()) is not None:
+    if match_original_digest(relative) is not None:
         return relative.stem, original_lines(root, relative, cache=cache)
     if _is_nested_original(relative.as_posix()):
         return _read_nested_original(root, relative, cache=cache)
@@ -131,7 +172,7 @@ def date_spans(line: str) -> dict[tuple[int, int], str]:
     for pattern in _DATE_PATTERNS:
         for match in pattern.finditer(line):
             month = match["month"].lower()
-            number = _MONTHS.index(month) + 1 if month in _MONTHS else int(month)
+            number = RUSSIAN_MONTHS.index(month) + 1 if month in RUSSIAN_MONTHS else int(month)
             dates[match.span()] = f'{match["year"]}-{number:02}-{int(match["day"]):02}'
     return dates
 
@@ -162,7 +203,7 @@ def linked_source(source: Mapping[str, Any], *, allow_originals: bool = False) -
             or not isinstance(source["quote"], str)):
         raise ValueError("Неполная ссылка на источник в карточке.")
     if path.parts[0] == "Sources":
-        if _ORIGINAL.fullmatch(path.as_posix()) is not None:
+        if match_original_digest(path) is not None:
             if source["id"] != path.stem:
                 raise ValueError("ID оригинала не совпадает с путём.")
             span_extra = (
@@ -253,11 +294,11 @@ def _verified(item: Mapping[str, Any], identifier: str, fingerprint: str, line_t
     if (("ref" in item and item["ref"] != fingerprint)
             or ("id" in item and item["id"] != identifier)):
         raise storage.ConflictError("Строка источника изменилась. Перечитайте основание.")
-    source: EvidenceRef = {"path": item["path"], "line": item["line"], "id": identifier, "ref": fingerprint, "quote": quote}
+    source: dict[str, Any] = {"path": item["path"], "line": item["line"], "id": identifier, "ref": fingerprint, "quote": quote}
     if "literal_span" in item and item["literal_span"] is not None:
         start, end = validate_literal_span(quote, item["literal_span"])
         source["literal_span"] = [start, end]
-    return source, line_text
+    return cast(EvidenceRef, source), line_text
 
 
 def verify_sources(

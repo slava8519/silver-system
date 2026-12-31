@@ -40,37 +40,10 @@ SKILLS = ".agents/skills/"
 LEGACY = ".runtime/" + SKILLS
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 
-STARTER_FOLDERS = (
-    "Inbox", "Directions", "Notes", "Projects", "People", "Plans", "Tasks", "Reports",
-    "Sources/Originals", "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
-)
-START_PAGES = {
-    "Home.md": (
-        "# Мой второй мозг\n\n[Первый шаг](Start-Here.md)\n\n"
-        "[Направления](Directions/) · [Заметки](Notes/) · [Проекты](Projects/)\n"
-    ),
-    "Start-Here.md": (
-        "# С чего начать\n\n"
-        "Выберите постоянную область своей жизни или работы и попросите ИИ "
-        "создать направление. Сохраните одно наблюдение своими словами. "
-        "Можно добавить другое название, по которому вы его вспомните.\n\n"
-        "Откройте новый чат и попросите найти наблюдение со ссылкой на строки "
-        "в файле. Следующее направление можно добавить тем же способом.\n"
-    ),
-}
-ENGLISH_START_PAGES = {
-    "Home.md": (
-        "# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
-        "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"
-    ),
-    "Start-Here.md": (
-        "# Getting started\n\nChoose an ongoing area of your life or work and ask your "
-        "assistant to create it. Save one observation in your own words. You can add "
-        "an alias you might use to find it again.\n\nOpen a new chat in this vault. Ask "
-        "about your observation and follow the citation to the line in your Markdown file.\n"
-    ),
-}
-LANGUAGE_FILE = "Settings/interface-language.txt"
+STARTER_FOLDERS = vault_starter.STARTER_FOLDERS
+START_PAGES = vault_starter.START_PAGES
+ENGLISH_START_PAGES = vault_starter.ENGLISH_START_PAGES
+LANGUAGE_FILE = vault_starter.LANGUAGE_FILE
 
 
 class InstallError(ValueError):
@@ -331,9 +304,7 @@ class Plan:
         if before is None:
             self.file(name, None, block)
         elif first_install and not linked(before):
-            newline = b"\r\n" if b"\r\n" in before else b"\n"
-            extra = block.replace(b"\n", newline)
-            self.file(name, before, before + (newline * 2 if before else b"") + extra)
+            self.file(name, before, vault_starter.append_instruction_block(before, block))
 
     def seed(self, template: Path) -> None:
         for path in template.rglob("*"):
@@ -350,13 +321,15 @@ class Plan:
         self.instruction(
             "AGENTS.md",
             vault_starter.instructions(language),
-            lambda text: b".agents/skills" in text and (
-                b"second-brain" in text or b"second_brain" in text or b"./brain" in text or b".runtime" in text
-            ),
+            vault_starter.agents_instructions_linked,
             first_install,
         )
-        self.instruction("CLAUDE.md", b"@AGENTS.md\n", lambda text: any(
-            line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in text.splitlines()), first_install)
+        self.instruction(
+            "CLAUDE.md",
+            b"@AGENTS.md\n",
+            vault_starter.claude_instructions_linked,
+            first_install,
+        )
 
 
 _LINK_FALLBACK_ERRNOS = frozenset(

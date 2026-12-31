@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from ..core import storage
 from ..personalization import api as personalization_api
@@ -24,18 +24,6 @@ _VALID_TARGET_KINDS = frozenset(context_targets.TARGET_KINDS)
 
 def _vault_root(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
-
-
-def _make_scope_checker(session: context_targets.TargetResolverSession) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
-    def _check(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
-        target = (
-            target_or_binding["target"]
-            if "target" in target_or_binding and "kind" not in target_or_binding
-            else target_or_binding
-        )
-        return context_owner_views.resolve_target(session, target)
-
-    return _check
 
 
 def _validate_view_filters(filters: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -76,14 +64,6 @@ def _empty_selection_result(action: str, status: str) -> dict[str, Any]:
     if action == "candidates":
         return {"status": status, "candidates": []}
     return {"status": status, "selected": [], "omitted": []}
-
-
-def _load_book(
-    vault_root: Path, now: str | None, *, session: context_targets.TargetResolverSession,
-) -> personalization_api.ContextBook:
-    return personalization_api.load_context_book(
-        vault_root, now=now, scope_checker=_make_scope_checker(session), require_scopes=True, use_lock=False,
-    )
 
 
 def load_fast_context_book_if_enabled(
@@ -165,7 +145,9 @@ def context_check(root: str | Path) -> dict[str, Any]:
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
         session = context_targets.TargetResolverSession(vault_root)
-        return personalization_api.check_context_issues(vault_root, scope_checker=_make_scope_checker(session), use_lock=False)
+        return personalization_api.check_context_issues(
+            vault_root, scope_checker=session.scope_checker(normalize_error_code=True), use_lock=False,
+        )
 
 
 def context_apply_owner_action(
@@ -178,7 +160,7 @@ def context_apply_owner_action(
     vault_root = _vault_root(root)
     with storage.write_lock(vault_root):
         session = context_targets.TargetResolverSession(vault_root)
-        book = _load_book(vault_root, now, session=session)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
         if book.fatal:
             raise ValueError("damaged")
         if expected_revision is not None and expected_revision != book.revision():
@@ -190,7 +172,7 @@ def context_apply_owner_action(
             raise ValueError("stale_revision")
         result = personalization_api.context_apply_owner_action(
             book, payload, scope_fingerprint=scope_fp, reserved_ids=reserved_ids,
-            scope_resolver=_make_scope_checker(session), channel="owner_web",
+            scope_resolver=session.scope_checker(normalize_error_code=True), channel="owner_web",
         )
         book.publish()
         return {**result, "revision": book.revision()}
@@ -218,7 +200,7 @@ def context_owner_view(
     with storage.vault_lock(vault_root, write=False):
         session = context_targets.TargetResolverSession(vault_root)
         chain = context_owner_views.resolve_target(session, flt["target"])["chain"] if flt["target"] is not None else None
-        book = _load_book(vault_root, now, session=session)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
         out = personalization_api.context_owner_view_data(
             book, chain=chain, skill_id=flt["skill_id"], status=flt["status"],
             kind=flt["kind"], target_kind=flt["target_kind"],
@@ -235,7 +217,8 @@ def context_owner_detail(
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
         session = context_targets.TargetResolverSession(vault_root)
-        out = personalization_api.context_owner_detail_data(_load_book(vault_root, now, session=session), identifier, version=version)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
+        out = personalization_api.context_owner_detail_data(book, identifier, version=version)
         out["targetTitles"] = context_owner_views.detail_target_titles(session, out)
         return out
 
@@ -253,6 +236,7 @@ def context_owner_proposals(
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
         session = context_targets.TargetResolverSession(vault_root)
-        out = personalization_api.context_owner_proposals_data(_load_book(vault_root, now, session=session), offset=offset, limit=limit)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
+        out = personalization_api.context_owner_proposals_data(book, offset=offset, limit=limit)
         out["targetTitles"] = context_owner_views.proposals_target_titles(session, out)
         return out

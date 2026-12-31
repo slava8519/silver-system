@@ -2,34 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 from typing import Any, Callable, Collection, Mapping, Sequence
 
-from ..core import op_log, storage
+from ..core import op_log, primitives, storage
+from ..core.api import UNSET as _UNSET
 from ..okr import api as okr_api
 from ..planning import api as planning_api
-from . import ops_okr_helpers, ops_recovery, ops_visibility
+from . import ops_common, ops_okr_helpers
 from .lifecycle import okr_lifecycle
 
-_UNSET = object()
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-def _validate_request_id(request_id: str | None) -> str | None:
-    if request_id is None:
-        return None
-    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128 or request_id.splitlines() != [request_id] or "\0" in request_id:
-        raise ValueError("Некорректный идентификатор запроса request_id.")
-    return request_id
 
 def _fp(payload: Mapping[str, Any]) -> str:
-    return _sha256_bytes(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8"))
+    return primitives.sha256_bytes(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8"))
 
 def _normalize_command(raw_command: str) -> str:
     return {"okr.archive": "okr.delete", "plan.archive": "plan.delete"}.get(raw_command, raw_command)
@@ -52,61 +39,6 @@ def _normalize_guard(guard: Mapping[str, Any]) -> dict[str, Any]:
             "target_kind": guard.get("target_kind", guard.get("targetKind")), "target_id": guard.get("target_id", guard.get("targetId")),
             "rel_path": str(raw_rel) if raw_rel is not None else None, "expected": guard["expected"]}
 
-def _verify_exact_case_paths(root: Path, entries: Sequence[Mapping[str, Any]]) -> None:
-    seen: set[str] = set()
-    for entry in entries:
-        rel_str = str(entry["rel_path"])
-        if rel_str in seen:
-            raise op_log.OpLogConflictError(f"Повторяющийся путь в транзакции: {rel_str}")
-        seen.add(rel_str)
-        target = storage.inside_vault(root, rel_str)
-        if os.path.islink(target):
-            raise op_log.OpLogConflictError(f"Символическая ссылка в пути изменения: {rel_str}")
-        if os.path.lexists(target):
-            cur = root
-            for part in Path(rel_str).parts:
-                if os.path.islink(cur / part):
-                    raise op_log.OpLogConflictError(f"Символическая ссылка в пути изменения: {rel_str}")
-                if part not in os.listdir(cur):
-                    raise op_log.OpLogConflictError(f"Несовпадение регистра имени файла на диске: {rel_str}")
-                cur = cur / part
-
-
-def _replay_response(
-    vault_root: Path, command: str, cached: Mapping[str, Any], *, interface: str, state_home: Path | str | None,
-) -> dict[str, Any]:
-    outcome = cached["outcome"]
-    if outcome == "INCOMPLETE":
-        raise ops_recovery.OpLogOutcomeUnknownError("Предыдущая попытка с этим request_id завершилась в состоянии INCOMPLETE.")
-    if outcome == "ABORTED":
-        raise op_log.OpLogConflictError("Предыдущая попытка с этим request_id была прервана (ABORTED). Используйте новый request_id.")
-    policy = ops_visibility.VaultVisibilityPolicy(vault_root)
-    op_id, is_private = cached.get("opId"), False
-    if op_id:
-        op_row = op_log.get_operation(
-            vault_root, op_id, state_home=state_home, visibility_policy=policy,
-            include_personal=(interface == "web"), allow_binding_mismatch=True,
-        )
-        is_private = bool(op_row and op_row.get("private"))
-    receipt = dict(cached["receipt"])
-    if is_private and interface != "web":
-        receipt = {"action": command, "dryRun": False, "redacted": True, "operation": dict(receipt.get("operation") or {})}
-    op_meta = dict(receipt.get("operation") or {})
-    op_meta.update({"replayed": True, "historyExpired": cached["historyExpired"], "replayUntil": cached["replayUntil"]})
-    receipt["operation"] = op_meta
-    if "replayed" in receipt:
-        receipt["replayed"] = True
-    return receipt
-
-
-def _compact_receipt(
-    command: str, result_payload: Mapping[str, Any], *, op_id: str, seq: int,
-    request_id: str | None, entry_count: int, preview_confirmed: bool, private: bool,
-) -> dict[str, Any]:
-    op_meta = {"opId": op_id, "seq": seq, "status": "COMMITTED", "requestId": request_id,
-               "replayed": False, "entryCount": entry_count, "previewConfirmed": preview_confirmed}
-    return {"action": command, "dryRun": False, "redacted": True, "operation": op_meta} if private else {**result_payload, "operation": op_meta}
-
 
 def commit_prepared_okr_op(
     root: Path | str, *, command: str | None, prepare_fn: Callable[[], dict[str, Any]],
@@ -118,22 +50,12 @@ def commit_prepared_okr_op(
     """Run receipt commit protocol over a prepared OKR/plan domain change."""
     if interface not in op_log.OP_INTERFACES:
         raise ValueError(f"Некорректный интерфейс вызова: {interface}")
-    req_id = _validate_request_id(request_id)
+    req_id = ops_common.validate_request_id(request_id)
     vault_root = Path(root).expanduser().resolve()
     fp = _fp({"command": command, **dict(request_payload)})
     scopes = tuple(check_scopes) if check_scopes else ((command,) if command else ())
 
-    with storage.write_lock(vault_root), ops_recovery.translate_op_log_errors():
-        ops_recovery.reconcile_before_write(vault_root, candidate_target_ids=set(candidate_target_ids), state_home=state_home)
-        if req_id is not None:
-            for scope in scopes:
-                try:
-                    cached = op_log.check_request(vault_root, scope, req_id, fp, state_home=state_home)
-                except (op_log.OpLogPathError, op_log.OpLogCorruptError, sqlite3.Error, OSError) as error:
-                    raise ops_recovery.OpLogStorageUnavailableError(str(error)) from error
-                if cached is not None:
-                    return _replay_response(vault_root, scope, cached, interface=interface, state_home=state_home)
-
+    def _prepare_commit() -> dict[str, Any]:
         prepared = prepare_fn()
         summary = dict(prepared.get("summary") or {})
         resolved_cmd = _normalize_command(str(command or summary.get("action") or ""))
@@ -142,67 +64,53 @@ def commit_prepared_okr_op(
         summary.setdefault("action", resolved_cmd)
         tx_ops = list(prepared.get("tx_ops") or prepared.get("txOps") or ())
         if not tx_ops:
-            return dict(prepared["result"])
-
+            return {"tx_ops": (), "result": prepared["result"]}
         entries = [_normalize_entry(vault_root, e) for e in prepared["entries"]]
         guards = [_normalize_guard(g) for g in (prepared.get("guards") or ())]
         case_rename = prepared.get("case_rename")
-        target_kind, target_id = str(prepared["target_kind"]), str(prepared["target_id"])
-        cand_targets = {e["record_id"] for e in entries if e.get("record_id")} | set(candidate_target_ids) | {target_id}
-        cand_paths = {e["rel_path"] for e in entries}
-        if case_rename is not None:
-            cand_paths.add(case_rename[0].relative_to(vault_root).as_posix())
-        ops_recovery.check_incomplete_overlap(
-            vault_root, candidate_paths=cand_paths, candidate_target_ids=cand_targets, state_home=state_home,
-        )
-        preview_confirmed = bool(summary.get("previewConfirmed", False))
-        summary["entryCount"] = len(entries)
-        if req_id is not None:
-            summary["requestId"], summary["requestFingerprint"] = req_id, fp
-        result_payload = dict(prepared["result"])
-
-        def _pending_payload(op_id: str, seq: int) -> dict[str, Any]:
-            return {
-                **result_payload, "status": "applied_pending_history", "appliedPendingHistory": True, "opId": op_id,
-                "warning": "Изменения применены в хранилище, но локальный журнал операций не успел зафиксировать запись. Не повторяйте операцию; выполните ops recover --apply.",
-                "operation": {"opId": op_id, "seq": seq, "status": "PREPARED", "appliedPendingHistory": True,
-                              "requestId": req_id, "replayed": False, "entryCount": len(entries), "previewConfirmed": preview_confirmed},
-            }
-
-        if case_rename is not None:
-            ops_okr_helpers.prepare_case_rename(vault_root, case_rename[0], case_rename[1], entries, _verify_exact_case_paths)
-            ops_okr_helpers.apply_case_rename(case_rename[0], case_rename[1])
-        try:
-            _verify_exact_case_paths(vault_root, entries)
-            outcome, pending_history = ops_recovery.commit_journaled_tx(
-                vault_root, command=resolved_cmd, interface=interface, actor=actor, owner_confirmed=owner_confirmed,
-                target_kind=target_kind, target_id=target_id, summary=summary, entries=entries, guards=guards,
-                tx_ops=tx_ops, request_id=req_id, request_fingerprint=fp,
-                build_receipt=lambda oid, seq, priv: _compact_receipt(
-                    resolved_cmd, result_payload, op_id=oid, seq=seq, request_id=req_id,
-                    entry_count=len(entries), preview_confirmed=preview_confirmed, private=priv,
-                ),
-                pending_history_payload=_pending_payload, tx_reason=tx_reason, state_home=state_home,
-            )
-        except BaseException:
-            if case_rename is not None:
-                old_case_path, new_case_path = case_rename
-                if not new_case_path.is_symlink() and os.path.lexists(new_case_path) and new_case_path.name in os.listdir(new_case_path.parent):
-                    ops_okr_helpers.apply_case_rename(new_case_path, old_case_path)
-            raise
-        if pending_history:
-            return outcome
-        result = {
-            **result_payload,
-            "operation": {
-                "opId": outcome["opId"], "seq": outcome["seq"], "status": "COMMITTED",
-                "committedAt": outcome["committedAt"], "requestId": req_id, "replayed": False,
-                "replayUntil": outcome["replayUntil"], "entryCount": outcome["entryCount"], "previewConfirmed": preview_confirmed,
-            },
+        extra_paths = (case_rename[0].relative_to(vault_root).as_posix(),) if case_rename is not None else ()
+        return {
+            "command": resolved_cmd,
+            "tx_ops": tx_ops,
+            "entries": entries,
+            "guards": guards,
+            "target_kind": str(prepared["target_kind"]),
+            "target_id": str(prepared["target_id"]),
+            "summary": summary,
+            "result": prepared["result"],
+            "preview_confirmed": bool(summary.get("previewConfirmed", False)),
+            "extra_candidate_paths": extra_paths,
+            "case_rename": case_rename,
         }
-        if outcome["cleanupWarning"] is not None:
-            result["warning"] = outcome["cleanupWarning"]
-        return result
+
+    def _before_commit(prep: dict[str, Any]) -> None:
+        case_rename = prep.get("case_rename")
+        if case_rename is not None:
+            ops_okr_helpers.prepare_case_rename(vault_root, case_rename[0], case_rename[1], prep["entries"], ops_common.verify_exact_case_paths)
+            ops_okr_helpers.apply_case_rename(case_rename[0], case_rename[1])
+
+    def _on_commit_error(prep: dict[str, Any]) -> None:
+        case_rename = prep.get("case_rename")
+        if case_rename is not None:
+            old_case_path, new_case_path = case_rename
+            if not new_case_path.is_symlink() and os.path.lexists(new_case_path) and new_case_path.name in os.listdir(new_case_path.parent):
+                ops_okr_helpers.apply_case_rename(new_case_path, old_case_path)
+
+    return ops_common.run_journaled_op(
+        vault_root,
+        check_scopes=scopes,
+        request_id=req_id,
+        request_fingerprint=fp,
+        candidate_target_ids=candidate_target_ids,
+        interface=interface,
+        actor=actor,
+        owner_confirmed=owner_confirmed,
+        prepare_commit=_prepare_commit,
+        state_home=state_home,
+        tx_reason=tx_reason,
+        before_commit=_before_commit,
+        on_commit_error=_on_commit_error,
+    )
 
 
 def okr_create(

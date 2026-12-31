@@ -5,6 +5,39 @@ from __future__ import annotations
 import hashlib
 
 
+STARTER_FOLDERS: tuple[str, ...] = (
+    "Inbox", "Directions", "Notes", "Projects", "People", "Plans", "Tasks", "Reports",
+    "Sources/Originals", "Sources/Processed", "Archive", "Settings/Formats", "Settings/Templates",
+)
+START_PAGES: dict[str, str] = {
+    "Home.md": (
+        "# Мой второй мозг\n\n[Первый шаг](Start-Here.md)\n\n"
+        "[Направления](Directions/) · [Заметки](Notes/) · [Проекты](Projects/)\n"
+    ),
+    "Start-Here.md": (
+        "# С чего начать\n\n"
+        "Выберите постоянную область своей жизни или работы и попросите ИИ "
+        "создать направление. Сохраните одно наблюдение своими словами. "
+        "Можно добавить другое название, по которому вы его вспомните.\n\n"
+        "Откройте новый чат и попросите найти наблюдение со ссылкой на строки "
+        "в файле. Следующее направление можно добавить тем же способом.\n"
+    ),
+}
+ENGLISH_START_PAGES: dict[str, str] = {
+    "Home.md": (
+        "# My Second Brain\n\n[First steps](Start-Here.md)\n\n"
+        "[Areas](Directions/) · [Notes](Notes/) · [Projects](Projects/)\n"
+    ),
+    "Start-Here.md": (
+        "# Getting started\n\nChoose an ongoing area of your life or work and ask your "
+        "assistant to create it. Save one observation in your own words. You can add "
+        "an alias you might use to find it again.\n\nOpen a new chat in this vault. Ask "
+        "about your observation and follow the citation to the line in your Markdown file.\n"
+    ),
+}
+LANGUAGE_FILE = "Settings/interface-language.txt"
+
+
 _START_EN = (
     '# Second Brain\n\n'
     'This folder is the vault. Work locally using skills and the CLI. Prefix commands below with `second-brain --vault . --json` or `python3 -m second_brain --vault . --json`. Paths are vault-relative. Select the matching SKILL.md in `.agents/skills/` for the task and always read it before writes. Check command help and the installed version if an operation is missing. Edit managed records only through the CLI. For a separate plain-text draft in `Drafts/` follow brain-record.\n\n'
@@ -76,3 +109,27 @@ def upgrade(before: bytes) -> bytes:
 
 def review_needed(data: bytes | None) -> bool:
     return bool(data and any(key in data for key in (b"second-brain-gateway", b"vault_overview(", b"plan_read(", b"second-brain-mcp")))
+
+
+def starter_pages(language: str) -> dict[str, str]:
+    """Return a copy of the starter Markdown pages for the chosen language."""
+    return dict(ENGLISH_START_PAGES if language == "en" else START_PAGES)
+
+
+def agents_instructions_linked(data: bytes) -> bool:
+    """Return True if an existing AGENTS.md already links Second Brain skills."""
+    return b".agents/skills" in data and any(
+        marker in data for marker in (b"second-brain", b"second_brain", b"./brain", b".runtime")
+    )
+
+
+def claude_instructions_linked(data: bytes) -> bool:
+    """Return True if an existing CLAUDE.md already imports AGENTS.md."""
+    return any(line.strip() in (b"@AGENTS.md", b"@./AGENTS.md") for line in data.splitlines())
+
+
+def append_instruction_block(before: bytes, block: bytes) -> bytes:
+    """Append a starter instruction block preserving existing line endings."""
+    newline = b"\r\n" if b"\r\n" in before else b"\n"
+    extra = block.replace(b"\n", newline)
+    return before + (newline * 2 if before else b"") + extra

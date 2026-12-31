@@ -11,11 +11,11 @@ from typing import Any, Mapping
 
 from ..core import state_store, storage
 from ..core.types import CYCLE_SEAL as CYCLE_SEAL
+from .plan_core import CYCLE_HEADING as _CYCLE_HEADING
 
 SNAPSHOT_META = "<!-- brain-cycle: "
 SNAPSHOT_ROW = " <!-- brain-cycle-row: "
 SNAPSHOT_END = "<!-- /brain-cycle -->"
-_CYCLE_HEADING = "## Итог цикла"
 _PROJECTS_HEADING = "### Проекты, включённые в план на момент закрытия"
 _OKR_HEADING = "### Цели и ключевые результаты на момент закрытия"
 SNAPSHOT_DATES = ("start", "due", "forecast", "completed")

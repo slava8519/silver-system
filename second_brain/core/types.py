@@ -50,6 +50,16 @@ PLAN_SCALARS: tuple[str, ...] = (
     PLAN_END_FIELD,
 )
 KR_FIELDS = ("objective", "objective_id", "unit", "target")
+OBJECTIVE_FIELDS: tuple[str, ...] = ("plan_id",)
+GANTT_GROUP_FIELDS: tuple[str, ...] = ("plan_id", "group_key")
+REPORT_ISSUE_FIELDS: tuple[str, ...] = (
+    "template_id", "template_version", "template_revision", "series_id", "period_start",
+    "period_end", "created_at", "as_of", "release_date", "editorial_status", "finalized_at",
+    "finalized_unavailable", "finalized_hash", "publication_status", "draft", "source_path",
+    "published_source", "draft_attempt", "draft_write_hash", "evidence_hash",
+)
+WEEKLY_REPORT_FIELDS: tuple[str, ...] = ("plan_id", "period_start", "period_end", "timezone")
+WEEKLY_REVIEW_FIELDS: tuple[str, ...] = (*WEEKLY_REPORT_FIELDS, "closed_at")
 
 ReasonCode = Literal[
     "revision_conflict",
@@ -422,6 +432,10 @@ class Record(_RecordRequired, total=False):
     period: str
     start: str
     end: str
+    period_start: str
+    period_end: str
+    timezone: str
+    closed_at: str
 
 
 class DirectionRecord(Record, total=False):

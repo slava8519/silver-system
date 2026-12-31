@@ -1,18 +1,25 @@
 """Strict v2 policy models and shared finite-argument helpers for Gateway."""
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .builder import LogQLBuilder, PolicyError, has_control_chars
+from second_brain.core import api as core_api
+from second_brain.gateway import api
 
-Key = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
-Tool = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,55}$")]
+from .builder import LogQLBuilder, PolicyError, has_control_chars
+from .defaults import (
+    TEXT_V1_ALL_CATEGORIES,
+    TEXT_V1_ALL_NATIONAL_ID_PROFILES,
+    TEXT_V1_CATEGORY_PRIORITY,
+    TEXT_V1_DEFAULT_NATIONAL_ID_PROFILES,
+)
+
+Key = Annotated[str, Field(pattern=api.IDENTIFIER_RE.pattern)]
+Tool = Annotated[str, Field(pattern=api.TOOL_NAME_RE.pattern)]
 FieldName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}$")]
 FieldPath = Annotated[
     str,
@@ -22,26 +29,14 @@ FieldPath = Annotated[
         pattern=r"^(?:\[\]\.)?[A-Za-z0-9_-]+(?:\[\])?(?:\.[A-Za-z0-9_-]+(?:\[\])?)*$",
     ),
 ]
-Units = Annotated[int, Field(ge=1, le=10**9)]
+Units = Annotated[int, Field(ge=1, le=api.MAX_UNITS)]
 Scalar = str | int | bool
 Kind = Literal["id", "trace", "sha"]
 RuleKind = Literal["metadata", "code", "trace", "metrics", "logs", "records"]
 QueryMode = Literal["none", "templates", "builder"]
 ResponseFormat = Literal["json", "text"]
-TextCategory = Literal[
-    "SECRET_PRIVATE_KEY",
-    "SECRET_CONN_STR",
-    "SECRET_BEARER",
-    "SECRET_API_KEY",
-    "CREDENTIAL_PASSWORD",
-    "CREDENTIAL_COOKIE",
-    "PII_EMAIL",
-    "PII_PHONE",
-    "PII_CARD",
-    "PII_NATIONAL_ID",
-    "PII_IP",
-]
-NationalIdProfile = Literal["ru_snils", "ru_inn", "us_ssn"]
+TextCategory = Literal.__getitem__(TEXT_V1_CATEGORY_PRIORITY)  # type: ignore[misc]
+NationalIdProfile = Literal.__getitem__(TEXT_V1_ALL_NATIONAL_ID_PROFILES)  # type: ignore[misc]
 
 PATTERNS = {"id": "[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", "trace": "[a-f0-9]{32}", "sha": "[a-f0-9]{40}"}
 TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z"
@@ -116,11 +111,11 @@ def validate_pagination_fields(
 
 
 def compact(data: Any) -> str:
-    return json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return core_api.compact_json(data)
 
 
 def digest(data: Any) -> str:
-    return hashlib.sha256(compact(data).encode()).hexdigest()
+    return core_api.sha256_json(data)
 
 
 class Strict(BaseModel):
@@ -128,15 +123,15 @@ class Strict(BaseModel):
 
 
 class Group(Strict):
-    concurrency: int = Field(ge=1, le=64)
-    perMinute: int = Field(ge=1, le=10000)
+    concurrency: int = Field(ge=1, le=api.MAX_CONCURRENCY)
+    perMinute: int = Field(ge=1, le=api.MAX_PER_MINUTE)
     unitsPerMinute: Units
 
 
 class Window(Strict):
     start: FieldName
     end: FieldName
-    seconds: int = Field(ge=1, le=2678400)
+    seconds: int = Field(ge=1, le=api.MAX_WINDOW_SECONDS)
     format: Literal["utc", "seconds", "milliseconds"] = "utc"
 
     def nanoseconds(self, value: Any) -> int:
@@ -203,7 +198,7 @@ class Lines(Strict):
 
 class RedactTextConfig(Strict):
     ruleset: Literal["text-v1"]
-    categories: list[TextCategory] = Field(min_length=1, max_length=11)
+    categories: list[TextCategory] = Field(min_length=1, max_length=len(TEXT_V1_ALL_CATEGORIES))
     customKeyNames: list[FieldName] = Field(default=[], max_length=64)
     nationalIdProfiles: list[NationalIdProfile] | None = None
     preserveHexIds: bool = True
@@ -220,7 +215,7 @@ class RedactTextConfig(Strict):
             raise ValueError("customKeyNames")
         has_national = "PII_NATIONAL_ID" in self.categories
         if self.nationalIdProfiles is None:
-            self.nationalIdProfiles = ["ru_snils", "ru_inn"] if has_national else []
+            self.nationalIdProfiles = list(TEXT_V1_DEFAULT_NATIONAL_ID_PROFILES) if has_national else []
         else:
             if len(set(self.nationalIdProfiles)) != len(self.nationalIdProfiles):
                 raise ValueError("nationalIdProfiles")
@@ -232,7 +227,7 @@ class RedactTextConfig(Strict):
 def check_rule_fields(rule: Any) -> None:
     fields = [*rule.values, *rule.tokens, *(item.field for item in rule.integers)]
     if rule.rows:
-        if rule.rows.maximum > 100000 or rule.rows.minimum < 1:
+        if rule.rows.maximum > api.MAX_ROWS or rule.rows.minimum < 1:
             raise ValueError("rows")
         fields.append(rule.rows.field)
     if rule.query:
@@ -415,33 +410,48 @@ def check_rule_args(rule: Any, args: dict[str, Any]) -> None:
         raise ValueError("query")
 
 
-class RuleV2(Strict):
-    kind: RuleKind
-    queryMode: QueryMode
+class RuleBase(Strict):
     target: Tool | None = None
     description: str = Field(min_length=1, max_length=512)
     cost: Units
-    timeout: int = Field(default=15, ge=1, le=120)
+    timeout: int = Field(default=15, ge=1, le=api.MAX_TIMEOUT_SECONDS)
     cacheSeconds: int = Field(default=0, ge=0, le=300)
     maxBytes: int = Field(default=131072, ge=128, le=2097152)
-    responseFormat: ResponseFormat
-    redact: list[FieldName] = []
-    textFields: list[FieldPath] = Field(default=[], max_length=32)
-    redactText: RedactTextConfig
     values: dict[FieldName, Annotated[list[Scalar], Field(min_length=1, max_length=100)]] = {}
     tokens: dict[FieldName, Kind] = {}
     integers: list[Bound] = []
     optional: list[FieldName] = []
-    scopeFields: list[FieldName] = []
-    stepField: FieldName | None = None
     window: Window | None = None
-    baselineWindow: Window | None = None
     rows: Bound | None = None
     lines: Lines | None = None
     query: Query | None = None
+    redact: list[FieldName] = []
+    noArguments: bool = False
+
+    def input_schema(self) -> dict[str, Any]:
+        return build_input_schema(self)
+
+    def upstream_schema(self) -> dict[str, Any]:
+        return build_upstream_schema(self)
+
+    def check(self, args: dict[str, Any]) -> None:
+        check_rule_args(self, args)
+
+    def compile_args(self, args: dict[str, Any]) -> dict[str, Any]:
+        return dict(args)
+
+
+class RuleV2(RuleBase):
+    kind: RuleKind
+    queryMode: QueryMode
+    responseFormat: ResponseFormat
+    textFields: list[FieldPath] = Field(default=[], max_length=32)
+    redactText: RedactTextConfig
+    scopeFields: list[FieldName] = []
+    stepField: FieldName | None = None
+    baselineWindow: Window | None = None
     queryField: FieldName | None = None
     queryBuilder: LogQLBuilder | None = None
-    noArguments: bool = False
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -590,15 +600,6 @@ class RuleV2(Strict):
         upstream_props = self.upstream_schema()["properties"]
         if len(client_props) > 100 or len(upstream_props) > 100:
             raise ValueError("fields")
-
-    def input_schema(self) -> dict[str, Any]:
-        return build_input_schema(self)
-
-    def upstream_schema(self) -> dict[str, Any]:
-        return build_upstream_schema(self)
-
-    def check(self, args: dict[str, Any]) -> None:
-        check_rule_args(self, args)
 
     def compile_args(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.queryMode != "builder" or self.queryBuilder is None or self.queryField is None:

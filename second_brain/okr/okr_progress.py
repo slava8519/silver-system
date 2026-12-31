@@ -19,7 +19,7 @@ from . import readiness_api
 from .okr import KeyResults
 from .readiness_events import citation_key, validate_estimate, work_event
 from .okr_core import check_write_base, latest_observation, measured_date, require_line, valid_revision
-from .okr_criteria_events import tx_entry, tx_guards
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry
 from .weight_history import link_history
 from .okr_readiness import (
     COUNT_PAIR_RE,

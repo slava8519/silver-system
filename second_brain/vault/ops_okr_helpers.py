@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-from itertools import count
+import json
 import os
 from pathlib import Path
-import re
 from typing import Any, Callable, Mapping, Sequence
 
-from ..core import op_log, state_store, storage
+from ..core import link_sections, op_log, state_store, storage
 from ..core.types import PLAN_SCALARS
 from ..okr import api as okr_api
 from ..planning import api as planning_api
 from . import ops_recovery
-from .lifecycle import gantt_links
 from .lifecycle.common import (
     ALL_TYPES,
     LINK_REWRITE_FOLDERS,
@@ -23,26 +21,11 @@ from .lifecycle.common import (
     locate_managed_card,
     rewrite_links_in_text,
 )
+from .lifecycle.rename_move import rename_target as rename_target, rewrite_single_state_doc
 
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _rewrite_state_source_paths(obj: Any, old_rel: str, new_rel: str) -> bool:
-    changed = False
-    if isinstance(obj, dict):
-        if obj.get("path") == old_rel:
-            obj["path"] = new_rel
-            changed = True
-        for val in obj.values():
-            if isinstance(val, (dict, list)) and _rewrite_state_source_paths(val, old_rel, new_rel):
-                changed = True
-    elif isinstance(obj, list):
-        for item in obj:
-            if isinstance(item, (dict, list)) and _rewrite_state_source_paths(item, old_rel, new_rel):
-                changed = True
-    return changed
 
 
 def _entry_dict(
@@ -53,26 +36,6 @@ def _entry_dict(
         "rel_path": rel, "record_kind": kind, "record_id": rec_id, "action": action,
         "before_bytes": before, "after_bytes": after, "paired_path": paired,
     }
-
-
-def rename_target(old_path: Path, new_title: str, record_id: str) -> Path:
-    stem = storage.safe_filename(new_title)
-    candidate = old_path.parent / f"{stem}.md"
-    if candidate == old_path:
-        return candidate
-    if os.path.lexists(candidate):
-        if not candidate.is_symlink() and candidate.exists() and os.path.samefile(old_path, candidate):
-            return candidate
-        safe_id = record_id if (re.fullmatch(r"[\w.\-]+", record_id) and not record_id.startswith(".")) else storage.safe_filename(record_id)
-        candidate = old_path.parent / f"{stem} ({safe_id}).md"
-        if candidate == old_path or (os.path.lexists(candidate) and not candidate.is_symlink() and candidate.exists() and os.path.samefile(old_path, candidate)):
-            return candidate
-        if os.path.lexists(candidate):
-            for n in count(2):
-                nxt = old_path.parent / f"{stem} ({safe_id}-{n}).md"
-                if not os.path.lexists(nxt):
-                    return nxt
-    return candidate
 
 
 def validate_okr_sync_filename(
@@ -92,8 +55,18 @@ def validate_okr_sync_filename(
 
 
 def rewrite_state_paths_for_sync(
-    root: Path, old_rel: str, new_rel: str, staged_state_after: Mapping[Path, bytes],
+    root: Path,
+    old_rel: str,
+    new_rel: str,
+    staged_state_after: Mapping[Path, bytes],
+    *,
+    old_path: Path | None = None,
+    new_path: Path | None = None,
+    rewritten_cards_by_id: Mapping[str, tuple[Path, bytes]] | None = None,
 ) -> tuple[list[tuple[Path, bytes | None, bytes]], list[str]]:
+    resolved_old = old_path if old_path is not None else storage.inside_vault(root, old_rel)
+    resolved_new = new_path if new_path is not None else storage.inside_vault(root, new_rel)
+    cards_by_id = rewritten_cards_by_id if rewritten_cards_by_id is not None else {}
     updates: list[tuple[Path, bytes | None, bytes]] = []
     updated_paths: list[str] = []
     for s_kind, s_path in state_store.iter_state_files(root, include_captures=False):
@@ -102,11 +75,7 @@ def rewrite_state_paths_for_sync(
             s_data: dict[str, Any] = dict(state_store.parse_state(root, s_path, staged_state_after.get(s_path, disk_before), expected_kind=s_kind))
         except (OSError, storage.ConflictError):
             continue
-        changed = gantt_links.rewrite_plan_paths(s_data, old_rel, new_rel)
-        for domain in ("readiness", "measurements", "criteriaEvents", "ganttHistory", "scheduleHistory", "dueHistory"):
-            if domain in s_data and _rewrite_state_source_paths(s_data[domain], old_rel, new_rel):
-                changed = True
-        if changed:
+        if rewrite_single_state_doc(s_data, root, old_rel, new_rel, resolved_old, resolved_new, cards_by_id):
             updates.append((s_path, disk_before, state_store.serialize(s_kind, str(s_data["id"]), s_data)))
             updated_paths.append(s_path.relative_to(root).as_posix())
     return updates, updated_paths
@@ -133,7 +102,7 @@ def stage_sync_filename_on_prepared(
         else:
             raise storage.ConflictError(f"Целевой файл уже существует: {new_path.name}")
 
-    new_bytes, _ = rewrite_links_in_text(
+    new_bytes, self_links_changed = rewrite_links_in_text(
         card_bytes, root, old_path.parent, new_path.parent, old_target_rel=old_rel, old_target_path=old_path, new_target_path=new_path,
     )
     if record_kind == "key_result":
@@ -144,6 +113,9 @@ def stage_sync_filename_on_prepared(
     other_ops = [op for op in tx_ops if op is not card_op]
     md_updates: list[tuple[Path, bytes, bytes]] = []
     updated_links: list[str] = []
+    rewritten_cards_by_id: dict[str, tuple[Path, bytes]] = {}
+    if self_links_changed:
+        rewritten_cards_by_id[target_id] = (new_path, new_bytes)
     for ref_path in iter_md_files(root, LINK_REWRITE_FOLDERS):
         if ref_path == old_path or (old_path.exists() and os.path.samefile(ref_path, old_path)):
             continue
@@ -156,9 +128,26 @@ def stage_sync_filename_on_prepared(
             continue
         if changed:
             md_updates.append((ref_path, ref_before, ref_after))
-            updated_links.append(ref_path.relative_to(root).as_posix())
+            rel_ref = ref_path.relative_to(root).as_posix()
+            updated_links.append(rel_ref)
+            try:
+                ref_id = link_sections.read_card_id(
+                    root,
+                    rel_ref,
+                    ("direction", "project", "task", "plan", "objective", "key_result", "gantt_group", "person"),
+                )
+                if ref_id:
+                    rewritten_cards_by_id[ref_id] = (ref_path, ref_after)
+            except ValueError:
+                pass
     state_updates, state_paths = rewrite_state_paths_for_sync(
-        root, old_rel, new_rel, {op[0]: op[2] for op in other_ops if op[2] is not None and op[0].suffix == ".json"},
+        root,
+        old_rel,
+        new_rel,
+        {op[0]: op[2] for op in other_ops if op[2] is not None and op[0].suffix == ".json"},
+        old_path=old_path,
+        new_path=new_path,
+        rewritten_cards_by_id=rewritten_cards_by_id,
     )
     updated_links.extend(state_paths)
     merged_state: dict[Path, tuple[Path, bytes | None, bytes]] = {op[0]: (op[0], op[1], op[2]) for op in other_ops if op[2] is not None}
@@ -179,11 +168,13 @@ def stage_sync_filename_on_prepared(
         entries.append(_entry_dict(m_path.relative_to(root).as_posix(), "markdown", None, "update", m_before, m_after))
     for sp, s_before, s_after in merged_state.values():
         is_own = own_sp is not None and sp == own_sp
-        owner = new_path if is_own else None
+        state_id = json.loads(s_after).get("id")
+        owner = new_path if is_own else (rewritten_cards_by_id[state_id][0] if isinstance(state_id, str) and state_id in rewritten_cards_by_id else None)
+        owner_rel = owner.relative_to(root).as_posix() if owner is not None else None
         new_tx_ops.append((sp, s_before, s_after, owner) if owner is not None else (sp, s_before, s_after))
         entries.append(_entry_dict(
             sp.relative_to(root).as_posix(), record_kind if is_own else "state", target_id if is_own else None,
-            "create" if s_before is None else "update", s_before, s_after, new_rel if is_own else None,
+            "create" if s_before is None else "update", s_before, s_after, owner_rel,
         ))
     if not case_only:
         new_tx_ops.append((old_path, orig_bytes, None))

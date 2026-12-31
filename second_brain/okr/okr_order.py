@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 import hashlib
 import json
 from pathlib import Path
@@ -10,16 +10,14 @@ from typing import Any
 
 from ..core import state_store, storage
 from ..work import api as plan_core
-from .monthly_metrics import effective_kr_kind
+from ..work.api import (
+    KR_KIND_BAND_ORDER as KR_KIND_BAND_ORDER,
+    effective_kr_kind as effective_kr_kind,
+    sort_objective_results as sort_objective_results,
+    sort_plan_board as sort_plan_board,
+)
 from .okr_core import iter_key_results, iter_objectives, require_line, valid_revision
-from .okr_criteria_events import tx_entry, tx_guards
-
-
-KR_KIND_BAND_ORDER: dict[str, int] = {
-    "monthly_metric": 0,
-    "quarterly_metric": 1,
-    "deadline": 2,
-}
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -73,64 +71,6 @@ def read_plan_order(root: Path, plan_id: str) -> dict[str, Any]:
     if not present or raw is None:
         return {}
     return validate_plan_order(raw)
-
-
-def _result_kind(result: Mapping[str, Any], effective_kind_fn: Callable[..., str]) -> str:
-    kind = result.get("krKind")
-    if isinstance(kind, str) and kind in KR_KIND_BAND_ORDER:
-        return kind
-    return str(effective_kind_fn(result.get("outcome"), result.get("criteria"), result))
-
-
-def sort_objective_results(
-    results: Sequence[dict[str, Any]],
-    result_order: Sequence[str] | None,
-    *,
-    effective_kind_fn: Callable[..., str] = effective_kr_kind,
-) -> list[dict[str, Any]]:
-    """Group one objective's KRs by krKind band and sort within each band by resultOrder."""
-    rank = {str(kr_id): idx for idx, kr_id in enumerate(result_order or ())}
-    fallback = len(rank)
-    indexed = list(enumerate(results))
-    indexed.sort(
-        key=lambda pair: (
-            KR_KIND_BAND_ORDER.get(_result_kind(pair[1], effective_kind_fn), 2),
-            rank.get(str(pair[1].get("id", "")), fallback),
-            pair[0],
-        )
-    )
-    return [row for _, row in indexed]
-
-
-def sort_plan_board(
-    objectives: Sequence[dict[str, Any]],
-    plan_order: Mapping[str, Any] | None,
-    *,
-    effective_kind_fn: Callable[..., str] = effective_kr_kind,
-) -> list[dict[str, Any]]:
-    """Sort objectives and KRs by planOrder when present; preserve legacy order untouched when absent."""
-    if not isinstance(plan_order, Mapping):
-        return list(objectives)
-    obj_order = plan_order.get("objectiveOrder") or ()
-    res_order_map = plan_order.get("resultOrder") or {}
-    if not obj_order and not res_order_map:
-        return list(objectives)
-    obj_rank = {str(obj_id): idx for idx, obj_id in enumerate(obj_order)}
-    fallback = len(obj_rank)
-    indexed = list(enumerate(objectives))
-    indexed.sort(key=lambda pair: (obj_rank.get(str(pair[1].get("id", "")), fallback), pair[0]))
-    sorted_goals: list[dict[str, Any]] = []
-    for _, goal in indexed:
-        goal_id = str(goal.get("id", ""))
-        sorted_goals.append({
-            **goal,
-            "results": sort_objective_results(
-                goal.get("results", ()),
-                res_order_map.get(goal_id) if isinstance(res_order_map, Mapping) else None,
-                effective_kind_fn=effective_kind_fn,
-            ),
-        })
-    return sorted_goals
 
 
 def prepare_okr_order(

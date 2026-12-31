@@ -2,46 +2,35 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 from pathlib import Path
 import sys
-import tempfile
 from urllib.parse import quote
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain.core import state_store, storage
+if __package__:
+    from ._scaffold import atomic_vault, ensure_repo_on_path, markdown_link, run_vault_cli, seed_scenarios_home
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, ensure_repo_on_path, markdown_link, run_vault_cli, seed_scenarios_home
+
+ensure_repo_on_path()
+from second_brain.core import api as core, state_store
 from second_brain.inbox.api import CardQuestions
 from second_brain.planning.api import Planning, Schedule
 
 
 def create_examples(root: Path | str) -> None:
     """Populate a fresh vault with the three synthetic scenario directions."""
-    scenarios = json.loads((Path(__file__).resolve().parent / "scenarios.json").read_text(encoding="utf-8"))
-    root = storage.initialize(root).resolve()
-    home = ["# Три направления в одном хранилище", "",
-            "Откройте запись или задайте вопрос о ней в новом чате.", ""]
-    for scenario in scenarios:
-        direction = storage.create(root, "direction", scenario["direction"], scenario["description"])
-        direction_id = storage.read_record(direction)["id"]
-        home.extend([f"## [{scenario['direction']}]({quote(direction.relative_to(root).as_posix())})", ""])
-        for record in scenario["records"]:
-            path = storage.create(root, record["type"], record["title"], record["body"],
-                                  aliases=record["aliases"], direction=direction_id)
-            home.append(f"- [{record['title']}]({quote(path.relative_to(root).as_posix())}) — {record['question']}")
-        home.append("")
-    home.extend(["[Как добавить своё направление](Start-Here.md)", ""])
-    (root / "Home.md").write_text("\n".join(home), encoding="utf-8")
+    seed_scenarios_home(root)
 
 
 def _seed_v2(root: Path, personal_id: str, protected_task_id: str) -> None:
     """Add v2 card_questions pending items and a manual forecast_protection case."""
-    note_a = storage.create(
+    note_a = core.create(
         root, "note", "Заметка о чехле",
         "Запасной ключ лежит в синем чехле.",
         direction=personal_id, request_id="v2-question/a",
     )
-    note_b = storage.create(
+    note_b = core.create(
         root, "note", "Сверка сборов",
         "Запасной ключ переложили в красный чехол.",
         direction=personal_id, request_id="v2-question/b",
@@ -49,7 +38,7 @@ def _seed_v2(root: Path, personal_id: str, protected_task_id: str) -> None:
     refs = []
     for path, quote_text in ((note_a, "Запасной ключ лежит в синем чехле."),
                              (note_b, "Запасной ключ переложили в красный чехол.")):
-        card = state_store.apply_revision(root, storage.read_record(path))
+        card = state_store.apply_revision(root, core.read_record(path))
         refs.append({
             "id": card["id"],
             "revision": card["revision"],
@@ -69,27 +58,25 @@ def _seed_v2(root: Path, personal_id: str, protected_task_id: str) -> None:
     )
     with (root / "Home.md").open("a", encoding="utf-8") as home:
         home.write("\n## Сценарии v2\n\n")
-        home.write("- " + storage.markdown_link("Заметка о чехле", note_a, root) +
-                   " и " + storage.markdown_link("Сверка сборов", note_b, root) +
+        home.write("- " + markdown_link("Заметка о чехле", note_a, root) +
+                   " и " + markdown_link("Сверка сборов", note_b, root) +
                    " — открытый вопрос по карточкам (`card_questions`).\n")
 
 
 def generate(destination: Path | str, *, v2: bool = False) -> Path:
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
-        root = Path(temporary) / "vault"
+    with atomic_vault(
+        destination,
+        busy_message="Каталог учебного хранилища уже занят: {target}",
+    ) as (root, target):
         create_examples(root)
-        records = {record["title"]: record for _, record in storage.iter_records(root)}
+        records = {record["title"]: record for _, record in core.iter_records(root)}
         personal = records["Личное"]["id"]
         perfume = records["Парфюмерия"]["id"]
         mayak = records["Переезд базы заказов"]["id"]
-        series_path = storage.create(root, "project", "Выпуск кедровой серии",
-                                     "Цель — подготовить пробную серию.", direction=perfume,
-                                     aliases=["Кедровая серия"])
-        series = storage.read_record(series_path)["id"]
+        series_path = core.create(root, "project", "Выпуск кедровой серии",
+                                  "Цель — подготовить пробную серию.", direction=perfume,
+                                  aliases=["Кедровая серия"])
+        series = core.read_record(series_path)["id"]
 
         planning = Planning(root)
         week = planning.create_plan("План недели")
@@ -112,19 +99,16 @@ def generate(destination: Path | str, *, v2: bool = False) -> Path:
                 home.write(f'- [{plan["title"]}]({quote(plan["path"])})\n')
         if v2:
             _seed_v2(root, personal, spare["id"])
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--v2", action="store_true",
-                        help="добавить открытый card_question и защищённый ручной прогноз")
-    args = parser.parse_args()
-    try:
-        print(generate(args.destination, v2=args.v2))
-    except (ValueError, OSError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination, v2=args.v2),
+        configure=lambda parser: parser.add_argument(
+            "--v2",
+            action="store_true",
+            help="добавить открытый card_question и защищённый ручной прогноз",
+        ),
+    )

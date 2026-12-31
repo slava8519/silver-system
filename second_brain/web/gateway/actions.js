@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {node, button, labelled, notice, option} from "../shared/dom.js";
-import {copyText} from "../shared/clipboard.js";
+import {openPromptCopyDialog} from "../shared/clipboard.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 const keyPattern = "[a-z][a-z0-9\\-]{0,31}";
@@ -108,51 +108,24 @@ export function preparePlan(trigger, {source, suggestedKey, environmentId, profi
   fields.append(categoryField);
   const hint = node("p", "muted", uiText("Укажите только короткий ключ. Адреса, команды и секреты остаются вне веба."));
   const {panel, inputs} = limitFields();
-  const preview = node("textarea");
-  preview.rows = 7;
-  preview.readOnly = true;
-  preview.name = "preview";
-  const status = node("p", "muted");
-  status.setAttribute("role", "status");
-  const actions = node("div", "work-tools");
-  let copying = false, copied = "";
-  const copy = button(uiText("Скопировать для чата"), "button button-primary", async () => {
-    if (copy.disabled || copying) return;
-    const value = preview.value;
-    copying = copy.disabled = true;
-    try {
-      const {ok} = await copyText(value, {focusTarget:copy});
-      if (value !== preview.value) return;
-      if (ok) {
-        copied = value;
-        status.textContent = uiText("Скопировано. Вставьте запрос в ИИ-клиент.");
-      } else {
-        preview.focus();
-        preview.select();
-        status.textContent = uiText("Скопируйте выделенный текст.");
-      }
-    } finally { copying = false; copy.disabled = !preview.value; }
+  content.append(hint, fields, panel);
+  openPromptCopyDialog({
+    title: source ? uiText("Настроить через чат") : uiText("Добавить источник"),
+    context: "$brain-gateway", content, trigger,
+    initialFocus: () => source ? task : key,
+    onInput(d) {
+      d.preview.name = "preview";
+      panel.hidden = categoryField.hidden = task.value === "check";
+      const limits = Object.fromEntries(Object.entries(inputs).map(([field, input]) => [field, input.value]));
+      const invalid = !panel.hidden && Object.values(inputs).some(input => !input.validity.valid);
+      d.setText(invalid ? "" : gatewayPlan({key: key.value, task: task.value, category: category.value, environmentId, profile, limits}));
+      d.status.textContent = d.preview.value ? uiText("Вы получите план в чате. Веб не меняет конфигурацию клиента.")
+        : keyRegex.test(key.value) && !validSourceKey(key.value) ? uiText("Для Second Brain используйте локальный CLI. Введите ключ внешнего источника.")
+        : validSourceKey(key.value) ? uiText("Проверьте пределы. Укажите целые числа в подсказанных диапазонах или оставьте поля пустыми.")
+        : uiText("Начните с маленькой латинской буквы. Допустимы цифры и дефис, всего до 32 символов.");
+      key.setAttribute("aria-invalid", String(Boolean(key.value && !validSourceKey(key.value))));
+    },
   });
-  actions.append(copy, button(uiText("Закрыть"), "button button-secondary", () => session.requestClose()));
-  content.append(hint, fields, panel, labelled(uiText("Текст для ИИ-клиента"), preview), actions, status);
-  function refresh() {
-    panel.hidden = categoryField.hidden = task.value === "check";
-    const limits = Object.fromEntries(Object.entries(inputs).map(([field, input]) => [field, input.value]));
-    const invalid = !panel.hidden && Object.values(inputs).some(input => !input.validity.valid);
-    preview.value = invalid ? "" : gatewayPlan({key:key.value, task:task.value, category:category.value, environmentId, profile, limits});
-    copy.disabled = copying || !preview.value;
-    status.textContent = preview.value ? uiText("Вы получите план в чате. Веб не меняет конфигурацию клиента.")
-      : keyRegex.test(key.value) && !validSourceKey(key.value) ? uiText("Для Second Brain используйте локальный CLI. Введите ключ внешнего источника.")
-      : validSourceKey(key.value) ? uiText("Проверьте пределы. Укажите целые числа в подсказанных диапазонах или оставьте поля пустыми.")
-      : uiText("Начните с маленькой латинской буквы. Допустимы цифры и дефис, всего до 32 символов.");
-    key.setAttribute("aria-invalid", String(Boolean(key.value && !validSourceKey(key.value))));
-  }
-  content.addEventListener("input", refresh);
-  refresh();
-  const initial = preview.value;
-  const session = openEditorDialog({title:source ? uiText("Настроить через чат") : uiText("Добавить источник"),
-    context:"$brain-gateway", content, trigger, size:"compact", initialFocus:source ? task : key,
-    isBusy:() => copying, isDirty:() => Boolean(preview.value && preview.value !== initial && preview.value !== copied)});
 }
 
 export function confirmToggle(trigger, source, save, updated) {

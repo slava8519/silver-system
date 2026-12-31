@@ -12,7 +12,7 @@ from ..planning import api as planning_api
 from ..projects import api as projects_api
 from ..reports import api as reports_api
 from ..search import api as search_api
-from . import context_skills, context_targets
+from . import context_skills, context_targets, ops_visibility
 
 DEFAULT_MAX_BYTES = 8500
 MIN_MAX_BYTES = 2000
@@ -27,26 +27,15 @@ _ALLOWED_KEYS = frozenset({
     "maxBytes", "max_bytes", "maxChars", "max_chars",
 })
 _FORBIDDEN_PREFIXES = (
-    "People/", "Settings/", "Inbox/", "Sources/Originals/",
+    "Settings/", "Inbox/", "Sources/Originals/",
     "Sources/Arrivals/", "Sources/Processed/", "Archive/Inbox/",
 )
-
-
-def _pick_alias(payload: Mapping[str, Any], *keys: str, default: Any = None) -> Any:
-    present = [(k, payload[k]) for k in keys if k in payload and payload[k] is not None]
-    if not present:
-        return default
-    first = present[0][1]
-    for _, val in present[1:]:
-        if type(val) is not type(first) or val != first:
-            raise ValueError("invalid_fields")
-    return first
 
 
 def _is_allowed_context_path(rel_path: str) -> bool:
     if not rel_path or "\\" in rel_path or rel_path.startswith("/") or ".." in rel_path.split("/"):
         return False
-    if any(rel_path.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES):
+    if ops_visibility.is_private_path(rel_path) or any(rel_path.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES):
         return False
     parts = rel_path.split("/")
     return len(parts) >= 2 and parts[0] in search_api.READ_MD_FOLDERS and rel_path.lower().endswith(".md")
@@ -57,7 +46,7 @@ def _parse_payload(payload: Any) -> dict[str, Any]:
         raise ValueError("invalid_fields")
     if "target" not in payload or "operation" not in payload:
         raise ValueError("invalid_fields")
-    target = context_targets.validate_target_dict(payload["target"])
+    target = personalization_api.validate_target_shape(payload["target"])
     operation = payload["operation"]
     if not isinstance(operation, str) or operation not in personalization_api.CONTEXT_OPERATIONS:
         raise ValueError("invalid_fields")
@@ -67,11 +56,11 @@ def _parse_payload(payload: Any) -> dict[str, Any]:
     audience = payload.get("audience", "owner")
     if not isinstance(audience, str) or audience not in personalization_api.AUDIENCE_VALUES:
         raise ValueError("invalid_fields")
-    without_p = _pick_alias(payload, "withoutPersonalization", "without_personalization", default=False)
-    include_glossary = _pick_alias(payload, "includeGlossary", "include_glossary", default=False)
+    without_p = personalization_api.pick_alias_key(payload, "withoutPersonalization", "without_personalization", default=False, ignore_none=True)
+    include_glossary = personalization_api.pick_alias_key(payload, "includeGlossary", "include_glossary", default=False, ignore_none=True)
     if type(without_p) is not bool or type(include_glossary) is not bool:
         raise ValueError("invalid_fields")
-    raw_skips = _pick_alias(payload, "skipSkillIds", "skip_skill_ids", default=None)
+    raw_skips = personalization_api.pick_alias_key(payload, "skipSkillIds", "skip_skill_ids", default=None, ignore_none=True)
     skip_ids: list[str] = []
     if raw_skips is not None:
         if isinstance(raw_skips, (str, bytes, bytearray)) or not isinstance(raw_skips, Sequence):
@@ -80,7 +69,7 @@ def _parse_payload(payload: Any) -> dict[str, Any]:
         if len(set(skip_ids)) != len(skip_ids):
             raise ValueError("invalid_fields")
     has_votes = "votes" in payload and payload["votes"] is not None
-    sel_rev = _pick_alias(payload, "selectionRevision", "selection_revision", default=None)
+    sel_rev = personalization_api.pick_alias_key(payload, "selectionRevision", "selection_revision", default=None, ignore_none=True)
     if has_votes != (sel_rev is not None):
         raise ValueError("invalid_fields")
     votes: dict[str, str] | None = None
@@ -90,7 +79,10 @@ def _parse_payload(payload: Any) -> dict[str, Any]:
             raise ValueError("invalid_fields")
         sel_rev = personalization_api.validate_hex64(sel_rev)
         votes = dict(raw_votes)
-    max_bytes = _pick_alias(payload, "maxBytes", "max_bytes", "maxChars", "max_chars", default=DEFAULT_MAX_BYTES)
+    max_bytes = personalization_api.pick_alias_key(
+        payload, "maxBytes", "max_bytes", default=DEFAULT_MAX_BYTES,
+        extra_keys=("maxChars", "max_chars"), ignore_none=True,
+    )
     if type(max_bytes) is not int or not (MIN_MAX_BYTES <= max_bytes <= MAX_MAX_BYTES):
         raise ValueError("invalid_fields")
     return {

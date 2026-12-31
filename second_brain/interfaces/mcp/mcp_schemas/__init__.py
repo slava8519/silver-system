@@ -21,7 +21,7 @@ from .mcp_tools_common import (
     require_dict,
     require_str,
 )
-from .mcp_tools_inbox import tool_inbox_manage, tool_inbox_read
+from .mcp_tools_inbox import INBOX_READ_ACTIONS, tool_inbox_manage, tool_inbox_read
 from .mcp_tools_overview import (
     tool_context_bundle,
     tool_draft_manage,
@@ -32,9 +32,12 @@ from .mcp_tools_overview import (
     tool_vault_overview,
     tool_vault_search,
 )
-from .mcp_tools_people import tool_people_manage, tool_people_read
+from .mcp_tools_people import PEOPLE_READ_ACTIONS, tool_people_manage, tool_people_read
 from .mcp_tools_personalization import tool_personalization_manage, tool_personalization_read
 from .mcp_tools_planning import (
+    OKR_READ_ACTIONS,
+    PLAN_READ_ACTIONS,
+    PLAN_READ_GANTT_ACTIONS,
     tool_okr_manage,
     tool_okr_read,
     tool_ops_undo,
@@ -44,10 +47,16 @@ from .mcp_tools_planning import (
     tool_task_manage,
 )
 from .mcp_tools_records import tool_record_get, tool_record_lifecycle, tool_record_write
-from .mcp_tools_reports import tool_report_manage, tool_report_read
+from .mcp_tools_reports import REPORT_READ_ACTIONS, tool_report_manage, tool_report_read
 
 
 __all__ = [
+    "INBOX_READ_ACTIONS",
+    "OKR_READ_ACTIONS",
+    "PEOPLE_READ_ACTIONS",
+    "PLAN_READ_ACTIONS",
+    "PLAN_READ_GANTT_ACTIONS",
+    "REPORT_READ_ACTIONS",
     "SERVER_NAME",
     "SERVER_VERSION",
     "SUPPORTED_PROTOCOL_VERSIONS",

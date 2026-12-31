@@ -1,25 +1,18 @@
 """Atomic validated-only draft commit orchestration under strict write_lock -> SQLite order (Stage 1A.3)."""
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 import uuid
 
-from ..core import draft_store, op_log, storage
+from ..core import draft_store, op_log, primitives, storage
 from ..inbox import api as inbox_api
-from ..search import api as search_api
-from . import draft_tx, ops_recovery
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+from . import draft_tx, ops_common, ops_recovery
 
 
 def _commit_request_fingerprint(draft_id: str, review_revision: str) -> str:
     payload = {"command": "draft.commit", "draftId": draft_id, "reviewRevision": review_revision}
-    return _sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return primitives.sha256_json(payload, ensure_ascii=True)
 
 
 def _check_commit_authorization(
@@ -64,14 +57,11 @@ def _check_replay_hit(
     cached = op_log.check_request(root, "draft.commit", request_id, fp, state_home=state_home)
     if cached is None:
         return None
-    if cached["outcome"] == "INCOMPLETE":
-        raise ops_recovery.OpLogOutcomeUnknownError("Предыдущая попытка применения завершилась в состоянии INCOMPLETE.")
-    if cached["outcome"] == "ABORTED":
-        raise op_log.OpLogConflictError("Предыдущая попытка применения была прервана (ABORTED). Используйте новый request_id.")
-    receipt = dict(cached["receipt"])
-    receipt["replayed"] = True
-    receipt["replayUntil"] = cached["replayUntil"]
-    return receipt
+    return ops_common.replay_simple_receipt(
+        cached,
+        incomplete_msg="Предыдущая попытка применения завершилась в состоянии INCOMPLETE.",
+        aborted_msg="Предыдущая попытка применения была прервана (ABORTED). Используйте новый request_id.",
+    )
 
 
 def _verify_ready_draft_under_lock(
@@ -156,7 +146,7 @@ def _build_commit_payload(
         b_sha, a_sha = item.get("before_sha"), item.get("after_sha")
         b_bytes = draft_store.read_blob(root, b_sha, state_home=state_home) if b_sha else None
         a_bytes = draft_store.read_blob(root, a_sha, state_home=state_home) if a_sha else None
-        after_digest = _sha256(a_bytes) if a_bytes is not None else None
+        after_digest = primitives.sha256_bytes(a_bytes) if a_bytes is not None else None
         e_reason, _ = draft_tx.entry_tx_reason_and_hash(
             rel, str(item["action"]), b_bytes, after_digest,
             kind=draft["kind"], archive_copy=archive_copy, orig_digest=orig_digest,
@@ -169,16 +159,14 @@ def _build_commit_payload(
             or item.get("record_kind") == "inbox_original"
             or (rel.startswith(("Inbox/", "Archive/Inbox/")) and orig_digest is not None and (b_sha == orig_digest or a_sha == orig_digest))
         )
-        entries.append({
+        entry = {
             "rel_path": rel, "record_kind": item.get("record_kind"), "record_id": item.get("record_id"),
             "action": item["action"], "before_bytes": b_bytes, "after_bytes": a_bytes,
             "paired_path": item.get("paired_path"), "private": bool(item.get("private") or draft.get("private")),
             **({"skip_blob": True} if skip_blob else {}),
-        })
-        if a_bytes is None:
-            guards.append({"guard_type": "file_absent", "target_kind": item.get("record_kind"), "target_id": item.get("record_id"), "rel_path": rel, "expected": {"absent": True}})
-        else:
-            guards.append({"guard_type": "file_sha256", "target_kind": item.get("record_kind"), "target_id": item.get("record_id"), "rel_path": rel, "expected": {"sha256": _sha256(a_bytes), "byteLen": len(a_bytes)}})
+        }
+        entries.append(entry)
+        guards.extend(ops_common.build_file_guards([entry]))
         if draft["kind"] == "weekly_review" and item.get("record_id"):
             guards.append({"guard_type": "incoming_links_empty", "target_kind": item.get("record_kind"), "target_id": item.get("record_id"), "rel_path": rel, "expected": {"recordId": item.get("record_id"), "relPath": rel}})
         paired = item.get("paired_path")
@@ -216,8 +204,7 @@ def commit_draft(
         raise ValueError("Укажите корректный draft_id.")
     if not isinstance(review_revision, str) or not review_revision.strip():
         raise ValueError("Укажите корректный review_revision.")
-    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128 or request_id.splitlines() != [request_id] or "\0" in request_id:
-        raise ValueError("Для применения черновика требуется корректный request_id.")
+    ops_common.validate_request_id(request_id, required=True, message="Для применения черновика требуется корректный request_id.")
     if interface not in op_log.OP_INTERFACES or actor not in op_log.OP_ACTORS or type(interactive_confirmed) is not bool:
         raise ValueError("Некорректные параметры применения черновика.")
 
@@ -291,8 +278,7 @@ def commit_draft(
         if outcome.get("cleanupWarning"):
             result["cleanupWarning"] = outcome["cleanupWarning"]
 
-    try:
-        search_api.refresh_index(root)
-    except Exception as error:
-        result["searchWarning"] = str(error)
+    search_warn = ops_common.refresh_search_best_effort(root)
+    if search_warn is not None:
+        result["searchWarning"] = search_warn
     return result

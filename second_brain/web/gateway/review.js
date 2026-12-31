@@ -2,6 +2,7 @@ import {uiText, uiLocale} from "../shared/i18n.js";
 import {node, button, labelled, notice} from "../shared/dom.js";
 import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 import {showToast} from "../shared/toast.js";
+import {isOwnerSession} from "../shared/api.js";
 
 const secondary = "button button-secondary";
 
@@ -87,7 +88,7 @@ function review(trigger, item, approve, save, updated) {
 
 export function reviewQueue(local, save, updated) {
   const panel = node("div", "gateway-review");
-  const needsOwner = document.querySelector('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0";
+  const needsOwner = !isOwnerSession();
   if (local.unresolved) {
     panel.append(node("h3", "gateway-warning", uiText("Исход записи неизвестен") + " · " + local.unresolved),
       node("p", "", uiText("Проверьте записи по номеру операции. Повторять запрос сейчас опасно.")));

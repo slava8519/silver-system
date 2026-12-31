@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 import uuid
@@ -12,6 +10,7 @@ import uuid
 from . import okr_links
 from .contracts import CardEntry, ResultService
 from ..core import plan_transaction, state_store, storage
+from ..core.api import build_file_guards, build_tx_entry, sha256_json
 from ..work import api as plan_core
 from .okr_core import require_line, valid_revision
 from ..people.api import marker_bounds, ensure_section
@@ -76,10 +75,6 @@ def _receipt(root: Path, path: Path, record: Mapping[str, Any]) -> dict[str, Any
             "revision": record["revision"], "titleLine": record["field_lines"]["title"]}
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _rename_fingerprint(
     *,
     kind: str,
@@ -100,7 +95,7 @@ def _rename_fingerprint(
         "actor": actor,
         "syncFilename": sync_filename,
     }
-    return _sha256_bytes(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return sha256_json(payload)
 
 
 def prepare_rename(
@@ -193,39 +188,12 @@ def prepare_rename(
         updated = storage.patch_header(header, record, {"title": title}) + "".join(lines).encode()
         saved, _ = storage.parse_record(path, updated, kinds=(kind,))
         state_store.apply_revision(service.root, saved, state_bytes=s_after)
-        path_rel = path.relative_to(service.root).as_posix()
-        s_rel = s_path.relative_to(service.root).as_posix()
         tx_ops: list[tuple[Any, ...]] = [(path, original, updated), (s_path, s_before, s_after, path)]
         entries = [
-            {
-                "rel_path": path_rel,
-                "record_kind": kind,
-                "record_id": record["id"],
-                "action": "update",
-                "before_bytes": original,
-                "after_bytes": updated,
-                "paired_path": None,
-            },
-            {
-                "rel_path": s_rel,
-                "record_kind": kind,
-                "record_id": record["id"],
-                "action": "create" if s_before is None else "update",
-                "before_bytes": s_before,
-                "after_bytes": s_after,
-                "paired_path": path_rel,
-            },
+            build_tx_entry(service.root, path, original, updated, record_kind=kind, record_id=record["id"]),
+            build_tx_entry(service.root, s_path, s_before, s_after, record_kind=kind, record_id=record["id"], paired_path=path),
         ]
-        guards = [
-            {
-                "guard_type": "file_sha256",
-                "target_kind": kind,
-                "target_id": record["id"],
-                "rel_path": rel,
-                "expected": {"sha256": _sha256_bytes(after_bytes), "byteLen": len(after_bytes)},
-            }
-            for rel, after_bytes in ((path_rel, updated), (s_rel, s_after))
-        ]
+        guards = build_file_guards(entries)
         receipt = _receipt(service.root, path, saved)
         if sync_filename:
             receipt["syncFilenameRequested"] = True
@@ -242,7 +210,7 @@ def prepare_rename(
                 "oldTitle": old,
                 "actor": actor,
                 "syncFilename": sync_filename,
-                "updatedPaths": [path_rel, s_rel],
+                "updatedPaths": [e["rel_path"] for e in entries],
                 "entryCount": len(entries),
             },
             "result": receipt,

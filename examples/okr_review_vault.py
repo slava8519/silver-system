@@ -1,13 +1,19 @@
 """Create an isolated practice period with criteria, weighted work and a work breakdown."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
 import sys
-import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __package__:
+    from ._scaffold import atomic_vault, create_cited_note, ensure_repo_on_path, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, create_cited_note, ensure_repo_on_path, run_vault_cli
+
+ensure_repo_on_path()
 from examples.okr_vault import generate as generate_basic
-from second_brain.core import storage
+from second_brain.core import api as core
 from second_brain.okr.api import KeyResults, Progress
 from second_brain.planning.api import Gantt, Planning, Schedule, set_parent
 
@@ -22,12 +28,12 @@ def populate(root):
         operator = ">=" if card["unit"] == "ч" else "<="
         results.add_criterion(card["id"], title=card["title"], kind="numeric", primary=True, operator=operator,
                               request_id="practice-metric", revision=card["revision"])
-    area = next(r["id"] for _, r in storage.iter_records(root)
+    area = next(r["id"] for _, r in core.iter_records(root)
                 if r["type"] == "direction" and r["title"] == "Управление ИТ-проектами")
-    project = storage.read_record(storage.create(
+    project = core.read_record(core.create(
         root, "project", "Проверка сервиса заказов",
         "Команда проверяет замены, самовывоз и наборы заказов для контрольной серии.", direction=area))["id"]
-    warehouse = storage.read_record(storage.create(
+    warehouse = core.read_record(core.create(
         root, "project", "Подключение учебного склада",
         "Проект завершится, когда контрольный заказ пройдёт через сервис и складскую систему.", direction=area))["id"]
     goal = results.create_objective("Подготовить сервис заказов к сезону", plan_id=quarter["id"], direction=area)
@@ -55,10 +61,14 @@ def populate(root):
         tasks.append((task["id"], weight))
     card = results.create("КР 1.2 · Покрыть сценарии заказов", objective_id=goal["id"], unit="%", target=5,
                           task_ids=[identifier for identifier, _ in tasks])
-    note = storage.create(root, "note", "Учебный протокол исходного замера",
-                          "2026-09-29. Непокрытые сценарии составляют 11% заказов.", direction=area)
-    baseline = {"date": "2026-09-29", "value": 11,
-                "source": {"path": note.relative_to(root).as_posix(), "line": storage.read_record(note)["body_start"]}}
+    _, baseline_src = create_cited_note(
+        root,
+        "Учебный протокол исходного замера",
+        "2026-09-29. Непокрытые сценарии составляют 11% заказов.",
+        direction=area,
+        include_quote=False,
+    )
+    baseline = {"date": "2026-09-29", "value": 11, "source": baseline_src}
     card = results.add_criterion(card["id"], title="Доля непокрытых заказов", kind="numeric", primary=True,
                                  operator="<=", target=5, baseline=baseline, revision=card["revision"], request_id="coverage")
     card = results.add_criterion(card["id"], title="Складская система WMS участвует в прогоне",
@@ -81,28 +91,25 @@ def populate(root):
     evidence = {"actor": "manual", "reason": "Учебный прогноз контрольной вехи"}
     proposal = schedule.preview(milestone["id"], "forecast", "2027-01-10", **evidence)
     schedule.apply(milestone["id"], "forecast", "2027-01-10", proposal["revision"], **evidence)
-    storage.create(root, "note", "Учебный протокол для ввода нового замера",
-                   "2026-11-24. Доля непокрытых заказов составила 4%.\n"
-                   "2026-11-24. Участие складской системы WMS в контрольном прогоне подтверждено: да.", direction=area)
+    core.create(root, "note", "Учебный протокол для ввода нового замера",
+                "2026-11-24. Доля непокрытых заказов составила 4%.\n"
+                "2026-11-24. Участие складской системы WMS в контрольном прогоне подтверждено: да.", direction=area)
     return quarter["id"], card["id"]
 
 
 def generate(destination):
-    target = Path(destination).expanduser().absolute()
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
-        root = generate_basic(Path(staging) / "vault")
+    with atomic_vault(
+        destination,
+        busy_message="Учебный каталог уже занят: {target}",
+    ) as (staged, target):
+        root = generate_basic(staged)
         plan_id, result_id = populate(root)
-        if target.exists() or target.is_symlink():
-            raise FileExistsError(f"Учебный каталог уже занят: {target}")
-        root.rename(target)
     return target.resolve(), plan_id, result_id
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    vault, plan, result = generate(parser.parse_args().destination)
-    print(f"{vault}\n#okr?plan={plan}\n#okr/{result}?plan={plan}")
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination),
+        format_output=lambda out: f"{out[0]}\n#okr?plan={out[1]}\n#okr/{out[2]}?plan={out[1]}",
+    )

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Collection, Iterable, Mapping, Sequence
 from uuid import NAMESPACE_URL, uuid5
 
-from ...core import plan_transaction, state_store, storage
+from ...core import plan_transaction, primitives, state_store, storage
 from ...core.types import CYCLE_SEAL, Record
 from ...okr import api as okr_api
 from ...personalization import api as personalization_api
@@ -27,6 +25,7 @@ from .common import (
     validate_single_line,
     vault_root,
 )
+from .gantt_links import has_frozen_reference
 from .references import find_references
 
 OKR_LIFECYCLE_KINDS = ("key_result", "objective", "plan")
@@ -35,26 +34,6 @@ _PLAN_HISTORY_DOMAINS = (
     "members", "parents", "metricBindings", "outcomeHistory", "resultTransfers", "membershipHistory",
     "scopeHistory", "includedProjects", "projectChanges", "baselineComposition", "planOrder", "ganttHistory", "ganttEntries",
 )
-
-
-def _payload_hash(payload: object) -> str:
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _has_frozen_reference(value: object, identifier: str) -> bool:
-    pending: list[object] = [value]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, dict):
-            if ((node.get("id") == identifier and ("path" in node or "title" in node))
-                    or any(node.get(k) == identifier for k in ("taskId", "resultId", "objectiveId", "parentId"))
-                    or node.get("ownerKey") in ("objective/" + identifier, "result/" + identifier)):
-                return True
-            pending.extend(v for v in node.values() if isinstance(v, (dict, list)))
-        elif isinstance(node, list):
-            pending.extend(node)
-    return False
 
 
 def _read_state_doc(root: Path, kind: str, entity_id: str) -> tuple[Path, bytes | None, dict[str, Any]]:
@@ -102,8 +81,8 @@ def _check_all_plan_states(root: Path, kind: str, entity_id: str, *, owning_plan
             or (kind == "key_result" and any(isinstance(e, Mapping) and e.get("resultId") == entity_id for e in (reports.get("changes") or ())))
             or any(isinstance(e, Mapping) and (e.get(id_field) == entity_id or e.get("ownerKey") == prefix + entity_id)
                    for e in (reports.get("fragments") or ()))
-            or _has_frozen_reference(reports.get("snapshots"), entity_id)
-            or _has_frozen_reference(ps.get("closedSnapshot"), entity_id)
+            or has_frozen_reference(reports.get("snapshots"), entity_id)
+            or has_frozen_reference(ps.get("closedSnapshot"), entity_id)
         )
         if blocked:
             if kind == "key_result":
@@ -521,23 +500,17 @@ def _build_op_entries_and_guards(
     root: Path, tx_ops: Sequence[tuple[Any, ...]], meta_by_path: Mapping[Path, tuple[str, str]], domain_guards: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     entries: list[dict[str, Any]] = []
-    guards: list[dict[str, Any]] = [dict(g) for g in domain_guards]
     for item in tx_ops:
         path, before, after = item[0], item[1], item[2]
         paired = item[3] if len(item) >= 4 else None
-        rel_path = path.relative_to(root).as_posix()
         rec_kind, rec_id = meta_by_path.get(path, (None, None))
-        entries.append({
-            "rel_path": rel_path, "record_kind": rec_kind, "record_id": rec_id,
-            "action": "create" if before is None else ("delete" if after is None else "update"),
-            "before_bytes": before, "after_bytes": after,
-            "paired_path": paired.relative_to(root).as_posix() if isinstance(paired, Path) else None,
-        })
-        guards.append({
-            "guard_type": "file_absent" if after is None else "file_sha256",
-            "target_kind": rec_kind, "target_id": rec_id, "rel_path": rel_path,
-            "expected": {"absent": True} if after is None else {"sha256": hashlib.sha256(after).hexdigest(), "byteLen": len(after)},
-        })
+        entries.append(plan_transaction.build_tx_entry(
+            root, path, before, after,
+            record_kind=rec_kind, record_id=rec_id,
+            paired_path=paired if isinstance(paired, Path) else None,
+        ))
+    guards = [dict(g) for g in domain_guards]
+    guards.extend(plan_transaction.build_file_guards(entries))
     return entries, guards
 
 
@@ -575,9 +548,9 @@ def prepare_okr_removal(
         meta_by_path[op[0]] = ("preference", "personalization")
     affected_files = list(dict.fromkeys(op[0].relative_to(vault).as_posix() for op in tx_ops))
     op_command = ("plan." if kind == "plan" else "okr.") + mode
-    req_fp = _payload_hash({"command": op_command, "kind": kind, "id": identifier, "revision": revision,
-                            "cascadeResults": cascade_results, "reassignTo": reassign_to, "force": force})
-    computed_token = _payload_hash([req_fp, plan["tokenBasis"], affected_files])
+    req_fp = primitives.sha256_json({"command": op_command, "kind": kind, "id": identifier, "revision": revision,
+                                     "cascadeResults": cascade_results, "reassignTo": reassign_to, "force": force})
+    computed_token = primitives.sha256_json([req_fp, plan["tokenBasis"], affected_files])
     external_refs, blocked = plan["externalRefs"], bool(plan["externalRefs"] and not force)
     shared_fields: dict[str, Any] = {
         "action": mode, "id": identifier, "kind": kind, "title": plan["title"], "planId": plan["planId"], "planStatus": plan["planStatus"],
@@ -606,31 +579,6 @@ def prepare_okr_removal(
                "affectedFiles": affected_files, "entryCount": len(entries), "previewConfirmed": token is not None}
     return {"tx_ops": tx_ops, "entries": entries, "guards": guards, "target_kind": kind, "target_id": identifier,
             "summary": summary, "result": {**shared_fields, "dryRun": False}, "preview": preview_payload, "request_fingerprint": req_fp}
-
-
-def _execute_okr_removal(root: Path | str, identifier: str, revision: str, *, mode: str, require_token: bool, **kw: Any) -> dict[str, Any]:
-    vault, preview = vault_root(Path(root)), kw.pop("preview", False)
-    validate_bool(preview, "preview")
-    with (storage.vault_lock(vault, write=False) if preview else storage.write_lock(vault)):
-        return handle_okr_archive_delete(vault, identifier, revision, mode=mode, dry_run=preview, require_token=require_token, **kw)
-
-
-def delete_okr_card(
-    root: Path | str, identifier: str, revision: str, *, cascade_results: bool = False,
-    reassign_to: str | None = None, preview: bool = False, token: str | None = None, force: bool = False, actor: str = "manual",
-) -> dict[str, Any]:
-    """Delete a plan, objective, or key_result with 2-step preview -> token verification."""
-    return _execute_okr_removal(root, identifier, revision, mode="delete", require_token=True, cascade_results=cascade_results,
-                                reassign_to=reassign_to, preview=preview, token=token, force=force, actor=actor)
-
-
-def archive_okr_card(
-    root: Path | str, identifier: str, revision: str, *, cascade_results: bool = False,
-    reassign_to: str | None = None, preview: bool = False, token: str | None = None, force: bool = False, actor: str = "manual",
-) -> dict[str, Any]:
-    """Archive a plan, objective, or key_result with 2-step preview -> token verification."""
-    return _execute_okr_removal(root, identifier, revision, mode="archive", require_token=True, cascade_results=cascade_results,
-                                reassign_to=reassign_to, preview=preview, token=token, force=force, actor=actor)
 
 
 def handle_okr_archive_delete(

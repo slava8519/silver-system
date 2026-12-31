@@ -1,10 +1,12 @@
 import {uiText} from "../shared/i18n.js";
-import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
+import {openFormActionDialog} from "../shared/editor-dialog.js";
 
+const FINISHED_STATUS_GROUPS = new Set(["completed", "done", "cancelled", "archived"]);
+const FINISHED_TERMINAL_STATES = new Set(["completion", "completed", "finished", "closed", "cancelled", "archived"]);
+const FINISHED_RESOLUTIONS = new Set(["cancelled", "accepted_by_stakeholder"]);
 const FINISHED_STATUSES = new Set([
-  "completed", "cancelled", "canceled", "archived",
-  "выполнена", "завершена", "отменена", "в архиве",
+  "completed", "complete", "done", "finished", "closed",
+  "cancelled", "canceled", "archived",
 ]);
 
 export function nextQuarterPeriod(plan) {
@@ -20,12 +22,19 @@ export function nextQuarterPeriod(plan) {
 
 export function isFinishedTask(task) {
   if (!task || typeof task !== "object") return false;
-  if (task.completed) return true;
-  if (["completed", "done", "cancelled", "archived"].includes(task.statusGroup)) return true;
-  if (["completion", "completed", "finished", "closed", "cancelled", "archived"].includes(task.terminalState)) return true;
-  if (task.resolution === "cancelled") return true;
+  if (task.completed || task.archived) return true;
+  if (FINISHED_STATUS_GROUPS.has(task.statusGroup)) return true;
+  const terminal = task.terminalState && typeof task.terminalState === "object"
+    ? task.terminalState.kind
+    : task.terminalState;
+  if (FINISHED_TERMINAL_STATES.has(terminal)) return true;
+  const resolution = task.resolution && typeof task.resolution === "object"
+    ? task.resolution.status
+    : (task.resolution ?? task.resolutionStatus);
+  if (FINISHED_RESOLUTIONS.has(resolution)) return true;
   if (String(task.path || "").startsWith("Archive/")) return true;
-  return FINISHED_STATUSES.has(String(task.status || "").trim().toLowerCase());
+  const normalizedStatus = String(task.status || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return FINISHED_STATUSES.has(normalizedStatus);
 }
 
 function defaultPeriodTitle(period) {
@@ -175,152 +184,140 @@ function renderPreviewBox(ui, box, preview) {
 }
 
 export function openCarryoverModal(ui, {plan, trigger = null, onDone = null}) {
-  if (!plan?.id || plan.status === "draft" || editorDialogOpen()) return null;
+  if (!plan?.id || plan.status === "draft") return null;
   const {node, button, option} = ui;
-  const form = node("form", "gantt-form dialog-form kr-carryover-modal");
   const initPeriod = nextQuarterPeriod(plan);
 
-  const metaGrid = node("div", "kr-form-grid");
-  const periodWrap = node("label");
-  const periodInput = node("input");
-  periodInput.type = "text"; periodInput.name = "period"; periodInput.required = true;
-  periodInput.pattern = "\\d{4}-Q[1-4]"; periodInput.value = initPeriod;
-  periodWrap.append(node("span", "", uiText("Целевой квартал (ГГГГ-Q1..Q4)")), periodInput);
-
-  const targetWrap = node("label");
-  const targetSelect = node("select");
-  targetSelect.name = "targetPlanId";
-  targetSelect.append(option("", uiText("Создать новый черновой план")));
-  targetWrap.append(node("span", "", uiText("Целевой черновик")), targetSelect);
-
-  const titleWrap = node("label");
-  const titleInput = node("input");
-  titleInput.type = "text"; titleInput.name = "title";
-  titleInput.value = defaultPeriodTitle(initPeriod);
-  titleWrap.append(node("span", "", uiText("Название нового черновика")), titleInput);
-  let titleEdited = false;
-  titleInput.addEventListener("input", () => { titleEdited = true; });
-  periodInput.addEventListener("input", () => {
-    if (!titleEdited && !targetSelect.value) titleInput.value = defaultPeriodTitle(periodInput.value.trim() || initPeriod);
-  });
-  targetSelect.addEventListener("change", () => {
-    titleInput.disabled = Boolean(targetSelect.value);
-    titleWrap.hidden = Boolean(targetSelect.value);
-  });
-
-  metaGrid.append(periodWrap, targetWrap, titleWrap);
-  const treeBox = node("div", "kr-carryover-tree");
-  treeBox.append(node("p", "gantt-context", uiText("Загрузка целей и задач…")));
-  const previewBox = node("div", "kr-carryover-preview");
-  previewBox.hidden = true;
-  const errors = node("div");
-  errors.setAttribute("role", "alert");
-
-  const actions = node("div", "work-tools");
-  const previewBtn = node("button", "button button-secondary", uiText("Проверить перенос"));
-  previewBtn.type = "submit";
-  previewBtn.disabled = true;
-  const confirmBtn = button(uiText("Создать черновик и перенести"), "button button-primary", () => {});
-  confirmBtn.type = "button";
-  confirmBtn.hidden = true;
-  const cancelBtn = button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose());
-  actions.append(previewBtn, confirmBtn, cancelBtn);
-  form.append(metaGrid, treeBox, previewBox, errors, actions);
-
-  let goalNodes = [];
-  let pendingPreview = null;
-  let lastPayload = null;
-  const resetPreview = () => {
-    pendingPreview = null;
-    lastPayload = null;
-    previewBox.hidden = true;
-    previewBox.replaceChildren();
-    confirmBtn.hidden = true;
-  };
-  form.addEventListener("input", resetPreview);
-  form.addEventListener("change", resetPreview);
-
-  const dialog = openEditorDialog({
+  return openFormActionDialog(ui, {
     title: uiText("Подготовить следующий квартал"),
     context: plan.title || plan.id,
     trigger,
-    content: form,
     size: "full",
-    initialFocus: periodInput,
-    isBusy: () => (previewBtn.disabled || confirmBtn.disabled) && form.inert,
-  });
+    formClass: "gantt-form dialog-form kr-carryover-modal",
+    submitLabel: uiText("Проверить перенос"),
+    submitClass: "button button-secondary",
+    submitDisabled: true,
+    build(form, {submit: previewBtn, errors, runBusy}) {
+      const metaGrid = node("div", "kr-form-grid");
+      const periodWrap = node("label");
+      const periodInput = node("input");
+      periodInput.type = "text"; periodInput.name = "period"; periodInput.required = true;
+      periodInput.pattern = "\\d{4}-Q[1-4]"; periodInput.value = initPeriod;
+      periodWrap.append(node("span", "", uiText("Целевой квартал (ГГГГ-Q1..Q4)")), periodInput);
 
-  Promise.all([
-    ui.api("plan/okr-board?id=" + encodeURIComponent(plan.id)),
-    ui.api("plans"),
-  ]).then(([board, catalog]) => {
-    if (!form.isConnected) return;
-    for (const item of catalog?.items || []) {
-      if (item.status === "draft") {
-        targetSelect.append(option(item.id, item.title + (item.period ? " (" + item.period + ")" : "")));
-      }
-    }
-    goalNodes = renderGoalTree(ui, treeBox, board);
-    previewBtn.disabled = false;
-  }).catch(error => {
-    if (!form.isConnected) return;
-    treeBox.replaceChildren();
-    errors.replaceChildren(ui.notice(error?.message || uiText("Не удалось загрузить данные плана.")));
-  });
+      const targetWrap = node("label");
+      const targetSelect = node("select");
+      targetSelect.name = "targetPlanId";
+      targetSelect.append(option("", uiText("Создать новый черновой план")));
+      targetWrap.append(node("span", "", uiText("Целевой черновик")), targetSelect);
 
-  async function runCarryover(previewOnly) {
-    errors.replaceChildren();
-    const period = periodInput.value.trim();
-    const targetPlanId = targetSelect.value.trim();
-    const title = titleInput.value.trim();
-    if (!/^\d{4}-Q[1-4]$/.test(period)) {
-      errors.append(ui.notice(uiText("Укажите период в формате ГГГГ-Q1..Q4, например 2027-Q1.")));
-      return;
-    }
-    if (!targetPlanId && !title) {
-      errors.append(ui.notice(uiText("Укажите название нового плана.")));
-      return;
-    }
-    const payload = {
-      sourcePlanId: plan.id,
-      period,
-      ...(targetPlanId ? {targetPlanId} : {title}),
-      selection: buildSelectionPayload(goalNodes),
-      preview: previewOnly,
-      ...(!previewOnly && pendingPreview?.token ? {token: pendingPreview.token} : {}),
-    };
-    const previousFocus = rememberFocus(form);
-    previewBtn.disabled = confirmBtn.disabled = form.inert = true;
-    try {
-      const res = await ui.api("plan/carryover", payload);
-      if (previewOnly) {
-        pendingPreview = res;
-        lastPayload = payload;
-        renderPreviewBox(ui, previewBox, res);
-        confirmBtn.textContent = targetPlanId ? uiText("Перенести в черновик") : uiText("Создать черновик и перенести");
-        confirmBtn.hidden = false;
-      } else {
-        dialog.close();
-        if (typeof onDone === "function") await onDone(res);
-      }
-    } catch (error) {
-      renderConflictAction(errors, error, {
-        reloadLabel: uiText("Перечитать данные"), buttonClass: "text-link",
-        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
-        noticeFn: ui.notice, buttonFn: ui.button,
+      const titleWrap = node("label");
+      const titleInput = node("input");
+      titleInput.type = "text"; titleInput.name = "title";
+      titleInput.value = defaultPeriodTitle(initPeriod);
+      titleWrap.append(node("span", "", uiText("Название нового черновика")), titleInput);
+      let titleEdited = false;
+      titleInput.addEventListener("input", () => { titleEdited = true; });
+      periodInput.addEventListener("input", () => {
+        if (!titleEdited && !targetSelect.value) titleInput.value = defaultPeriodTitle(periodInput.value.trim() || initPeriod);
       });
-    } finally {
-      previewBtn.disabled = confirmBtn.disabled = form.inert = false;
-      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => (confirmBtn.hidden ? previewBtn : confirmBtn)});
-    }
-  }
+      targetSelect.addEventListener("change", () => {
+        titleInput.disabled = Boolean(targetSelect.value);
+        titleWrap.hidden = Boolean(targetSelect.value);
+      });
 
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    if (!form.inert) runCarryover(true);
+      metaGrid.append(periodWrap, targetWrap, titleWrap);
+      const treeBox = node("div", "kr-carryover-tree");
+      treeBox.append(node("p", "gantt-context", uiText("Загрузка целей и задач…")));
+      const previewBox = node("div", "kr-carryover-preview");
+      previewBox.hidden = true;
+      form.append(metaGrid, treeBox, previewBox);
+
+      const confirmBtn = button(uiText("Создать черновик и перенести"), "button button-primary", () => {
+        if (!form.inert && pendingPreview?.token && lastPayload) runCarryover(false);
+      });
+      confirmBtn.type = "button";
+      confirmBtn.hidden = true;
+
+      let goalNodes = [];
+      let pendingPreview = null;
+      let lastPayload = null;
+      let loaded = false;
+      const resetPreview = () => {
+        pendingPreview = null;
+        lastPayload = null;
+        previewBox.hidden = true;
+        previewBox.replaceChildren();
+        confirmBtn.hidden = true;
+      };
+      form.addEventListener("input", resetPreview);
+      form.addEventListener("change", resetPreview);
+
+      Promise.all([
+        ui.api("plan/okr-board?id=" + encodeURIComponent(plan.id)),
+        ui.api("plans"),
+      ]).then(([board, catalog]) => {
+        if (!form.isConnected) return;
+        for (const item of catalog?.items || []) {
+          if (item.status === "draft") {
+            targetSelect.append(option(item.id, item.title + (item.period ? " (" + item.period + ")" : "")));
+          }
+        }
+        goalNodes = renderGoalTree(ui, treeBox, board);
+        loaded = true;
+        previewBtn.disabled = false;
+      }).catch(error => {
+        if (!form.isConnected) return;
+        treeBox.replaceChildren();
+        errors.replaceChildren(ui.notice(error?.message || uiText("Не удалось загрузить данные плана.")));
+      });
+
+      function runCarryover(previewOnly) {
+        return runBusy(async ({dialog}) => {
+          const period = periodInput.value.trim();
+          const targetPlanId = targetSelect.value.trim();
+          const title = titleInput.value.trim();
+          if (!/^\d{4}-Q[1-4]$/.test(period)) {
+            throw new Error(uiText("Укажите период в формате ГГГГ-Q1..Q4, например 2027-Q1."));
+          }
+          if (!targetPlanId && !title) {
+            throw new Error(uiText("Укажите название нового плана."));
+          }
+          const payload = {
+            sourcePlanId: plan.id,
+            period,
+            ...(targetPlanId ? {targetPlanId} : {title}),
+            selection: buildSelectionPayload(goalNodes),
+            preview: previewOnly,
+            ...(!previewOnly && pendingPreview?.token ? {token: pendingPreview.token} : {}),
+          };
+          const res = await ui.api("plan/carryover", payload);
+          if (previewOnly) {
+            pendingPreview = res;
+            lastPayload = payload;
+            renderPreviewBox(ui, previewBox, res);
+            confirmBtn.textContent = targetPlanId ? uiText("Перенести в черновик") : uiText("Создать черновик и перенести");
+            confirmBtn.hidden = false;
+          } else {
+            dialog.close();
+            if (typeof onDone === "function") await onDone(res);
+          }
+        }, {
+          extraButtons: [confirmBtn],
+          keepSubmitDisabled: () => !loaded,
+          fallbackFocus: () => (confirmBtn.hidden ? previewBtn : confirmBtn),
+        });
+      }
+
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!form.inert && loaded) await runCarryover(true);
+      });
+
+      return {
+        focus: periodInput,
+        extraActions: [confirmBtn],
+      };
+    },
   });
-  confirmBtn.addEventListener("click", () => {
-    if (!form.inert && pendingPreview?.token && lastPayload) runCarryover(false);
-  });
-  return dialog;
 }

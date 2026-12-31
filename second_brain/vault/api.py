@@ -98,6 +98,7 @@ from .scheduler import list_egress_audit as list_egress_audit
 from .scheduler import list_schedule_runs as list_schedule_runs
 from .scheduler import schedule_run as schedule_run
 from .skills_install import install_skills as install_skills
+from .skills_manifest import resolve_shared_data_dir as resolve_shared_data_dir
 from .vault_check import check_vault as check_vault
 from .workspace import Workspace as Workspace
 
@@ -317,6 +318,7 @@ __all__ = [
     "refresh_all",
     "rename_record",
     "resolve_draft_item",
+    "resolve_shared_data_dir",
     "reverify_egress_before_send",
     "rotate",
     "schedule_run",

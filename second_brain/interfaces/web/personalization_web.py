@@ -11,15 +11,65 @@ from time import monotonic
 from typing import Any
 
 from . import context_skills_web, glossary_web
+from .context_skills_web import (
+    SHARED_ERROR_STATUS as SHARED_ERROR_STATUS,
+    format_error_payload as format_error_payload,
+    parse_apply_envelope as parse_apply_envelope,
+    parse_preview_envelope as parse_preview_envelope,
+    token_digest as token_digest,
+)
+
+
+class PendingTokenStore:
+    """Thread-safe domain-isolated store for short-lived one-time preview tokens."""
+
+    def __init__(self, *, ttl_seconds: float = 300.0, max_entries: int = 128) -> None:
+        self._lock = Lock()
+        self._ttl = ttl_seconds
+        self._max_entries = max_entries
+        self._buckets: dict[str, dict[str, tuple[float, bytes, Any]]] = {}
+
+    def issue(self, domain: str, digest: bytes, meta: Any = None) -> str:
+        """Issue a fresh one-time token bound to domain and digest with TTL and bounded LRU/FIFO cap."""
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            now = monotonic()
+            bucket = {k: v for k, v in self._buckets.get(domain, {}).items() if v[0] > now}
+            if len(bucket) >= self._max_entries:
+                del bucket[next(iter(bucket))]
+            bucket[token] = (now + self._ttl, digest, meta)
+            self._buckets[domain] = bucket
+        return token
+
+    def consume(self, domain: str, token: str, digest: bytes) -> Any:
+        """Verify domain, TTL, and constant-time HMAC digest, consuming the token once on success."""
+        with self._lock:
+            bucket = self._buckets.get(domain)
+            if not bucket or token not in bucket:
+                raise ValueError("review_required")
+            expires, expected_digest, meta = bucket[token]
+            if expires <= monotonic():
+                bucket.pop(token, None)
+                raise ValueError("review_required")
+            if not hmac.compare_digest(expected_digest, digest):
+                raise ValueError("review_required")
+            bucket.pop(token, None)
+        return meta
+
+    def clear(self, domain: str | None = None) -> None:
+        """Clear pending tokens for one domain or all domains."""
+        with self._lock:
+            if domain is None:
+                self._buckets.clear()
+            elif domain in self._buckets:
+                self._buckets[domain].clear()
 
 
 class OwnerPanel:
     """Keep short-lived one-time preview token stores in memory per server instance."""
 
     def __init__(self) -> None:
-        self.lock = Lock()
-        self.glossary_pending: dict[str, tuple[float, bytes]] = {}
-        self.context_pending: dict[str, tuple[float, bytes, dict[str, str], str | None]] = {}
+        self.pending = PendingTokenStore()
 
     def issue_context_token(
         self,
@@ -27,57 +77,23 @@ class OwnerPanel:
         reserved_ids: Mapping[str, str],
         target_fp: str | None,
     ) -> str:
-        token = secrets.token_urlsafe(32)
-        with self.lock:
-            now = monotonic()
-            self.context_pending = {k: v for k, v in self.context_pending.items() if v[0] > now}
-            if len(self.context_pending) >= 128:
-                del self.context_pending[next(iter(self.context_pending))]
-            self.context_pending[token] = (now + 300, digest, dict(reserved_ids), target_fp)
-        return token
+        return self.pending.issue("context", digest, (dict(reserved_ids), target_fp))
 
     def consume_context_token(self, token: str, digest: bytes) -> tuple[dict[str, str], str | None]:
-        with self.lock:
-            entry = self.context_pending.get(token)
-            if not entry:
-                raise ValueError("review_required")
-            if entry[0] <= monotonic():
-                self.context_pending.pop(token, None)
-                raise ValueError("review_required")
-            if not hmac.compare_digest(entry[1], digest):
-                raise ValueError("review_required")
-            self.context_pending.pop(token, None)
-        return dict(entry[2]), entry[3]
+        reserved_ids, target_fp = self.pending.consume("context", token, digest)
+        return dict(reserved_ids), target_fp
 
     def clear_context_tokens(self) -> None:
-        with self.lock:
-            self.context_pending.clear()
+        self.pending.clear("context")
 
     def issue_glossary_token(self, digest: bytes) -> str:
-        token = secrets.token_urlsafe(32)
-        with self.lock:
-            now = monotonic()
-            self.glossary_pending = {k: v for k, v in self.glossary_pending.items() if v[0] > now}
-            if len(self.glossary_pending) >= 128:
-                del self.glossary_pending[next(iter(self.glossary_pending))]
-            self.glossary_pending[token] = (now + 300, digest)
-        return token
+        return self.pending.issue("glossary", digest)
 
     def consume_glossary_token(self, token: str, digest: bytes) -> None:
-        with self.lock:
-            entry = self.glossary_pending.get(token)
-            if not entry:
-                raise ValueError("review_required")
-            if entry[0] <= monotonic():
-                self.glossary_pending.pop(token, None)
-                raise ValueError("review_required")
-            if not hmac.compare_digest(entry[1], digest):
-                raise ValueError("review_required")
-            self.glossary_pending.pop(token, None)
+        self.pending.consume("glossary", token, digest)
 
     def clear_glossary_tokens(self) -> None:
-        with self.lock:
-            self.glossary_pending.clear()
+        self.pending.clear("glossary")
 
     def request(
         self, root: Path, endpoint: str, data: dict[str, Any],

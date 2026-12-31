@@ -7,12 +7,13 @@ the underlying criteria, their history, or any of their calendar links.
 from __future__ import annotations
 
 from pathlib import Path
-import re
 from typing import Any, Mapping
 
 from ..core import evidence, state_store, storage
+from ..core.api import QUARTER_PERIOD_RE, YEAR_MONTH_RE, quarter_of_date
 from ..core.entry_dates import validate_due
 from ..people.visibility_api import require_shared_sources
+from .contracts import CANONICAL_KR_KINDS, KR_OUTCOME_MODES, PROPOSAL_FIELDS as _PROPOSAL
 from .okr_core import observation_reference, protect_evidence_text
 
 Row = dict[str, Any]
@@ -20,11 +21,7 @@ _FIELDS = {"mode", "due", "dueQuarter", "completed", "confirmedOnTime", "reason"
 
 
 def _quarter(day: str) -> str:
-    return day[:4] + "-Q" + str((int(day[5:7]) - 1) // 3 + 1)
-
-
-_PROPOSAL = {"proposedMonth", "proposalActor", "proposalReason", "proposalSources"}
-_MONTH = re.compile(r"(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])")
+    return quarter_of_date(day if len(day) == 10 else day + "-01")
 
 
 def commitment(event: Mapping[str, Any]) -> str | None:
@@ -36,7 +33,7 @@ def _validate_extensions(event: Row) -> None:
     month = event.get("dueMonth")
     for value in (month, event.get("proposedMonth")):
         if value is not None:
-            if not isinstance(value, str) or not _MONTH.fullmatch(value):
+            if not isinstance(value, str) or not YEAR_MONTH_RE.fullmatch(value):
                 raise ValueError("Укажите месяц в формате ГГГГ-ММ.")
             if event.get("start") and event["start"][:7] > value:
                 raise ValueError("Плановое начало КР позже месяца сдачи.")
@@ -67,7 +64,7 @@ def _validate_extensions(event: Row) -> None:
 
 
 def _validate(event: Row, before: Row, *, is_result: bool = True) -> None:
-    allowed_modes = ("deadline", "monthly_metric", "quarterly_metric", "metric") if is_result else ("deadline", "metric")
+    allowed_modes = KR_OUTCOME_MODES if is_result else ("deadline", "metric")
     if event["mode"] not in allowed_modes or event["actor"] not in ("manual", "ai"):
         raise ValueError("Укажите вид результата и автора (manual или ai).")
     day = validate_due(event["changedOn"])
@@ -76,7 +73,7 @@ def _validate(event: Row, before: Row, *, is_result: bool = True) -> None:
     due = validate_due(event["due"])
     quarter = event["dueQuarter"]
     if quarter is not None:
-        if due or not isinstance(quarter, str) or not re.fullmatch(r"(?!0000)[0-9]{4}-Q[1-4]", quarter):
+        if due or not isinstance(quarter, str) or not QUARTER_PERIOD_RE.fullmatch(quarter):
             raise ValueError("Укажите либо дату срока, либо квартал в формате 2027-Q1.")
     start = validate_due(event.get("start"))
     if start and ((due and start > due) or (quarter and _quarter(start) > quarter)):

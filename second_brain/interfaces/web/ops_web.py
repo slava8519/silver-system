@@ -7,6 +7,15 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from .http_params import (
+    mutation_status,
+    parse_bool_field as _bool_field,
+    parse_flag_param as _flag_param,
+    parse_int_param as _int_param,
+    parse_nonempty_str as _nonempty_str,
+    parse_optional_int_param as _optional_int_param,
+    validate_keys,
+)
 from ...core.api import ConflictError
 from ...vault.api import (
     OpLogOutcomeUnknownError,
@@ -27,46 +36,6 @@ from ...vault.api import (
     resolve_draft_item,
     validate_draft,
 )
-
-
-def _flag_param(params: Mapping[str, str], name: str) -> bool:
-    raw = params.get(name, "0")
-    if raw not in ("0", "1"):
-        raise ValueError("Логический параметр запроса должен принимать значение 0 или 1.")
-    return raw == "1"
-
-
-def _int_param(params: Mapping[str, str], name: str, default: int) -> int:
-    if name not in params:
-        return default
-    try:
-        return int(params[name])
-    except ValueError as error:
-        raise ValueError("Числовой параметр запроса должен быть целым числом.") from error
-
-
-def _optional_int_param(params: Mapping[str, str], name: str) -> int | None:
-    if name not in params or params[name] == "":
-        return None
-    try:
-        return int(params[name])
-    except ValueError as error:
-        raise ValueError("Числовой параметр запроса должен быть целым числом.") from error
-
-
-def _bool_field(data: Mapping[str, Any], name: str, default: bool = False) -> bool:
-    if name not in data:
-        return default
-    value = data[name]
-    if type(value) is not bool:
-        raise ValueError(f"Параметр {name} должен быть логическим значением.")
-    return bool(value)
-
-
-def _nonempty_str(value: Any, message: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(message)
-    return value.strip()
 
 
 def _run_op_call(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -94,8 +63,7 @@ def _run_op_call(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 def _drafts_get(root: Path, path: str, params: Mapping[str, str], *, session_scope: str) -> tuple[int, dict[str, Any]] | None:
     if path == "/api/drafts":
-        if params.keys() - {"status", "kind", "limit", "offset", "lang"}:
-            raise ValueError("Проверьте параметры списка черновиков.")
+        validate_keys(params, allowed=("status", "kind", "limit", "offset", "lang"), message="Проверьте параметры списка черновиков.")
         limit = _int_param(params, "limit", 20)
         offset = _int_param(params, "offset", 0)
         status = params.get("status") or None
@@ -161,11 +129,9 @@ def _drafts_post(root: Path, path: str, data: Mapping[str, Any], *, session_scop
                 actor="manual",
             )
         )
-        status_code = 202 if result.get("appliedPendingHistory") or result.get("status") == "applied_pending_history" else 200
-        return status_code, result
+        return mutation_status(result), result
     if path == "/api/drafts/discard":
-        if data.keys() - {"draftId", "reviewRevision", "reason"}:
-            raise ValueError("Проверьте поля отклонения черновика.")
+        validate_keys(data, allowed=("draftId", "reviewRevision", "reason"), message="Проверьте поля отклонения черновика.")
         draft_id = _nonempty_str(data.get("draftId"), "Укажите идентификатор черновика draftId.")
         review_rev = _nonempty_str(data.get("reviewRevision"), "Укажите корректный reviewRevision.")
         raw_reason = data.get("reason", "")
@@ -276,12 +242,14 @@ def ops_post(root: Path, path: str, data: Mapping[str, Any], *, session_scope: s
                 owner_confirmed=True,
             )
         )
-        status_code = 202 if result.get("appliedPendingHistory") or result.get("status") == "applied_pending_history" else 200
-        return status_code, result
+        return mutation_status(result), result
 
     if path == "/api/ops/recover":
-        if data.keys() - {"apply", "resolution", "incidentId", "previewRevision", "opId"}:
-            raise ValueError("Проверьте поля запроса восстановления журнала.")
+        validate_keys(
+            data,
+            allowed=("apply", "resolution", "incidentId", "previewRevision", "opId"),
+            message="Проверьте поля запроса восстановления журнала.",
+        )
         apply = _bool_field(data, "apply", False)
         resolution = data.get("resolution")
         incident_id = data.get("incidentId")

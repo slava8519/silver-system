@@ -6,6 +6,7 @@ import {
   pageSize,
   personURL,
   readTeamContext,
+  renderManagerLine,
   setTeamContext,
   teamAction,
   teamIdentity,
@@ -96,12 +97,8 @@ export async function renderPersonTeams(ui, view, person) {
   if (chain?.orgPath?.length) {
     box.append(renderOrgBreadcrumbs(chain.orgPath, ui));
   }
-  if (chain?.manager && !chain.manager.missing) {
-    const mgrLine = node("p", "org-manager-line");
-    mgrLine.append(node("span", "muted", uiText("Руководитель: ")), link(chain.manager.name, personURL(chain.manager.id), "text-link"));
-    if (chain.manager.role) mgrLine.append(node("span", "muted", " · " + chain.manager.role));
-    box.append(mgrLine);
-  }
+  const mgrLine = renderManagerLine(ui, chain?.manager);
+  if (mgrLine) box.append(mgrLine);
   if (chain) {
     const chainWrap = node("details", "org-chain-toggle");
     chainWrap.append(node("summary", "text-link", uiText("Цепочка подчинения")), renderOrgChainPanel(chain, ui));

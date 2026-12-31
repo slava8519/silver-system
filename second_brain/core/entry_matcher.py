@@ -12,8 +12,8 @@ from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 
-_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-_MD_LINK = re.compile(
+INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+MD_LINK_RE = re.compile(
     r"""(?<!\\)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<([^<>\n]+)>|([^\s()]+|[^()\n]+?(?=\s+(?:"[^"\n]*"|'[^'\n]*')\s*\)|\s*\))))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
 )
 _DATE_PREFIX = re.compile(
@@ -45,9 +45,9 @@ def extract_footer_links(text: str, *, base_dir: str | None = None) -> list[str]
     """Extract sorted, normalized Markdown link destinations from a visible entry/footer."""
     if not isinstance(text, str) or "](" not in text:
         return []
-    stripped = _INLINE_CODE.sub("", text)
+    stripped = INLINE_CODE_RE.sub("", text)
     found: set[str] = set()
-    for match in _MD_LINK.finditer(stripped):
+    for match in MD_LINK_RE.finditer(stripped):
         raw_url = (match.group(1) or match.group(2) or "").strip()
         if not raw_url:
             continue

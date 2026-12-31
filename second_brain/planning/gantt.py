@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from datetime import date, datetime, timezone
 import inspect
 
-from ..core import plan_transaction, state_store, storage
+from ..core import state_store, storage
 from ..work.api import (
     SNAPSHOT_ROW,
     TASK_SCALARS,
@@ -35,6 +35,7 @@ from .gantt_core import (
     render_block,
     parse_changes,
     changes_for,
+    commit_gantt_entry_edit,
     deleted_brief,
     text_digest,
     empty_brief,
@@ -210,12 +211,9 @@ class Gantt:
                 )
             if change is None:
                 return current
-            history_entry = {**change, "field": field, "actor": actor, "updated": updated}
-            s_path, s_before, s_after = prepare_history(
-                self.root, record, lines, history_entry, gantt_entries=state_out.get("ganttEntries")
+            saved = commit_gantt_entry_edit(
+                self.root, path, before, record, header, lines, change,
+                field=field, actor=actor, updated=updated,
+                gantt_entries=state_out.get("ganttEntries"), optional_scalars=TASK_SCALARS,
             )
-            after = header + "".join(lines).encode()
-            saved, _ = storage.parse_record(path, after, kinds=("task",), optional_scalars=TASK_SCALARS)
-            plan_transaction.publish(self.root, [(path, before, after), (s_path, s_before, s_after, path)])
-            state_store.apply_revision(self.root, saved, state_bytes=s_after)
             return self._detail(path, saved)

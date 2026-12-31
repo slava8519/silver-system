@@ -124,12 +124,41 @@ def _normalize_include_catalog(value: Any) -> str:
     raise ValueError("Параметр include_catalog должен быть 'auto', true или false.")
 
 
-def _collect_fresh_catalog(
+def validate_chunk_window_args(
+    *,
+    window_size: object,
+    overlap: object,
+    start_line: object,
+    include_krs: object,
+    max_chars: object,
+    include_catalog: object,
+) -> str:
+    """Validate windowed chunk parameters and return the normalized catalog mode."""
+    if type(window_size) is not int or window_size < 1:
+        raise ValueError("Параметр window_size должен быть положительным целым числом.")
+    if type(overlap) is not int or not 0 <= overlap <= 10:
+        raise ValueError("Параметр overlap должен быть целым числом от 0 до 10.")
+    if start_line is not None and (type(start_line) is not int or start_line < 1):
+        raise ValueError("Параметр start_line должен быть положительным целым числом.")
+    if type(include_krs) is not bool:
+        raise ValueError("Параметр include_krs должен быть логическим значением.")
+    if max_chars is not None and (
+        type(max_chars) is not int or not MIN_INBOX_BUDGET <= max_chars <= MAX_INBOX_BUDGET
+    ):
+        raise ValueError(
+            f"Параметр max_chars должен быть целым числом от {MIN_INBOX_BUDGET} до {MAX_INBOX_BUDGET}."
+        )
+    return _normalize_include_catalog(include_catalog)
+
+
+def collect_chunk_catalog(
     root: Path,
     *,
     direction: str | None,
     include_krs: bool,
+    people_root: Path | None = None,
 ) -> dict[str, Any]:
+    """Collect ranked direction, project, people, and optional KR prompt catalogs."""
     directions_data, raw_projects = inbox_chunk_session.collect_directions_and_projects(root, direction)
     dir_code_by_id, session_dirs, prompt_dirs = inbox_chunk_plan.build_direction_maps(directions_data)
 
@@ -140,7 +169,7 @@ def _collect_fresh_catalog(
     )
 
     people_records, owner_id, team_member_ids, owner_ctx, unit_by_person = (
-        inbox_chunk_session.collect_people_context(root)
+        inbox_chunk_session.collect_people_context(people_root or root)
     )
     session_people, prompt_people, compact_owner = inbox_chunk_plan.build_people_maps(
         people_records,
@@ -262,17 +291,10 @@ def prepare_chunk(
     max_chars: int | None = None,
 ) -> dict[str, Any]:
     """Build a compact Local-LLM friendly prompt packet with short aliases (D/P/U/K) for one Inbox window."""
-    if type(window_size) is not int or window_size < 1:
-        raise ValueError("Параметр window_size должен быть положительным целым числом.")
-    if type(overlap) is not int or not 0 <= overlap <= 10:
-        raise ValueError("Параметр overlap должен быть целым числом от 0 до 10.")
-    if start_line is not None and (type(start_line) is not int or start_line < 1):
-        raise ValueError("Параметр start_line должен быть положительным целым числом.")
-    if type(include_krs) is not bool:
-        raise ValueError("Параметр include_krs должен быть логическим значением.")
-    if max_chars is not None and (type(max_chars) is not int or not MIN_INBOX_BUDGET <= max_chars <= MAX_INBOX_BUDGET):
-        raise ValueError(f"Параметр max_chars должен быть целым числом от {MIN_INBOX_BUDGET} до {MAX_INBOX_BUDGET}.")
-    catalog_mode = _normalize_include_catalog(include_catalog)
+    catalog_mode = validate_chunk_window_args(
+        window_size=window_size, overlap=overlap, start_line=start_line,
+        include_krs=include_krs, max_chars=max_chars, include_catalog=include_catalog,
+    )
 
     root = Path(inbox_core.ensure_inbox_folders(root))
     with storage.vault_lock(root, write=False):
@@ -301,7 +323,7 @@ def prepare_chunk(
             overlap=overlap,
             max_bytes=max_chars,
         )
-        cat = _collect_fresh_catalog(
+        cat = collect_chunk_catalog(
             root,
             direction=direction,
             include_krs=include_krs,

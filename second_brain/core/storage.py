@@ -546,17 +546,15 @@ def prepare_record_bytes(root: str | Path, fields: Mapping[str, Any], body: str,
 
 
 def publish_record(root: str | Path, fields: Mapping[str, Any], body: str, *, kinds: Mapping[str, str] = KINDS) -> Path:
-    kind = fields["type"]
-    check_direction(root, kind, fields.get("direction"))
-    header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
-    data = ("---\n" + header + "---\n" + body).encode("utf-8")
-    stem = safe_filename(fields["title"])
-    path = inside_vault(root, Path(kinds[kind]) / f"{stem}.md")
+    path, data = prepare_record_bytes(root, fields, body, kinds=kinds)
+    fallback = path.with_name(f"{safe_filename(fields['title'])} ({fields['id']}).md")
     with staged_write(path, data) as staged:
         try:
             link_exclusive(staged, path)
         except FileExistsError:
-            path = path.with_name(f"{stem} ({fields['id']}).md")
+            if path == fallback:
+                raise
+            path = fallback
             link_exclusive(staged, path)
     return path
 

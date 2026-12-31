@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, link, node, notice} from "../shared/dom.js";
+import {fetchContextCatalog, isOwnerSession, postContextAction} from "../shared/api.js";
 import {
   bindingSkillStatusLabel,
   buildTargetLabel,
@@ -173,8 +174,8 @@ export async function mountTargetContextSkills(host, {
   compact = false,
 }) {
   if (!host || !api || !target?.kind || (target.kind !== "vault" && !target?.id)) return;
-  if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("data-owner") === "0") return;
-  const request = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload);
+  if (!isOwnerSession()) return;
+  const request = (endpoint, payload = {}) => postContextAction(endpoint, payload, api);
   const targetTitles = new Map();
   targetTitles.set(targetKey(target), targetTitle || target.id || uiText("Всё хранилище"));
   if (directionId) targetTitles.set(targetKey({kind: "direction", id: directionId}), directionTitle || directionId);
@@ -200,7 +201,7 @@ export async function mountTargetContextSkills(host, {
       let last = null;
       let truncated = false;
       for (let page = 0; page < MAX_PAGES; page++) {
-        const data = await request("view", {target, offset, limit: 50});
+        const data = await fetchContextCatalog({target, offset, limit: 50}, api);
         if (!stillActive()) return;
         if (!data || !Array.isArray(data.items)) {
           section.remove();

@@ -1,7 +1,7 @@
 """Expand explicitly scoped bindings into a regular, reviewable Gateway policy offline."""
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Callable, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -52,11 +52,14 @@ class Interval(Span):
     format: Literal["utc", "seconds", "milliseconds"] = "utc"
 
 
-class Binding(Strict):
+class BindingBase(Strict):
     description: str
     target: Tool | None = None
-    values: dict[FieldName, list[Scalar]] = Field(min_length=1)
     redact: list[FieldName] = []
+
+
+class Binding(BindingBase):
+    values: dict[FieldName, list[Scalar]] = Field(min_length=1)
 
 
 class Metadata(Binding):
@@ -93,20 +96,26 @@ class Code(Binding):
 Operation = Annotated[Metadata | Metrics | Logs | Trace | Code, Field(discriminator="kind")]
 
 
-class Route(Strict):
+class RouteBase(Strict):
     group: Key
     server: Json
+
+
+class Route(RouteBase):
     tools: dict[Tool, Operation] = Field(min_length=1, max_length=64)
 
 
-class Spec(Strict):
-    preset: Literal["bounded-read-v1"]
+class SpecBase(Strict):
     profile: Key
     sessionUnits: Units = SESSION_UNITS
     environmentSessionUnits: dict[EnvId, Units] = {}
     groups: dict[Key, Literal["observability", "code", "local", "other"]] = Field(min_length=1, max_length=64)
-    sources: dict[Key, Route] = Field(min_length=1, max_length=64)
     environments: dict[EnvId, list[str]]
+
+
+class Spec(SpecBase):
+    preset: Literal["bounded-read-v1"]
+    sources: dict[Key, Route] = Field(min_length=1, max_length=64)
 
 
 class RedactTextSpec(Strict):
@@ -130,15 +139,12 @@ class StepRange(Strict):
         return self
 
 
-class BindingV2(Strict):
-    description: str
-    target: Tool | None = None
+class BindingV2(BindingBase):
     values: dict[FieldName, Annotated[list[Scalar], Field(min_length=1, max_length=100)]] = {}
     tokens: dict[FieldName, Kind] = {}
     optional: list[FieldName] = []
     scopeFields: list[FieldName] | None = None
     baselineWindow: Interval | None = None
-    redact: list[FieldName] = []
     queryMode: QueryMode | None = None
     responseFormat: ResponseFormat = "json"
     textFields: list[FieldPath] = Field(default=[], max_length=32)
@@ -249,20 +255,13 @@ OperationV2 = Annotated[
 ]
 
 
-class RouteV2(Strict):
-    group: Key
-    server: Json
+class RouteV2(RouteBase):
     tools: dict[Tool, OperationV2] = Field(min_length=1, max_length=64)
 
 
-class SpecV2(Strict):
+class SpecV2(SpecBase):
     preset: Literal["bounded-read-v2"]
-    profile: Key
-    sessionUnits: Units = SESSION_UNITS
-    environmentSessionUnits: dict[EnvId, Units] = {}
-    groups: dict[Key, Literal["observability", "code", "local", "other"]] = Field(min_length=1, max_length=64)
     sources: dict[Key, RouteV2] = Field(min_length=1, max_length=64)
-    environments: dict[EnvId, list[str]]
 
 
 def _check_binding_fields(binding: Binding | BindingV2) -> None:
@@ -413,46 +412,25 @@ def _check_source_groups(spec: Spec | SpecV2) -> None:
                 raise ValueError("scope")
 
 
-def draft(data: Json) -> Json:
-    """No discovery or file writes. Reuse normal schema and transport checks on the result."""
-    preset = data.get("preset") if isinstance(data, dict) else None
-    if preset == VERSION_V2:
-        spec_v2 = SpecV2.model_validate(data)
-        _check_source_groups(spec_v2)
-        sources_v2: dict[str, Json] = {
-            name: dict(
-                group=route.group,
-                server=route.server,
-                tools={key: expand_v2(binding) for key, binding in route.tools.items()},
-            )
-            for name, route in spec_v2.sources.items()
-        }
-        config = dict(
-            policyVersion=VERSION_V2,
-            profile=spec_v2.profile,
-            sessionUnits=spec_v2.sessionUnits,
-            sources=sources_v2,
-            groups={key: group_limits(kind) for key, kind in spec_v2.groups.items()},
-            environments=spec_v2.environments,
-        )
-        if spec_v2.environmentSessionUnits:
-            config["environmentSessionUnits"] = dict(spec_v2.environmentSessionUnits)
-        Profile.model_validate(config)
-        return config
-
-    spec = Spec.model_validate(data)
-    if spec.preset != VERSION:
-        raise ValueError("policy")
+def _expand_spec(
+    spec: Spec | SpecV2,
+    expander: Callable[[Any], Json],
+    *,
+    policy_version: str | None = None,
+) -> Json:
     _check_source_groups(spec)
     sources: dict[str, Json] = {
         name: dict(
             group=route.group,
             server=route.server,
-            tools={key: expand(binding) for key, binding in route.tools.items()},
+            tools={key: expander(binding) for key, binding in route.tools.items()},
         )
         for name, route in spec.sources.items()
     }
-    config = dict(
+    config: Json = {}
+    if policy_version is not None:
+        config["policyVersion"] = policy_version
+    config.update(
         profile=spec.profile,
         sessionUnits=spec.sessionUnits,
         sources=sources,
@@ -463,3 +441,15 @@ def draft(data: Json) -> Json:
         config["environmentSessionUnits"] = dict(spec.environmentSessionUnits)
     Profile.model_validate(config)
     return config
+
+
+def draft(data: Json) -> Json:
+    """No discovery or file writes. Reuse normal schema and transport checks on the result."""
+    preset = data.get("preset") if isinstance(data, dict) else None
+    if preset == VERSION_V2:
+        return _expand_spec(SpecV2.model_validate(data), expand_v2, policy_version=VERSION_V2)
+
+    spec = Spec.model_validate(data)
+    if spec.preset != VERSION:
+        raise ValueError("policy")
+    return _expand_spec(spec, expand)

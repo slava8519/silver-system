@@ -1,5 +1,7 @@
 import {uiText} from "../shared/i18n.js";
-import {dayOf, namedQuarter, todayDay} from "./gantt-axis.js";
+import {dayOf, planQuarter, todayDay} from "./gantt-axis.js";
+
+export {planQuarter};
 
 const DAY_MS = 86400000;
 const PERIOD_RE = /^(?!0000)(\d{4})-Q([1-4])$/;
@@ -8,27 +10,6 @@ function toDay(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") return dayOf(value.slice(0, 10));
   return null;
-}
-
-export function planQuarter(plan) {
-  if (!plan || typeof plan !== "object") return null;
-  const startDay = dayOf(plan.start);
-  const endDay = dayOf(plan.end);
-  const periodMatch = typeof plan.period === "string" ? PERIOD_RE.exec(plan.period.trim()) : null;
-  if (periodMatch) {
-    const year = Number(periodMatch[1]);
-    const quarter = Number(periodMatch[2]);
-    const qStart = Date.UTC(year, (quarter - 1) * 3, 1) / DAY_MS;
-    const qEnd = Date.UTC(year, quarter * 3, 1) / DAY_MS;
-    if (startDay !== null && endDay !== null && startDay <= endDay) {
-      return {start: startDay, size: endDay - startDay + 1, zoom: "quarter"};
-    }
-    return {start: qStart, size: qEnd - qStart, zoom: "quarter"};
-  }
-  if (startDay !== null && endDay !== null && startDay <= endDay) {
-    return {start: startDay, size: endDay - startDay + 1, zoom: "quarter"};
-  }
-  return namedQuarter(plan.title);
 }
 
 export function quarterMonths(plan) {

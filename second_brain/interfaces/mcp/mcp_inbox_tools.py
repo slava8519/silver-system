@@ -24,11 +24,20 @@ from ...inbox.api import (
     is_extractable,
     prepare_chunk,
 )
-from ...vault.api import apply_inbox_draft_chunk, history_operation, prepare_inbox_draft_chunk
+from ...vault.api import history_operation
+from .. import projections
 from ..cli import intake_cli
 from . import mcp_plan_budgets
 from .mcp_arguments import int_arg
-from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_dict, require_str
+from .mcp_schemas import (
+    INBOX_READ_ACTIONS,
+    int_param,
+    optional_bool,
+    optional_str,
+    pick_id,
+    require_dict,
+    require_str,
+)
 
 
 def inbox_capture_file(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
@@ -64,22 +73,7 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget:
         window_size = int_arg(args, "window_size", DEFAULT_WINDOW_SIZE, minimum=1)
         overlap = int_arg(args, "overlap", 5, minimum=0, maximum=10)
         include_catalog = args.get("include_catalog", "auto")
-        if draft_id is not None:
-            assert generation is not None
-            return prepare_inbox_draft_chunk(
-                root,
-                draft_id=draft_id,
-                generation=generation,
-                path=optional_str(args, "path"),
-                start_line=start_line,
-                window_size=window_size,
-                overlap=overlap,
-                direction=optional_str(args, "direction"),
-                include_krs=optional_bool(args, "include_krs", True),
-                include_catalog=include_catalog,
-                max_chars=budget,
-            )
-        return prepare_chunk(
+        return projections.dispatch_inbox_chunk_prepare(
             root,
             path=optional_str(args, "path"),
             start_line=start_line,
@@ -89,6 +83,8 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget:
             include_krs=optional_bool(args, "include_krs", True),
             include_catalog=include_catalog,
             max_chars=budget,
+            draft_id=draft_id,
+            generation=generation,
         )
     actions = args.get("actions")
     if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
@@ -98,23 +94,14 @@ def inbox_chunk_action(root: Path, action: str, args: dict[str, Any], *, budget:
         not isinstance(suggestions, list) or not all(isinstance(item, dict) for item in suggestions)
     ):
         raise ValueError("Parameter 'suggestions' must be an array of objects.")
-    if draft_id is not None:
-        assert generation is not None
-        return apply_inbox_draft_chunk(
-            root,
-            draft_id=draft_id,
-            generation=generation,
-            chunk_id=require_str(args, "chunk_id"),
-            actions=actions,
-            default_context=optional_bool(args, "default_context", False),
-            suggestions=suggestions,
-        )
-    return apply_chunk(
+    return projections.dispatch_inbox_chunk_apply(
         root,
         chunk_id=require_str(args, "chunk_id"),
         actions=actions,
         default_context=optional_bool(args, "default_context", False),
         suggestions=suggestions,
+        draft_id=draft_id,
+        generation=generation,
     )
 
 
@@ -319,9 +306,7 @@ def tool_inbox_manage(
 
 def tool_inbox_read(root: Path, args: dict[str, Any], *, lang: str) -> dict[str, Any]:
     action = require_str(args, "action")
-    allowed = {"list", "new", "read", "original", "triage", "rules", "prepare_chunk",
-               "history_sources", "history_preview", "history_receipt"}
-    if action not in allowed:
+    if action not in INBOX_READ_ACTIONS:
         raise ValueError(f"Action '{action}' is not read-only; use inbox_manage for writes.")
     if "ask" in args and optional_bool(args, "ask", False):
         raise ValueError("Asking a card question is not read-only; use inbox_manage for writes.")

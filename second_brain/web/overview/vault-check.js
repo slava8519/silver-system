@@ -1,5 +1,6 @@
 import {uiLocale, uiText} from "../shared/i18n.js";
 import {renderPager} from "../shared/pager.js";
+import {buildOverviewHash} from "./ops-shared.js";
 export function checkSummary(result, counted) {
   const issues = counted(result.issues.total, [uiText("замечание"), uiText("замечания"), uiText("замечаний")]);
   if (result.status === "incomplete") return uiText("Проверка завершена частично. Зафиксировано ") + issues + ".";
@@ -84,12 +85,7 @@ export async function showVaultCheck(view, params, {node, link, button, section,
     status.textContent = error.message;
     return;
   }
-  function pageURL(index) {
-    const query = new URLSearchParams();
-    if (result.snapshot) query.set("snapshot", result.snapshot);
-    if (index) query.set("offset", String(index));
-    return result.snapshot || index ? "#check?" + query : "#check";
-  }
+  const pageURL = index => buildOverviewHash("#check", {snapshot: result.snapshot, offset: index});
   if (snapshot === "new" && result.snapshot) pin(pageURL(offset));
   status.textContent = checkSummary(result, counted);
   const panel = section(uiText("Результат проверки"));
@@ -139,11 +135,11 @@ export async function showVaultCheck(view, params, {node, link, button, section,
     shown: items.length,
     firstHref: offset ? pageURL(0) : "",
     firstLabel: uiText("К началу"),
-    hasPrev: offset > pageSize,
-    prevHref: pageURL(offset - pageSize),
+    hasPrev: offset > 0,
+    prevHref: pageURL(Math.max(0, offset - pageSize)),
     hasNext: truncated,
     nextHref: pageURL(offset + items.length),
-    rangeText: items.length ? (offset + 1) + "–" + (offset + items.length) + uiText(" из ") + total : "",
+    localizedRange: true,
     navClass: "pager",
     buttonClass: "text-link",
     rangeClass: "pager-range",

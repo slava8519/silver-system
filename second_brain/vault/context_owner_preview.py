@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 import uuid
 
 from ..core import storage
@@ -17,26 +17,6 @@ _COMPARISON_ACTIONS = frozenset({
 
 def _vault_root(root: str | Path) -> Path:
     return Path(root).expanduser().resolve()
-
-
-def _make_scope_checker(session: context_targets.TargetResolverSession) -> Callable[[Mapping[str, Any]], dict[str, Any]]:
-    def _check(target_or_binding: Mapping[str, Any]) -> dict[str, Any]:
-        target = (
-            target_or_binding["target"]
-            if "target" in target_or_binding and "kind" not in target_or_binding
-            else target_or_binding
-        )
-        return context_owner_views.resolve_target(session, target)
-
-    return _check
-
-
-def _load_book(
-    vault_root: Path, now: str | None, *, session: context_targets.TargetResolverSession,
-) -> personalization_api.ContextBook:
-    return personalization_api.load_context_book(
-        vault_root, now=now, scope_checker=_make_scope_checker(session), require_scopes=True, use_lock=False,
-    )
 
 
 def _summarize_item(book: personalization_api.ContextBook, rec_id: str) -> dict[str, Any]:
@@ -65,17 +45,6 @@ def _bindings_for_skill(book: personalization_api.ContextBook, skill_id: str) ->
     ]
 
 
-def _target_step_key(target: Mapping[str, Any]) -> tuple[Any, ...]:
-    kind = target.get("kind")
-    if kind == "vault":
-        return ("vault",)
-    if kind == "source":
-        return ("source", target.get("id"), target.get("sourceKey"))
-    if kind == "report_template":
-        return ("report_template", target.get("id"), target.get("version"))
-    return (kind, target.get("id"), None)
-
-
 def _binding_group_key(bd: Mapping[str, Any], *, skill_id: str | None = None) -> tuple[str, str]:
     grp = bd.get("group")
     if isinstance(grp, str) and grp.strip():
@@ -91,7 +60,7 @@ def _broader_rules_for_binding(
         chain = context_owner_views.resolve_target(session, target)["chain"]
     except context_targets.ContextScopeError:
         return []
-    ancestor_depths = {_target_step_key(step): idx for idx, step in enumerate(chain) if idx > 0}
+    ancestor_depths = {personalization_api.target_key(step): idx for idx, step in enumerate(chain) if idx > 0}
     if not ancestor_depths:
         return []
     op_set = set(operations)
@@ -103,7 +72,7 @@ def _broader_rules_for_binding(
                 or b_card is None or b_card.get("coverage") != "subtree" or b_card.get("purpose") != purpose):
             continue
         b_target, b_ops = b_card.get("target"), b_card.get("operations")
-        depth = ancestor_depths.get(_target_step_key(b_target)) if isinstance(b_target, Mapping) else None
+        depth = ancestor_depths.get(personalization_api.target_key(b_target)) if isinstance(b_target, Mapping) else None
         if depth is None or not isinstance(b_ops, list) or ("*" not in op_set and "*" not in b_ops and not (op_set & set(b_ops))):
             continue
         s_id = str(b_card.get("skillId", ""))
@@ -305,9 +274,12 @@ def _collect_preview_before(
 
     if action == "reconcile" and rec_id and rec_id in book.items:
         item = book.items[rec_id]
-        folder = {"context_skill": "Skills", "context_binding": "Bindings", "context_proposal": "Proposals"}[item["kind"]]
-        cur_raw = book.raw.get(book.root / "Settings" / "Workflows" / "Context" / folder / f"{rec_id}.md")
-        app_raw = book.raw.get(book.root / "Settings" / "Workflows" / "Context" / "Versions" / rec_id / f"{int(item['version'])}.md") if item["kind"] in ("context_skill", "context_binding") else None
+        cur_raw = book.raw.get(personalization_api.card_path_for(book.root, str(item["kind"]), rec_id))
+        app_raw = (
+            book.raw.get(personalization_api.version_path(book.root, rec_id, int(item["version"])))
+            if item["kind"] in ("context_skill", "context_binding")
+            else None
+        )
         before["diff"] = {
             "approvedText": app_raw.decode("utf-8", errors="replace") if isinstance(app_raw, bytes) else None,
             "currentText": cur_raw.decode("utf-8", errors="replace") if isinstance(cur_raw, bytes) else None,
@@ -389,7 +361,7 @@ def context_owner_preview(
     vault_root = _vault_root(root)
     with storage.vault_lock(vault_root, write=False):
         session = context_targets.TargetResolverSession(vault_root)
-        book = _load_book(vault_root, now, session=session)
+        book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
         if book.fatal:
             raise ValueError("damaged")
         if revision != book.revision():
@@ -408,7 +380,7 @@ def context_owner_preview(
 
         sim_result = personalization_api.context_apply_owner_action(
             book, payload, scope_fingerprint=scope_fp, reserved_ids=res_ids,
-            scope_resolver=_make_scope_checker(session), channel="owner_web",
+            scope_resolver=session.scope_checker(normalize_error_code=True), channel="owner_web",
         )
         affected: list[dict[str, Any]] = []
         seen_ids: set[str] = set()

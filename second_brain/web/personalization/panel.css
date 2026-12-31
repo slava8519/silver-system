@@ -34,18 +34,12 @@
 .pref-library { container-type: inline-size; display: grid; gap: 12px; }
 .pref-bar { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
 .pref-bar .work-heading { margin: 0; }
-.pref-tabs { display: flex; flex-wrap: wrap; gap: 5px 22px; border-bottom: 1px solid var(--work-stroke); }
-.pref-tabs button {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 42px; margin-bottom: -1px;
-  padding: 6px 0 9px; background: transparent; border: 0; border-bottom: 2px solid transparent;
-  color: var(--muted); font-weight: 550; font-variant-numeric: tabular-nums;
-}
+.pref-tabs { gap: 5px 22px; }
+.pref-tabs button { gap: 6px; font-variant-numeric: tabular-nums; }
 .pref-count {
   min-width: 20px; background: var(--surface-tint); padding: 2px 6px; font-size: 12px;
   font-weight: 600; border-radius: 6px;
 }
-.pref-tabs button:hover { color: var(--ink); }
-.pref-tabs button[aria-current] { color: var(--ink); border-color: var(--accent); }
 .pref-tabs button[aria-current] .pref-count { background: var(--accent-soft); color: var(--accent-text); }
 .pref-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: 12px; }
 .pref-filters > .work-field { flex: 1 1 10rem; }
@@ -75,17 +69,8 @@
 .pref-form button:disabled { cursor: default; }
 
 /* Situational context skills */
-.ctx-section-nav {
-  display: flex; flex-wrap: wrap; gap: 6px 20px; margin: -6px 0 20px;
-  border-bottom: 1px solid var(--work-stroke);
-}
-.ctx-section-nav button {
-  min-height: 40px; padding: 6px 0 10px; margin-bottom: -1px;
-  background: transparent; border: 0; border-bottom: 2px solid transparent;
-  color: var(--muted); font-weight: 570; font-size: 14px;
-}
-.ctx-section-nav button:hover { color: var(--ink); }
-.ctx-section-nav button[aria-current] { color: var(--ink); border-color: var(--accent); }
+.ctx-section-nav { gap: 6px 20px; margin: -6px 0 20px; }
+.ctx-section-nav button { min-height: 40px; padding-bottom: 10px; font-weight: 570; }
 .ctx-host, .ctx-panel, .ctx-card-section, .gl-panel { display: grid; gap: 16px; min-width: 0; }
 .ctx-modes .work-heading { margin-top: 0; }
 .ctx-toolbar { gap: 8px; }
@@ -240,10 +225,7 @@
     border-radius: var(--radius-lg); background: var(--card);
   }
   .gl-table td { padding: 5px 0; border: 0; }
-  .gl-table td::before {
-    content: attr(data-label); display: block; margin-bottom: 2px;
-    font-size: 11px; font-weight: 620; color: var(--muted);
-  }
+  .gl-table td::before { margin-bottom: 2px; font-weight: 620; }
 }
 @media (max-width: 480px) {
   .pref-head .button { padding-inline: 9px; gap: 5px; }

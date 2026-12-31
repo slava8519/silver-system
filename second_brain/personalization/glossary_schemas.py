@@ -1,25 +1,33 @@
 """Control/state JSON schemas, safe path/dir helpers, and legacy P5 detection for Glossary v2."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path, PurePath
-import stat
-from typing import Any, Mapping
-import unicodedata
+from typing import Any
 
 from ..core import storage
 from .glossary_cards import (
-    is_legacy_p5_glossary_card, norm_term, parse_json_strict, validate_aliases, validate_definition,
+    is_legacy_p5_glossary_card, norm_term, validate_aliases, validate_definition,
     validate_output_form, validate_question, validate_scope, validate_sources, validate_term, validate_uuidv4,
 )
 from .glossary_model import (
     GLOSSARY_CARDS_DIR, GLOSSARY_CHANNELS, GLOSSARY_EVENT_TYPES, GLOSSARY_ORIGINS,
     GLOSSARY_PROPOSAL_ACTIONS, GLOSSARY_SCHEMA_VERSION, GLOSSARY_SCOPES, GLOSSARY_STATE_DIR,
-    GLOSSARY_STATUSES, UUIDV4_LOWER_RE, glossary_digest, need, parse_strict_utc, validate_hex64,
+    GLOSSARY_STATUSES, glossary_digest, need, parse_strict_utc, validate_hex64,
+)
+from .primitives import (
+    parse_json_bytes as parse_json_bytes,
+    serialize_pretty_json as serialize_glossary_json,
+)
+from .repo_fs import (
+    IGNORED_NAMES as IGNORED_NAMES,
+    lstat_optional as lstat_opt,
+    read_bytes_fast as read_bytes_fast,
+    safe_inside_vault as safe_inside_vault,
+    scan_non_glossary_p5,
+    walk_flat_dir,
 )
 
-IGNORED_NAMES = frozenset({".DS_Store"})
 QUEUE_ENTRY_KEYS = frozenset({
     "proposalId", "action", "targetTermId", "term", "aliases", "definition",
     "outputForm", "question", "sources", "scope", "scopeId", "requestId", "proposedAt",
@@ -50,22 +58,6 @@ def default_glossary_control() -> dict[str, Any]:
         "schema_version": GLOSSARY_SCHEMA_VERSION, "enabled": True, "proposals": True, "generation": "",
         "members": {}, "proposalsQueue": [], "receipts": {}, "gone": {}, "seal": "",
     }
-
-
-def serialize_glossary_json(data: Mapping[str, Any]) -> bytes:
-    """Serialize glossary state/control JSON deterministically."""
-    return (json.dumps(dict(data), ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-
-
-def parse_json_bytes(raw: bytes) -> dict[str, Any]:
-    """Parse strict UTF-8 JSON object bytes without BOM, NUL, NaN, or duplicate keys."""
-    need(not raw.startswith(b"\xef\xbb\xbf") and b"\x00" not in raw)
-    try:
-        parsed = parse_json_strict(raw.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise ValueError("damaged") from exc
-    need(isinstance(parsed, dict))
-    return dict(parsed)
 
 
 def validate_queue_entry(entry: Any) -> None:
@@ -157,52 +149,11 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
     need(("brokenScope" not in item or type(item["brokenScope"]) is bool) and ("snapshot" not in item or isinstance(item["snapshot"], dict)))
 
 
-def lstat_opt(path: Path) -> os.stat_result | None:
-    """Return lstat result or None if path does not exist."""
-    try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-
-
-def safe_inside_vault(root: Path, relative: str) -> Path:
-    """Resolve relative path inside vault rejecting any symlink component."""
-    cur = root
-    for part in Path(relative).parts:
-        cur = cur / part
-        need((info := lstat_opt(cur)) is None or not stat.S_ISLNK(info.st_mode))
-    return storage.inside_vault(root, relative)
-
-
-def read_bytes_fast(path: Path, versions: storage.PreviousVersions) -> bytes:
-    """Read raw file bytes directly or from pending transaction versions."""
-    if versions:
-        return storage.read_version(path, versions)
-    with open(path, "rb") as stream:
-        return stream.read()
-
-
 def walk_glossary_dir(
     folder: Path, versions: storage.PreviousVersions, *, suffix: str, allow_control: bool = False,
 ) -> list[Path]:
     """List valid UUIDv4 (and optional control.json) regular non-hardlinked files in a glossary dir."""
-    disk_files: list[Path] = []
-    if (info := lstat_opt(folder)) is not None:
-        need(not stat.S_ISLNK(info.st_mode) and stat.S_ISDIR(info.st_mode))
-        seen: set[str] = set()
-        with os.scandir(folder) as stream:
-            for entry in stream:
-                need(not entry.is_symlink() and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_nlink == 1)
-                name = entry.name
-                folded = name if (name.isascii() and name.islower()) else unicodedata.normalize("NFC", name).casefold()
-                need(folded not in seen)
-                seen.add(folded)
-                if name in IGNORED_NAMES:
-                    continue
-                need(not name.startswith(".") and name.endswith(suffix))
-                need((allow_control and name == "control.json") or UUIDV4_LOWER_RE.fullmatch(name[: -len(suffix)]) is not None)
-                disk_files.append(folder / name)
-    return disk_files if not versions else list(storage.visible_paths(disk_files, versions, (folder,)))
+    return walk_flat_dir(folder, versions, expected_suffix=suffix, require_uuid_stem=True, allow_control=allow_control)
 
 
 def has_glossary_presence(root: Path, versions: storage.PreviousVersions) -> bool:
@@ -214,14 +165,8 @@ def has_glossary_presence(root: Path, versions: storage.PreviousVersions) -> boo
 
 def count_legacy_p5_files(root: Path) -> int:
     """Count legacy P5 files without mutating disk or reading unrelated vault directories."""
-    count = 0
-    for rel, skip in (("Settings/Preferences", None), ("Settings/Workflows", "Context")):
-        if lstat_opt(folder := root / rel) is not None and folder.is_dir() and not folder.is_symlink():
-            try:
-                with os.scandir(folder) as stream:
-                    count += sum(1 for e in stream if e.name not in IGNORED_NAMES and not e.name.startswith(".") and e.name != skip)
-            except OSError:
-                pass
+    p5_dirs = scan_non_glossary_p5(root)
+    count = len(p5_dirs["preferences"]) + len(p5_dirs["workflows"])
     if lstat_opt(gl_dir := root / GLOSSARY_CARDS_DIR) is not None and gl_dir.is_dir() and not gl_dir.is_symlink():
         try:
             with os.scandir(gl_dir) as stream:

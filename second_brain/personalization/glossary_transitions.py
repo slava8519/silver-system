@@ -1,26 +1,19 @@
 """Owner transitions, shared helpers, and forget-plan logic for Glossary v2."""
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any, Iterable, Mapping
 import uuid
 
 from ..core import storage
 from .glossary_model import (
+    CARD_FIELD_KEYS as CARD_FIELD_KEYS,
     GLOSSARY_CONTROL_PATH, GLOSSARY_OWNER_ACTIONS, GLOSSARY_RECONCILE_MODES,
-    GLOSSARY_SCHEMA_VERSION, GLOSSARY_STATUSES, MAX_ALIASES, MAX_OPEN_PROPOSALS, MAX_SOURCES, RETENTION_DAYS,
-    glossary_digest, norm_term, parse_glossary_card, parse_strict_utc, pick_alias_key, scope_fingerprint,
+    GLOSSARY_SCHEMA_VERSION, GLOSSARY_STATUSES, MAX_ALIASES, MAX_OPEN_PROPOSALS, MAX_SOURCES,
+    glossary_digest, norm_term, parse_glossary_card, pick_alias_key, scope_fingerprint,
     validate_aliases, validate_scope, validate_sources, validate_term_fields, validate_uuidv4,
 )
 from .glossary_repo import GlossaryBook, ScopeResolver, card_path, state_path
-
-CARD_FIELD_KEYS: tuple[str, ...] = ("term", "aliases", "definition", "outputForm", "question", "sources", "scope", "scopeId")
-
-
-def need(ok: bool, err: str = "invalid_fields") -> None:
-    """Raise ValueError(err) when condition ok is False."""
-    if not ok:
-        raise ValueError(err)
+from .primitives import is_fresh_retention as is_fresh_retention, need as need
 
 
 def get_glossary_item(book: GlossaryBook, rec_id: str) -> dict[str, Any]:
@@ -28,12 +21,6 @@ def get_glossary_item(book: GlossaryBook, rec_id: str) -> dict[str, Any]:
     if (item := book.items.get(rec_id)) is None:
         raise ValueError("missing")
     return item
-
-
-def is_fresh_retention(now_str: str, at_str: str) -> bool:
-    """Return True iff timestamp is within the 30-day retention window relative to now_str."""
-    now_dt, at_dt = parse_strict_utc(now_str), parse_strict_utc(at_str)
-    return now_dt - timedelta(days=RETENTION_DAYS) < at_dt <= now_dt
 
 
 def prune_glossary_retention(book: GlossaryBook) -> None:

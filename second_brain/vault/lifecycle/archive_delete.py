@@ -47,16 +47,16 @@ def prepare_removal(
     return changes, archived
 
 
-def archive_record(
+def _archive_or_delete_record(
     root: Path,
     record_id: str,
     revision: str,
     *,
+    mode: str,
     force: bool = False,
     dry_run: bool = False,
     channel: str = "cli",
 ) -> dict[str, Any]:
-    """Safely archive a managed card in Directions/, Notes/, Projects/, or Tasks/ to Archive/."""
     root = vault_root(root)
     record_id = validate_single_line(record_id, "ID записи")
     revision = validate_revision(revision)
@@ -65,6 +65,7 @@ def archive_record(
     if channel not in ("owner_web", "cli"):
         raise ValueError("invalid_fields")
 
+    is_archive = mode == "archive"
     lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
     with lock:
         old_path, old_bytes, record, _ = locate_managed_card(root, record_id)
@@ -72,42 +73,44 @@ def archive_record(
             raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
         if record["type"] in OKR_LIFECYCLE_KINDS:
             return handle_okr_archive_delete(
-                root, record_id, revision, mode="archive", force=force, dry_run=dry_run, channel=channel,
+                root, record_id, revision, mode=mode, force=force, dry_run=dry_run, channel=channel,
             )
         old_rel = old_path.relative_to(root).as_posix()
         references = find_references(root, record_id)
         if references and not force and not dry_run:
+            verb, noun = ("архивировать", "архивирования") if is_archive else ("удалить", "удаления")
             raise storage.ConflictError(
-                f"Невозможно архивировать запись: найдены входящие ссылки ({len(references)}). "
-                "Используйте force=True для принудительного архивирования."
+                f"Невозможно {verb} запись: найдены входящие ссылки ({len(references)}). "
+                f"Используйте force=True для принудительного {noun}."
             )
-        target_path = archive_target(root, old_rel)
-        target_rel = target_path.relative_to(root).as_posix()
+        target_path = archive_target(root, old_rel) if is_archive else None
+        target_rel = target_path.relative_to(root).as_posix() if target_path is not None else None
         result: dict[str, Any] = {
-            "action": "archive",
+            "action": mode,
             "dryRun": dry_run,
             "id": record_id,
-            "from": old_rel,
-            "to": target_rel,
+            **({"from": old_rel, "to": target_rel} if is_archive else {"path": old_rel}),
             "references": references,
         }
         if dry_run:
-            result["affectedLinks"] = preview_links(root, old_rel, target_rel)
+            if is_archive and target_rel is not None:
+                result["affectedLinks"] = preview_links(root, old_rel, target_rel)
             result["blocked"] = bool(references and not force)
             return result
-        updated_bytes, _ = rewrite_links_in_text(
-            old_bytes,
-            root,
-            old_path.parent,
-            target_path.parent,
-            old_target_rel=old_rel,
-            old_target_path=old_path,
-            new_target_path=target_path,
-            rewrite_all_relative=True,
-        )
-        changes, archived_state = prepare_removal(
-            root, old_path, old_bytes, record, destination=(target_path, updated_bytes),
-        )
+        destination: tuple[Path, bytes] | None = None
+        if is_archive and target_path is not None:
+            updated_bytes, _ = rewrite_links_in_text(
+                old_bytes,
+                root,
+                old_path.parent,
+                target_path.parent,
+                old_target_rel=old_rel,
+                old_target_path=old_path,
+                new_target_path=target_path,
+                rewrite_all_relative=True,
+            )
+            destination = (target_path, updated_bytes)
+        changes, archived_state = prepare_removal(root, old_path, old_bytes, record, destination=destination)
         changes.extend(
             personalization_api.prepare_scope_break_changes(
                 root,
@@ -129,6 +132,21 @@ def archive_record(
         return result
 
 
+def archive_record(
+    root: Path,
+    record_id: str,
+    revision: str,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+    channel: str = "cli",
+) -> dict[str, Any]:
+    """Safely archive a managed card in Directions/, Notes/, Projects/, or Tasks/ to Archive/."""
+    return _archive_or_delete_record(
+        root, record_id, revision, mode="archive", force=force, dry_run=dry_run, channel=channel,
+    )
+
+
 def delete_record(
     root: Path,
     record_id: str,
@@ -139,55 +157,6 @@ def delete_record(
     channel: str = "cli",
 ) -> dict[str, Any]:
     """Safely delete a managed card in Directions/, Notes/, Projects/, or Tasks/."""
-    root = vault_root(root)
-    record_id = validate_single_line(record_id, "ID записи")
-    revision = validate_revision(revision)
-    validate_bool(force, "force")
-    validate_bool(dry_run, "dry_run")
-    if channel not in ("owner_web", "cli"):
-        raise ValueError("invalid_fields")
-
-    lock = storage.vault_lock(root, write=False) if dry_run else storage.write_lock(root)
-    with lock:
-        old_path, old_bytes, record, _ = locate_managed_card(root, record_id)
-        if record["revision"] != revision:
-            raise storage.ConflictError(f"Файл изменился. Перечитайте запись: {old_path}")
-        if record["type"] in OKR_LIFECYCLE_KINDS:
-            return handle_okr_archive_delete(
-                root, record_id, revision, mode="delete", force=force, dry_run=dry_run, channel=channel,
-            )
-        old_rel = old_path.relative_to(root).as_posix()
-        references = find_references(root, record_id)
-        if references and not force and not dry_run:
-            raise storage.ConflictError(
-                f"Невозможно удалить запись: найдены входящие ссылки ({len(references)}). "
-                "Используйте force=True для принудительного удаления."
-            )
-        result: dict[str, Any] = {
-            "action": "delete",
-            "dryRun": dry_run,
-            "id": record_id,
-            "path": old_rel,
-            "references": references,
-        }
-        if dry_run:
-            result["blocked"] = bool(references and not force)
-            return result
-        changes, _ = prepare_removal(root, old_path, old_bytes, record)
-        changes.extend(
-            personalization_api.prepare_scope_break_changes(
-                root,
-                {record_id},
-                scope_resolver=lambda target: resolve_target_chain(root, target, use_lock=False),
-                channel=channel,
-            ),
-        )
-        changes.extend(
-            personalization_api.prepare_glossary_scope_break_changes(
-                root,
-                {record_id},
-                channel=channel,
-            ),
-        )
-        storage.publish_transaction(root, changes)
-        return result
+    return _archive_or_delete_record(
+        root, record_id, revision, mode="delete", force=force, dry_run=dry_run, channel=channel,
+    )

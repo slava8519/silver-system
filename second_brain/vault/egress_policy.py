@@ -1,15 +1,13 @@
 """Fail-closed egress policy evaluation, pre-send re-verification, and minimal audit (Stage 1A.5)."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any, Mapping, Sequence
-import unicodedata
 
-from ..core import schedule_store, storage
+from ..core import evidence, primitives, schedule_store, storage
 from ..inbox import api as inbox_api
 from ..personalization import api as personalization_api
 from . import ops_visibility
@@ -23,18 +21,8 @@ _PRIVATE_COMMENT_RE = re.compile(
     r"[^>]*(?:\"|')visibility(?:\"|')\s*:\s*(?:\"|')(?:personal|private|local_only)(?:\"|'))\b",
     re.IGNORECASE,
 )
-_PRIVATE_REF_RE = re.compile(
-    r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/(?:preferences|glossary|workflows)/|settings/state/(?:people|owner|preferences)/"
-)
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_ORIGINAL_PATH_RE = re.compile(r"^Sources/Originals/([0-9a-f]{64})\.(?:md|txt)$")
 _FRONTMATTER_BOOL_TRUE = frozenset({"true", "yes", "1"})
 _RESTRICTED_VALUES = frozenset({"local_only", "local-only", "private", "personal", "confidential", "deny", "false", "none"})
-_DEFAULT_TAGGED_PREFIXES = ("Directions/", "Projects/")
-
-
-def _norm_rel(rel_path: str) -> str:
-    return unicodedata.normalize("NFC", rel_path.replace("\\", "/")).lstrip("./")
 
 
 def _extract_frontmatter_scalars(raw: bytes) -> dict[str, str]:
@@ -84,7 +72,7 @@ def _has_private_frontmatter(scalars: Mapping[str, str]) -> str | None:
 def _matches_tagged_source(rel_path: str, scalars: Mapping[str, str], tagged_sources: Sequence[str]) -> bool:
     if not tagged_sources:
         return False
-    norm = _norm_rel(rel_path)
+    norm = ops_visibility.norm_rel(rel_path)
     direction_val = scalars.get("direction", "").strip()
     raw_tags = scalars.get("tags", "")
     tag_set: set[str] = set()
@@ -99,7 +87,7 @@ def _matches_tagged_source(rel_path: str, scalars: Mapping[str, str], tagged_sou
         tag_set = {t.strip().lstrip("#").casefold() for t in raw_tags.split(",") if t.strip()}
 
     for entry in tagged_sources:
-        clean = _norm_rel(entry)
+        clean = ops_visibility.norm_rel(entry)
         if clean.startswith("direction:"):
             target_dir = clean[len("direction:"):].strip()
             if direction_val and direction_val == target_dir:
@@ -127,7 +115,7 @@ def _inspect_source_entry(
     raw_path = source if isinstance(source, str) else (source.get("relPath") or source.get("path") or "")
     if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
         return False, "unknown_visibility", {"path": "[invalid]", "reason": "unknown_visibility"}
-    rel = _norm_rel(raw_path.strip())
+    rel = ops_visibility.norm_rel(raw_path.strip())
     if ops_visibility.is_private_path(rel):
         return False, "private_path", {"path": "[redacted_private]", "reason": "private_path"}
 
@@ -159,8 +147,7 @@ def _inspect_source_entry(
         if ops_visibility.is_source_private(root, source, cache=cache):
             return False, "private_citation", {"path": rel, "reason": "private_citation"}
 
-    orig_match = _ORIGINAL_PATH_RE.fullmatch(rel)
-    digest = orig_match.group(1) if orig_match else hashlib.sha256(raw_bytes).hexdigest()
+    digest = evidence.match_original_digest(rel) or primitives.sha256_bytes(raw_bytes)
     try:
         if inbox_api.private_source_lines(root, digest, cache=cache):
             return False, "mixed_private_content", {"path": rel, "reason": "mixed_private_content"}
@@ -181,7 +168,7 @@ def _inspect_source_entry(
     fm_reason = _has_private_frontmatter(scalars)
     if fm_reason is not None:
         return False, fm_reason, {"path": rel, "reason": fm_reason}
-    if _LOCAL_ONLY_TAG_RE.search(text) or _PRIVATE_COMMENT_RE.search(text) or _PRIVATE_REF_RE.search(text):
+    if _LOCAL_ONLY_TAG_RE.search(text) or _PRIVATE_COMMENT_RE.search(text) or ops_visibility.PRIVATE_LINK_RE.search(text):
         return False, "mixed_private_content", {"path": rel, "reason": "mixed_private_content"}
 
     vis_policy = ops_visibility.VaultVisibilityPolicy(root)
@@ -386,10 +373,10 @@ def sanitize_inbox_context(
     del vault_root
     text = raw_bytes.decode("utf-8-sig")
     lines = [{"n": idx, "text": line} for idx, line in enumerate(text.splitlines(), 1) if line.strip()]
-    digest = hashlib.sha256(raw_bytes).hexdigest()
+    digest = primitives.sha256_bytes(raw_bytes)
     return {
         "personal": False,
-        "sourcePath": _norm_rel(source_rel),
+        "sourcePath": ops_visibility.norm_rel(source_rel),
         "sourceId": digest,
         "incompleteCoverage": bool(incomplete_coverage),
         "lineCount": len(lines),

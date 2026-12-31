@@ -3,12 +3,13 @@ import {button, el, link, node, notice} from "../shared/dom.js";
 import {icon} from "../shared/icons.js";
 import {obsidianOpenUrl} from "../shared/obsidian.js";
 import {glossaryView} from "../shared/api.js";
+import {renderPager} from "../shared/pager.js";
 import {
   buildScopeTitleMap, describeGlossaryError, emptyGlossaryMessage, formatAliasesPreview,
   formatGlossaryDateTime, formatScopeLabel, glossaryCardPath, glossaryOrigins, glossaryStatuses,
   glossaryTabLabels, parseScopeCode, scopeCode,
 } from "./glossary-labels.js";
-import {buildScopeSelect, openGlossaryEditor, openGlossaryLookupModal} from "./glossary-editor.js";
+import {buildScopeSelect, buildToggleSwitch, openGlossaryEditor, openGlossaryLookupModal} from "./glossary-editor.js";
 
 function initGlossaryFilter(params) {
   const get = k => (typeof params?.get === "function" ? params.get(k) : params?.[k]) || "";
@@ -27,17 +28,12 @@ function initGlossaryFilter(params) {
   };
 }
 
-function buildToggleSwitch(ctx, key, title, checked, disabled = false) {
+function glossaryModeSwitch(ctx, key, title, checked, disabled = false) {
   const next = {enabled: Boolean(ctx.enabled), proposals: Boolean(ctx.proposals), [key]: !ctx[key]};
-  const toggle = button("", "pref-switch", () => openGlossaryEditor(ctx, "configure", next));
-  toggle.dataset.glMode = key;
-  toggle.setAttribute("role", "switch");
-  toggle.setAttribute("aria-label", title);
-  toggle.setAttribute("aria-checked", String(Boolean(checked)));
-  toggle.disabled = disabled;
-  const label = disabled && checked ? uiText("На паузе") : checked ? uiText("Вкл") : uiText("Выкл");
-  toggle.append(node("span", "", label), el("i", {"aria-hidden": "true"}));
-  return toggle;
+  return buildToggleSwitch({
+    title, checked, disabled, dataset: {glMode: key},
+    onClick: () => openGlossaryEditor(ctx, "configure", next),
+  });
 }
 
 function renderAliasesCell(aliases) {
@@ -208,10 +204,21 @@ export function renderGlossaryInboxSection(container, glCtx, glData, glErr, {
   for (const item of glItems) container.append(renderGlossaryProposalCard(glCtx, item));
   const total = glData?.total ?? glItems.length;
   if (offset > 0 || glData?.nextOffset != null || total > limit) {
-    const pager = el("div", {className: "pager", dataset: {glInboxPager: "1"}},
-      node("span", "pager-range", `${uiText("Всего записей: ")}${total}`));
-    if (offset > 0) pager.append(button(uiText("Назад"), "pager-action", () => onPage?.(Math.max(0, offset - limit))));
-    if (glData?.nextOffset != null) pager.append(button(uiText("Дальше"), "pager-action", () => onPage?.(glData.nextOffset)));
+    const pager = renderPager({
+      offset,
+      limit,
+      total,
+      shown: glItems.length,
+      hasPrev: offset > 0,
+      hasNext: glData?.nextOffset != null,
+      alwaysRender: true,
+      rangeText: `${uiText("Всего записей: ")}${total}`,
+      onPrev: () => onPage?.(Math.max(0, offset - limit)),
+      onNext: () => onPage?.(glData.nextOffset),
+      nodeFn: node,
+      buttonFn: button,
+    });
+    pager.dataset.glInboxPager = "1";
     container.append(pager);
   }
 }
@@ -246,9 +253,9 @@ function renderGlossaryView(ui, ctxRef, data, action, result) {
 
   switchesBar.replaceChildren(
     el("div", {className: "gl-switch-item"}, node("span", "", uiText("Использовать словарь")),
-      buildToggleSwitch(ctxRef, "enabled", uiText("Использовать словарь"), data.enabled)),
+      glossaryModeSwitch(ctxRef, "enabled", uiText("Использовать словарь"), data.enabled)),
     el("div", {className: "gl-switch-item"}, node("span", "", uiText("Предложения из чата")),
-      buildToggleSwitch(ctxRef, "proposals", uiText("Предложения из чата"), data.proposals, !data.enabled)),
+      glossaryModeSwitch(ctxRef, "proposals", uiText("Предложения из чата"), data.proposals, !data.enabled)),
   );
 
   if (scopeSel.options.length <= 2 && (ctxRef.directions.length || ctxRef.projects.length)) {
@@ -288,19 +295,27 @@ function renderGlossaryView(ui, ctxRef, data, action, result) {
     tableWrap.append(table);
   }
 
-  pagerWrap.replaceChildren(node("span", "pager-range", `${uiText("Всего записей: ")}${data.total ?? items.length}`));
-  if (filter.offset > 0) {
-    pagerWrap.append(button(uiText("Назад"), "pager-action", () => {
+  const nextPager = renderPager({
+    offset: filter.offset,
+    limit: filter.limit,
+    total: data.total ?? items.length,
+    shown: items.length,
+    hasPrev: filter.offset > 0,
+    hasNext: data.nextOffset != null,
+    alwaysRender: true,
+    rangeText: `${uiText("Всего записей: ")}${data.total ?? items.length}`,
+    onPrev: () => {
       filter.offset = Math.max(0, filter.offset - filter.limit);
       refresh();
-    }));
-  }
-  if (data.nextOffset != null) {
-    pagerWrap.append(button(uiText("Дальше"), "pager-action", () => {
+    },
+    onNext: () => {
       filter.offset = data.nextOffset;
       refresh();
-    }));
-  }
+    },
+    nodeFn: node,
+    buttonFn: button,
+  });
+  pagerWrap.replaceChildren(...nextPager.childNodes);
 }
 
 export async function mountGlossaryPanel(host, {

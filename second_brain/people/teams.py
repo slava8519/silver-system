@@ -49,6 +49,9 @@ from .team_links import validate_page as validate_page
 from .team_links import validate_summary as validate_summary
 
 
+TEAM_EDIT_FIELDS = ("parent", "leads", "group_kind", "summary", "status", "aliases", "external_id", "name")
+
+
 def _creation_hash(fields: Mapping[str, Any], *links: Any) -> str:
     payload = json.dumps([fields, *links], ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -243,8 +246,7 @@ class Teams(TeamDirectory):
 
     def update(self, identifier: str, revision: str, **changes: Any) -> dict[str, Any]:
         """Update team org fields (parent, leads, group_kind, summary, status, aliases, external_id, name)."""
-        allowed = {"parent", "leads", "group_kind", "summary", "status", "aliases", "external_id", "name"}
-        unknown = set(changes) - allowed
+        unknown = set(changes) - set(TEAM_EDIT_FIELDS)
         if unknown:
             raise ValueError(f"Неподдерживаемые поля подразделения: {', '.join(sorted(unknown))}.")
         if not changes:

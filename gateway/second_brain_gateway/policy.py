@@ -6,6 +6,8 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, model_validator
 
+from second_brain.gateway import api
+
 from .builder import LogQLBuilder, PolicyError, template_matches_builder
 from .external import check_route
 from .policy_v2 import (
@@ -20,14 +22,13 @@ from .policy_v2 import (
     Lines,
     Query,
     RedactTextConfig,
+    RuleBase,
     RuleV2,
     Scalar,
     Strict,
     Tool,
     Units,
     Window,
-    build_input_schema,
-    check_rule_args,
     check_rule_fields,
     compact,
     digest,
@@ -49,6 +50,7 @@ __all__ = [
     "Query",
     "RedactTextConfig",
     "Rule",
+    "RuleBase",
     "RuleV2",
     "Scalar",
     "Source",
@@ -62,40 +64,13 @@ __all__ = [
 ]
 
 
-class Rule(Strict):
-    target: Tool | None = None
-    description: str = Field(min_length=1, max_length=512)
-    cost: Units
-    timeout: int = Field(default=15, ge=1, le=120)
-    cacheSeconds: int = Field(default=0, ge=0, le=300)
-    maxBytes: int = Field(default=131072, ge=128, le=2097152)
-    values: dict[FieldName, Annotated[list[Scalar], Field(min_length=1, max_length=100)]] = {}
-    tokens: dict[FieldName, Kind] = {}
-    integers: list[Bound] = []
-    optional: list[FieldName] = []
-    window: Window | None = None
-    rows: Bound | None = None
-    lines: Lines | None = None
-    query: Query | None = None
-    redact: list[FieldName] = []
-    noArguments: bool = False
+class Rule(RuleBase):
+    timeout: int = Field(default=15, ge=1, le=api.MAX_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
         check_rule_fields(self)
         return self
-
-    def input_schema(self) -> dict[str, Any]:
-        return build_input_schema(self)
-
-    def upstream_schema(self) -> dict[str, Any]:
-        return self.input_schema()
-
-    def check(self, args: dict[str, Any]) -> None:
-        check_rule_args(self, args)
-
-    def compile_args(self, args: dict[str, Any]) -> dict[str, Any]:
-        return dict(args)
 
 
 class Source(Strict):
@@ -162,7 +137,7 @@ def _validate_shared_v2_targets(rules_by_target: dict[str, list[RuleV2]]) -> Non
                 raise ValueError("template")
 
 
-EnvId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
+EnvId = Annotated[str, Field(pattern=api.ENV_ID_RE.pattern)]
 
 
 class Profile(Strict):
@@ -189,7 +164,7 @@ class Profile(Strict):
                 all_fields = set(rule.input_schema()["properties"]) | set(rule.upstream_schema()["properties"])
                 check_route(source, rule.target or tool, all_fields)
                 name = source + "__" + tool
-                if (len(name) > 64 or rule.cost > self.groups[spec.group].unitsPerMinute
+                if (len(name) > api.MAX_QUALIFIED_TOOL_NAME_LEN or rule.cost > self.groups[spec.group].unitsPerMinute
                         or (self.sessionUnits is not None and rule.cost > self.sessionUnits)):
                     raise ValueError("tool")
                 names.add(name)
@@ -206,7 +181,7 @@ class Profile(Strict):
         if not set(self.environmentSessionUnits) <= set(self.environments):
             raise ValueError("scope")
         for env, units in self.environmentSessionUnits.items():
-            if type(units) is not int or not (1 <= units <= 10**9):
+            if type(units) is not int or not (1 <= units <= api.MAX_UNITS):
                 raise ValueError("policy")
             if self.sessionUnits is not None and units > self.sessionUnits:
                 raise ValueError("policy")

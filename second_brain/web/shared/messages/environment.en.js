@@ -1,4 +1,7 @@
+import {environmentEditorMessages} from "./environment-editor.en.js";
+
 export const environmentMessages = {
+  ...environmentEditorMessages,
   "Подготовить вопрос": "Prepare a question",
   "Выберите как минимум две заметки. В запрос попадут только их ID, путь к хранилищу и ваш вопрос.": "Select at least two notes. Only their IDs, the vault path and your question will be included in the prompt.",
   "Название или другое имя": "Title or alias",

@@ -3,10 +3,11 @@ import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
 import {node, link, notice, recordURL} from "../shared/dom.js";
 import {renderSourceLines, sourceTextLines} from "../shared/source-lines.js";
-import {recordDocument, recordSection} from "../shared/record-document.js";
+import {recordDocument, recordFields as fields, recordSection, typeNames} from "../shared/record-document.js";
+import {isOwnerSession} from "../shared/api.js";
 import {mountTargetContextSkills} from "../personalization/context-card.js";
 
-const fields = {status: uiText("Статус"), projectStart: uiText("Согласованное начало"), due: uiText("Срок"), nextStep: uiText("Следующий шаг")};
+export {typeNames};
 
 export function recordActions(record, edit) {
   const {id, root, path, type} = record;
@@ -99,7 +100,7 @@ export function showRecordText(main, record, params, panel, meta) {
 
 export async function mountRecordContextSkills(main, ctx, record, version, directionTitle = "") {
   if (!record || (record.type !== "project" && record.type !== "direction")) return;
-  if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("data-owner") === "0") return;
+  if (!isOwnerSession()) return;
   if (ctx.getPageVersion && version !== ctx.getPageVersion()) return;
   await mountTargetContextSkills(main, {
     api: ctx.api,

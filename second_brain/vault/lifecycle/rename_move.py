@@ -39,7 +39,7 @@ def _safe_id_suffix(record_id: str) -> str:
     return storage.safe_filename(record_id)
 
 
-def _rename_target(old_path: Path, new_title: str, record_id: str) -> Path:
+def rename_target(old_path: Path, new_title: str, record_id: str) -> Path:
     stem = storage.safe_filename(new_title)
     candidate = old_path.parent / f"{stem}.md"
     if candidate == old_path:
@@ -109,7 +109,7 @@ def _rewrite_compact_entry_state(
     new_rel: str,
     old_path: Path,
     new_path: Path,
-    rewritten_cards_by_id: dict[str, tuple[Path, bytes]],
+    rewritten_cards_by_id: Mapping[str, tuple[Path, bytes]],
 ) -> bool:
     s_changed = False
     for entry_map_key, legacy_marker in (("entries", b"<!-- brain-entry:"), ("ganttEntries", b"<!-- brain-gantt:")):
@@ -162,24 +162,32 @@ def _rewrite_compact_entry_state(
     return s_changed
 
 
-def _rewrite_single_state_doc(
+def rewrite_single_state_doc(
     s_data: dict[str, Any],
     root: Path,
     old_rel: str,
     new_rel: str,
     old_path: Path,
     new_path: Path,
-    rewritten_cards_by_id: dict[str, tuple[Path, bytes]],
+    rewritten_cards_by_id: Mapping[str, tuple[Path, bytes]],
 ) -> bool:
     s_changed = rewrite_plan_paths(s_data, old_rel, new_rel)
     for single_domain in ("readiness", "measurements", "criteriaEvents"):
         rows = s_data.get(single_domain)
         if isinstance(rows, list):
             for row in rows:
-                src = row.get("source") if isinstance(row, dict) else None
+                if not isinstance(row, dict):
+                    continue
+                src = row.get("source")
                 if isinstance(src, dict) and src.get("path") == old_rel:
                     src["path"] = new_rel
                     s_changed = True
+                srcs = row.get("sources")
+                if isinstance(srcs, list):
+                    for item in srcs:
+                        if isinstance(item, dict) and item.get("path") == old_rel:
+                            item["path"] = new_rel
+                            s_changed = True
     for list_domain, keys in (("ganttHistory", ("sources", "beforeSources")), ("scheduleHistory", ("sources",)), ("dueHistory", ("sources",))):
         entries = s_data.get(list_domain)
         if isinstance(entries, list):
@@ -254,7 +262,7 @@ def _collect_state_path_rewrites(
             s_data: dict[str, Any] = dict(state_store.parse_state(root, s_path, s_before, expected_kind=s_kind))
         except (OSError, storage.ConflictError):
             continue
-        if _rewrite_single_state_doc(s_data, root, old_rel, new_rel, old_path, new_path, rewritten_cards_by_id):
+        if rewrite_single_state_doc(s_data, root, old_rel, new_rel, old_path, new_path, rewritten_cards_by_id):
             s_after = state_store.serialize(s_kind, str(s_data["id"]), s_data)
             pending_updates.append((s_path, s_before, s_after))
             updated_paths.append(s_path.relative_to(root).as_posix())
@@ -325,7 +333,7 @@ def _execute_rename(
         _check_open_for_rename(root, record)
         target_title = new_title if new_title is not None else record["title"]
         old_rel = old_path.relative_to(root).as_posix()
-        new_path = _rename_target(old_path, target_title, record_id)
+        new_path = rename_target(old_path, target_title, record_id)
         new_rel = new_path.relative_to(root).as_posix()
 
         metadata = {"title": target_title} if target_title != record["title"] else {}

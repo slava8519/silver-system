@@ -16,7 +16,7 @@
 .gantt-work-count.has-warning { background: var(--warn-bg); color: var(--warn); }
 .gantt-work-count.has-warning::after { content: " !"; font-weight: 700; }
 .gantt-toolbar-main select.gantt-create-select {
-  width: 110px;
+  width: 114px;
   background: var(--forest);
   border-color: var(--forest);
   color: var(--on-accent);

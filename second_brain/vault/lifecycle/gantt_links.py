@@ -45,7 +45,7 @@ def rewrite_plan_paths(state: Row, old_path: str, new_path: str) -> bool:
     return changed
 
 
-def _frozen_reference(value: object, identifier: str) -> bool:
+def has_frozen_reference(value: object, identifier: str) -> bool:
     """Scan only structured identities, never user text, dates, or numeric target values."""
     pending = [value]
     while pending:
@@ -76,9 +76,9 @@ def plan_reference_reasons(state: Row, identifier: str) -> Iterator[str]:
     report = _report(state)
     if any(row.get("resultId") == identifier for row in _rows(report.get("changes"))):
         yield "state ganttReports"
-    if _frozen_reference(report.get("fragments"), identifier) or _frozen_reference(state.get("resultTransfers"), identifier):
+    if has_frozen_reference(report.get("fragments"), identifier) or has_frozen_reference(state.get("resultTransfers"), identifier):
         yield "state ganttReports"
-    if _frozen_reference(report.get("snapshots"), identifier):
+    if has_frozen_reference(report.get("snapshots"), identifier):
         yield "report evidence"
-    if _frozen_reference(state.get("closedSnapshot"), identifier):
+    if has_frozen_reference(state.get("closedSnapshot"), identifier):
         yield "closed plan snapshot"

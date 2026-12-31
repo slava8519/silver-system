@@ -1,13 +1,19 @@
 """Create a synthetic practice vault for the same Gantt in the browser and Obsidian."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
 import sys
-import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __package__:
+    from ._scaffold import atomic_vault, ensure_repo_on_path, markdown_link, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, ensure_repo_on_path, markdown_link, run_vault_cli
+
+ensure_repo_on_path()
 from examples.planning_vault import generate as generate_plans
-from second_brain.core import state_store, storage
+from second_brain.core import api as core, state_store
 from second_brain.inbox.api import Batch, Capture
 from second_brain.planning.api import Gantt, Planning
 
@@ -31,8 +37,8 @@ def seed_schedule_practice(root):
          "23 ноября. Для сравнения освободилось более раннее окно. Новый прогноз — 26 ноября 2026 года."),
     ):
         task = tasks[task_title]
-        note = storage.create(root, "note", note_title, first + "\n\n" + update, direction=task["direction"],
-                              request_id="gantt-practice/" + note_title)
+        note = core.create(root, "note", note_title, first + "\n\n" + update, direction=task["direction"],
+                           request_id="gantt-practice/" + note_title)
         if task.get("forecast") or any(c["field"] == "forecast" for c in schedule.history(task["id"])):
             continue
         number = next(n for n, line in enumerate(note.read_text(encoding="utf-8").splitlines(), 1) if line == first)
@@ -41,9 +47,9 @@ def seed_schedule_practice(root):
         schedule.apply(task["id"], "forecast", initial, preview["revision"], actor="ai", sources=evidence)
 
     backup = tasks["Подготовить резервную копию"]
-    storage.create(root, "note", "Акт резервного копирования",
-                   "20 ноября 2026 года подготовку резервной копии завершили. Копия сохранена, контрольная сумма сверена.",
-                   direction=backup["direction"], request_id="gantt-practice/backup")
+    core.create(root, "note", "Акт резервного копирования",
+                "20 ноября 2026 года подготовку резервной копии завершили. Копия сохранена, контрольная сумма сверена.",
+                direction=backup["direction"], request_id="gantt-practice/backup")
 
 
 def seed_milestone_practice(root):
@@ -73,8 +79,8 @@ def seed_milestone_practice(root):
         dependencies.link(identifier, task["id"])
         agreement = (f"В учебном плане согласована дата вехи {due}. "
                      "Первый прогноз вехи совпадает с прогнозом её единственной предшествующей работы.")
-        note = storage.create(root, "note", "Условие вехи — " + title, f"{criterion}\n\n{agreement}",
-                              direction=task["direction"], request_id=key)
+        note = core.create(root, "note", "Условие вехи — " + title, f"{criterion}\n\n{agreement}",
+                           direction=task["direction"], request_id=key)
         lines = note.read_text(encoding="utf-8").splitlines()
 
         def source(line):
@@ -97,7 +103,7 @@ def _populate(root):
     planning, gantt = Planning(root), Gantt(root)
     plans = {row["title"]: row["id"] for row in planning.plans()}
     tasks = {row["title"]: row for row in planning.tasks()}
-    records = {r["title"]: r for _, r in storage.iter_records(root)}
+    records = {r["title"]: r for _, r in core.iter_records(root)}
     launch, week = plans["Запуск Маяка"], plans["План недели"]
     mayak = records["Переезд базы заказов"]["id"]
     orbit = records["Запуск кабинета поддержки"]["id"]
@@ -128,7 +134,7 @@ def _populate(root):
     ]
     for title, start, direction, source_title, date, fact, summary in examples:
         task = tasks[title]
-        note = storage.create(root, "note", source_title, f"{date}. {fact}", direction=records[direction]["id"])
+        note = core.create(root, "note", source_title, f"{date}. {fact}", direction=records[direction]["id"])
         line = next(n for n, text in enumerate(note.read_text(encoding="utf-8").splitlines(), 1) if fact in text)
         refs = [{"path": note.relative_to(root).as_posix(), "line": line, "quote": f"{date}. {fact}"}]
         revision = task["revision"]
@@ -144,7 +150,7 @@ def _populate(root):
 
 
 def _project_updates(root):
-    path, project = next((path, record) for path, record in storage.iter_records(root)
+    path, project = next((path, record) for path, record in core.iter_records(root)
                          if record["type"] == "project" and "Маяк" in record["aliases"])
     batch = Batch(root)
     rule = next(rule for rule in batch.routing.rules() if rule["direction"] == project["direction"])
@@ -166,13 +172,13 @@ def _project_updates(root):
         line = next(row["n"] for row in source["lines"] if row["text"] == source_line)
         action = {"kind": "project_event", "project": project["id"], "direction": project["direction"],
                   "rule_revision": rule["revision"],
-                  "expected_revision": state_store.apply_revision(root, storage.read_record(path))["revision"],
+                  "expected_revision": state_store.apply_revision(root, core.read_record(path))["revision"],
                   "line": line, "quote": source_line, "date": date, "text": quote, "summary": summary}
         title_context = {"kind": "context", "line": 1, "quote": f"# {title}"}
         result = batch.apply({"path": saved["path"], "revision": source["revision"], "actions": [title_context, action]})
         if result["triage"] or len(result["applied"]) != 1 or result["applied"][0]["summaryStatus"] != "updated":
             raise ValueError(f"Проверьте разбор учебного протокола «{title}».")
-    project_link = storage.markdown_link("Переезд базы заказов", path, root)
+    project_link = markdown_link("Переезд базы заказов", path, root)
     with (root / "Home.md").open("a", encoding="utf-8") as home:
         home.write(f"\n## Что изменилось по Маяку\n\nВ проекте {project_link} откройте «Коротко» "
                    "и три события за 20–26 ноября 2026 года. Под каждым событием есть ссылка на учебный протокол. "
@@ -180,28 +186,24 @@ def _project_updates(root):
 
 
 def generate(destination, *, with_project_updates=False):
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-        root = generate_plans(Path(temp) / "vault")
+    with atomic_vault(
+        destination,
+        busy_message="Каталог учебного хранилища уже занят: {target}",
+    ) as (staged, target):
+        root = generate_plans(staged)
         _populate(root)
         if with_project_updates:
             _project_updates(root)
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--project-updates", action="store_true",
-                        help="разобрать три учебных протокола и показать события в Ганте Маяка")
-    args = parser.parse_args()
-    try:
-        print(generate(args.destination, with_project_updates=args.project_updates))
-    except (ValueError, OSError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination, with_project_updates=args.project_updates),
+        configure=lambda parser: parser.add_argument(
+            "--project-updates",
+            action="store_true",
+            help="разобрать три учебных протокола и показать события в Ганте Маяка",
+        ),
+    )

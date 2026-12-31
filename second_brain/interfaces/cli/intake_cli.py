@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from ...core import api as brief
+from .. import projections
 
 
 def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
@@ -151,31 +152,24 @@ def excerpt_page(
 
 
 def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
-    from ...inbox.api import apply_chunk, prepare_chunk
-    from ...vault.api import apply_inbox_draft_chunk, prepare_inbox_draft_chunk
-
     draft_id = getattr(args, "draft_id", None)
     generation = getattr(args, "generation", None)
     if (draft_id is None) != (generation is None):
         raise ValueError("Для черновика необходимо передать одновременно --draft-id и --generation.")
 
     if args.command == "inbox-prepare-chunk":
-        if draft_id is not None and generation is not None:
-            try:
-                return prepare_inbox_draft_chunk(
-                    root, draft_id=draft_id, generation=int(generation), path=args.path,
-                    start_line=args.start_line, window_size=args.window_size, overlap=args.overlap,
-                    direction=args.direction, include_krs=not args.no_krs,
-                    include_catalog=args.include_catalog, max_chars=args.max_chars,
-                )
-            except (OSError, ValueError):
-                raise
-            except Exception as exc:
-                raise OSError(str(exc)) from exc
-        return prepare_chunk(
-            root, path=args.path, start_line=args.start_line, window_size=args.window_size,
-            overlap=args.overlap, direction=args.direction, include_krs=not args.no_krs,
-            include_catalog=args.include_catalog, max_chars=args.max_chars,
+        return projections.dispatch_inbox_chunk_prepare(
+            root,
+            path=args.path,
+            start_line=args.start_line,
+            window_size=args.window_size,
+            overlap=args.overlap,
+            direction=args.direction,
+            include_krs=not args.no_krs,
+            include_catalog=args.include_catalog,
+            max_chars=args.max_chars,
+            draft_id=draft_id,
+            generation=int(generation) if generation is not None else None,
         )
     request = json.load(sys.stdin)
     if not isinstance(request, dict) or request.keys() - {"chunk_id", "actions", "default_context", "suggestions"}:
@@ -189,18 +183,15 @@ def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
         values = request.get(field)
         if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
             raise ValueError(f"{field} должен быть массивом объектов.")
-    if draft_id is not None and generation is not None:
-        try:
-            return apply_inbox_draft_chunk(
-                root, draft_id=draft_id, generation=int(generation), chunk_id=key, actions=request["actions"],
-                default_context=request.get("default_context", False), suggestions=request.get("suggestions"),
-            )
-        except (OSError, ValueError):
-            raise
-        except Exception as exc:
-            raise OSError(str(exc)) from exc
-    return apply_chunk(root, chunk_id=key, actions=request["actions"],
-                       default_context=request.get("default_context", False), suggestions=request.get("suggestions"))
+    return projections.dispatch_inbox_chunk_apply(
+        root,
+        chunk_id=key,
+        actions=request["actions"],
+        default_context=request.get("default_context", False),
+        suggestions=request.get("suggestions"),
+        draft_id=draft_id,
+        generation=int(generation) if generation is not None else None,
+    )
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
@@ -312,15 +303,13 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     person_id = args.id or getattr(args, "id_flag", None)
     if not person_id:
         raise ValueError("Укажите ID человека (позиционно или через --id).")
-    card = People(root).detail(person_id, personal=args.personal)
-    selected_facts = (f for f in card["facts"] if not args.direction or f["direction"] == args.direction)
-    page = brief.page(selected_facts, args.limit, args.offset)
-    card["sharedSummary"] = People.shared_summary(page["items"])
-    displayed = []
-    for fact in page["items"]:
-        item = dict(fact)
-        if not args.history:
-            item.pop("history", None)
-        brief.clip_fields(item, ("text", "quote"))
-        displayed.append(item)
-    return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"]}
+    return projections.project_person_show(
+        root,
+        person_id,
+        direction=args.direction,
+        personal=args.personal,
+        include_history=args.history,
+        limit=args.limit,
+        offset=args.offset,
+        include_mcp_meta=False,
+    )

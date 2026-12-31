@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 from ..work.api import (
+    CYCLE_HEADING,
     CYCLE_SEAL as CYCLE_SEAL,
     SNAPSHOT_DATES,
     SNAPSHOT_DIVIDER,
@@ -23,10 +24,10 @@ from ..work.api import (
 )
 
 from datetime import datetime, timezone
-import hashlib
 import re
 
 from ..core import state_store, storage
+from ..core.api import build_camel_tx_entry, build_file_guards
 from ..core.types import PLAN_SCALARS
 from .cycle_facts import freeze_event_links
 from .gantt_groups import GanttGroups
@@ -157,7 +158,7 @@ class Cycles:
         if preview["okr"]["objectives"]:
             meta["path"] = path.relative_to(self.planning.root).as_posix()
         newline = storage.header_newline(header)
-        lines = ["", "## Итог цикла", "", "План — " + storage.markdown_label(plan["title"]), "",
+        lines = ["", CYCLE_HEADING, "", "План — " + storage.markdown_label(plan["title"]), "",
                  "Момент закрытия (UTC) — " + closed_at, "",
                  *project_lines(meta), *okr_lines(meta, rows),
                  SNAPSHOT_TABLE, SNAPSHOT_DIVIDER]
@@ -186,26 +187,12 @@ class Cycles:
         plan_rel = path.relative_to(self.planning.root).as_posix()
         state_rel = s_path.relative_to(self.planning.root).as_posix()
         tx_ops: list[FileChange] = [(path, original, saved)]
-        entries: list[dict[str, Any]] = [{
-            "relPath": plan_rel,
-            "recordKind": "plan",
-            "recordId": plan_id,
-            "action": "update",
-            "beforeBytes": original,
-            "afterBytes": saved,
-            "pairedPath": None,
-        }]
+        entries: list[dict[str, Any]] = [
+            build_camel_tx_entry(self.planning.root, tx_ops[0], record_kind="plan", record_id=plan_id),
+        ]
         if s_after != s_before:
             tx_ops.append((s_path, s_before, s_after, path))
-            entries.append({
-                "relPath": state_rel,
-                "recordKind": "plan",
-                "recordId": plan_id,
-                "action": "create" if s_before is None else "update",
-                "beforeBytes": s_before,
-                "afterBytes": s_after,
-                "pairedPath": plan_rel,
-            })
+            entries.append(build_camel_tx_entry(self.planning.root, tx_ops[-1], record_kind="plan", record_id=plan_id))
 
         guards = _build_close_guards(
             self.planning.root,
@@ -253,20 +240,7 @@ def _build_close_guards(
     preview: Mapping[str, Any],
     entries: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    guards: list[dict[str, Any]] = [
-        {
-            "guard_type": "file_sha256",
-            "target_kind": e["recordKind"],
-            "target_id": e["recordId"],
-            "rel_path": e["relPath"],
-            "expected": {
-                "sha256": hashlib.sha256(e["afterBytes"]).hexdigest(),
-                "byteLen": len(e["afterBytes"]),
-            },
-        }
-        for e in entries
-        if e["afterBytes"] is not None
-    ]
+    guards: list[dict[str, Any]] = build_file_guards(entries, include_absent=False)
     snapshot_task_revisions = {
         row["id"]: row["revision"]
         for row in rows

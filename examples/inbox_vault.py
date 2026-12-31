@@ -1,13 +1,19 @@
 """Create an independent, synthetic Inbox practice vault with the three example directions."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
 import sys
-import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __package__:
+    from ._scaffold import atomic_vault, ensure_repo_on_path, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, ensure_repo_on_path, run_vault_cli
+
+ensure_repo_on_path()
 from examples.planning_vault import create_examples
-from second_brain.core import storage
+from second_brain.core import api as core
 from second_brain.inbox.api import Inbox, Routing
 
 
@@ -69,19 +75,17 @@ def _add_teams(root, directions):
 
 
 def generate(destination, *, with_teams=False):
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
-        root = Path(temporary) / "vault"
+    with atomic_vault(
+        destination,
+        busy_message="Каталог учебного хранилища уже занят: {target}",
+    ) as (root, target):
         create_examples(root)
-        directions = {record["title"]: record["id"] for _, record in storage.iter_records(root)
+        directions = {record["title"]: record["id"] for _, record in core.iter_records(root)
                       if record["type"] == "direction"}
         for title, (instructions, fields, scopes) in RULES.items():
             Routing(root).set_rule(directions[title], instructions, fields, scopes)
-        storage.create(root, "project", "Выпуск кедровой серии", "Цель — подготовить пробную серию.",
-                       direction=directions["Парфюмерия"], aliases=["Кедровая серия"])
+        core.create(root, "project", "Выпуск кедровой серии", "Цель — подготовить пробную серию.",
+                    direction=directions["Парфюмерия"], aliases=["Кедровая серия"])
         previous = "Inbox/00 — Знакомство.md"
         introduction = "Лидия Белова участвует в проекте «Маяк»."
         (root / previous).write_text(introduction + "\n", encoding="utf-8")
@@ -94,18 +98,16 @@ def generate(destination, *, with_teams=False):
             (root / "Inbox" / name).write_text(content, encoding="utf-8")
         if with_teams:
             _add_teams(root, directions)
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(f"Каталог учебного хранилища уже занят: {destination}")
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    parser.add_argument("--teams", action="store_true", help="добавить учебные команды, роли и профиль владельца")
-    try:
-        args = parser.parse_args()
-        print(generate(args.destination, with_teams=args.teams))
-    except (ValueError, OSError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination, with_teams=args.teams),
+        configure=lambda parser: parser.add_argument(
+            "--teams",
+            action="store_true",
+            help="добавить учебные команды, роли и профиль владельца",
+        ),
+    )

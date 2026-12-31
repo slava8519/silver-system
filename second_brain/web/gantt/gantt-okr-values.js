@@ -19,15 +19,31 @@ export const symbols = {"<=": "≤", ">=": "≥", "=": "="};
 export function repeatsMetricTitle(metric, title) {
   return metric.title === title || metric.title === title?.replace(/^(?:КР|KR|Цель|Objective) [\d.]+ · /u, "");
 }
+export function formatCriterionThreshold(operator, target, unit, {spaced = true, kind = "numeric"} = {}) {
+  if (kind === "boolean") return target === false ? uiText("Нет") : uiText("Да");
+  if (target == null) return "—";
+  const sym = symbols[operator] || "";
+  const qty = !spaced && unit === "%" ? quantity(target) + "%" : quantity(target, unit);
+  return sym ? sym + (spaced ? " " : "") + qty : qty;
+}
+
+export function formatReadingValue(entry, fallbackUnit, {kind = "numeric"} = {}) {
+  if (!entry) return "—";
+  if (kind === "boolean") return entry.value ? uiText("Да") : uiText("Нет");
+  if (entry.value == null && entry.denominator === 0) return uiText("Нет базы для расчёта");
+  if (entry.denominator === 0) return uiText("Нет базы для расчёта");
+  return quantity(entry.value, entry.unit ?? fallbackUnit);
+}
+
 export function threshold(row) {
   const primary = primaryOf(row);
-  if (primary) return primary.target == null ? "—" : symbols[primary.operator] + " " + quantity(primary.target, primary.unit);
+  if (primary) return formatCriterionThreshold(primary.operator, primary.target, primary.unit, {kind: primary.kind});
   return row.target != null ? quantity(row.target, row.unit) : "—";
 }
 export function reading(row) {
-  const latest = primaryOf(row)?.measurement || row.measurement;
-  if (latest?.value == null && latest?.denominator === 0) return uiText("Нет базы для расчёта");
-  return latest ? quantity(latest.value, latest.unit || primaryOf(row)?.unit || row.unit) : "—";
+  const primary = primaryOf(row);
+  const latest = primary?.measurement || row.measurement;
+  return formatReadingValue(latest, primary?.unit || row.unit);
 }
 export function acceptedOn(criterion) {
   const resolution = criterion.resolution;
@@ -81,7 +97,7 @@ export function readinessLabel(basis) {
   }
 }
 
-export function shortQuarterLabel(value) {
+function shortQuarterLabel(value) {
   const m = String(value || "").trim().match(/^(?!0000)(\d{4})-(Q[1-4])$/);
   return m ? m[2] + " " + m[1] : String(value || "");
 }

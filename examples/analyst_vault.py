@@ -2,16 +2,31 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 import sys
-import tempfile
 from typing import Any
 from urllib.parse import quote
 
-if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __package__:
+    from ._scaffold import (
+        atomic_vault,
+        create_cited_note,
+        ensure_repo_on_path,
+        run_vault_cli,
+        seed_scenarios_indexed,
+    )
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import (
+        atomic_vault,
+        create_cited_note,
+        ensure_repo_on_path,
+        run_vault_cli,
+        seed_scenarios_indexed,
+    )
+
+ensure_repo_on_path()
 
 from second_brain.core import api as core
 from second_brain.project_records import api as projects
@@ -19,18 +34,7 @@ from second_brain.vault import api as vault
 
 
 def _seed(root: Path) -> tuple[dict[str, str], dict[str, Path]]:
-    scenarios = json.loads(Path(__file__).with_name("scenarios.json").read_text(encoding="utf-8"))
-    directions = {}
-    records = {}
-    for key, scenario in zip(("it", "personal", "perfumery"), scenarios):
-        area = core.create(root, "direction", scenario["direction"], scenario["description"],
-                           aliases=[scenario["en"]["direction"]])
-        directions[key] = core.read_record(area)["id"]
-        for item in scenario["records"]:
-            aliases = item["aliases"] + item["en"]["aliases"]
-            records[aliases[0]] = core.create(root, item["type"], item["title"], item["body"],
-                                             aliases=aliases, direction=directions[key])
-    return directions, records
+    return seed_scenarios_indexed(root)
 
 
 def _link(path: Path) -> str:
@@ -46,12 +50,11 @@ def _environment(root: Path, direction: str, key: str, title: str, aliases: list
 
 def _shop(root: Path, direction: str, project: Path) -> str:
     decision = "В учебном магазине сравниваем время ответа POST /orders по запросам. Покупателей не идентифицируем."
-    source = core.create(root, "note", "Правило измерений магазина", decision, direction=direction)
+    source, source_ref = create_cited_note(root, "Правило измерений магазина", decision, direction=direction)
     project_id = core.read_record(project)["id"]
     record = projects.read_updates(root, project_id)
     projects.write_update(root, project_id, field="event", revision=record["revision"], text=decision,
-                          sources=[{"path": source.relative_to(root).as_posix(), "quote": decision,
-                                    "line": core.read_record(source)["body_start"]}])
+                          sources=[source_ref])
     return _environment(root, direction, "shop-lab", "Учебный магазин", ["Shop", "Маяк — заказы"], f"""## Назначение
 Сопоставить время ответа на оформление заказа и версию приложения.
 
@@ -159,12 +162,11 @@ def _saved_examples(root: Path, environments: dict[str, str]) -> None:
 
 def generate(destination: Path | str, *, with_analyses: bool = False) -> dict[str, Any]:
     """Publish a new vault with three environments, returning their IDs for a separate client."""
-    target = Path(destination).expanduser().absolute()
-    if target.exists() or target.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебных данных: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
-        root = core.initialize(Path(temp) / "vault", language="ru")
+    with atomic_vault(
+        destination,
+        exists_message="Выберите новый каталог для учебных данных: {target}",
+    ) as (staged, target):
+        root = core.initialize(staged, language="ru")
         directions, records = _seed(root)
         environments = {
             "shop-lab": _shop(root, directions["it"], records["Маяк"]),
@@ -174,20 +176,22 @@ def generate(destination: Path | str, *, with_analyses: bool = False) -> dict[st
         if with_analyses:
             _saved_examples(root, environments)
         vault.install_skills(root, language="ru")
-        root.rename(target)
     return {"vault": str(target.resolve()), "directions": directions, "environments": environments}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path, help="New vault directory")
-    parser.add_argument("--with-analyses", action="store_true", help="Include three saved local analyses with evidence")
-    args = parser.parse_args()
-    try:
-        result = generate(args.destination, with_analyses=args.with_analyses)
-    except FileExistsError as exc:
-        parser.error(str(exc))
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    run_vault_cli(
+        __doc__,
+        lambda args: generate(args.destination, with_analyses=args.with_analyses),
+        configure=lambda parser: parser.add_argument(
+            "--with-analyses",
+            action="store_true",
+            help="Include three saved local analyses with evidence",
+        ),
+        format_output=lambda result: json.dumps(result, ensure_ascii=False, indent=2),
+        destination_help="New vault directory",
+        error_mode="parser_error",
+    )
 
 
 if __name__ == "__main__":

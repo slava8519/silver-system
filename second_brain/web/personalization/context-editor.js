@@ -10,9 +10,13 @@ import {
 } from "./context-labels.js";
 import {renderContextPreview} from "./context-preview.js";
 import {mountSkillPicker} from "./context-picker.js";
-import {refreshConflictRevision, runContextApply, runContextPreview, showContextActionError} from "./context-conflict.js";
+import {refreshConflictRevision} from "./context-conflict.js";
+import {buildDirectionProjectSelects, buildToggleSwitch, createPreviewTransaction} from "./preview-transaction.js";
 
-export {buildForkPayload, buildSaveBindingPayload, buildSavePairPayload, buildSaveSkillPayload, collectExistingGroups, renderContextPreview};
+export {
+  buildDirectionProjectSelects, buildForkPayload, buildSaveBindingPayload, buildSavePairPayload,
+  buildSaveSkillPayload, buildToggleSwitch, collectExistingGroups, renderContextPreview,
+};
 
 function buildSkillFieldsSection(form, initial = {}) {
   const titleInput = el("input", {name: "title", required: true, maxLength: 96, value: initial.title || ""});
@@ -38,10 +42,11 @@ function buildTargetSection(form, ctx, initialTarget, locked = false) {
     form.append(el("p", {className: "ctx-target-fixed"}, node("strong", "", uiText("Область · ")), span));
     return {read: () => current, setValue: n => { if (n) { current = n; span.textContent = buildTargetLabel(n, ctx.targetTitles); } }};
   }
-  const kindSel = el("select", {name: "targetKind"}), dirSel = el("select", {name: "targetDirection"}), projSel = el("select", {name: "targetProject"});
+  const kindSel = el("select", {name: "targetKind"});
   for (const kind of TARGET_KINDS) kindSel.append(option(kind, contextTargetKinds[kind] || kind));
-  for (const d of ctx.directions || []) dirSel.append(option(d.id, d.title || d.id));
-  for (const p of ctx.projects || []) projSel.append(option(p.id, p.title || p.id));
+  const {dirSel, projSel} = buildDirectionProjectSelects({
+    directions: ctx.directions, projects: ctx.projects, dirName: "targetDirection", projName: "targetProject",
+  });
   const idInput = el("input", {name: "targetId", maxLength: 128, value: initialTarget?.id || ""});
   const srcInput = el("input", {name: "sourceKey", maxLength: 64, value: initialTarget?.sourceKey || ""});
   const verInput = el("input", {name: "templateVersion", type: "number", min: 1, value: initialTarget?.version || 1});
@@ -212,39 +217,6 @@ function initEditorModeFields(st, ctx, mode, opts, fieldsBox, syncButtons) {
   else if (mode === "accept_edit") fieldsBox.append(node("p", "muted", uiText("Загружаем предложение…")));
 }
 
-function showEditorError(st, ctx, mode, opts, previewBox, invalidate, error) {
-  showContextActionError({
-    previewBox, invalidate, error,
-    onRefreshConflict: () => refreshConflictRevision({
-      ctx, mode, opts, previewBox,
-      readDraft: () => (mode === "save_skill" ? st.skillSection.read() : st.bindingCtl?.read()),
-      applyDraft: next => (mode === "save_skill" ? st.skillSection.setValues(next, true) : st.bindingCtl?.setValues(next)),
-      getBaseSnapshot: () => st.baseSnapshot,
-      onRevisions: ({activeRevision: aRev, recordRevision: rRev}) => { if (aRev) st.activeRevision = aRev; if (rRev) st.recordRevision = rRev; },
-      onMerged: serverSnap => { st.baseSnapshot = serverSnap; invalidate(true); },
-    }),
-  });
-}
-
-function runEditorPreview(st, ctx, mode, opts, form, previewBox, syncButtons, invalidate) {
-  return runContextPreview({
-    st, ctx, mode, opts, host: form, previewBox, syncButtons, invalidate,
-    isBlocked: () => st.hydrating || (mode === "accept_edit" && !st.acceptMeta) || (st.bindingCtl && !st.bindingCtl.isPickerReady()) || !form.reportValidity(),
-    buildPayload: () => buildEditorPayload(mode, opts, st),
-    onError: error => showEditorError(st, ctx, mode, opts, previewBox, invalidate, error),
-  });
-}
-
-function runEditorApply(st, ctx, mode, opts, form, previewBox, session, syncButtons, invalidate, event) {
-  return runContextApply({
-    st, ctx, mode, host: form, session, syncButtons, invalidate, event,
-    isBlocked: () => st.hydrating,
-    buildPayload: () => buildEditorPayload(mode, opts, st),
-    onApplied: () => { st.dirty = false; },
-    onError: error => showEditorError(st, ctx, mode, opts, previewBox, invalidate, error),
-  });
-}
-
 export function openContextEditor(ctx, mode, opts = {}) {
   if (editorDialogOpen()) return null;
   const form = node("form", "pref-form ctx-editor-form");
@@ -255,8 +227,8 @@ export function openContextEditor(ctx, mode, opts = {}) {
 
   const st = {
     skillSection: null, bindingCtl: null, restoreState: null, readReconcileMode: null, acceptMeta: null,
-    dirty: false, previewing: false, applying: false, hydrating: false, editSeq: 0, previewSeq: 0,
-    reviewed: null, activeRevision: ctx.revision || "",
+    dirty: false, hydrating: false,
+    activeRevision: ctx.revision || "",
     recordRevision: mode === "save_skill" ? (opts.skill?.revision || "") : mode === "save_binding" ? (opts.binding?.revision || "") : "",
     baseSnapshot: initEditorBaseSnapshot(mode, opts),
   };
@@ -267,14 +239,14 @@ export function openContextEditor(ctx, mode, opts = {}) {
   const cancelBtn = button(uiText("Отменить"), "button button-secondary", () => session.requestClose());
   applyBtn.dataset.contextApply = mode; previewBtn.dataset.contextPreview = mode;
 
+  let tx = null;
   const syncButtons = () => {
-    const busy = st.previewing || st.applying;
+    const busy = Boolean(tx?.isBusy());
     const pickerOk = !st.bindingCtl || st.bindingCtl.isPickerReady();
     previewBtn.disabled = busy || st.hydrating || !pickerOk || (mode === "accept_edit" && !st.acceptMeta);
-    applyBtn.disabled = busy || st.hydrating || !st.reviewed || st.reviewed.editSeq !== st.editSeq;
-    cancelBtn.disabled = st.applying;
+    applyBtn.disabled = busy || st.hydrating || !tx?.canApply();
+    cancelBtn.disabled = Boolean(tx?.state.applying);
   };
-  const invalidate = (bump = true) => { if (bump) st.editSeq += 1; st.reviewed = null; syncButtons(); };
 
   initEditorModeFields(st, ctx, mode, opts, fieldsBox, syncButtons);
   form.append(previewBox, el("div", {className: "work-tools"}, cancelBtn, previewBtn, applyBtn));
@@ -284,7 +256,40 @@ export function openContextEditor(ctx, mode, opts = {}) {
     context: opts.target ? buildTargetLabel(opts.target, ctx.targetTitles) : (ctx.vault || ""),
     content: form,
     size: ["save_pair", "save_skill", "save_binding", "fork", "accept_edit", "reconcile"].includes(mode) ? "full" : "compact",
-    trigger: opts.trigger || ctx.trigger, isDirty: () => st.dirty, isBusy: () => st.previewing || st.applying,
+    trigger: opts.trigger || ctx.trigger, isDirty: () => st.dirty, isBusy: () => Boolean(tx?.isBusy()),
+  });
+
+  tx = createPreviewTransaction({
+    host: form,
+    previewBox,
+    getRevision: () => st.activeRevision,
+    setRevision: rev => { st.activeRevision = rev; },
+    isPreviewBlocked: () => st.hydrating || (mode === "accept_edit" && !st.acceptMeta) || (st.bindingCtl && !st.bindingCtl.isPickerReady()) || !form.reportValidity(),
+    isApplyBlocked: () => st.hydrating,
+    requireUnchangedOnError: true,
+    buildPayload: () => buildEditorPayload(mode, opts, st),
+    requestPreview: ({payload, revision}) => ctx.request("preview", {payload, revision}),
+    requestApply: ({payload, revision, token}) => ctx.request("apply", {payload, revision, token}),
+    renderPreview(res) {
+      if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
+      renderContextPreview(previewBox, mode, res, ctx.targetTitles, opts);
+    },
+    describeError: describeContextError,
+    onStateChange: syncButtons,
+    onApplied: async result => {
+      if (result?.revision) ctx.revision = result.revision;
+      st.dirty = false;
+      await ctx.refresh?.(mode, result);
+      session.close();
+    },
+    onRefreshConflict: () => refreshConflictRevision({
+      ctx, mode, opts, previewBox,
+      readDraft: () => (mode === "save_skill" ? st.skillSection.read() : st.bindingCtl?.read()),
+      applyDraft: next => (mode === "save_skill" ? st.skillSection.setValues(next, true) : st.bindingCtl?.setValues(next)),
+      getBaseSnapshot: () => st.baseSnapshot,
+      onRevisions: ({activeRevision: aRev, recordRevision: rRev}) => { if (aRev) st.activeRevision = aRev; if (rRev) st.recordRevision = rRev; },
+      onMerged: serverSnap => { st.baseSnapshot = serverSnap; tx.invalidate(true); },
+    }),
   });
 
   hydrateEditorFields({
@@ -300,11 +305,10 @@ export function openContextEditor(ctx, mode, opts = {}) {
   });
 
   syncButtons();
-  const triggerPreview = () => runEditorPreview(st, ctx, mode, opts, form, previewBox, syncButtons, invalidate);
-  form.addEventListener("input", () => { st.dirty = true; invalidate(true); });
-  form.addEventListener("change", ev => { st.dirty = true; invalidate(true); if (mode === "reconcile" && ev.target?.name === "reconcileMode") triggerPreview(); });
-  previewBtn.addEventListener("click", triggerPreview);
-  applyBtn.addEventListener("click", ev => runEditorApply(st, ctx, mode, opts, form, previewBox, session, syncButtons, invalidate, ev));
-  if (["configure", "pause", "resume", "revoke", "forget", "reconcile", "accept", "reject"].includes(mode)) triggerPreview();
+  form.addEventListener("input", () => { st.dirty = true; tx.invalidate(true); });
+  form.addEventListener("change", ev => { st.dirty = true; tx.invalidate(true); if (mode === "reconcile" && ev.target?.name === "reconcileMode") tx.runPreview(); });
+  previewBtn.addEventListener("click", () => tx.runPreview());
+  applyBtn.addEventListener("click", ev => tx.runApply(ev));
+  if (["configure", "pause", "resume", "revoke", "forget", "reconcile", "accept", "reject"].includes(mode)) tx.runPreview();
   return session;
 }

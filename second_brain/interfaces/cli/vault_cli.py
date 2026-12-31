@@ -13,15 +13,13 @@ from ...core import api as core
 from ...search import api as search
 from ...vault import api as vault
 from . import draft_cli
-from .stdin_json import read_stdin_json_object
+from .stdin_json import (
+    diff_limit_arg as _diff_limit,
+    read_stdin_json_object,
+    warn_pending_history as _warn_pending_history,
+)
+from ..projections import call_vault_op as _call_vault_ops, read_lines_batch
 from ..record_access import full_record, verify_citations
-
-
-def _diff_limit(value: Any) -> int:
-    size = int(value)
-    if not 1 <= size <= 65536:
-        raise ArgumentTypeError("Размер фрагмента diff должен быть от 1 до 65536 байт.")
-    return size
 
 
 def _add_ops_commands(command: Callable[[str, str], ArgumentParser]) -> None:
@@ -130,6 +128,7 @@ def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
     if not isinstance(items, list) or not 1 <= len(items) <= 15:
         raise ValueError("Нужен массив от 1 до 15 фрагментов.")
     count = 0
+    parsed: list[tuple[str, int, int, int]] = []
     for item in items:
         if not isinstance(item, dict) or set(item) != {"path", "start", "end"}:
             raise ValueError("Для каждого фрагмента укажите path, start и end.")
@@ -138,33 +137,10 @@ def _batch(root: Path, items: Any, numbered: bool) -> dict[str, Any]:
                 or type(start) is not int or type(end) is not int or not 1 <= start <= end):
             raise ValueError("Проверьте путь и границы фрагмента.")
         count += end - start + 1
+        parsed.append((item["path"], start, end, 0))
     if count > 600:
         raise ValueError("За один вызов можно запросить до 600 строк.")
-    results = []
-    errors = 0
-    for item in items:
-        try:
-            results.append(search.read_lines(root, item["path"], item["start"], item["end"], numbered=numbered))
-        except (ValueError, OSError) as exc:
-            results.append({**item, "error": str(exc)})
-            errors += 1
-    return {"items": results, "total": len(results), "errors": errors}
-
-
-def _call_vault_ops(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
-    try:
-        return fn(*f_args, **f_kwargs)
-    except (OSError, ValueError, sqlite3.Error):
-        raise
-    except Exception as exc:
-        raise OSError(str(exc)) from exc
-
-
-def _warn_pending_history(result: dict[str, Any]) -> None:
-    if result.get("status") == "applied_pending_history" or result.get("appliedPendingHistory"):
-        op_id = result.get("opId") or (result.get("operation") or {}).get("opId") or ""
-        warning = result.get("warning") or "Изменения применены, но локальный журнал операций не подтвердил запись."
-        print(f"ПРЕДУПРЕЖДЕНИЕ [applied_pending_history] opId={op_id}: {warning}", file=sys.stderr)
+    return read_lines_batch(root, parsed, numbered=numbered)
 
 
 def _run_ops(root: Path, args: Namespace) -> dict[str, Any]:

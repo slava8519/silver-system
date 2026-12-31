@@ -3,6 +3,7 @@ import {button, labelled, link, node, notice, pageHead, recordURL} from "../shar
 import {renderPager} from "../shared/pager.js";
 import {environmentNav, environmentsURL, isEnvironment, newEnvironmentURL, userAliases} from "../shared/environment.js";
 import {icon} from "../shared/icons.js";
+export {renderComparison} from "./compare.js";
 
 function environmentRows(matches, rows, byId, href, selected, scopeName) {
   const identities = new Map();

@@ -155,8 +155,6 @@
   .gantt-okr-layout .gantt-board .gantt-okr-grid .gantt-row-name { padding-bottom: 1px; }
 }
 .gantt-mark.is-planned { border: 1px dashed var(--track-fill); background: var(--track-bg); }
-.gantt-metric-segment.kr-kind-monthly_metric { --metric-ink: var(--kr-monthly-accent); }
-.gantt-metric-segment.kr-kind-quarterly_metric { --metric-ink: var(--kr-quarterly-accent); }
 .gantt-okr-grid .gantt-metric-segment {
   height: 12px; top: calc(50% - 6px); border-radius: 5px;
   background: color-mix(in srgb, var(--metric-ink) 20%, var(--card));
@@ -230,7 +228,6 @@ body:has(.gantt-plan-layout) .toast-stack {
   width: clamp(190px, 17cqi, 320px); max-width: 100%; min-width: 144px;
 }
 .gantt-plan-layout .gantt-toolbar-main [data-control=kr-kind] { width: 198px; min-width: 98px; }
-.gantt-plan-layout .gantt-toolbar-main .gantt-create-select { width: 114px; }
 .gantt-plan-layout .metric-window { width: 168px; }
 .gantt-plan-layout .gantt-toolbar-end { gap: 8px; }
 @container gantt-stage (min-width: 1041px) and (max-width: 1160px) {

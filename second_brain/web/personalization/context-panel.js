@@ -1,11 +1,12 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, labelled, link, node, notice, option} from "../shared/dom.js";
+import {renderPager} from "../shared/pager.js";
 import {
   bindingSkillStatusLabel, buildTargetLabel, contextActions, contextCoverages, contextMatches, contextOrigins,
   contextPurposes, contextStatuses, contextTargetKinds, describeContextError, formatContextDateTime,
   formatOperationsLabel, mergeTargetTitles, TARGET_KINDS, targetKey,
 } from "./context-labels.js";
-import {openContextEditor} from "./context-editor.js";
+import {buildDirectionProjectSelects, buildToggleSwitch, openContextEditor} from "./context-editor.js";
 import {openContextSimulation} from "./context-simulate.js";
 import {openContextDetail} from "./context-detail.js";
 import {openStarterPacks} from "./starter-packs.js";
@@ -39,17 +40,13 @@ function buildModeSwitches(ctx, state) {
   for (const [key, title, desc] of rows) {
     const next = !state[key];
     const nextSettings = {enabled: state.enabled, proposals: state.proposals, [key]: next};
-    const toggle = button("", "pref-switch", () => openContextEditor(ctx, "configure", nextSettings));
-    toggle.dataset.ctxMode = key;
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-label", title);
-    toggle.setAttribute("aria-checked", String(Boolean(state[key])));
-    toggle.disabled = key !== "enabled" && !state.enabled;
-    const statusText = toggle.disabled && state[key] ? uiText("На паузе") : state[key] ? uiText("Вкл") : uiText("Выкл");
     const help = node("p", "", desc);
     help.id = "ctx-mode-" + key;
-    toggle.setAttribute("aria-describedby", help.id);
-    toggle.append(node("span", "", statusText), el("i", {"aria-hidden": "true"}));
+    const toggle = buildToggleSwitch({
+      title, checked: state[key], disabled: key !== "enabled" && !state.enabled,
+      dataset: {ctxMode: key}, describedBy: help.id,
+      onClick: () => openContextEditor(ctx, "configure", nextSettings),
+    });
     panel.append(el("div", {className: "pref-mode"},
       el("div", {className: "pref-line"}, node("strong", "", title), toggle), help));
   }
@@ -185,12 +182,10 @@ function buildTargetFilterControls(filter, directions, projects, onApply) {
   kindSel.append(option("", uiText("Все цели")));
   for (const k of TARGET_KINDS) kindSel.append(option(k, contextTargetKinds[k] || k));
   kindSel.value = filter.targetKind;
-  const dirSel = el("select", {name: "ctxTargetDir"});
-  dirSel.append(option("", uiText("Все направления")));
-  for (const d of directions) dirSel.append(option(d.id, d.title || d.id));
-  const projSel = el("select", {name: "ctxTargetProj"});
-  projSel.append(option("", uiText("Все проекты")));
-  for (const p of projects) projSel.append(option(p.id, p.title || p.id));
+  const {dirSel, projSel} = buildDirectionProjectSelects({
+    directions, projects, dirName: "ctxTargetDir", projName: "ctxTargetProj",
+    dirAllLabel: uiText("Все направления"), projAllLabel: uiText("Все проекты"),
+  });
   const idInput = el("input", {name: "ctxTargetId", maxLength: 128, value: filter.targetId, placeholder: uiText("ID цели (необязательно)")});
   const srcInput = el("input", {name: "ctxSourceKey", maxLength: 64, value: filter.sourceKey, placeholder: uiText("Ключ mcp")});
   const verInput = el("input", {name: "ctxTemplateVersion", type: "number", min: 1, value: filter.templateVersion || 1});
@@ -363,10 +358,20 @@ export async function mountContextPanel(host, {
       }
     }
 
-    const pager = el("div", {className: "pager"});
-    pager.append(node("span", "pager-range", `${uiText("Всего записей: ")}${data.total ?? visible.length}`));
-    if (filter.offset > 0) pager.append(button(uiText("Назад"), "pager-action", () => { filter.offset = Math.max(0, filter.offset - filter.limit); refresh(); }));
-    if (data.nextOffset != null) pager.append(button(uiText("Дальше"), "pager-action", () => { filter.offset = data.nextOffset; refresh(); }));
+    const pager = renderPager({
+      offset: filter.offset,
+      limit: filter.limit,
+      total: data.total ?? visible.length,
+      shown: visible.length,
+      hasPrev: filter.offset > 0,
+      hasNext: data.nextOffset != null,
+      alwaysRender: true,
+      rangeText: `${uiText("Всего записей: ")}${data.total ?? visible.length}`,
+      onPrev: () => { filter.offset = Math.max(0, filter.offset - filter.limit); refresh(); },
+      onNext: () => { filter.offset = data.nextOffset; refresh(); },
+      nodeFn: node,
+      buttonFn: button,
+    });
 
     const mainCol = el("div", {className: "pref-library"}, filtersBar, targetCtl.row, listWrap, pager);
     const aside = el("aside", {className: "pref-sidebar"}, buildModeSwitches(ctx, data));

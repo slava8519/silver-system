@@ -4,28 +4,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import link_sections, state_store, storage
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry, sha256_bytes as _sha256_bytes
 from ..work import api as plan_core
-from .contracts import CardEntry, Objective
+from .contracts import CardEntry, Objective, format_plain_decimal as _plain_decimal
 from .okr import KeyResults
 from .okr_core import check_revision, check_write_base, parse_key_result, require_line, valid_revision
-from .okr_criteria_events import tx_entry, tx_guards
 from .okr_readiness import read_weights, weight_fields, weights_to_state
 from .weight_history import link_history
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _plain_decimal(value: Decimal) -> str:
-    text = format(value, "f")
-    return (text.rstrip("0").rstrip(".") if "." in text else text) or "0"
 
 
 def _direction_label(root: Path, direction_id: str, names: Mapping[str, str]) -> str:
@@ -64,7 +54,7 @@ def _replace_body_link(
         pos = (first + 1) if first is not None and lines[first].lstrip().startswith("# ") else 0
         lines[pos:pos] = [newline, fallback_line + newline]
         return
-    tasks_idx = next((i for i, ln in enumerate(lines) if ln.rstrip("\r\n") == "## Связанные работы"), None)
+    tasks_idx = next((i for i, ln in enumerate(lines) if ln.rstrip("\r\n") == plan_core.LINKED_TASKS_HEADING), None)
     if tasks_idx is not None:
         prefix = [newline] if tasks_idx > 0 and lines[tasks_idx - 1].strip() else []
         lines[tasks_idx:tasks_idx] = [*prefix, fallback_line + newline, newline]

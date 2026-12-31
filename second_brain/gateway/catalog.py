@@ -3,19 +3,48 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Mapping
 
-IDENTIFIER = re.compile(r"[a-z][a-z0-9-]{0,31}")
-TOOL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,55}")
-DIGEST = re.compile(r"[0-9a-f]{64}")
+from .client_contract import DIGEST_RE
+
+IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,55}$")
+IDENTIFIER = IDENTIFIER_RE
+TOOL_NAME = TOOL_NAME_RE
+DIGEST = DIGEST_RE
+
+MAX_CONCURRENCY = 64
+MAX_PER_MINUTE = 10000
+MAX_UNITS = 10**9
+MAX_UNITS_PER_MINUTE = MAX_UNITS
+MAX_COST = MAX_UNITS
+MAX_TIMEOUT_SECONDS = 120
+MAX_WINDOW_SECONDS = 2678400
+MAX_ROWS = 100000
+MAX_QUALIFIED_TOOL_NAME_LEN = 64
+
+POLICY_LIMITS: Mapping[str, int] = MappingProxyType({
+    "concurrency": MAX_CONCURRENCY,
+    "perMinute": MAX_PER_MINUTE,
+    "unitsPerMinute": MAX_UNITS_PER_MINUTE,
+    "cost": MAX_COST,
+    "timeout": MAX_TIMEOUT_SECONDS,
+    "maxWindow": MAX_WINDOW_SECONDS,
+    "maxRows": MAX_ROWS,
+    "maxQualifiedToolNameLen": MAX_QUALIFIED_TOOL_NAME_LEN,
+})
+
 _ERROR = "invalid_manifest"
-_PREVIOUS_LOCAL_TOOLS = frozenset({
+_V1_LOCAL_TOOLS = frozenset({
     "vault_overview", "vault_search", "read_lines", "record_get", "record_write", "record_lifecycle",
     "inbox_read", "inbox_manage", "people_read", "people_manage", "project_updates", "plan_read",
     "plan_gantt", "task_manage", "okr_read", "okr_manage", "report_read", "report_manage",
     "vault_inspect", "vault_check", "open_web",
 })
-LOCAL_TOOLS = _PREVIOUS_LOCAL_TOOLS | {"personalization_read", "personalization_manage"}
+_V2_LOCAL_TOOLS = _V1_LOCAL_TOOLS | {"personalization_read", "personalization_manage"}
+_PREVIOUS_LOCAL_TOOL_SETS: tuple[frozenset[str], ...] = (_V1_LOCAL_TOOLS, _V2_LOCAL_TOOLS)
+LOCAL_TOOLS = _V2_LOCAL_TOOLS | {"context_bundle", "ops_undo", "draft_manage"}
 
 
 def _keys(row: object, fields: set[str]) -> None:
@@ -56,7 +85,9 @@ def validate(manifest: dict[str, Any], *, stored: bool = False) -> None:
         # A previous installation must still be inspectable during prepare.
         # Publication and transport admission both require the current catalog.
         tools = frozenset(names)
-        if len(names) != len(tools) or not (tools == LOCAL_TOOLS or stored and tools == _PREVIOUS_LOCAL_TOOLS):
+        if len(names) != len(tools) or not (
+            tools == LOCAL_TOOLS or (stored and tools in _PREVIOUS_LOCAL_TOOL_SETS)
+        ):
             raise ValueError(_ERROR)
         if manifest["local"]["modes"] not in (["daily"], ["daily", "investigation"]):
             raise ValueError(_ERROR)
@@ -67,9 +98,9 @@ def validate(manifest: dict[str, Any], *, stored: bool = False) -> None:
     groups = set()
     for group in _records(manifest["groups"], "id", IDENTIFIER, optional=local):
         _keys(group, {"id", "concurrency", "perMinute", "unitsPerMinute"})
-        _integer(group["concurrency"], 64)
-        _integer(group["perMinute"], 10000)
-        _integer(group["unitsPerMinute"], 10**9)
+        _integer(group["concurrency"], MAX_CONCURRENCY)
+        _integer(group["perMinute"], MAX_PER_MINUTE)
+        _integer(group["unitsPerMinute"], MAX_UNITS_PER_MINUTE)
         groups.add(group["id"])
     for source in _records(manifest["sources"], "id", IDENTIFIER, optional=local):
         _keys(source, {"id", "group", "tools"})
@@ -77,9 +108,9 @@ def validate(manifest: dict[str, Any], *, stored: bool = False) -> None:
             raise ValueError(_ERROR)
         for tool in _records(source["tools"], "name", TOOL_NAME):
             _keys(tool, {"name", "cost", "timeout", "maxWindow", "maxRows"})
-            if len(source["id"]) + len(tool["name"]) + 2 > 64:
+            if len(source["id"]) + len(tool["name"]) + 2 > MAX_QUALIFIED_TOOL_NAME_LEN:
                 raise ValueError(_ERROR)
-            _integer(tool["cost"], 10**9)
-            _integer(tool["timeout"], 120)
-            _integer(tool["maxWindow"], 2678400, 0)
-            _integer(tool["maxRows"], 100000, 0)
+            _integer(tool["cost"], MAX_COST)
+            _integer(tool["timeout"], MAX_TIMEOUT_SECONDS)
+            _integer(tool["maxWindow"], MAX_WINDOW_SECONDS, 0)
+            _integer(tool["maxRows"], MAX_ROWS, 0)

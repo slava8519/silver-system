@@ -10,9 +10,17 @@ from typing import Any, Iterable, Iterator, Mapping, Optional
 from urllib.parse import unquote
 
 from ..core import archive_reader, project_layout, storage
-from ..core.types import CYCLE_SEAL, KR_FIELDS, TASK_SCALARS
+from ..core.api import (
+    GANTT_GROUP_FIELDS,
+    KR_FIELDS,
+    OBJECTIVE_FIELDS,
+    PLAN_SCALARS,
+    REPORT_ISSUE_FIELDS,
+    TASK_SCALARS,
+    WEEKLY_REVIEW_FIELDS,
+)
 from ..core.markdown_sections import headings as markdown_headings, prose_lines
-from ..core.source_lines import source_lines
+from ..core.source_lines import THEMATIC_BREAK, source_lines
 from ..people.index_api import index_record
 
 
@@ -21,7 +29,24 @@ PlainLine = tuple[int, str, Optional[str]]
 IndexLine = tuple[int, str, str, str, bool, Optional[str], Optional[str], Optional[str], bool]
 
 MAX_PLAIN_BYTES = 2 * 1024 * 1024
-_THEMATIC_BREAK = re.compile(r"[-*_](?:\s*[-*_]){2,}")
+INDEX_SCALARS_BY_KIND: dict[str, tuple[str, ...]] = {
+    **dict.fromkeys(storage.KINDS, ()),
+    "task": TASK_SCALARS,
+    "plan": PLAN_SCALARS,
+    "objective": OBJECTIVE_FIELDS,
+    "key_result": KR_FIELDS,
+    "gantt_group": GANTT_GROUP_FIELDS,
+    "report_issue": REPORT_ISSUE_FIELDS,
+    "weekly_review": WEEKLY_REVIEW_FIELDS,
+}
+PLANS_INDEX_KINDS: tuple[str, ...] = ("plan", "objective", "key_result", "gantt_group")
+PLANS_INDEX_SCALARS: tuple[str, ...] = tuple(
+    dict.fromkeys(field for kind in PLANS_INDEX_KINDS for field in INDEX_SCALARS_BY_KIND[kind])
+)
+REPORTS_INDEX_KINDS: tuple[str, ...] = ("report_issue", "weekly_review")
+REPORTS_INDEX_SCALARS: tuple[str, ...] = tuple(
+    dict.fromkeys(field for kind in REPORTS_INDEX_KINDS for field in INDEX_SCALARS_BY_KIND[kind])
+)
 _TASK_EVIDENCE_FIELDS = ("status", "due", "next_step", "start", "baseline", "forecast", "completed", "task_kind")
 _KR_EVIDENCE_FIELDS = ("objective", "unit", "target")
 _PERSON_PROFILE_FIELDS = ("title", "aliases", "role", "focus", "contacts", "status")
@@ -70,7 +95,7 @@ def _yaml_frontmatter_end(lines: list[str]) -> int:
 def _visible_prose(body_lines: list[str], start_line: int, *, skip_headings: tuple[str, ...] = ()) -> Iterator[PlainLine]:
     for index, text in prose_lines(body_lines):
         stripped = text.strip()
-        if not stripped or stripped in skip_headings or _THEMATIC_BREAK.fullmatch(stripped):
+        if not stripped or stripped in skip_headings or THEMATIC_BREAK.fullmatch(stripped):
             continue
         if text != body_lines[index]:
             text = text.rstrip()
@@ -316,15 +341,9 @@ def load_record(
             record["project_id"] = record.get("project")
         return record, ()
     if top == "Plans":
-        return _read_managed(
-            path,
-            ("plan", "objective", "key_result", "gantt_group"),
-            (CYCLE_SEAL, "plan_id", "group_key", *KR_FIELDS),
-            fallback_unmanaged=True,
-        ), ()
+        return _read_managed(path, PLANS_INDEX_KINDS, PLANS_INDEX_SCALARS, fallback_unmanaged=True), ()
     if top == "Reports":
-        report_fields = tuple(dict.fromkeys((*storage.REPORT_ISSUE_FIELDS, *storage.WEEKLY_REPORT_FIELDS, "closed_at")))
-        return _read_managed(path, ("report_issue", "weekly_review"), report_fields, fallback_unmanaged=True), ()
+        return _read_managed(path, REPORTS_INDEX_KINDS, REPORTS_INDEX_SCALARS, fallback_unmanaged=True), ()
     if top == "Inbox" or parts[:2] in (("Sources", "Originals"), ("Sources", "Extracted")):
         loaded = _read_plain_text(path)
         if loaded is None:

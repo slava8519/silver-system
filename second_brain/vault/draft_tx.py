@@ -1,20 +1,17 @@
 """Lock-free draft creation, staging, diffing, validation, discard, and pruning (Stage 1A.3)."""
 from __future__ import annotations
 
-import difflib
-import hashlib
-import json
 import os
 from pathlib import Path
 import re
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
-from ..core import draft_store, op_log, storage
+from ..core import draft_store, op_log, primitives, storage
 from ..inbox import api as inbox_api
 from ..planning import api as planning
 from ..reports import api as reports_api
-from . import ops_recovery, ops_visibility
+from . import ops_common, ops_recovery, ops_visibility, record_registry
 
 SUPPORTED_SCENARIOS = frozenset({"weekly_review", "inbox_batch"})
 _SCENARIO_ALIASES = {"weekly-review": "weekly_review", "weekly_review": "weekly_review",
@@ -23,10 +20,6 @@ _DRAFT_POLICY_PATH = "Settings/Drafts.md"
 _WEEKLY_FORMAT_PATH = "Settings/Formats/Weekly.md"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _URL_HOST_RE = re.compile(r"https?://([^\s/)\]>\"']+)")
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def normalize_scenario(scenario: str) -> str:
@@ -66,44 +59,7 @@ def compute_review_revision(
     """Compute a deterministic reviewRevision bound to instance, draft, generation, manifest, base versions, and session."""
     payload = {"binding": binding, "draftId": draft_id, "generation": generation,
                "manifestSha256": manifest_sha256, "baseVersions": dict(base_versions), "session": session_scope}
-    return _sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-
-
-def _utf8_chunk(raw: bytes, *, offset: int, limit: int) -> dict[str, Any]:
-    total = len(raw)
-    if offset >= total:
-        return {"text": "", "offset": offset, "nextOffset": total, "limit": limit, "total": total, "truncated": False}
-    start = offset
-    while start < total and (raw[start] & 0xC0) == 0x80:
-        start += 1
-    end = min(total, start + limit)
-    if end < total:
-        while end > start and (raw[end] & 0xC0) == 0x80:
-            end -= 1
-        if end == start:
-            end = start + 1
-            while end < total and (raw[end] & 0xC0) == 0x80:
-                end += 1
-    return {"text": raw[start:end].decode("utf-8"), "offset": start, "nextOffset": end, "limit": limit, "total": total, "truncated": end < total}
-
-
-def _check_no_symlink(root: Path, rel_path: str) -> None:
-    cur = root
-    for part in Path(rel_path).parts:
-        cur = cur / part
-        if os.path.islink(cur):
-            raise op_log.OpLogConflictError(f"Символическая ссылка в пути хранилища: {rel_path}")
-
-
-def _verify_exact_case(root: Path, rel_path: str) -> bool:
-    cur = root
-    for part in Path(rel_path).parts:
-        if not os.path.lexists(cur / part):
-            return True
-        if os.path.islink(cur / part) or part not in os.listdir(cur):
-            return False
-        cur = cur / part
-    return True
+    return primitives.sha256_json(payload)
 
 
 def create_draft(
@@ -300,7 +256,7 @@ def entry_tx_reason_and_hash(
 def _check_weekly_review_guards(root: Path, gen_data: Mapping[str, Any], staged_bytes: bytes, conflicts: list[dict[str, Any]]) -> None:
     rel_path, issue_id = str(gen_data["manifest"][0]["rel_path"]), str(gen_data["manifest"][0].get("record_id") or "")
     try:
-        rec, _ = storage.parse_record(Path(rel_path), staged_bytes, kinds=("weekly_review",), optional_scalars=(*storage.WEEKLY_REPORT_FIELDS, "closed_at"))
+        rec, _ = storage.parse_record(Path(rel_path), staged_bytes, kinds=("weekly_review",), optional_scalars=record_registry.WEEKLY_REVIEW_FIELDS)
         if rec["id"] != issue_id:
             conflicts.append({"code": "schema_mismatch", "relPath": rel_path, "message": "ID карточки в черновике не совпадает с манифестом."})
     except (ValueError, storage.UnmanagedMarkdown) as error:
@@ -323,7 +279,7 @@ def _check_weekly_review_guards(root: Path, gen_data: Mapping[str, Any], staged_
             p_rel, p_id = str(exp.get("path", "")), str(exp.get("id", ""))
             try:
                 p_path = storage.inside_vault(root, p_rel)
-                if p_path.is_symlink() or not p_path.is_file() or _sha256(p_path.read_bytes()) != exp.get("sha256"):
+                if p_path.is_symlink() or not p_path.is_file() or primitives.sha256_bytes(p_path.read_bytes()) != exp.get("sha256"):
                     conflicts.append({"code": "plan_changed", "relPath": p_rel, "message": "Карточка закрытого плана изменилась или удалена."})
                     continue
                 view = planning.Planning(root).view(p_id)
@@ -337,7 +293,7 @@ def _check_weekly_review_guards(root: Path, gen_data: Mapping[str, Any], staged_
                 f_path = storage.inside_vault(root, f_rel)
                 if exp_sha is None and os.path.lexists(f_path):
                     conflicts.append({"code": "template_changed", "relPath": f_rel, "message": f"Появился файл шаблона {f_rel}."})
-                elif exp_sha is not None and (f_path.is_symlink() or not f_path.is_file() or _sha256(f_path.read_bytes()) != exp_sha):
+                elif exp_sha is not None and (f_path.is_symlink() or not f_path.is_file() or primitives.sha256_bytes(f_path.read_bytes()) != exp_sha):
                     conflicts.append({"code": "template_changed", "relPath": f_rel, "message": f"Шаблон {f_rel} изменился или удалён."})
             except (OSError, ValueError):
                 conflicts.append({"code": "template_changed", "relPath": f_rel, "message": f"Не удалось проверить шаблон {f_rel}."})
@@ -346,18 +302,12 @@ def _check_weekly_review_guards(root: Path, gen_data: Mapping[str, Any], staged_
                 if exp.get(pk):
                     try:
                         pp = storage.inside_vault(root, str(exp[pk]))
-                        if pp.is_symlink() or not pp.is_file() or _sha256(pp.read_bytes()) != exp.get(sk):
+                        if pp.is_symlink() or not pp.is_file() or primitives.sha256_bytes(pp.read_bytes()) != exp.get(sk):
                             conflicts.append({"code": "previous_issue_changed", "relPath": str(exp[pk]), "message": "Предыдущий выпуск или его план изменились."})
                     except (OSError, ValueError):
                         conflicts.append({"code": "previous_issue_changed", "relPath": str(exp[pk]), "message": "Не удалось проверить предыдущий выпуск."})
         elif gtype == "source_revision":
-            s_rel = str(exp.get("path", ""))
-            try:
-                sp = storage.inside_vault(root, s_rel)
-                if sp.is_symlink() or not sp.is_file() or _sha256(sp.read_bytes()) != exp.get("sha256"):
-                    conflicts.append({"code": "source_changed", "relPath": s_rel, "message": f"Файл-основание изменился или удалён: {s_rel}"})
-            except (OSError, ValueError):
-                conflicts.append({"code": "source_changed", "relPath": s_rel, "message": f"Не удалось проверить файл-основание: {s_rel}"})
+            ops_common.verify_source_revision_guard(root, exp, conflicts, require_sha=True, include_path_in_message=True)
 
 
 def validate_draft(
@@ -411,21 +361,21 @@ def validate_draft(
                 staged_after_map[rel] = a_bytes
             policy_entries.append({"rel_path": rel, "record_kind": item.get("record_kind"), "record_id": item.get("record_id"),
                                    "action": item["action"], "before_bytes": b_bytes, "after_bytes": a_bytes, "paired_path": item.get("paired_path")})
-            after_digest = _sha256(a_bytes) if a_bytes is not None else a_sha
+            after_digest = primitives.sha256_bytes(a_bytes) if a_bytes is not None else a_sha
             e_reason, e_orig = entry_tx_reason_and_hash(
                 rel, str(item["action"]), b_bytes, after_digest, kind=draft["kind"], archive_copy=archive_copy, orig_digest=orig_digest,
             )
             if not storage.tx_allowed_path(Path(rel), original_hash=e_orig, reason=e_reason, action=str(item["action"])):
                 conflicts.append({"code": "disallowed_path", "relPath": rel, "message": f"Путь запрещён политикой транзакций: {rel}"})
             try:
-                _check_no_symlink(root, rel)
-                if not _verify_exact_case(root, rel):
+                ops_common.check_no_vault_symlink(root, rel)
+                if not ops_common.verify_exact_case(root, rel):
                     conflicts.append({"code": "case_mismatch", "relPath": rel, "message": f"Несовпадение регистра пути: {rel}"})
                 disk_path = storage.inside_vault(root, rel)
                 if b_sha is None:
                     if os.path.lexists(disk_path):
                         conflicts.append({"code": "target_exists", "relPath": rel, "message": f"Целевой файл уже появился на диске: {rel}"})
-                elif disk_path.is_symlink() or not disk_path.is_file() or _sha256(disk_path.read_bytes()) != b_sha:
+                elif disk_path.is_symlink() or not disk_path.is_file() or primitives.sha256_bytes(disk_path.read_bytes()) != b_sha:
                     conflicts.append({"code": "base_version_drift", "relPath": rel, "message": f"Базовая версия файла изменилась: {rel}"})
             except (op_log.OpLogConflictError, ValueError, OSError) as error:
                 conflicts.append({"code": "path_error", "relPath": rel, "message": str(error)})
@@ -529,7 +479,7 @@ def diff_draft(
         gen_data = draft.get("generationData")
         manifest = list(gen_data["manifest"]) if gen_data else []
         is_private, total = bool(val["private"]), len(manifest)
-        entries_out, diff_chunks = [], []
+        entries_out, diff_entries = [], []
         for item in manifest[offset:offset + limit]:
             rel = str(item["rel_path"])
             if is_private and not personal:
@@ -540,17 +490,9 @@ def diff_draft(
                                 "afterSha": item.get("after_sha"), "private": bool(item.get("private")), "redacted": False})
             b_raw = ops_visibility.read_draft_blob_safe(root, draft, rel, item.get("before_sha"), state_home)
             a_raw = ops_visibility.read_draft_blob_safe(root, draft, rel, item.get("after_sha"), state_home)
-            dl = list(difflib.unified_diff(
-                b_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if b_raw is not None else [],
-                a_raw.decode("utf-8", errors="replace").splitlines(keepends=True) if a_raw is not None else [],
-                fromfile=f"a/{rel}", tofile=f"b/{rel}",
-            ))
-            if dl:
-                diff_chunks.append("".join(dl))
-    diff_obj = (
-        {"suppressed": True, "reason": "Содержимое скрыто политикой приватности.", "text": "", "offset": diff_offset, "nextOffset": diff_offset, "limit": diff_limit, "total": 0, "truncated": False}
-        if (is_private and not personal)
-        else {"suppressed": False, **_utf8_chunk(("\n".join(diff_chunks)).encode("utf-8"), offset=diff_offset, limit=diff_limit)}
+            diff_entries.append((rel, b_raw, a_raw))
+    diff_obj = ops_common.build_unified_diff_payload(
+        diff_entries, offset=diff_offset, limit=diff_limit, suppressed=(is_private and not personal),
     )
     return {
         "draftId": draft_id, "kind": draft["kind"], "scope": {} if (is_private and not personal) else (draft.get("scope") or {}),

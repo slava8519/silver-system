@@ -1,19 +1,18 @@
-import {uiText} from "../shared/i18n.js";
+import {catalogSearchText, uiText} from "../shared/i18n.js";
 
 const teamURL = id => "#people?" + new URLSearchParams({team: id});
 const personURL = id => "#person/" + encodeURIComponent(id);
 
-const KIND_LABELS = {
-  company: "Компания",
-  division: "Дирекция",
-  department: "Отдел",
-  team: "Команда",
-  group: "Группа",
-};
-
-function norm(value) {
-  return String(value || "").toLowerCase().replaceAll("ё", "е").trim();
+function kindLabel(kind) {
+  if (kind === "company") return uiText("Компания");
+  if (kind === "division") return uiText("Дирекция");
+  if (kind === "department") return uiText("Отдел");
+  if (kind === "team") return uiText("Команда");
+  if (kind === "group") return uiText("Группа");
+  return "";
 }
+
+const norm = value => catalogSearchText(String(value || "")).trim();
 
 export function unitMatchesQuery(unit, term) {
   if (!term) return true;
@@ -82,8 +81,9 @@ export function renderOrgTree(treeData, ui, {query = "", maxAutoOpenDepth = 2, o
       });
     }
     titleBox.append(unitLink);
-    if (unit.groupKind && KIND_LABELS[unit.groupKind]) {
-      titleBox.append(node("span", "org-kind-badge", uiText(KIND_LABELS[unit.groupKind])));
+    const unitKindLabel = unit.groupKind ? kindLabel(unit.groupKind) : "";
+    if (unitKindLabel) {
+      titleBox.append(node("span", "org-kind-badge", unitKindLabel));
     }
     if (unit.status === "archived") {
       titleBox.append(node("span", "org-status-badge", uiText("Архив")));

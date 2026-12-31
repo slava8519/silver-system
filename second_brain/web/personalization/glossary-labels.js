@@ -1,4 +1,7 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {uiText} from "../shared/i18n.js";
+import {formatMediumDateTime} from "../shared/date-format.js";
+
+export {formatMediumDateTime as formatGlossaryDateTime};
 
 export const GLOSSARY_SCOPES = ["vault", "direction", "project"];
 export const GLOSSARY_STATUSES = ["active", "proposed", "archived"];
@@ -161,13 +164,6 @@ export function buildGlossaryPayload(mode, formState = {}, item = null) {
   if (mode === "edit" && item?.id) out.id = item.id;
   if (mode === "accept") out.id = item?.id || item?.proposalId || "";
   return out;
-}
-
-export function formatGlossaryDateTime(utc) {
-  if (!utc) return "";
-  const date = new Date(utc);
-  if (!Number.isFinite(date.valueOf())) return String(utc);
-  return date.toLocaleString(uiLocale, {dateStyle: "medium", timeStyle: "short"});
 }
 
 export function glossaryCardPath(item) {

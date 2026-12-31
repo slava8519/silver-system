@@ -335,7 +335,7 @@ class GatewayDiagnosticsTests(TestCase):
         ok = self._checks()["clients"]["Antigravity"]
         self.assertEqual(ok["status"], "gateway")
         self.assertEqual(ok["isolation"], "shared_workspace_subagent")
-        self.assertEqual(ok["warnings"], ["files_only", "hook_fallback_risk"])
+        self.assertEqual(ok["warnings"], ["files_only", "shared_parent_permissions", "hook_fallback_risk"])
         for payload, exp_rc in (
             ({"tool_name": "call_mcp_tool", "tool_input": {"ServerName": server, "ToolName": "catalog__list_items"}, "agent_name": agent}, 0),
             ({"tool_name": f"mcp_{server}_catalog__list_items"}, 0),

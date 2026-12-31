@@ -8,7 +8,7 @@ from typing import Any
 
 from ...personalization import api as personalization_api
 from ...vault import api as vault_api
-from .stdin_json import read_stdin_json_object
+from .stdin_json import DEFAULT_FIELDS_HINT as _DEFAULT_FIELDS_HINT, read_stdin_json_object
 
 
 _EPILOGS: dict[str, str] = {
@@ -42,10 +42,6 @@ _EPILOGS: dict[str, str] = {
 _INVALID_DECISIONS_HINT = (
     "votes must be a JSON object {bindingId: 'yes'|'no'|'unclear'} "
     "covering every candidate with match='when' (dict, never array)"
-)
-
-_DEFAULT_FIELDS_HINT = (
-    "expected a single UTF-8 JSON object via --stdin without duplicate keys or NaN/Infinity"
 )
 
 _SCHEMA_HINTS: dict[str, str] = {

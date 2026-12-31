@@ -6,8 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import mcp_budgets, mcp_plan_budgets, mcp_plan_report
+from . import mcp_plan_budgets, mcp_plan_report
 from ...core import api as core
+from .. import projections
 from ..cli import project_activity_cli
 from .mcp_okr_tools import okr_activity_action, plan_gantt_tree, tool_okr_manage as tool_okr_manage
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
@@ -19,7 +20,6 @@ from ...planning.api import (
     GanttFeedback,
     OffplanGantt,
     Planning,
-    plan_list,
     plan_summary,
     change_membership,
     plan_edit,
@@ -114,17 +114,17 @@ def _plan_summary(root: Path, args: dict[str, Any], *, budget: int) -> dict[str,
     )
     if "excludedWork" in result:
         page = result["excludedWork"]
-        while len(page["items"]) > 1 and mcp_budgets.json_utf8_bytes(result) > budget:
+        while len(page["items"]) > 1 and mcp_plan_budgets.json_utf8_bytes(result) > budget:
             page["items"].pop()
             page.update(truncated=True, nextOffset=page["offset"] + len(page["items"]))
     # Keep every counter, filter and source identifier exact. Drop the least
     # common optional status labels first, recording how many are not shown.
-    while mcp_budgets.json_utf8_bytes(result) > budget and result["taskStatuses"]:
+    while mcp_plan_budgets.json_utf8_bytes(result) > budget and result["taskStatuses"]:
         result["taskStatuses"].popitem()
         result["taskStatusesOmitted"] = result.get("taskStatusesOmitted", 0) + 1
-    if mcp_budgets.json_utf8_bytes(result) > budget:
+    if mcp_plan_budgets.json_utf8_bytes(result) > budget:
         result["title"] = mcp_plan_budgets.clip_text(result["title"], 64)
-        if mcp_budgets.json_utf8_bytes(result) > budget:
+        if mcp_plan_budgets.json_utf8_bytes(result) > budget:
             raise ValueError("max_chars is too small for the plan summary.")
     return result
 
@@ -255,20 +255,23 @@ def tool_plan_gantt(root: Path, args: dict[str, Any], *, default_compact: bool =
     offset = int_arg(args, "offset", 0, minimum=0)
     compact = optional_bool(args, "compact", default_compact)
     max_chars = int_param(
-        args, "max_chars", None, minimum=mcp_budgets.MIN_BUDGET_CHARS, maximum=mcp_budgets.MAX_BUDGET_CHARS,
+        args, "max_chars", None, minimum=mcp_plan_budgets.MIN_BUDGET_CHARS, maximum=mcp_plan_budgets.MAX_BUDGET_CHARS,
     )
     budget = max_chars if max_chars is not None else mcp_plan_budgets.DEFAULT_PLAN_MAX_CHARS
     page_budget = mcp_plan_budgets.page_budget(compact, max_chars)
     if action in ("metrics", "outcomes", "report", "set_metric", "set_outcome", "edit_report", "edit_brief", "save_report"):
         return mcp_plan_report.execute(root, args, action, limit=limit, offset=offset, budget=budget, compact=compact)
     if action == "list":
-        query = core.normalize((optional_str(args, "match") or "").strip())
         counts = optional_bool(args, "include_counts", False)
         status = optional_str(args, "status")
-        rows = plan_list(root, status=status, include_counts=counts)
-        page = core.page((item for item in rows if query in core.normalize(item["title"])), limit, offset)
-        for item in page["items"]:
-            core.clip_fields(item, ("title",))
+        page = projections.project_plans_page(
+            root,
+            status=status,
+            include_counts=counts,
+            match_raw=optional_str(args, "match"),
+            limit=limit,
+            offset=offset,
+        )
         if counts or status is not None:
             return mcp_plan_budgets.budget_paged_list(page, offset=offset, max_chars=budget)
         return page

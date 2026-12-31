@@ -22,7 +22,7 @@ _PROJECTS = ("<!-- okr-projects -->", "<!-- /okr-projects -->")
 _HISTORY = ("<!-- okr-links-history -->", "<!-- /okr-links-history -->")
 _GENERATED_LINK = re.compile(r"^\s*[-*+]\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
 _PROJECTS_HEADING = "## Контекстные проекты"
-_TASKS_HEADING = "## Связанные работы"
+_TASKS_HEADING = plan_core.LINKED_TASKS_HEADING
 
 
 def _project(

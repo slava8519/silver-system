@@ -12,7 +12,7 @@ from ..planning.api import closed_metadata, frozen_rows, membership
 from ..okr.api import KeyResults, context_projects
 from .direction_overview import project_status_group
 from .project_membership import included_projects
-from .card_api import CardReader
+from .card_api import PROJECT_STATE_KEYS, CardReader
 
 
 def _by_title(row: Mapping[str, Any]) -> tuple[str, str]:
@@ -59,13 +59,12 @@ def _cards(root: Path) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, A
         if record["type"] == "direction":
             directions[key] = row
         else:
-            state = ("status", "projectStart", "due", "nextStep")
             sources = summary["fieldSources"]
             if not isinstance(sources, dict):
                 raise ValueError("Проверьте поля карточки проекта.")
-            projects[key] = {**row, **{k: summary[k] for k in ("direction", *state)},
+            projects[key] = {**row, **{k: summary[k] for k in ("direction", *PROJECT_STATE_KEYS)},
                              "statusGroup": project_status_group(summary.get("status")), "plans": [],
-                             "stateSources": {k: sources[k] for k in state if k in sources}}
+                             "stateSources": {k: sources[k] for k in PROJECT_STATE_KEYS if k in sources}}
     for project in projects.values():
         project["directionTitle"] = directions.get(project["direction"], {}).get("title")
     return directions, projects

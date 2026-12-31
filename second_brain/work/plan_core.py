@@ -15,10 +15,24 @@ from ..core.types import (
 )
 from ..core.entry_dates import validate_due as validate_due
 
-FOLDERS = {"task": "Tasks", "plan": "Plans"}
+WORK_CARD_FOLDERS: dict[str, str] = {"task": "Tasks", "plan": "Plans"}
+FOLDERS = WORK_CARD_FOLDERS
+KR_KINDS: dict[str, str] = {"key_result": "Plans/OKR"}
+OBJECTIVE_KINDS: dict[str, str] = {"objective": "Plans/OKR/Objectives"}
+TASK_DATE_FIELDS = ("due", "forecast", "completed")
+TASK_DATE_LABELS: dict[str, str] = {
+    "start": "начало",
+    "due": "согласованный срок",
+    "forecast": "прогноз",
+    "completed": "факт завершения",
+}
+TASKS_HEADING = "## Задачи"
+LINKED_TASKS_HEADING = "## Связанные работы"
+CYCLE_HEADING = "## Итог цикла"
+TASK_ID_MARKER = link_sections.id_marker_prefix("task")
 MEMBER_RE = re.compile(r"^\s*[-*+]\s+.+\s+<!-- task-id: ([A-Za-z0-9._~%\-]+) -->\s*$")
 MEMBERS_BEGIN, MEMBERS_END = "<!-- plan-members -->", "<!-- /plan-members -->"
-MEMBER_HEADINGS = ("## Задачи", "## Связанные работы")
+MEMBER_HEADINGS = (TASKS_HEADING, LINKED_TASKS_HEADING)
 
 
 def current_field(record: Mapping[str, Any], header: bytes, field: str) -> str | None:
@@ -34,7 +48,7 @@ def _record_path(record: Mapping[str, Any] | None, card_path: Path | None) -> Pa
 
 
 def _has_legacy_membership(body: str) -> bool:
-    return MEMBERS_BEGIN in body or MEMBERS_END in body or "<!-- task-id:" in body
+    return MEMBERS_BEGIN in body or MEMBERS_END in body or TASK_ID_MARKER in body
 
 
 def membership_lines(
@@ -52,7 +66,7 @@ def membership_lines(
         line_by_id = {}
         for idx in range(starts[0] + 1, ends[0]):
             line = lines[idx]
-            if "<!-- task-id:" not in line:
+            if TASK_ID_MARKER not in line:
                 continue
             match = MEMBER_RE.fullmatch(line)
             if not match:
@@ -102,7 +116,7 @@ def membership(
 
 def remove_member_line(
     root: Path, path: Path, lines: list[str], index: int, *, legacy: bool, newline: str,
-    marker_prefix: str = "<!-- task-id:",
+    marker_prefix: str = TASK_ID_MARKER,
 ) -> None:
     """Unlink one task reference, retaining prose and other legacy ID markers."""
     raw = lines[index]
@@ -174,12 +188,31 @@ def build_members_state(
     return result
 
 
+def review_token_path(root: Path, bucket: str, key: str) -> Path:
+    """Return the vaulted path for a Settings/Reviews/<bucket>/<key>.txt token receipt."""
+    return storage.inside_vault(root, f"Settings/Reviews/{bucket}/{key}.txt")
+
+
+def read_review_token(root: Path, bucket: str, key: str) -> str | None:
+    """Read an ASCII review receipt token from Settings/Reviews/<bucket>/<key>.txt, or None."""
+    receipt = review_token_path(root, bucket, key)
+    return receipt.read_text(encoding="ascii").strip() if receipt.exists() else None
+
+
+def write_review_token(root: Path, bucket: str, key: str, token: str) -> None:
+    """Atomically persist an ASCII review receipt token under Settings/Reviews/<bucket>/<key>.txt."""
+    receipt = review_token_path(root, bucket, key)
+    before = receipt.read_bytes() if receipt.exists() else None
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    storage.replace_bytes(receipt, before, (token + "\n").encode("ascii"))
+
+
 def insert_task(
     lines: list[str], end: int | None, task: Mapping[str, Any], target: Path, plan_path: Path, newline: str, *,
-    heading: str = "## Задачи",
+    heading: str = TASKS_HEADING,
 ) -> None:
     link = storage.markdown_link(task["title"], target, plan_path.parent)
     member = f"- {link}"
-    if end is not None or any(l.rstrip("\r\n") in (MEMBERS_BEGIN, MEMBERS_END) or "<!-- task-id:" in l for l in lines):
+    if end is not None or any(l.rstrip("\r\n") in (MEMBERS_BEGIN, MEMBERS_END) or TASK_ID_MARKER in l for l in lines):
         strip_legacy_member_markers(lines)
     link_sections.insert_clean_link(lines, _member_heading(lines, heading), member, newline)

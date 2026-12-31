@@ -11,6 +11,7 @@ import json
 
 from ...core import api as core
 from ...people import api as people_api
+from .. import projections
 
 
 def _parse_contacts_arg(raw: str | None) -> str | list[str] | dict[str, str] | None:
@@ -179,21 +180,15 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
     if args.command == "org-chain":
         return people_api.org_chain(root, args.id, include_peers=bool(args.include_peers))
     if args.command == "team-update":
-        ns = vars(args)
-        changes = {
-            key: ns[key]
-            for key in ("parent", "leads", "group_kind", "summary", "status", "aliases", "external_id", "name")
-            if key in ns
-        }
+        changes = projections.extract_edit_fields(vars(args), projections.TEAM_EDIT_FIELDS)
         result = service.update(args.id, args.revision, **changes)
         return core.named_card({k: result[k] for k in ("id", "name", "path", "groupKind", "status", "summary", "parent", "leads", "revision", "total") if k in result})
     if args.command == "person-update":
-        ns = vars(args)
-        changes = {
-            key: (_parse_contacts_arg(ns[key]) if key == "contacts" else ns[key])
-            for key in ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
-            if key in ns
-        }
+        changes = projections.extract_edit_fields(
+            vars(args),
+            projections.PERSON_EDIT_FIELDS,
+            transform=lambda key, val: _parse_contacts_arg(val) if key == "contacts" else val,
+        )
         result = people_api.People(root).update(args.id, args.revision, **changes)
         return core.named_card({k: result[k] for k in ("id", "name", "path", "placement", "status", "role", "focus", "contacts", "manager", "revision") if k in result})
     if args.command == "team-list":

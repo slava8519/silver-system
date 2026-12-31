@@ -1,8 +1,10 @@
 import {uiText} from "../shared/i18n.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {todayDay} from "./gantt-axis.js";
-import {announceStatus, createShareControls, isTypingTarget, readTitleColWidth} from "./gantt-present.js";
-import {createLayerController, createPlanChooser, readInspectorDock} from "./gantt-toolbar.js";
+import {announceStatus, createShareControls, readTitleColWidth} from "./gantt-present.js";
+import {
+  createChartStage, createLayerController, createPlanChooser, isPopoverOpen, readInspectorDock, setupLifecycleObservers,
+} from "./gantt-toolbar.js";
 import {buildOffplanToolbar, offplanFitWindow, offplanZoomPeriod, renderOffplanTimeline} from "./offplan-timeline.js";
 import {renderOffplanSuggestions} from "./offplan-suggestions.js";
 import {drawOffplanInspector, findOffplanSelection, readOffplanDetail, renderOffplanHoverPreview} from "./offplan-inspector.js";
@@ -111,8 +113,7 @@ function redrawOffplan(ctx) {
   const lastBoard = stage.querySelector(".gantt-board");
   const scrollTop = lastBoard?.scrollTop || 0, scrollLeft = lastBoard?.scrollLeft || 0;
   const toolbarLeft = stage.querySelector(".gantt-toolbar")?.scrollLeft || 0;
-  let pickerOpen = false;
-  try { pickerOpen = Boolean(layerController.layerPanel.matches?.(":popover-open")); } catch {}
+  const pickerOpen = isPopoverOpen(layerController.layerPanel);
 
   const intro = createOffplanIntro(ctx);
   if (ctx.introEl?.isConnected) ctx.introEl.replaceWith(intro);
@@ -178,7 +179,7 @@ function redrawOffplan(ctx) {
   layerController.arrangePicker();
   const nextToolbar = stage.querySelector(".gantt-toolbar");
   if (nextToolbar) nextToolbar.scrollLeft = toolbarLeft;
-  if (pickerOpen && layerController.layerPanel.isConnected && !layerController.layerPanel.matches?.(":popover-open")) {
+  if (pickerOpen && layerController.layerPanel.isConnected && !isPopoverOpen(layerController.layerPanel)) {
     layerController.layerPanel.showPopover?.();
   }
   layerController.applyLayers();
@@ -248,40 +249,6 @@ async function chooseSelection(ctx, key, proposal = null, keepFocus = false) {
   }
 }
 
-function setupOffplanListeners(ctx, life) {
-  const {view, detailPlace, layerController, dispose} = ctx;
-  if (typeof MutationObserver === "function" && view.parentNode) {
-    const observer = new MutationObserver(() => { if (!view.isConnected) dispose(); });
-    observer.observe(view.parentNode, {childList: true});
-    life.signal.addEventListener("abort", () => observer.disconnect(), {once: true});
-  }
-  if (typeof window !== "undefined") {
-    window.addEventListener("resize", layerController.arrangePicker, {signal: life.signal});
-    window.addEventListener("keydown", event => {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!view.isConnected || editorDialogOpen() || document.querySelector?.("dialog[open]")) return;
-      if (event.key === "Escape" && !event.shiftKey && ctx.selected && !isTypingTarget(event.target)) {
-        event.preventDefault();
-        chooseSelection(ctx, null);
-        return;
-      }
-      const isT = event.code === "KeyT" || String(event.key || "").toLowerCase() === "t";
-      if (isT && !event.shiftKey && !isTypingTarget(event.target) && ctx.state.tab !== "suggestions" && ctx.state.mode === "chart") {
-        event.preventDefault();
-        ctx.period = offplanZoomPeriod("today", ctx.period, ctx.data, ctx.today);
-        redrawOffplan(ctx);
-      }
-    }, {signal: life.signal});
-  }
-  detailPlace.addEventListener("keydown", event => {
-    if (event.key === "Escape" && ctx.selected && !event.defaultPrevented && !editorDialogOpen()) {
-      event.preventDefault();
-      chooseSelection(ctx, null);
-    }
-  }, {signal: life.signal});
-}
-
 export async function offplanGanttView(ui, view, layers = new Set(["range", "now", "due"]), {okrLink = null, setDispose = null} = {}) {
   const {api, node, notice} = ui;
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -303,17 +270,7 @@ export async function offplanGanttView(ui, view, layers = new Set(["range", "now
     collapsedProjects: new Set(),
   };
 
-  const stage = node("section", "gantt-stage");
-  const detailPlace = node("div", "gantt-detail-place");
-  detailPlace.setAttribute("role", "region");
-  detailPlace.setAttribute("aria-label", uiText("Подробности Ганта"));
-  detailPlace.tabIndex = 0;
-  const feedback = node("p", "gantt-status");
-  feedback.setAttribute("role", "status");
-  const liveStatus = node("div", "sr-only");
-  liveStatus.setAttribute("role", "status");
-  const shareManual = node("div", "copy-box-manual gantt-share-manual");
-  shareManual.hidden = true;
+  const {stage, detailPlace, feedback, liveStatus, shareManual} = createChartStage(node);
 
   const ctx = {
     ui, view, stage, detailPlace, feedback, liveStatus, shareManual, state, layers, okrLink, dispose,
@@ -399,7 +356,16 @@ export async function offplanGanttView(ui, view, layers = new Set(["range", "now
   view.classList.toggle("gantt-layout-side", ctx.inspectorDock === "side");
   view.replaceChildren(stage, detailPlace, feedback, liveStatus, shareManual);
   stage.replaceChildren(node("p", "gantt-context", uiText("Загрузка…")));
-  setupOffplanListeners(ctx, life);
+  setupLifecycleObservers(ctx, life, {
+    watchHash: false,
+    watchFocus: false,
+    isChartMode: () => ctx.state.tab !== "suggestions" && ctx.state.mode === "chart",
+    chooseSelection: (c, sel) => chooseSelection(c, sel),
+    jumpToToday: c => {
+      c.period = offplanZoomPeriod("today", c.period, c.data, c.today);
+      redrawOffplan(c);
+    },
+  });
 
   try {
     await ctx.load(true);

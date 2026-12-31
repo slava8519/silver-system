@@ -157,6 +157,33 @@ def original_citation(record: Mapping[str, Any], number: int, ref: str | None) -
     return None
 
 
+def verify_archive_origin_ranges(
+    lines: Sequence[str],
+    origin: Mapping[str, Any],
+    *,
+    source_lines: Sequence[str] | None = None,
+    validate_entries: bool = True,
+) -> None:
+    """Verify non-overlapping archive origin ranges and SHA-256 digests against lines."""
+    if validate_entries and "entries" in origin:
+        project_layout.validate_entries(origin["entries"])
+    original = original_lines(lines, origin)
+    occupied: set[int] = set()
+    for span in origin["ranges"]:
+        a, b, at = (span[k] for k in ("start", "end", "archiveStart"))
+        if any(type(n) is not int for n in (a, b, at)) or a < 1 or b < a or at < 2 or at + b - a > len(lines):
+            raise ValueError("Некорректный диапазон строк архива.")
+        segment = range(at, at + b - a + 1)
+        moved = original[at - 1 : at + b - a]
+        if occupied.intersection(segment):
+            raise ValueError("Пересекающиеся диапазоны строк архива.")
+        if source_lines is not None and moved != list(source_lines[a - 1 : b]):
+            raise ValueError("Строки архива отличаются от исходной карточки.")
+        if sha256("".join(moved).encode()).hexdigest() != span["sha256"]:
+            raise ValueError("Контрольная сумма диапазона архива не совпадает.")
+        occupied.update(segment)
+
+
 def _read(
     root: Path, owner_path: Path, owner: Mapping[str, Any], relative: str, pointer: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -195,18 +222,7 @@ def _read(
         part = Path(relative)
         if origin["id"] != owner["id"] or origin["revision"] != part.stem[8:]:
             raise ValueError
-        if "entries" in origin:
-            project_layout.validate_entries(origin["entries"])
-        original = original_lines(lines, origin)
-        occupied: set[int] = set()
-        for span in origin["ranges"]:
-            a, b, at = (span[k] for k in ("start", "end", "archiveStart"))
-            if any(type(n) is not int for n in (a, b, at)) or a < 1 or b < a or at < 2 or at+b-a > len(lines):
-                raise ValueError
-            segment = range(at, at+b-a+1)
-            if occupied.intersection(segment) or sha256("".join(original[at-1:at+b-a]).encode()).hexdigest() != span["sha256"]:
-                raise ValueError
-            occupied.update(segment)
+        verify_archive_origin_ranges(lines, origin)
     except (IndexError, KeyError, TypeError, ValueError, OSError) as exc:
         raise storage.ConflictError(f"Не удалось подтвердить содержимое архива истории: {relative}") from exc
     kind = archive_kind(relative) or "project_history"

@@ -8,10 +8,31 @@ import re
 from typing import Any, Collection, Iterator, Literal, Mapping, cast, overload
 from urllib.parse import quote
 
-from . import archive_reader, storage
+from . import archive_reader, primitives, storage
 from .markdown_sections import same_section, section_fingerprint, section_index
 from .source_lines import visible_body_lines
 from .types import Citation, CitationLine, UnlinkedCitation
+
+_SECTION_FP_RE = re.compile(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?")
+
+
+def validate_citation_shape(data: Mapping[str, Any]) -> tuple[str, int, str, str | None, str | None]:
+    """Validate citation payload fields and return (record_id, line_number, ref, archive_plan, section)."""
+    record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
+    plan = data.get("archivePlan")
+    section = data.get("section")
+    if (
+        not isinstance(record_id, str)
+        or not record_id
+        or type(number) is not int
+        or number < 1
+        or not isinstance(ref, str)
+        or not primitives.is_hex64(ref)
+        or (plan is not None and (not isinstance(plan, str) or not primitives.is_hex64(plan)))
+        or (section is not None and (not isinstance(section, str) or _SECTION_FP_RE.fullmatch(section) is None))
+    ):
+        raise ValueError("Ссылка на строку источника неполна.")
+    return record_id, number, ref, plan, section
 
 
 def line_ref(text: str) -> str:
@@ -151,14 +172,7 @@ def open_card_citation(
     root: Path, data: Mapping[str, Any], *, direction_ids: Collection[str] | None = None
 ) -> tuple[Mapping[str, Any], Citation]:
     """Resolve a project, direction, note, or history-archive citation after renames or rotations."""
-    record_id, number, ref = data.get("id"), data.get("line"), data.get("ref")
-    plan = data.get("archivePlan")
-    section = data.get("section")
-    if (not isinstance(record_id, str) or not record_id or type(number) is not int or number < 1
-            or not isinstance(ref, str) or not re.fullmatch("[0-9a-f]{64}", ref)
-            or plan is not None and (not isinstance(plan, str) or not re.fullmatch("[0-9a-f]{64}", plan))
-            or section is not None and (not isinstance(section, str) or not re.fullmatch(r"[0-9a-f]{64}(?:\.[0-9a-f]{64})?", section))):
-        raise ValueError("Ссылка на строку источника неполна.")
+    record_id, number, ref, plan, section = validate_citation_shape(data)
     record: Mapping[str, Any]
     if archive_reader.is_archive_id(record_id):
         record = archive_reader.by_id(root, record_id)

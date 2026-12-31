@@ -6,14 +6,20 @@ import re
 from typing import Any, Mapping
 import unicodedata
 
+from .primitives import (
+    CONTROL_CHARS_RE as CONTROL_CHARS_RE,
+    UUIDV4_LOWER_RE as UUIDV4_LOWER_RE,
+    parse_json_strict as parse_json_strict,
+    pick_alias_key as pick_alias_key,
+    validate_uuidv4 as validate_uuidv4,
+)
+
 GLOSSARY_SCHEMA_VERSION = 2
 GLOSSARY_SCOPES: tuple[str, ...] = ("vault", "direction", "project")
 CARD_FIELD_KEYS: tuple[str, ...] = ("term", "aliases", "definition", "outputForm", "question", "sources", "scope", "scopeId")
 MAX_TERM_LEN, MAX_ALIASES, MAX_DEFINITION_LEN = 96, 32, 1500
 MAX_OUTPUT_FORM_LEN, MAX_QUESTION_LEN, MAX_SOURCES, MAX_SOURCE_LEN, MAX_SCOPE_ID_LEN = 500, 300, 12, 240, 128
 
-UUIDV4_LOWER_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 BODY_FORBIDDEN_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]")
 CARD_FM_KEYS = frozenset({"type", "schema_version", "id", "term", "aliases", "scope", "scope_id", "output_form", "question", "sources"})
 FORBIDDEN_CARD_KEYS = frozenset({"meaning", "examples", "notes", "disambiguate", "paused"})
@@ -22,13 +28,6 @@ FORBIDDEN_CARD_KEYS = frozenset({"meaning", "examples", "notes", "disambiguate",
 def norm_term(text: str) -> str:
     """Normalize a glossary term or alias via NFKC + casefold + collapsed whitespace (preserving ё)."""
     return " ".join(unicodedata.normalize("NFKC", text).strip().casefold().split())
-
-
-def validate_uuidv4(value: Any, *, error_code: str = "invalid_fields") -> str:
-    """Validate canonical lowercase UUIDv4 string."""
-    if not isinstance(value, str) or UUIDV4_LOWER_RE.fullmatch(value) is None:
-        raise ValueError(error_code)
-    return value
 
 
 def _validate_single_line(value: Any, *, min_len: int, max_len: int, error_code: str = "invalid_fields") -> str:
@@ -94,13 +93,6 @@ def validate_scope(scope: Any, scope_id: Any = None) -> tuple[str, str | None]:
     return ("vault", None) if scope == "vault" else (scope, _validate_single_line(scope_id, min_len=1, max_len=MAX_SCOPE_ID_LEN, error_code="invalid_scope"))
 
 
-def pick_alias_key(data: Mapping[str, Any], camel: str, snake: str, default: Any = None) -> Any:
-    """Read a camelCase or snake_case key while rejecting conflicting duplicates."""
-    if camel in data and snake in data and data[camel] != data[snake]:
-        raise ValueError("invalid_fields")
-    return data[camel] if camel in data else data.get(snake, default)
-
-
 def validate_term_fields(data: Mapping[str, Any], *, allow_empty_def_with_question: bool = False) -> dict[str, Any]:
     """Validate normalized glossary term fields from an API/proposal payload."""
     if not isinstance(data, Mapping):
@@ -114,25 +106,6 @@ def validate_term_fields(data: Mapping[str, Any], *, allow_empty_def_with_questi
         "outputForm": validate_output_form(pick_alias_key(data, "outputForm", "output_form")),
         "question": question, "sources": validate_sources(data.get("sources")), "scope": scope, "scopeId": scope_id,
     }
-
-
-def _no_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for k, v in pairs:
-        if k in out:
-            raise ValueError("invalid_fields")
-        out[k] = v
-    return out
-
-
-def parse_json_strict(text: str) -> Any:
-    """Parse JSON rejecting duplicate object keys and NaN/Infinity constants."""
-    def _bad(_tok: str) -> Any:
-        raise ValueError("invalid_fields")
-    try:
-        return json.loads(text, parse_constant=_bad) if "{" not in text else json.loads(text, object_pairs_hook=_no_duplicate_pairs, parse_constant=_bad)
-    except ValueError as exc:
-        raise ValueError("invalid_fields") from exc
 
 
 def parse_glossary_card(raw: bytes, *, expected_id: str | None = None) -> dict[str, Any]:

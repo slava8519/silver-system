@@ -13,11 +13,10 @@ from unicodedata import normalize
 from urllib.parse import SplitResult, quote, unquote, urlsplit, urlunsplit
 
 from ...core import state_store, storage
-from ...planning import api as planning
-from ...planning.api import GROUP_FIELDS
 from ...core.markdown_sections import fenced_lines
-from ...okr.api import KR_FIELDS, parse_key_result
-from ...core.types import PLAN_SCALARS, Record
+from ...core.types import Record
+from ...okr.api import parse_key_result
+from ..record_registry import RECORD_FOLDERS, RECORD_OPTIONAL_SCALARS
 
 
 MANAGED_FOLDERS: tuple[str, ...] = (*storage.KINDS.values(), "Tasks", "Plans")
@@ -42,17 +41,7 @@ LINK_REWRITE_FOLDERS: tuple[str, ...] = (
     "Settings/Owner.md",
     *EDITABLE_NAVIGATION,
 )
-ALL_TYPES: dict[str, tuple[str, ...]] = {
-    **dict.fromkeys(storage.KINDS, ()),
-    "task": planning.TASK_SCALARS,
-    "plan": PLAN_SCALARS,
-    "objective": ("plan_id",),
-    "key_result": KR_FIELDS,
-    "report_issue": storage.REPORT_ISSUE_FIELDS,
-    "gantt_group": GROUP_FIELDS,
-    "person": (),
-    "team": (),
-}
+ALL_TYPES: dict[str, tuple[str, ...]] = dict(RECORD_OPTIONAL_SCALARS)
 LINK_PATTERN = (
     r'''(?<!\\)(?P<label>\[(?:\\.|[^\[\]\\])*\])\(\s*(?:(?P<bracketed><[^<>\n]+>)|'''
     r'''(?P<plain>[^\s()]+|[^()\n]+?(?=\s+(?:"[^"\n]*"|'[^'\n]*')\s*\)|\s*\))))'''
@@ -240,7 +229,7 @@ def locate_managed_card(root: Path, record_id: str) -> tuple[Path, bytes, Record
     if len(matches) > 1:
         raise storage.ConflictError(storage.duplicate_message([p.relative_to(root) for p, _, _, _ in matches]))
     if not matches:
-        other = locate_card_in_vault(root, record_id, folders=("Plans", "People"))
+        other = locate_card_in_vault(root, record_id, folders=RECORD_FOLDERS)
         if other:
             kind = other[0][2]["type"]
             raise ValueError(

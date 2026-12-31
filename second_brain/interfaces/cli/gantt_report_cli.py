@@ -10,6 +10,10 @@ from typing import Any
 
 from ...core import api as core
 from ...planning.api import GanttReport
+from ..projections import (
+    compact_delivery_metric,
+    compact_month_series,
+)
 
 Row = dict[str, Any]
 
@@ -35,46 +39,12 @@ def add_command(commands: _SubParsersAction[ArgumentParser]) -> None:
     parser.set_defaults(planning=True)
 
 
-def _small_reading(reading: Row | None) -> Row | None:
-    if not reading:
-        return None
-    fields = ("value", "date", "displayNote", "numerator", "denominator")
-    return {k: reading[k] for k in fields if k in reading and reading[k] is not None}
-
-
-def _small_trend_point(point: Row) -> Row:
-    fields = ("month", "value", "date", "met", "displayNote", "unavailable")
-    return {k: point[k] for k in fields if k in point and point[k] is not None}
-
-
 def _small_metric(metric: Row) -> Row:
-    keys = ("id", "resultId", "title", "shortLabel", "kind", "operator", "unit", "target", "acceptedOn",
-            "period", "mode", "status", "window", "ratio", "proportional", "met", "confirmedMet", "confirmedWindow")
-    out: Row = {k: metric[k] for k in keys if metric.get(k) is not None}
-    out["measurement"] = _small_reading(metric.get("measurement"))
-    if "trend" in metric and metric["trend"] is not None:
-        out["trend"] = [_small_trend_point(p) for p in metric["trend"]]
-    return out
+    return compact_delivery_metric(metric, include_extra_keys=False, always_include_measurement=True)
 
 
 def _small_month_series(series: list[Row]) -> list[Row]:
-    crit_keys = ("id", "title", "shortLabel", "kind", "unit", "operator", "target", "baseTarget",
-                 "hasMonthOverride", "weight", "ratio", "proportional", "state", "met", "score", "acceptedOn")
-    out: list[Row] = []
-    for entry in series:
-        criteria: list[Row] = []
-        for crit in entry.get("criteria") or ():
-            item: Row = {k: crit[k] for k in crit_keys if k in crit}
-            if "measurement" in crit:
-                item["measurement"] = _small_reading(crit["measurement"])
-            if "resolution" in crit:
-                res = crit["resolution"]
-                item["resolution"] = {k: res[k] for k in ("status", "date") if k in res} if res else None
-            criteria.append(item)
-        row: Row = {k: entry[k] for k in ("month", "state", "monthScore", "closed", "needsReview") if k in entry}
-        row["criteria"] = criteria
-        out.append(row)
-    return out
+    return compact_month_series(series)
 
 
 def _small_row(row: Row) -> Row:

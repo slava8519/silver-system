@@ -2,11 +2,8 @@
 .environment-catalog:not(.has-selection) .environment-region, .environment-switch { display: none; }
 .environment-picker { display: flex; flex-direction: column; min-width: 0; gap: 14px; container-type: inline-size; }
 .environment-filters { display: grid; align-items: end; gap: 12px; }
-.environment-search { position: relative; }
-.environment-search > svg { position: absolute; left: 12px; bottom: 11px; color: var(--muted); pointer-events: none; }
-.environment-search > input { padding-left: 37px; min-height: 39px; }
+.environment-search > input { min-height: 39px; }
 .environment-picker > .work-tools { justify-content: space-between; font-size: 13px; }
-.environment-picker button.text-link { background: none; border: 0; padding: 0; }
 .environment-picker > div:empty { display: none; }
 .environment-picker .record-list {
   margin: 0; display: grid; gap: 14px;
@@ -49,7 +46,7 @@
     display: grid; grid-template-columns: minmax(215px, 24%) minmax(0, 1fr);
     align-items: start; gap: clamp(18px, 2vw, 32px);
   }
-  .has-selection .environment-picker { position: sticky; top: 76px; max-height: calc(100dvh - 94px); overflow: auto; padding: 4px; }
+  .has-selection .environment-picker { position: sticky; top: calc(var(--masthead-height) + var(--space-4)); max-height: calc(100dvh - var(--masthead-height) - 34px); overflow: auto; padding: 4px; }
   .has-selection .environment-picker .record-list {
     display: block; min-height: min(96px, 22vh); overflow-y: auto;
     overscroll-behavior: contain; padding: 4px; margin-inline: -4px;
@@ -79,14 +76,7 @@
 .env-tools[open] { flex-basis: 100%; }
 .env-tools .work-tools { padding-top: 10px; }
 .env-sheet .record-meta { padding-bottom: 12px; }
-.env-tabs { display: flex; gap: clamp(14px, 2.4vw, 26px); flex-wrap: wrap; border-bottom: 1px solid var(--work-stroke); }
-.env-tab {
-  display: inline-flex; align-items: center; text-decoration: none; margin-bottom: -1px;
-  color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent;
-  min-height: 42px; padding: 6px 0 9px; font: 550 14px/1.35 var(--sans);
-}
-.env-tab:hover { color: var(--ink); }
-.env-tab:is([aria-pressed=true], [aria-current]) { border-color: var(--accent); color: var(--ink); }
+.env-tabs { gap: clamp(14px, 2.4vw, 26px); }
 .environment-nav { margin: -4px 0 22px; }
 .env-tab-content { padding-top: 18px; }
 .env-block, .env-related { margin: 18px 0; }
@@ -136,7 +126,7 @@
 }
 .env-library, .env-compare .button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .env-selection {
-  position: sticky; top: 76px; max-height: calc(100dvh - 90px); overflow: auto;
+  position: sticky; top: calc(var(--masthead-height) + var(--space-4)); max-height: calc(100dvh - var(--masthead-height) - 30px); overflow: auto;
   padding: 18px; font-size: 14px; background: var(--surface-subtle);
 }
 .env-selection .work-heading { margin: 0 0 6px; font-size: 16px; }
@@ -221,8 +211,7 @@
 .env-editor-external > :nth-child(n+3) { grid-column: 1 / -1; }
 .environment-editor .text-link { width: fit-content; font-size: 14px; line-height: 1.4; }
 .environment-editor button.text-link {
-  text-align: left; padding: 4px 0; border: 0; background: transparent;
-  text-decoration: underline; text-decoration-color: var(--border-strong);
+  text-align: left; padding: 4px 0; text-decoration: underline; text-decoration-color: var(--border-strong);
 }
 .environment-editor button.text-link:hover { text-decoration-color: currentColor; }
 .environment-editor .muted { color: var(--muted); font-size: 14px; margin: 0; }

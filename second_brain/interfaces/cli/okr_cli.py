@@ -12,6 +12,7 @@ from ...okr.api import KeyResults
 from ...core import api as core
 from ...planning.api import plan_edit
 from ...vault import api as vault
+from .. import projections
 from .plan_changes import decision_source, preview_options, resolution_options
 
 
@@ -224,24 +225,11 @@ def add_commands(commands: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def result_summary(record: dict[str, Any]) -> dict[str, Any]:
-    result = {key: record[key] for key in ("id", "title", "objective", "objectiveId", "planId", "direction", "path", "unit", "target", "targetLine")}
-    if record.get("exclusion"):
-        result["exclusion"] = record["exclusion"]
-    core.clip_fields(result, ("title", "objective", "unit"))
-    return result
+    return projections.okr_result_summary(record)
 
 
 def short_measurement(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    if value is None:
-        return None
-    source = value["source"]
-    out: dict[str, Any] = {
-        "value": value["value"], "date": value["date"],
-        "source": {k: source[k] for k in ("path", "line", "unavailable") if k in source},
-    }
-    if value.get("displayNote") is not None:
-        out["displayNote"] = value["displayNote"]
-    return out
+    return projections.okr_short_measurement(value)
 
 
 def board_page(board: dict[str, Any], args: Namespace | SimpleNamespace) -> dict[str, Any]:
@@ -294,13 +282,11 @@ def board_page(board: dict[str, Any], args: Namespace | SimpleNamespace) -> dict
 
 
 def criterion_summary(item: dict[str, Any]) -> dict[str, Any]:
-    summary = {k: v for k, v in item.items() if k not in ("history", "baselineHistory", "targetHistory", "resolutionHistory", "confirmation")}
-    core.clip_fields(summary, ("title", "unit"))
-    return summary
+    return projections.okr_criterion_summary(item)
 
 
 def assessment_summary(record: dict[str, Any]) -> dict[str, Any]:
-    return {"criteriaMet": record.get("criteriaMet"), "criteriaTotal": len(record.get("criteria", []))}
+    return projections.okr_assessment_summary(record)
 
 
 def _parse_literal_span(raw: str | None) -> list[int] | None:
@@ -509,14 +495,13 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         core.clip_fields(goal, ("title",))
         return goal
     if args.command == "okr-list":
-        query = core.normalize(args.match.strip())
-        rows = (row for row in service.list(direction=args.direction)
-                if any(query in core.normalize(row[key]) for key in ("title", "objective")))
-        page = core.page(rows, args.limit, args.offset)
-        items = []
-        for row in page["items"]:
-            items.append({**result_summary(row), "measurement": short_measurement(row["measurement"])})
-        return {**page, "items": items}
+        return projections.project_okr_list(
+            service,
+            direction=args.direction,
+            match_raw=args.match,
+            limit=args.limit,
+            offset=args.offset,
+        )
     if args.command == "okr-show":
         target_id = args.id or getattr(args, "id_flag", None)
         if not target_id:
@@ -543,26 +528,14 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                 "keyResultsTotal": page["total"],
                 "truncated": page["truncated"],
             }
-        if args.projects:
-            page = core.page(record["contextProjects"], args.limit, args.offset)
-            for project in page["items"]:
-                core.clip_fields(project, ("title",))
-            return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
-        if args.criteria:
-            page = core.page((criterion_summary(c) for c in record["criteria"]), args.limit, args.offset)
-            return {"id": record["id"], "path": record["path"], "revision": record["revision"],
-                    **assessment_summary(record), **page}
-        field = "history" if args.history else "tasks"
-        page = core.page(reversed(record["history"]) if args.history else record["tasks"], args.limit, args.offset)
-        if not args.history:
-            task_rows = [{key: task[key] for key in ("id", "title", "path", "project", "missing") if key in task}
-                    for task in page["items"]]
-            for row in task_rows:
-                core.clip_fields(row, ("title",))
-            page["items"] = task_rows
-        return {**result_summary(record), **assessment_summary(record), "revision": record["revision"], "measurement": record["measurement"],
-                field: page["items"], field + "Total": page["total"], "projectsTotal": len(record["contextProjects"]),
-                "truncated": page["truncated"]}
+        section = "projects" if args.projects else ("criteria" if args.criteria else ("history" if args.history else "tasks"))
+        return projections.project_okr_section(
+            record,
+            section,
+            limit=args.limit,
+            offset=args.offset,
+            include_next_offset=False,
+        )
     if args.command == "okr-create":
         task_ids = _parse_task_ids(args.task, args.task_ids)
         criteria_val = _read_json_arg(args.criteria_json, "--criteria-json")

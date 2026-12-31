@@ -13,7 +13,7 @@ from second_brain.gateway import api
 
 from . import wire
 from .bundle import Bundle, Json
-from .launch import parse_session_units
+from .client_plan import resolve_effective_session_units
 from .policy import Rule, compact, digest
 from .policy_v2 import RuleV2
 from .redaction import (
@@ -218,17 +218,11 @@ class Runtime:
         self.bundle = bundle
         self.environment = environment
         self.tools = bundle.exposed(environment)
-        eff = bundle.profile.effective_session_units(environment)
-        min_cost = bundle.profile.min_session_units(environment)
-        if session_units is not None:
-            if type(session_units) is not int:
-                raise ValueError("policy")
-            units = parse_session_units(session_units)
-            if units < min_cost or (eff is not None and units > eff):
-                raise ValueError("policy")
-            self.remaining: int | None = units
-        else:
-            self.remaining = eff
+        if session_units is not None and type(session_units) is not int:
+            raise ValueError("policy")
+        self.remaining, _ = resolve_effective_session_units(
+            bundle, environment, session_units, require_finite=False,
+        )
         self.cache: OrderedDict[str, tuple[float, Json]] = OrderedDict()
         self._session_ids: dict[str, str] = {
             source: secrets.token_hex(16)

@@ -8,19 +8,16 @@ import re
 from typing import Any, Mapping, Sequence
 
 from ..core import storage
+from ..core.api import parse_quarter_period, quarter_months_for
+from ..work.api import effective_kr_kind as effective_kr_kind
+from .contracts import format_plain_decimal as _plain_decimal
 from .metric_periods import definition_at, effective_target, period_end, reading_at
 from .metric_progress import rounded_progress
 from .okr_core import observation_reference, parse_key_result, protect_evidence_text, read_ledger
 from .okr_criteria_events import read_criteria
 from .okr_criteria_summary import factual_progress
 
-_PERIOD_RE = re.compile(r"(?!0000)(\d{4})-Q([1-4])")
 _LACK_READING_PRIORITY = ("stale", "incompatible", "noBase", "missing")
-
-
-def _plain_decimal(value: Decimal) -> str:
-    text = format(value, "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _is_cancelled(criterion: Mapping[str, Any], *, cutoff: str | None = None) -> bool:
@@ -55,43 +52,18 @@ def _month_resolution(res: Mapping[str, Any] | None, month: str) -> Mapping[str,
     return res
 
 
-def effective_kr_kind(
-    outcome: Mapping[str, Any] | None,
-    criteria: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
-    kr: Mapping[str, Any] | None = None,
-) -> str:
-    """Deterministically classify a KR into monthly_metric, quarterly_metric, or deadline."""
-    items = list(criteria.values()) if isinstance(criteria, Mapping) else list(criteria or ())
-    active = [c for c in items if isinstance(c, Mapping) and not _is_cancelled(c)]
-    mode = outcome.get("mode") if isinstance(outcome, Mapping) and outcome else None
-    if mode in ("monthly_metric", "quarterly_metric", "deadline"):
-        return str(mode)
-    if mode == "metric":
-        if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
-            return "monthly_metric"
-        return "quarterly_metric"
-    if kr is not None and kr.get("krKind") in ("deadline", "monthly_metric", "quarterly_metric"):
-        return str(kr["krKind"])
-    has_due = bool(isinstance(outcome, Mapping) and (outcome.get("due") or outcome.get("dueMonth")))
-    if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
-        return "monthly_metric"
-    if not has_due and ((kr is not None and kr.get("unit") is not None) or any(c.get("kind") == "numeric" for c in active)):
-        return "quarterly_metric"
-    return "deadline"
-
-
 def quarter_months(plan: Mapping[str, Any] | str | None, cutoff: str) -> list[str]:
     """Resolve the 3 calendar months [M1, M2, M3] for a plan or fallback to cutoff's quarter."""
     period = plan.get("period") if isinstance(plan, Mapping) else plan
-    match = _PERIOD_RE.fullmatch(period.strip()) if isinstance(period, str) else None
-    if match:
-        year, quarter = int(match[1]), int(match[2])
+    parsed = parse_quarter_period(period)
+    if parsed is not None:
+        year, quarter = parsed
     elif isinstance(plan, Mapping) and storage.iso_date(plan.get("start")):
         start = str(plan["start"])
         year, quarter = int(start[:4]), (int(start[5:7]) - 1) // 3 + 1
     else:
         year, quarter = int(cutoff[:4]), (int(cutoff[5:7]) - 1) // 3 + 1
-    return [f"{year:04d}-{(quarter - 1) * 3 + offset:02d}" for offset in range(1, 4)]
+    return quarter_months_for(year, quarter)
 
 
 def load_kr_criteria(root: Path, kr: Mapping[str, Any]) -> list[dict[str, Any]]:

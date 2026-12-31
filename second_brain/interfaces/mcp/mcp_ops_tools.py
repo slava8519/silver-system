@@ -3,33 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sqlite3
-from typing import Any, Callable
+from typing import Any
 
-from .mcp_schemas import int_param, optional_bool, optional_str, require_str
+from ..projections import call_vault_op as _call_vault_op
+from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, require_str
 from ...vault import api as vault_api
 
 
-def _call_vault_op(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
-    try:
-        return fn(*f_args, **f_kwargs)
-    except vault_api.OpLogVisibilityError as exc:
-        raise ValueError(str(exc)) from exc
-    except (ValueError, FileNotFoundError, OSError, sqlite3.Error, UnicodeError, TypeError):
-        raise
-    except Exception as exc:
-        raise OSError(str(exc)) from exc
-
-
 def _resolve_draft_id(args: dict[str, Any]) -> str:
-    draft_id = optional_str(args, "draft_id")
-    alt_id = optional_str(args, "id")
-    if draft_id is not None and alt_id is not None and draft_id != alt_id:
-        raise ValueError("Provide a single draft identifier via 'draft_id'.")
-    resolved = draft_id or alt_id
-    if not resolved or not resolved.strip():
-        raise ValueError("Missing or invalid string parameter 'draft_id'.")
-    return resolved
+    return pick_id(
+        args,
+        "draft_id",
+        "id",
+        reject_mismatch=True,
+        mismatch_message="Provide a single draft identifier via 'draft_id'.",
+    )
 
 
 def tool_ops_undo(root: Path, args: dict[str, Any]) -> dict[str, Any]:

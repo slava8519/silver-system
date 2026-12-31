@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from ..core.storage import iso_date
+from .contracts import RESOLUTION_STATUSES
 from .metric_periods import meets_target
 from .okr_core import parse_number
 
@@ -102,9 +103,7 @@ def metric_progress(criteria: list[dict[str, Any]]) -> str | None:
             return None
         decision = row.get("resolution")
         if decision is not None:
-            if not isinstance(decision, dict) or decision.get("status") not in (
-                "accepted_by_stakeholder", "measured", "cancelled",
-            ):
+            if not isinstance(decision, dict) or decision.get("status") not in RESOLUTION_STATUSES:
                 return None
             if decision["status"] == "cancelled":
                 continue

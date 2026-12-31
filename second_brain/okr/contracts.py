@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional, Protocol, TypedDict
 
 from ..core.types import Record
+
+
+PROPOSAL_FIELDS: frozenset[str] = frozenset({
+    "proposedMonth", "proposalActor", "proposalReason", "proposalSources",
+})
+CANONICAL_KR_KINDS: tuple[str, ...] = ("deadline", "monthly_metric", "quarterly_metric")
+KR_OUTCOME_MODES: tuple[str, ...] = (*CANONICAL_KR_KINDS, "metric")
+CRITERION_PERIODS: tuple[str, ...] = ("point", "month", "quarter", "test", "check")
+CRITERION_HISTORY_KEYS: tuple[str, ...] = ("history", "baselineHistory", "resolutionHistory", "targetHistory")
+OPERATOR_SYMBOLS: dict[str, str] = {"<=": "≤", ">=": "≥", "=": "="}
+RESOLUTION_STATUSES: tuple[str, ...] = ("measured", "accepted_by_stakeholder", "cancelled")
+
+
+def format_plain_decimal(value: Decimal) -> str:
+    """Format a Decimal in plain fixed-point notation without trailing zeros."""
+    if value == 0:
+        return "0"
+    text = format(value, "f")
+    return (text.rstrip("0").rstrip(".") if "." in text else text) or "0"
 
 
 CardEntry = tuple[Path, bytes, Record, bytes]

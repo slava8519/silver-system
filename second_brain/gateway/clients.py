@@ -8,25 +8,27 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .client_inspect import (
+from .client_contract import (
     ARTIFACT_MAX_BYTES,
     MAIN_CONFIG_MAX_BYTES,
     MAX_CLIENT_FILES,
     RESERVED_AGENT_NAMES,
+    is_vault_root,
+    render_antigravity_hook,
+    valid_env_refs,
+    valid_tool_list,
+)
+from .client_inspect import (
     aggregate_status,
     apply_duplicate_env_rule,
     inspect_claude,
     inspect_codex,
-    is_vault_root,
     parse_launch_entry,
-    render_antigravity_hook,
     resolve_binding,
     safe_list_dir,
     safe_read_bytes,
     safe_read_file,
     sorted_warnings,
-    valid_env_refs,
-    valid_tool_list,
 )
 from .client_parsers import parse_json_strict
 from .store import binding_current, profile, transaction, vault_key
@@ -205,6 +207,7 @@ def inspect_antigravity(root: Path, *, trusted_home: Path | None, active_revisio
     if has_gateway or file_defect:
         warnings.add("files_only")
     if isolation == "shared_workspace_subagent":
+        warnings.add("shared_parent_permissions")
         warnings.add("hook_fallback_risk")
     if hook_defect or (has_direct and has_gateway) or (has_gateway and not has_hook_setup and vault):
         warnings.add("unprotected_main_window")

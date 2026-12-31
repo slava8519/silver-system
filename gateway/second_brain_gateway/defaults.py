@@ -19,6 +19,19 @@ TEXT_V1_DEFAULT_CATEGORIES: tuple[str, ...] = (
     "PII_NATIONAL_ID",
 )
 TEXT_V1_ALL_CATEGORIES: tuple[str, ...] = (*TEXT_V1_DEFAULT_CATEGORIES, "PII_IP")
+TEXT_V1_CATEGORY_PRIORITY: tuple[str, ...] = (
+    "SECRET_PRIVATE_KEY",
+    "SECRET_CONN_STR",
+    "SECRET_BEARER",
+    "SECRET_API_KEY",
+    "CREDENTIAL_PASSWORD",
+    "CREDENTIAL_COOKIE",
+    "PII_EMAIL",
+    "PII_PHONE",
+    "PII_CARD",
+    "PII_NATIONAL_ID",
+    "PII_IP",
+)
 TEXT_V1_DEFAULT_NATIONAL_ID_PROFILES: tuple[str, ...] = ("ru_snils", "ru_inn")
 TEXT_V1_ALL_NATIONAL_ID_PROFILES: tuple[str, ...] = ("ru_snils", "ru_inn", "us_ssn")
 

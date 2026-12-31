@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-import json
 from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import originals, state_store, storage
+from ..core.api import json_utf8_bytes as _size
+from ..work.api import TASK_DATE_FIELDS
 from .plan_dates import date_event, read_history
 from .planning import Planning
 from .schedule import resolved_history, schedule_history
 from .schedule_entries import PLAN_DATES, plan_date_entries
 
-_FIELDS = ("due", "forecast", "completed")
+_FIELDS = TASK_DATE_FIELDS
 _LIMITS = ("Current card. recordedAt dates an edit, evidenceAt a verified original's receipt. "
            "Neither dates owner confirmation or proves past knowledge.")
 
@@ -67,10 +68,6 @@ def _timed_event(
 def dated_change(root: Path, entry: Mapping[str, Any], state_path: str) -> dict[str, Any]:
     """Keep the original fields of a task preview and identify the different timestamps."""
     return _timed_event(root, entry, state_path, None)
-
-
-def _size(value: object) -> int:
-    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def _page(

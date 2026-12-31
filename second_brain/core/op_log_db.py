@@ -17,11 +17,16 @@ import sys
 from typing import Any, Callable, Iterator, Sequence, cast
 
 from . import storage, types  # noqa: F401  (explicit core.{storage, types} boundary)
+from .fs_ops import sync_parent as sync_parent
+from .primitives import (
+    HEX64_RE as HEX64_RE,
+    compact_json,
+    sha256_bytes as sha256_bytes,
+)
 
 SCHEMA_VERSION = 1
 CONNECT_TIMEOUT = 15.0
 BUSY_TIMEOUT_MS = 15000
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 _CACHE_DIR_NAMES = frozenset({"checks", "search", "caches", "cache", ".cache"})
 _CLOUD_SYNC_NAMES = frozenset(s.casefold() for s in (
@@ -95,25 +100,151 @@ def parse_utc(stamp: str) -> datetime:
 
 
 def json_dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return compact_json(value, sort_keys=True, allow_nan=True)
 
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def resolve_system_cache_dir(
+    root: Path,
+    *subdirs: str,
+    outside_error: str = "Укажите каталог кеша вне хранилища.",
+) -> Path:
+    """Resolve a per-vault directory inside the user's OS cache, rejecting paths inside root."""
+    configured = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
+    if configured and Path(configured).is_absolute():
+        base = Path(configured)
+    elif os.name == "nt":
+        base = Path.home() / "AppData/Local"
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library/Caches"
+    else:
+        base = Path.home() / ".cache"
+    vault_key = hashlib.sha256(os.fsencode(os.path.normcase(str(root)))).hexdigest()
+    folder = (base / "second-brain" / Path(*subdirs) / vault_key).resolve()
+    if folder == root or root in folder.parents:
+        raise ValueError(outside_error)
+    return folder
 
 
-def sync_parent(path: Path) -> None:
-    if os.name == "nt":
-        return
-    try:
-        fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError as error:
-        if error.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
-            raise
+def validate_page_bounds(limit: int, offset: int) -> None:
+    """Validate SQLite listing pagination bounds (limit in 1..100, offset >= 0)."""
+    if type(limit) is not int or not (1 <= limit <= 100) or type(offset) is not int or offset < 0:
+        raise ValueError("Параметры limit (1..100) и offset (>=0) должны быть целыми числами.")
+
+
+def empty_page(limit: int, offset: int) -> dict[str, Any]:
+    """Return a canonical empty paginated SQLite listing envelope."""
+    return {
+        "items": [],
+        "total": 0,
+        "truncated": False,
+        "limit": limit,
+        "offset": offset,
+        "bindingMismatch": False,
+    }
+
+
+def is_binding_mismatch(conn: sqlite3.Connection, binding: str) -> bool:
+    """Compare stored schema_meta.directory_binding against the current vault directory binding."""
+    meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM schema_meta").fetchall()}
+    return meta.get("directory_binding") != binding
+
+
+def paginated_query(
+    conn: sqlite3.Connection,
+    binding: str,
+    *,
+    table: str,
+    columns: str,
+    order_by: str,
+    where: str = "",
+    params: Sequence[Any] = (),
+    limit: int,
+    offset: int,
+    row_mapper: Callable[[Sequence[Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Execute a counted, paginated SELECT and attach directory_binding verification."""
+    mismatch = is_binding_mismatch(conn, binding)
+    total = int(conn.execute(f"SELECT COUNT(*) FROM {table} {where}", tuple(params)).fetchone()[0])
+    rows = conn.execute(
+        f"SELECT {columns} FROM {table} {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+        (*params, limit, offset),
+    ).fetchall()
+    items = [row_mapper(row) for row in rows]
+    return {
+        "items": items,
+        "total": total,
+        "truncated": offset + len(items) < total,
+        "limit": limit,
+        "offset": offset,
+        "bindingMismatch": mismatch,
+    }
+
+
+def gc_unreferenced_blobs(
+    conn: sqlite3.Connection,
+    keep_shas: set[str],
+    *,
+    batch_size: int = 500,
+) -> int:
+    """Delete unreferenced blobs in fixed-size SQLite IN(...) batches."""
+    all_shas = {str(r[0]) for r in conn.execute("SELECT sha256 FROM blobs").fetchall()}
+    dead_shas = sorted(all_shas - keep_shas)
+    for idx in range(0, len(dead_shas), batch_size):
+        batch = dead_shas[idx : idx + batch_size]
+        conn.execute(f"DELETE FROM blobs WHERE sha256 IN ({','.join('?' for _ in batch)})", tuple(batch))
+    return len(dead_shas)
+
+
+OP_COLS = (
+    "op_id, seq, schema_version, binding, status, nonce, command, interface, actor,"
+    " owner_confirmed, target_kind, target_id, summary_json, private, draft_id,"
+    " generation, undoes_op_id, resolution, resolution_incident_id, resolution_note_json, created_at, committed_at"
+)
+OP_SELECT = f"SELECT {OP_COLS} FROM operations"
+
+
+def row_to_op(row: Sequence[Any]) -> dict[str, Any]:
+    """Convert an operations SELECT row into its public camelCase dict."""
+    return {
+        "opId": str(row[0]), "seq": int(row[1]), "schemaVersion": int(row[2]), "binding": str(row[3]),
+        "status": str(row[4]), "nonce": str(row[5]), "command": str(row[6]), "interface": str(row[7]),
+        "actor": str(row[8]), "ownerConfirmed": bool(row[9]), "targetKind": str(row[10]),
+        "targetId": str(row[11]), "summary": json.loads(str(row[12])), "private": bool(row[13]),
+        "draftId": row[14], "generation": row[15], "undoesOpId": row[16], "resolution": row[17],
+        "resolutionIncidentId": row[18], "resolutionNote": json.loads(str(row[19])) if row[19] is not None else None,
+        "createdAt": str(row[20]), "committedAt": row[21],
+    }
+
+
+def hydrate_op(
+    conn: sqlite3.Connection,
+    row: Sequence[Any],
+    *,
+    include_entries: bool = True,
+    include_guards: bool = True,
+) -> dict[str, Any]:
+    """Hydrate an operations row with its entries and guards."""
+    op = row_to_op(row)
+    op_id = op["opId"]
+    if include_entries:
+        op["entries"] = [
+            {"seq": int(r[0]), "relPath": str(r[1]), "recordKind": r[2], "recordId": r[3], "action": str(r[4]),
+             "beforeSha": r[5], "afterSha": r[6], "pairedPath": r[7], "private": bool(r[8])}
+            for r in conn.execute(
+                "SELECT seq,rel_path,record_kind,record_id,action,before_sha,after_sha,paired_path,private "
+                "FROM entries WHERE op_id=? ORDER BY seq ASC",
+                (op_id,),
+            ).fetchall()
+        ]
+    if include_guards:
+        op["guards"] = [
+            {"guardType": str(r[0]), "targetKind": r[1], "targetId": r[2], "relPath": r[3], "expected": json.loads(str(r[4]))}
+            for r in conn.execute(
+                "SELECT guard_type,target_kind,target_id,rel_path,expected_json FROM guards WHERE op_id=? ORDER BY guard_id ASC",
+                (op_id,),
+            ).fetchall()
+        ]
+    return op
 
 
 @lru_cache(maxsize=1)

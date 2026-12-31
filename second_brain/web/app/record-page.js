@@ -1,15 +1,13 @@
 import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, pageHead, recordURL, section} from "../shared/dom.js";
 import {icon} from "../shared/icons.js";
-import {mountRecordContextSkills, recordActions, recordFacts, showRecordText} from "./record-reading.js";
+import {mountRecordContextSkills, recordActions, recordFacts, showRecordText, typeNames} from "./record-reading.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {displayRole, mountTargetContextSkills, showEnvironment, streamEnvironments, visibleAliases} from "../environments/view.js";
 import {projectArchiveControl, projectEvents, projectUpdatesPanel} from "../overview/project-updates.js";
 import {editPage} from "./record-editor.js";
 
 export {editPage};
-
-const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
 
 async function loadRecordRelations(main, ctx, record, id, version, areaLine) {
   const {api, getPageVersion} = ctx;

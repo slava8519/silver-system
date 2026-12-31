@@ -6,6 +6,7 @@ from importlib import metadata as _pkg_metadata
 from typing import Any
 import uuid
 
+from ... import projections
 from ...web import web_language
 
 
@@ -218,12 +219,30 @@ def int_param(
     return int_val
 
 
-def pick_id(args: dict[str, Any], *keys: str) -> str:
+def pick_id(
+    args: dict[str, Any],
+    *keys: str,
+    reject_mismatch: bool = False,
+    mismatch_message: str | None = None,
+    missing_message: str | None = None,
+) -> str:
+    if reject_mismatch:
+        found: list[str] = []
+        for key in keys:
+            value = optional_str(args, key)
+            if value is not None:
+                found.append(value)
+        if len(set(found)) > 1:
+            raise ValueError(mismatch_message or f"Provide a single identifier via '{keys[0]}'.")
+        resolved = found[0] if found else None
+        if not resolved or not resolved.strip():
+            raise ValueError(missing_message or f"Missing or invalid string parameter '{keys[0]}'.")
+        return resolved
     for key in keys:
         value = args.get(key)
         if isinstance(value, str) and value.strip():
             return value
-    raise ValueError(f"Missing required identifier ({'/'.join(keys)}).")
+    raise ValueError(missing_message or f"Missing required identifier ({'/'.join(keys)}).")
 
 
 def request_id(args: dict[str, Any]) -> str:
@@ -233,7 +252,4 @@ def request_id(args: dict[str, Any]) -> str:
 
 
 def format_error(exc: BaseException, lang: str = "ru") -> str:
-    text = str(exc) or exc.__class__.__name__
-    if lang == "en":
-        text = web_language.english_message(text)
-    return text
+    return projections.format_error(exc, lang, translator=web_language.english_message)

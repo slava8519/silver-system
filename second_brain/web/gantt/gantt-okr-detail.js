@@ -3,7 +3,7 @@ import {isDraftShowMode, membershipButton, planScopeButton, planScopeLabel, read
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
 import {cardLinks, mountTargetContextSkills} from "./gantt-detail.js";
 import {assignmentEditor, initiativeButton, linkEditor, openKrForm, openWeightModal, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
-import {acceptedOn, boardURL, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, fractionPercent, observationDateText, planName, primaryOf, quantity, reading, readiness, readinessLabel, symbols, threshold, weightDescription} from "./gantt-okr-values.js";
+import {acceptedOn, boardURL, checkOutcome, checkSummary, childrenReadiness, contributionPoints, effectiveWeightLabels, formatCriterionThreshold, formatReadingValue, fractionPercent, observationDateText, planName, primaryOf, reading, readiness, readinessLabel, threshold, weightDescription} from "./gantt-okr-values.js";
 import {criterionRowActions} from "./gantt-okr-criterion-actions.js";
 import {criterionEditor, evidence, krKindClass, krTypeBadge, observationEditor, readinessEditor, relationsEditor, resolveKrKind, thresholdEditor, weightEditor} from "./gantt-okr-tracking.js";
 export {krKindClass, krTypeBadge, resolveKrKind};
@@ -27,8 +27,7 @@ function checkReading(ui, entry, criterion, root) {
       status === "unavailable" ? uiText("Источник недоступен") : status === "stale" ? uiText("Данные устарели") : "—");
     return box;
   }
-  const value = criterion.kind === "boolean" ? (entry.value ? uiText("Да") : uiText("Нет")) :
-    entry.denominator === 0 ? uiText("Нет базы для расчёта") : quantity(entry.value, entry.unit ?? criterion.unit);
+  const value = formatReadingValue(entry, criterion.unit, {kind: criterion.kind});
   box.append(ui.node("strong", "", value), ui.node("small", "okr-sub", observationDateText(entry.date)));
   if (entry.numerator != null) box.append(ui.node("small", "okr-sub", entry.numerator + " / " + entry.denominator));
   if (entry.displayNote && !entry.source?.unavailable) box.append(ui.node("small", "okr-sub", entry.displayNote));
@@ -88,7 +87,7 @@ function criteriaPanel(ui, card, historical, done, plan = null, draftShowMode = 
       if (critActions) name.append(critActions);
       tr.append(name);
       cell(ui,tr,uiText("Исходная точка"),checkReading(ui,c.baseline,{...c,status:null},card.root));
-      const thresholdCell = cell(ui,tr,uiText("Условие"),c.kind === "boolean" ? uiText("Да") : c.target == null ? "—" : symbols[c.operator] + " " + quantity(c.target,c.unit));
+      const thresholdCell = cell(ui,tr,uiText("Условие"),formatCriterionThreshold(c.operator, c.target, c.unit, {kind: c.kind}));
       const basis = c.targetBasis || c.definition;
       if (basis?.reason) thresholdCell.append(node("small", "okr-sub", basis.reason));
       if (basis?.source) thresholdCell.append(evidence(ui, card.root, basis.source));
@@ -130,7 +129,7 @@ function criteriaPanel(ui, card, historical, done, plan = null, draftShowMode = 
       past(c.title,c.history,c,uiText("проверка")); past(c.title,c.baselineHistory,c,uiText("исходная точка"));
       for (const change of (c.targetHistory || []).slice().reverse()) {
         const li = node("li","", c.title + " · " + timestampDateText(change.changedAt) + " · " +
-          (symbols[change.fromOperator] ? symbols[change.fromOperator] + " " : "") + (change.fromTarget == null ? "—" : quantity(change.fromTarget,change.fromUnit ?? c.unit)) + " → " + symbols[change.operator] + " " + quantity(change.target,change.unit ?? c.unit));
+          formatCriterionThreshold(change.fromOperator, change.fromTarget, change.fromUnit ?? c.unit) + " → " + formatCriterionThreshold(change.operator, change.target, change.unit ?? c.unit));
         if (change.reason) li.append(node("small", "okr-sub", change.reason));
         if (change.source) li.append(evidence(ui, card.root, change.source));
         records.push(li);

@@ -21,7 +21,7 @@ from .okr_core import (
     require_line,
     valid_revision,
 )
-from .okr_criteria_events import tx_entry, tx_guards
+from ..core.api import build_file_guards as tx_guards, build_tx_entry as tx_entry
 from .okr_readiness import bounded_number, plain_decimal, read_weights, weights_to_state
 from .weight_history import link_history
 

@@ -1,7 +1,7 @@
 import {uiText} from "./i18n.js";
 import {button, node, rememberFocus, restoreFocus} from "./dom.js";
-export {rememberFocus, restoreFocus};
-export {renderConflictAction} from "./conflict.js";
+import {renderConflictAction} from "./conflict.js";
+export {rememberFocus, restoreFocus, renderConflictAction};
 let active = null;
 
 export function editorDialogOpen() {
@@ -135,4 +135,141 @@ export function guardEditor({content, container = content, isDirty = null, isBus
   const session = {close, requestClose};
   active = session;
   return session;
+}
+
+/**
+ * Open a form dialog with unified busy/inert guarding, focus restoration,
+ * error banner with 409 Conflict reload action, and a standard "Отмена" button.
+ * @param {{node?: typeof node, button?: typeof button, notice?: (msg: string) => HTMLElement, go?: (hash: string) => void}} ui
+ * @param {{
+ *   title: string,
+ *   context?: string,
+ *   trigger?: Element | null,
+ *   size?: "full" | "compact",
+ *   formClass?: string,
+ *   submitLabel?: string | null,
+ *   submitClass?: string,
+ *   submitDisabled?: boolean,
+ *   cancelLabel?: string,
+ *   reloadLabel?: string,
+ *   checkValidity?: boolean,
+ *   onReload?: () => void,
+ *   onError?: (errors: HTMLElement, error: any, ctx: {dialog: any, reloadLabel: string}) => void,
+ *   build: (form: HTMLFormElement, ctx: {
+ *     submit: HTMLButtonElement | null,
+ *     cancel: HTMLButtonElement,
+ *     actions: HTMLElement,
+ *     errors: HTMLElement,
+ *     runBusy: (fn: (state: any) => Promise<any>, opts?: {extraButtons?: HTMLButtonElement[], keepSubmitDisabled?: () => boolean, fallbackFocus?: () => HTMLElement | null}) => Promise<any>,
+ *     getDialog: () => any
+ *   }) => any
+ * }} options
+ */
+export function openFormActionDialog(ui, {
+  title,
+  context = "",
+  trigger = null,
+  size = "compact",
+  formClass = "gantt-form dialog-form",
+  submitLabel = null,
+  submitClass = "button button-primary",
+  submitDisabled = false,
+  cancelLabel = uiText("Отмена"),
+  reloadLabel = uiText("Перечитать данные"),
+  checkValidity = false,
+  onReload = null,
+  onError = null,
+  build,
+}) {
+  if (editorDialogOpen()) return null;
+  const makeNode = ui?.node || node;
+  const makeButton = ui?.button || button;
+  const form = makeNode("form", formClass);
+  const errors = makeNode("div");
+  errors.setAttribute("role", "alert");
+  const actions = makeNode("div", "work-tools");
+  let dialog = null;
+  let busy = false;
+  const cancel = makeButton(cancelLabel, "button button-secondary", () => dialog?.requestClose());
+  let submit = null;
+  if (submitLabel) {
+    submit = makeNode("button", submitClass, submitLabel);
+    submit.type = "submit";
+    submit.disabled = Boolean(submitDisabled);
+  }
+
+  function renderError(error) {
+    if (typeof onError === "function") {
+      onError(errors, error, {dialog, reloadLabel});
+      return;
+    }
+    renderConflictAction(errors, error, {
+      reloadLabel,
+      buttonClass: "text-link",
+      onReload: onReload ? () => onReload(dialog) : () => dialog?.requestClose(() => ui?.go?.(location.hash)),
+      noticeFn: ui?.notice,
+      buttonFn: makeButton,
+    });
+  }
+
+  async function runBusy(fn, {extraButtons = [], keepSubmitDisabled = () => false, fallbackFocus = null} = {}) {
+    if (busy || form.inert) return;
+    const previousFocus = rememberFocus(form);
+    errors.replaceChildren();
+    busy = form.inert = true;
+    cancel.disabled = true;
+    if (submit) submit.disabled = true;
+    for (const btn of extraButtons) btn.disabled = true;
+    try {
+      return await fn({dialog, submit, cancel, errors});
+    } catch (error) {
+      renderError(error);
+      errors.scrollIntoView?.({block: "nearest"});
+    } finally {
+      busy = form.inert = false;
+      cancel.disabled = false;
+      if (submit) submit.disabled = Boolean(keepSubmitDisabled());
+      for (const btn of extraButtons) btn.disabled = false;
+      if (form.isConnected) {
+        restoreFocus(previousFocus, {
+          container: form,
+          fallback: fallbackFocus || (() => errors.querySelector("button") || submit || cancel),
+        });
+      }
+    }
+  }
+
+  const built = build(form, {submit, cancel, actions, errors, runBusy, getDialog: () => dialog}) || {};
+  if (built.mountActions !== false) {
+    if (submit) actions.append(submit);
+    if (Array.isArray(built.extraActions)) actions.append(...built.extraActions);
+    actions.append(cancel);
+  }
+  if (built.mountFooter !== false) {
+    form.append(errors, actions);
+  }
+
+  dialog = openEditorDialog({
+    title,
+    context,
+    trigger,
+    content: form,
+    size,
+    initialFocus: built.focus ?? submit ?? cancel,
+    isDirty: built.isDirty,
+    isBusy: built.isBusy || (() => busy),
+  });
+
+  if (typeof built.onSubmit === "function") {
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy || form.inert || submit?.disabled) return;
+      if (checkValidity && !form.reportValidity()) return;
+      await runBusy(async state => {
+        const keepOpen = await built.onSubmit(state);
+        if (keepOpen !== true) dialog.close();
+      }, {keepSubmitDisabled: built.keepSubmitDisabled, fallbackFocus: built.fallbackFocus});
+    });
+  }
+  return dialog;
 }

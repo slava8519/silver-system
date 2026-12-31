@@ -5,8 +5,9 @@ import {
   buildSavePairPayload, contextCoverages, contextTargetKinds, describeContextError,
   formatOperationsLabel, mergeTargetTitles,
 } from "./context-labels.js";
-import {openContextEditor} from "./context-editor.js";
-import {refreshConflictRevision, runContextApply, runContextPreview, showContextActionError} from "./context-conflict.js";
+import {openContextEditor, renderContextPreview} from "./context-editor.js";
+import {refreshConflictRevision} from "./context-conflict.js";
+import {createPreviewTransaction, populateScopeSelect} from "./preview-transaction.js";
 
 const PACK_TARGET_KINDS = ["direction", "project", "vault"];
 
@@ -42,13 +43,8 @@ function buildTargetControls(ctx, initialTarget, onChange) {
   const dirWrap = labelled(contextTargetKinds.direction, dirSel), projWrap = labelled(contextTargetKinds.project, projSel);
 
   function fillScopeOptions() {
-    const prevDir = dirSel.value, prevProj = projSel.value;
-    dirSel.replaceChildren();
-    for (const d of dirs) dirSel.append(option(d.id, d.title || d.id));
-    if (prevDir && dirs.some(d => d.id === prevDir)) dirSel.value = prevDir;
-    projSel.replaceChildren();
-    for (const p of projs) projSel.append(option(p.id, p.title || p.id));
-    if (prevProj && projs.some(p => p.id === prevProj)) projSel.value = prevProj;
+    populateScopeSelect(dirSel, dirs, {preserveValue: true});
+    populateScopeSelect(projSel, projs, {preserveValue: true});
   }
 
   function syncVisibility() {
@@ -141,8 +137,7 @@ export function openStarterPacks(ctx, opts = {}) {
   wrap.append(node("p", "muted", uiText("Готовые наборы английских методик. Выберите цель и нужные навыки перед установкой.")));
 
   const st = {
-    packs: [], selectedIds: new Set(), activeRevision: ctx.revision || "",
-    loading: true, previewing: false, applying: false, editSeq: 0, previewSeq: 0, reviewed: null,
+    packs: [], selectedIds: new Set(), activeRevision: ctx.revision || "", loading: true,
   };
   const countNote = node("p", "muted ctx-meta", `${uiText("Выбрано навыков: ")}0`);
   const packsHost = el("div", {className: "ctx-packs-list"}, node("p", "muted", uiText("Загружаем стартовые пакеты…")));
@@ -152,15 +147,15 @@ export function openStarterPacks(ctx, opts = {}) {
   const cancelBtn = button(uiText("Отменить"), "button button-secondary", () => session.requestClose());
   previewBtn.dataset.packsPreview = "save_pack"; applyBtn.dataset.packsApply = "save_pack";
 
-  const targetCtl = buildTargetControls(ctx, opts.target || null, () => invalidate(true));
+  let tx = null;
+  const targetCtl = buildTargetControls(ctx, opts.target || null, () => tx?.invalidate(true));
   const syncButtons = () => {
-    const count = st.selectedIds.size, busy = st.loading || st.previewing || st.applying;
+    const count = st.selectedIds.size, busy = st.loading || Boolean(tx?.isBusy());
     countNote.textContent = `${uiText("Выбрано навыков: ")}${count}`;
     previewBtn.disabled = busy || count === 0 || !targetCtl.readTarget();
-    applyBtn.disabled = busy || !st.reviewed || st.reviewed.editSeq !== st.editSeq;
-    cancelBtn.disabled = st.applying;
+    applyBtn.disabled = busy || !tx?.canApply();
+    cancelBtn.disabled = Boolean(tx?.state.applying);
   };
-  const invalidate = (bump = true) => { if (bump) st.editSeq += 1; st.reviewed = null; syncButtons(); };
 
   const buildPayload = (notifyMissing = false) => {
     const target = targetCtl.readTarget(), skills = selectedSkillsFrom(st);
@@ -171,23 +166,15 @@ export function openStarterPacks(ctx, opts = {}) {
     return buildSavePackPayload(skills, target, targetCtl.readCoverage());
   };
 
-  const handleError = error => showContextActionError({
-    previewBox, invalidate, error,
-    onRefreshConflict: () => refreshConflictRevision({
-      ctx, mode: "save_pack", opts: {}, previewBox,
-      onRevisions: ({activeRevision}) => { if (activeRevision) { st.activeRevision = activeRevision; ctx.revision = activeRevision; } },
-    }),
-  });
-
   function redrawPacks() {
     renderPacksList(packsHost, st.packs, st.selectedIds, {
       onToggleSkill: (skillId, checked) => {
         if (checked) st.selectedIds.add(skillId); else st.selectedIds.delete(skillId);
-        redrawPacks(); invalidate(true);
+        redrawPacks(); tx.invalidate(true);
       },
       onTogglePack: (pack, selectAll) => {
         for (const s of pack.skills || []) { if (selectAll) st.selectedIds.add(s.id); else st.selectedIds.delete(s.id); }
-        redrawPacks(); invalidate(true);
+        redrawPacks(); tx.invalidate(true);
       },
       onEditSkill: skill => {
         const target = targetCtl.readTarget() || {kind: "vault"}, coverage = targetCtl.readCoverage();
@@ -212,17 +199,40 @@ export function openStarterPacks(ctx, opts = {}) {
   wrap.append(targetCtl.row, countNote, packsHost, previewBox, el("div", {className: "work-tools"}, cancelBtn, previewBtn, applyBtn));
   const session = openEditorDialog({
     title: uiText("Стартовые пакеты"), context: ctx.vault || "", content: wrap, size: "full",
-    trigger: opts.trigger || ctx.trigger, isDirty: () => st.selectedIds.size > 0, isBusy: () => st.previewing || st.applying,
+    trigger: opts.trigger || ctx.trigger, isDirty: () => st.selectedIds.size > 0, isBusy: () => Boolean(tx?.isBusy()),
   });
-  previewBtn.addEventListener("click", () => runContextPreview({
-    st, ctx, mode: "save_pack", host: wrap, previewBox, syncButtons, invalidate,
-    isBlocked: () => st.loading, buildPayload: () => buildPayload(true), onError: handleError,
-  }));
-  applyBtn.addEventListener("click", event => runContextApply({
-    st, ctx, mode: "save_pack", host: wrap, session, syncButtons, invalidate, event,
-    isBlocked: () => st.loading, buildPayload: () => buildPayload(false),
-    onApplied: () => { st.selectedIds.clear(); }, onError: handleError,
-  }));
+
+  tx = createPreviewTransaction({
+    host: wrap,
+    previewBox,
+    getRevision: () => st.activeRevision,
+    setRevision: rev => { st.activeRevision = rev; },
+    isPreviewBlocked: () => st.loading,
+    isApplyBlocked: () => st.loading,
+    requireUnchangedOnError: true,
+    buildPayload,
+    requestPreview: ({payload, revision}) => ctx.request("preview", {payload, revision}),
+    requestApply: ({payload, revision, token}) => ctx.request("apply", {payload, revision, token}),
+    renderPreview(res) {
+      if (res?.targetTitles) mergeTargetTitles(ctx.targetTitles, res.targetTitles);
+      renderContextPreview(previewBox, "save_pack", res, ctx.targetTitles, {});
+    },
+    describeError: describeContextError,
+    onStateChange: syncButtons,
+    onApplied: async result => {
+      if (result?.revision) ctx.revision = result.revision;
+      st.selectedIds.clear();
+      await ctx.refresh?.("save_pack", result);
+      session.close();
+    },
+    onRefreshConflict: () => refreshConflictRevision({
+      ctx, mode: "save_pack", opts: {}, previewBox,
+      onRevisions: ({activeRevision}) => { if (activeRevision) { st.activeRevision = activeRevision; ctx.revision = activeRevision; } },
+    }),
+  });
+
+  previewBtn.addEventListener("click", () => tx.runPreview());
+  applyBtn.addEventListener("click", event => tx.runApply(event));
 
   async function loadPacks() {
     st.loading = true; syncButtons();

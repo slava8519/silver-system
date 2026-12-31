@@ -35,7 +35,7 @@ from recovery import locked, write_new
 
 PROJECT = {"codex": ".codex/config.toml", "claude": ".mcp.json", "antigravity": ".agents/mcp_config.json"}
 IDENTIFIER = TOOL_RE
-VARIABLE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+VARIABLE = VARIABLE_RE
 TOOL = TOOL_RE
 HEX = HEX64_RE
 GATEWAY = "second-brain-gateway"

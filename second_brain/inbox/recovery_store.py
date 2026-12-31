@@ -23,9 +23,10 @@ from . import inbox_core, receipt_authors
 Row = dict[str, Any]
 Images = dict[str, bytes]
 CARDS = ("Directions", "Projects", "Tasks", "Plans")
-STATES = ("projects", "directions", "tasks", "plans", "key_results", "objectives", "gantt_groups",
-          "receipts", "history_links")
-LOG = "Settings/State/history_corrections"
+_STATE_KINDS = ("project", "direction", "task", "plan", "key_result", "objective", "gantt_group", "receipt")
+STATES = (*(state_store.BUCKETS[k] for k in _STATE_KINDS), state_store.HISTORY_LINKS_SUBDIR)
+STATE_DIRS = (*(state_store.state_bucket_rel_dir(k) for k in _STATE_KINDS), state_store.HISTORY_LINKS_REL_DIR)
+LOG = state_store.HISTORY_CORRECTIONS_REL_DIR
 
 
 def encode(value: Any) -> bytes:
@@ -41,15 +42,15 @@ def _writable(rel: Path) -> bool:
         return False
     if rel.suffix == ".md":
         return rel.parts[0] in CARDS or rel.parts[:2] == ("Sources", "Processed")
-    return (len(rel.parts) == 4 and rel.suffix == ".json" and rel.parts[:2] == ("Settings", "State")
-            and rel.parts[2] in STATES)
+    return rel.suffix == ".json" and rel.parent.as_posix() in STATE_DIRS
 
 
 def _paths(root: Path, *, include_inputs: bool) -> Iterator[tuple[str, Path]]:
-    folders = [*CARDS, "Sources/Processed", *("Settings/State/" + s for s in STATES)]
+    folders = [*CARDS, "Sources/Processed", *STATE_DIRS]
     if include_inputs:
         folders.extend(("Settings/Intake", "Notes", "Sources/Originals", "Sources/Extracted",
-                        "Archive/ProjectHistory", "Archive/DirectionHistory", "Archive/State/history"))
+                        "Archive/ProjectHistory", "Archive/DirectionHistory",
+                        f"{state_store.ARCHIVE_STATE_DIR}/{state_store.ARCHIVE_BUCKETS['history']}"))
     for folder in folders:
         directory = storage.inside_vault(root, folder)
         if not directory.is_dir():
@@ -220,7 +221,7 @@ def paired_cards(images: Images, changed: Images) -> dict[str, str]:
     states = {}
     cards = {}
     for name, raw in {**images, **changed}.items():
-        if name in changed and name.startswith("Settings/State/") and not name.startswith("Settings/State/history_links/"):
+        if name in changed and name.startswith(f"{state_store.STATE_DIR}/") and not name.startswith(f"{state_store.HISTORY_LINKS_REL_DIR}/"):
             data = json.loads(raw)
             states[name] = data.get("id")
         elif name.startswith("Sources/Processed/"):
@@ -311,12 +312,11 @@ def reverse(root: Path, request: str, revision: str) -> Row:
             raise storage.ConflictError("Проверьте версию квитанции поправки.")
         return result
     doc, rows = _undo_rows(root, request, revision)
+    immutable_dirs = (state_store.state_bucket_rel_dir("receipt"), state_store.HISTORY_LINKS_REL_DIR)
     delete_reasons = {
         target: "undo_inbox_consume"
         for target, _, after in rows
-        if after is None and target.relative_to(root).parts[:3] in (
-            ("Settings", "State", "receipts"), ("Settings", "State", "history_links"),
-        )
+        if after is None and target.relative_to(root).parent.as_posix() in immutable_dirs
     }
     marker = {"schema": 1, "requestId": request, "reverses": revision, "at": _stamp(), "actor": "ai"}
     rows.append((path, None, encode(marker)))

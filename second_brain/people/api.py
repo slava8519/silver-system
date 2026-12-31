@@ -10,6 +10,7 @@ from .org_graph import owner_anchor as owner_anchor
 from .org_graph import owner_context as owner_context
 from .org_sync import org_sync as org_sync
 from .people import MANAGER_HEADING as MANAGER_HEADING
+from .people import PERSON_EDIT_FIELDS as PERSON_EDIT_FIELDS
 from .people import PLACEMENTS as PLACEMENTS
 from .people import People as People
 from .people import person_placement as person_placement
@@ -37,6 +38,7 @@ from .teams import LEADS_HEADING as LEADS_HEADING
 from .teams import OWNER_PROFILE_PATH as OWNER_PROFILE_PATH
 from .teams import PARENT_HEADING as PARENT_HEADING
 from .teams import ROSTER_MARKERS as ROSTER_MARKERS
+from .teams import TEAM_EDIT_FIELDS as TEAM_EDIT_FIELDS
 from .teams import TEAM_KINDS as TEAM_KINDS
 from .teams import Teams as Teams
 from .teams import check_parent_cycle as check_parent_cycle
@@ -68,10 +70,12 @@ __all__ = [
     "MANAGER_HEADING",
     "OWNER_PROFILE_PATH",
     "PARENT_HEADING",
+    "PERSON_EDIT_FIELDS",
     "PLACEMENTS",
     "People",
     "PeopleTargetIndex",
     "ROSTER_MARKERS",
+    "TEAM_EDIT_FIELDS",
     "TEAM_KINDS",
     "Teams",
     "VERSION_MARKER",

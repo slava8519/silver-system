@@ -16,7 +16,7 @@ from .html_en import translate_html as translate_html
 
 LANGUAGES = ("ru", "en")
 _SLOT = re.compile(r"(\{\d+\})")
-_REASON_CODE_EN: dict[str, str] = {
+REASON_CODE_EN: dict[str, str] = {
     "revision_conflict": "The card changed. Reload it and check the update.",
     "rule_conflict": "Area rules changed or disallow this update.",
     "invalid_quote": "The quotation does not match the original line.",
@@ -51,9 +51,28 @@ class _HeaderLookup(Protocol):
     def get(self, name: str, failobj: Any = None) -> Any: ...
 
 
+_JS_MSG_LINE = re.compile(r'^\s*("(?:\\[\s\S]|[^"\\])*")\s*:\s*("(?:\\[\s\S]|[^"\\])*")\s*,?\s*$')
+
+
+def _load_web_ui_messages(web_dir: Path) -> dict[str, str]:
+    messages_dir = web_dir / "shared" / "messages"
+    loaded: dict[str, str] = {}
+    if not messages_dir.is_dir():
+        return loaded
+    for path in sorted(messages_dir.glob("*.en.js")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            matched = _JS_MSG_LINE.match(line)
+            if matched:
+                loaded[json.loads(matched.group(1))] = json.loads(matched.group(2))
+    return loaded
+
+
 @lru_cache(maxsize=1)
 def _diagnostics() -> tuple[dict[str, str], list[tuple[str, re.Pattern[str], str]]]:
-    entries: dict[str, str] = json.loads((Path(__file__).resolve().parents[2] / "web-messages.en.json").read_text(encoding="utf-8"))
+    root = Path(__file__).resolve().parents[2]
+    entries: dict[str, str] = _load_web_ui_messages(root / "web")
+    server_entries: dict[str, str] = json.loads((root / "web-messages.en.json").read_text(encoding="utf-8"))
+    entries.update(server_entries)
     patterns: list[tuple[str, re.Pattern[str], str]] = []
     for template, translation in entries.items():
         parts = _SLOT.split(template)
@@ -181,8 +200,8 @@ def _technical_diagnostic(
         translated = english_message(raw)
         if not re.search("[А-Яа-яЁё]", translated):
             return translated
-    if isinstance(reason_code, str) and reason_code in _REASON_CODE_EN:
-        return _REASON_CODE_EN[reason_code]
+    if isinstance(reason_code, str) and reason_code in REASON_CODE_EN:
+        return REASON_CODE_EN[reason_code]
     if retry_stopped:
         return "Retries stopped after repeated failures. Ask AI to review the step."
     return default
@@ -214,7 +233,8 @@ def _translate_review_item(item: Any) -> Any:
     if out.get("redacted") or out.get("title") == "[скрыто]":
         out["title"] = "[redacted]"
         return out
-    details = out.get("details") if isinstance(out.get("details"), Mapping) else {}
+    raw_details = out.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
     if _is_technical_triage(out, details):
         reason_code = details.get("reasonCode") if "reasonCode" in details else out.get("reasonCode")
         retry_stopped = bool(details.get("retryStopped") or out.get("retryStopped"))
@@ -248,21 +268,24 @@ def _translate_terminal_state(ts: Any) -> Any:
     out = dict(ts)
     source = out.get("source")
     kind = out.get("kind")
+    raw_text = out.get("text")
     if source == "resolution":
         if kind == "cancelled":
-            out["text"] = "Cancelled (excluded from OKR calculation)"
+            out["text"] = english_message("Отменено (вне расчёта ОКР)")
         elif kind == "finished":
-            out["text"] = "Accepted by stakeholder (100% in OKR)"
+            out["text"] = english_message("Принято заказчиком (100% в ОКР)")
+        elif isinstance(raw_text, str):
+            out["text"] = english_message(raw_text)
     elif source == "completed":
-        out["text"] = "Completed"
+        out["text"] = english_message("Завершено")
     elif source == "status":
         raw = out.get("rawStatus")
         if isinstance(raw, str) and raw.strip():
-            out["text"] = f"Status in card · {raw.strip()}"
-        elif isinstance(out.get("text"), str):
-            out["text"] = english_message(out["text"])
-    elif isinstance(out.get("text"), str):
-        out["text"] = english_message(out["text"])
+            out["text"] = english_message(f"Статус в карточке · {raw.strip()}")
+        elif isinstance(raw_text, str):
+            out["text"] = english_message(raw_text)
+    elif isinstance(raw_text, str):
+        out["text"] = english_message(raw_text)
     return out
 
 

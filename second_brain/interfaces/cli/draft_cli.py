@@ -4,19 +4,12 @@ from __future__ import annotations
 
 from argparse import ArgumentParser, ArgumentTypeError, Namespace
 from pathlib import Path
-import sqlite3
-import sys
 from typing import Any, Callable
 
 from ...core import api as core
 from ...vault import api as vault
-
-
-def _diff_limit(value: Any) -> int:
-    size = int(value)
-    if not 1 <= size <= 65536:
-        raise ArgumentTypeError("Размер фрагмента diff должен быть от 1 до 65536 байт.")
-    return size
+from ..projections import call_vault_op as _call_vault_draft
+from .stdin_json import diff_limit_arg as _diff_limit, warn_pending_history as _warn_pending_history
 
 
 def _non_negative_int(value: Any) -> int:
@@ -24,22 +17,6 @@ def _non_negative_int(value: Any) -> int:
     if parsed < 0:
         raise ArgumentTypeError("Числовой параметр не может быть отрицательным.")
     return parsed
-
-
-def _call_vault_draft(fn: Callable[..., dict[str, Any]], *f_args: Any, **f_kwargs: Any) -> dict[str, Any]:
-    try:
-        return fn(*f_args, **f_kwargs)
-    except (OSError, ValueError, sqlite3.Error):
-        raise
-    except Exception as exc:
-        raise OSError(str(exc)) from exc
-
-
-def _warn_pending_history(result: dict[str, Any]) -> None:
-    if result.get("status") == "applied_pending_history" or result.get("appliedPendingHistory"):
-        op_id = result.get("opId") or (result.get("operation") or {}).get("opId") or ""
-        warning = result.get("warning") or "Изменения применены, но локальный журнал операций не подтвердил запись."
-        print(f"ПРЕДУПРЕЖДЕНИЕ [applied_pending_history] opId={op_id}: {warning}", file=sys.stderr)
 
 
 def add_commands(command: Callable[[str, str], ArgumentParser]) -> None:

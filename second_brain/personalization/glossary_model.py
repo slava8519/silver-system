@@ -1,11 +1,7 @@
 """Data model, constants, digests, revision hashes, and re-exports for Glossary v2."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import hashlib
-import json
 from pathlib import Path
-import re
 from typing import Any, Mapping, Sequence
 
 from .glossary_cards import (
@@ -39,6 +35,17 @@ from .glossary_cards import (
     validate_term_fields as validate_term_fields,
     validate_uuidv4 as validate_uuidv4,
 )
+from .primitives import (
+    HEX64_RE as HEX64_RE,
+    MAX_RECEIPTS as MAX_RECEIPTS,
+    RETENTION_DAYS as RETENTION_DAYS,
+    STRICT_UTC_RE as STRICT_UTC_RE,
+    digest_value as glossary_digest,
+    need as _need_base,
+    now_utc as glossary_now_utc,
+    parse_strict_utc as parse_strict_utc,
+    validate_hex64 as validate_hex64,
+)
 
 GLOSSARY_CARDS_DIR = "Settings/Glossary"
 GLOSSARY_STATE_DIR = "Settings/State/preferences/glossary"
@@ -52,49 +59,12 @@ GLOSSARY_EVENT_TYPES: tuple[str, ...] = ("created", "proposed", "accepted", "upd
 GLOSSARY_CHANNELS: tuple[str, ...] = ("owner_web", "owner_cli", "agent_cli", "agent_mcp", "migration")
 
 MAX_LOOKUP_TERMS, MAX_SEARCH_LIMIT, DEFAULT_SEARCH_LIMIT = 50, 100, 25
-MAX_OPEN_PROPOSALS, MAX_RECEIPTS, RETENTION_DAYS = 128, 10000, 30
-
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-STRICT_UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+MAX_OPEN_PROPOSALS = 128
 
 
 def need(ok: bool, err: str = "damaged") -> None:
     """Raise ValueError(err) when precondition ok is False."""
-    if not ok:
-        raise ValueError(err)
-
-
-def glossary_now_utc() -> str:
-    """Return current UTC timestamp in strict YYYY-MM-DDTHH:MM:SSZ format."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def parse_strict_utc(value: Any, *, error_code: str = "invalid_fields") -> datetime:
-    """Parse strict UTC timestamp YYYY-MM-DDTHH:MM:SSZ."""
-    if not isinstance(value, str) or STRICT_UTC_RE.fullmatch(value) is None:
-        raise ValueError(error_code)
-    try:
-        return datetime.fromisoformat(value[:-1] + "+00:00")
-    except ValueError as exc:
-        raise ValueError(error_code) from exc
-
-
-def glossary_digest(value: Any) -> str:
-    """Return SHA-256 hex digest of raw bytes or canonical compact UTF-8 JSON."""
-    if isinstance(value, bytes):
-        return hashlib.sha256(value).hexdigest()
-    try:
-        encoded = json.dumps(value, allow_nan=False, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    except (TypeError, ValueError) as exc:
-        raise ValueError("invalid_fields") from exc
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def validate_hex64(value: Any, *, error_code: str = "invalid_fields") -> str:
-    """Validate 64-character lowercase SHA-256 hex digest."""
-    if not isinstance(value, str) or HEX64_RE.fullmatch(value) is None:
-        raise ValueError(error_code)
-    return value
+    _need_base(ok, err)
 
 
 def scope_fingerprint(scope: str, scope_id: str | None) -> str:

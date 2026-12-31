@@ -1,30 +1,33 @@
 """Create an isolated reporting desk with fictional, verifiable records."""
 
-import argparse
+from __future__ import annotations
+
 from pathlib import Path
 import sys
-import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from second_brain.core import storage
+if __package__:
+    from ._scaffold import atomic_vault, create_cited_note_lines, ensure_repo_on_path, run_vault_cli
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _scaffold import atomic_vault, create_cited_note_lines, ensure_repo_on_path, run_vault_cli
+
+ensure_repo_on_path()
+from second_brain.core import api as core
 from second_brain.reports import api as reports
 
 
 def populate(root):
     def direction(title):
-        return storage.read_record(storage.create(root, "direction", title))["id"]
+        return core.read_record(core.create(root, "direction", title))["id"]
 
     def evidence(area, title, statements):
-        note = storage.create(root, "note", title, "\n".join(statements), direction=area)
-        first = storage.read_record(note)["body_start"]
-        return [{"path": note.relative_to(root).as_posix(), "line": first + i, "quote": statement}
-                for i, statement in enumerate(statements)]
+        return create_cited_note_lines(root, title, statements, direction=area)
 
     work = direction("Управление ИТ-проектами")
     home = direction("Личное")
     workshop = direction("Парфюмерия")
     for title in ("Восстановление базы заказов", "Запуск кабинета поддержки"):
-        storage.create(root, "project", title, direction=work)
+        core.create(root, "project", title, direction=work)
 
     proof = evidence(work, "Проверка восстановления на стенде", [
         "19 ноября 2026 года команда восстановила базу заказов на стенде за 18 минут.",
@@ -73,26 +76,14 @@ def populate(root):
 
 
 def generate(destination):
-    destination = Path(destination).expanduser().absolute()
-    if destination.exists() or destination.is_symlink():
-        raise FileExistsError(f"Выберите новый каталог для учебного хранилища: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
-        root = storage.initialize(Path(staging) / "vault")
+    with atomic_vault(destination) as (staged, target):
+        root = core.initialize(staged)
         populate(root)
         with (root / "Home.md").open("a", encoding="utf-8") as page:
             page.write("\n## Учебная редакция\n\nВсе данные в этом хранилище вымышлены. "
                        "В админке откройте «Отчёты», выберите выпуск и сверьте текст с основанием.\n")
-        if destination.exists() or destination.is_symlink():
-            raise FileExistsError(destination)
-        root.rename(destination)
-    return destination
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
-    try:
-        print(generate(parser.parse_args().destination))
-    except (OSError, ValueError) as error:
-        parser.exit(1, str(error) + "\n")
+    run_vault_cli(__doc__, lambda args: generate(args.destination))

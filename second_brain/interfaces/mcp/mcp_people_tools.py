@@ -8,8 +8,9 @@ from typing import Any
 from . import mcp_budgets, mcp_compact
 from ...core import api as brief
 from ...inbox import api as inbox
+from .. import projections
 from .mcp_arguments import int_arg
-from .mcp_schemas import optional_bool, optional_str, request_id, require_bool, require_str
+from .mcp_schemas import PEOPLE_READ_ACTIONS, optional_bool, optional_str, request_id, require_bool, require_str
 from ...people import api as people_api
 from ...projects import api as direction_analytics
 
@@ -34,23 +35,16 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
     if action == "show":
         limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
         offset = int_arg(args, "offset", 0, minimum=0)
-        direction = optional_str(args, "direction")
-        personal = optional_bool(args, "personal", False)
-        include_history = optional_bool(args, "history", False)
-        card = people_api.People(root).detail(require_str(args, "id"), personal=personal)
-        facts = (f for f in card["facts"] if not direction or f["direction"] == direction)
-        page = brief.page(facts, limit, offset)
-        card["sharedSummary"] = people_api.People.shared_summary(page["items"])
-        displayed: list[dict[str, Any]] = []
-        for fact in page["items"]:
-            item = dict(fact)
-            if not include_history:
-                item.pop("history", None)
-            brief.clip_fields(item, ("text", "quote"))
-            displayed.append(item)
-        return {**card, "facts": displayed, "total": page["total"], "truncated": page["truncated"],
-                "personalIncluded": personal, "availability": "notChecked",
-                **({"nextOffset": offset + len(displayed)} if page["truncated"] else {})}
+        return projections.project_person_show(
+            root,
+            require_str(args, "id"),
+            direction=optional_str(args, "direction"),
+            personal=optional_bool(args, "personal", False),
+            include_history=optional_bool(args, "history", False),
+            limit=limit,
+            offset=offset,
+            include_mcp_meta=True,
+        )
     if action == "evidence":
         evidence_out: dict[str, Any] = inbox.Inbox(root).fact_evidence(
             require_str(args, "id"),
@@ -69,11 +63,7 @@ def people_person_action(root: Path, action: str, args: dict[str, Any]) -> dict[
             }
         )
         return brief.named_card({key: updated[key] for key in ("id", "name", "path", "revision")})
-    changes = {
-        key: args[key]
-        for key in ("role", "focus", "contacts", "manager", "status", "aliases", "external_id", "name")
-        if key in args
-    }
+    changes = projections.extract_edit_fields(args, projections.PERSON_EDIT_FIELDS)
     updated = people_api.People(root).update(
         require_str(args, "id"),
         require_str(args, "revision"),
@@ -251,11 +241,7 @@ def people_team_action(root: Path, action: str, args: dict[str, Any]) -> dict[st
         )
         return brief.named_card({k: result[k] for k in ("id", "name", "path", "revision", "total") if k in result})
     if action == "team_update":
-        changes = {
-            key: args[key]
-            for key in ("parent", "leads", "group_kind", "summary", "status", "aliases", "external_id", "name")
-            if key in args
-        }
+        changes = projections.extract_edit_fields(args, projections.TEAM_EDIT_FIELDS)
         result = service.update(
             require_str(args, "id"),
             require_str(args, "revision"),
@@ -311,8 +297,7 @@ def tool_people_manage(root: Path, args: dict[str, Any], *, default_compact: boo
 
 def tool_people_read(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     action = require_str(args, "action")
-    allowed = {"list", "show", "teams", "team_show", "org_tree", "org_chain", "owner_context", "evidence", "review_packet"}
-    if action not in allowed:
+    if action not in PEOPLE_READ_ACTIONS:
         raise ValueError(f"Action '{action}' is not read-only; use people_manage for writes.")
     if action == "owner_context" and ({"owner", "team", "revision"} & args.keys()):
         raise ValueError("Modifying owner context is not allowed in people_read; use people_manage.")

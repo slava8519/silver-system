@@ -6,9 +6,9 @@ from argparse import Namespace
 from pathlib import Path
 from typing import Any
 
-from ...core import api as core
-from ...planning.api import Gantt, GanttReport, set_metric
+from ...planning.api import GanttReport, set_metric
 from ...vault import api as vault_api
+from .. import projections
 from ..cli.gantt_report_cli import report_page
 from ..cli.plan_tree import outcome_page
 from . import mcp_budgets, mcp_plan_budgets
@@ -19,15 +19,20 @@ Row = dict[str, Any]
 
 def _metrics(root: Path, identifier: str, result: str | None, objective: str | None, limit: int, offset: int,
              budget: int, compact: bool, *, as_of: str | None = None, metric_month: str | None = None) -> Row:
-    view = Gantt(root).view(identifier, as_of=as_of, metric_month=metric_month)
-    rows = [r for r in view["metrics"] if (not result or r["resultId"] == result)
-            and (not objective or r["objectiveId"] == objective)]
-    if compact:
-        histories = {"history", "baselineHistory", "targetHistory", "resolutionHistory"}
-        rows = [{k: v for k, v in r.items() if k not in histories} for r in rows]
-    data = {"id": identifier, "revision": view["revision"], "historical": view["status"] == "closed",
-            **({"metricMonth": view["metricMonth"]} if "metricMonth" in view else {}),
-            **core.page(rows, limit, offset)}
+    data = projections.project_gantt_metrics(
+        root,
+        identifier,
+        as_of=as_of,
+        metric_month=metric_month,
+        result_id=result,
+        objective_id=objective,
+        limit=limit,
+        offset=offset,
+        strip_history=compact,
+        clip_titles=False,
+        id_key="id",
+        include_metric_month=True,
+    )
     return mcp_plan_budgets.budget_paged_list(data, offset=offset, max_chars=budget)
 
 

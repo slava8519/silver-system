@@ -1,54 +1,24 @@
 import {uiText} from "../shared/i18n.js";
-import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
+import {openFormActionDialog} from "../shared/editor-dialog.js";
 import {isoDay, todayDay} from "./gantt-axis.js";
 import {sourcePicker} from "./gantt-okr-source.js";
 
 function runCriterionDialog(ui, {title, context, trigger, submitLabel, build, reloadLabel = uiText("Перечитать карточку")}) {
-  if (editorDialogOpen()) return null;
-  const {node, button} = ui;
-  const form = node("form", "gantt-form dialog-form");
-  const {focus, onSubmit} = build(form);
-  const errors = node("div");
-  errors.setAttribute("role", "alert");
-  const actions = node("div", "work-tools");
-  const submit = node("button", "button button-primary", submitLabel);
-  submit.type = "submit";
-  actions.append(submit, button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose()));
-  form.append(errors, actions);
-  const dialog = openEditorDialog({
+  return openFormActionDialog(ui, {
     title,
     context,
     trigger,
-    content: form,
-    size: "compact",
-    initialFocus: focus,
-    isBusy: () => submit.disabled,
+    submitLabel,
+    reloadLabel,
+    checkValidity: true,
+    build(form) {
+      const {focus, onSubmit} = build(form);
+      return {
+        focus,
+        onSubmit: ({submit, dialog, errors}) => onSubmit(submit, dialog, errors),
+      };
+    },
   });
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled || !form.reportValidity()) return;
-    const previousFocus = rememberFocus(form);
-    errors.replaceChildren();
-    submit.disabled = form.inert = true;
-    try {
-      const keepOpen = await onSubmit(submit, dialog, errors);
-      if (!keepOpen) dialog.close();
-    } catch (error) {
-      renderConflictAction(errors, error, {
-        reloadLabel,
-        buttonClass: "text-link",
-        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
-        noticeFn: ui.notice,
-        buttonFn: ui.button,
-      });
-      errors.scrollIntoView?.({block: "nearest"});
-    } finally {
-      submit.disabled = form.inert = false;
-      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
-    }
-  });
-  return dialog;
 }
 
 export function openCriterionWeightModal(ui, result, criterion, done, trigger = null) {

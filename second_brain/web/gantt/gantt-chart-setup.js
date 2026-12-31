@@ -1,5 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {isPopoverOpen} from "../shared/dom.js";
+export {isPopoverOpen};
 import {readStorage, writeStorage} from "../shared/storage.js";
 import {editorDialogOpen} from "../shared/editor-dialog.js";
 import {isDefaultLayers, layerPicker, positionPicker} from "./gantt-layers.js";
@@ -157,7 +158,16 @@ export function createChartState({
   return ctx;
 }
 
-export function setupLifecycleObservers(ctx, life, {refreshChartData, setPresentingMode, chooseSelection, jumpToToday, reportError}) {
+export function setupLifecycleObservers(ctx, life, {
+  refreshChartData = null,
+  setPresentingMode = null,
+  chooseSelection,
+  jumpToToday = null,
+  reportError = null,
+  watchHash = true,
+  watchFocus = true,
+  isChartMode = () => ctx.mode === "chart",
+}) {
   const {view, detailPlace, layerController, dispose} = ctx;
   if (typeof MutationObserver === "function" && view.parentNode) {
     const observer = new MutationObserver(() => {
@@ -167,32 +177,36 @@ export function setupLifecycleObservers(ctx, life, {refreshChartData, setPresent
     life.signal.addEventListener("abort", () => observer.disconnect(), {once: true});
   }
   if (typeof window !== "undefined") {
-    window.addEventListener("hashchange", () => {
-      if (!view.isConnected) { dispose(); return; }
-      if (editorDialogOpen()) return;
-      const route = (location.hash.slice(1) || "overview").split("?")[0];
-      const [nextPage, nextId] = route.split("/");
-      if (!nextId || (nextPage !== "plan" && nextPage !== "project-gantt")) dispose();
-    }, {signal: life.signal});
+    if (watchHash) {
+      window.addEventListener("hashchange", () => {
+        if (!view.isConnected) { dispose(); return; }
+        if (editorDialogOpen()) return;
+        const route = (location.hash.slice(1) || "overview").split("?")[0];
+        const [nextPage, nextId] = route.split("/");
+        if (!nextId || (nextPage !== "plan" && nextPage !== "project-gantt")) dispose();
+      }, {signal: life.signal});
+    }
     window.addEventListener("resize", layerController.arrangePicker, {signal: life.signal});
-    window.addEventListener("focus", () => {
-      if (!view.isConnected) { dispose(); return; }
-      if (!ctx.savedRefresh && !editorDialogOpen() && !ctx.dragging && !document.hidden) {
-        refreshChartData(ctx).catch(error => reportError(ctx, error));
-      }
-    }, {signal: life.signal});
+    if (watchFocus && refreshChartData) {
+      window.addEventListener("focus", () => {
+        if (!view.isConnected) { dispose(); return; }
+        if (!ctx.savedRefresh && !editorDialogOpen() && !ctx.dragging && !document.hidden) {
+          refreshChartData(ctx).catch(error => reportError?.(ctx, error));
+        }
+      }, {signal: life.signal});
+    }
     window.addEventListener("keydown", event => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (!view.isConnected || editorDialogOpen() || document.querySelector?.("dialog[open]")) return;
       if (isPopoverOpen(layerController.layerPanel)) return;
       if (event.key === "Escape" && !event.shiftKey) {
-        if (ctx.presenting) { event.preventDefault(); setPresentingMode(ctx, false, {focus: true}); }
+        if (ctx.presenting && setPresentingMode) { event.preventDefault(); setPresentingMode(ctx, false, {focus: true}); }
         else if (ctx.selected && !isTypingTarget(event.target)) { event.preventDefault(); chooseSelection(ctx, null); }
         return;
       }
       const isT = event.code === "KeyT" || String(event.key || "").toLowerCase() === "t";
-      if (isT && !event.shiftKey && !isTypingTarget(event.target) && ctx.mode === "chart") {
+      if (isT && !event.shiftKey && !isTypingTarget(event.target) && isChartMode() && jumpToToday) {
         event.preventDefault();
         jumpToToday(ctx);
       }

@@ -101,6 +101,32 @@ def _task_brief_text(root: Path, record: Record) -> str | None:
     return text if isinstance(text, str) and text.strip() else None
 
 
+def enrich_gantt_task_row(
+    root: Path,
+    planning_svc: planning.Planning,
+    task_path: Path,
+    task_record: Record,
+    *,
+    project_directions: Mapping[str, str | None],
+    task_cards: Mapping[str, tuple[Path, Record]],
+    sources_cache: dict[Path, Any] | None = None,
+    include_brief: bool = False,
+) -> dict[str, Any]:
+    """Build a task summary row enriched with status, readiness, predecessors, and optional brief."""
+    row: dict[str, Any] = planning_svc.task_summary(task_path, task_record, project_directions)
+    row.update(
+        projectLine=task_record["field_lines"].get("project"),
+        status=task_record.get("status"),
+        statusLine=task_record["field_lines"].get("status"),
+        readiness=okr_api.current_readiness(root, task_record, sources=sources_cache),
+        predecessors=dependencies.project_predecessors(root, row, task_record, task_cards),
+    )
+    if include_brief:
+        row["brief"] = _task_brief_text(root, task_record)
+        brief.clip_fields(row, ("brief",))
+    return row
+
+
 def _index_tasks(
     root: Path,
     planning_svc: planning.Planning,
@@ -113,17 +139,11 @@ def _index_tasks(
     for task_path, _, task, _ in planning_svc.entries("task"):
         task_cards[task["id"]] = (task_path, task)
     for tid, (t_path, t_rec) in task_cards.items():
-        row: dict[str, Any] = planning_svc.task_summary(t_path, t_rec, project_directions)
-        row.update(
-            projectLine=t_rec["field_lines"].get("project"),
-            status=t_rec.get("status"),
-            statusLine=t_rec["field_lines"].get("status"),
-            brief=_task_brief_text(root, t_rec),
-            readiness=okr_api.current_readiness(root, t_rec, sources=sources_cache),
-            predecessors=dependencies.project_predecessors(root, row, t_rec, task_cards),
+        task_rows_by_id[tid] = enrich_gantt_task_row(
+            root, planning_svc, t_path, t_rec,
+            project_directions=project_directions, task_cards=task_cards,
+            sources_cache=sources_cache, include_brief=True,
         )
-        brief.clip_fields(row, ("brief",))
-        task_rows_by_id[tid] = row
     return task_rows_by_id
 
 

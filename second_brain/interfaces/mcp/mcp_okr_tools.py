@@ -8,28 +8,25 @@ from typing import Any
 
 from . import mcp_budgets, mcp_compact, mcp_plan_budgets
 from ...core import api as core
+from .. import projections
 from ..cli import okr_cli
 from .mcp_planning_common import call_close_with_cascade, int_arg, resolve_plan_id
 from .mcp_schemas import int_param, optional_bool, optional_str, pick_id, request_id, require_bool, require_dict, require_str
 from ...okr import api as okr_api
-from ...planning.api import outline, plan_edit
+from ...planning.api import plan_edit
 from ...projects import api as direction_analytics
 from ...vault import api as vault_api
 
 
 def plan_gantt_tree(root: Path, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
     plan_id = resolve_plan_id(root, args, "id", "plan_id")
-    result_id = optional_str(args, "result_id")
-    board = okr_api.KeyResults(root).board(plan_id)
-    entries = outline(board)
-    if result_id is not None:
-        entries = [e for e in entries if e["resultId"] == result_id]
-        if not entries:
-            raise ValueError("Результат не найден в этом плане.")
-    page = core.page(entries, limit, offset)
-    for row in page["items"]:
-        core.clip_fields(row, ("title",))
-    return {"plan": plan_id, "revision": board["plan"]["revision"], "historical": board["historical"], **page}
+    return projections.project_plan_tree(
+        root,
+        plan_id,
+        result_id=optional_str(args, "result_id"),
+        limit=limit,
+        offset=offset,
+    )
 
 
 def okr_board(
@@ -61,18 +58,13 @@ def okr_board(
 
 
 def okr_list(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
-    query = core.normalize((optional_str(args, "match") or "").strip())
-    rows = (
-        row
-        for row in service.list(direction=optional_str(args, "direction"))
-        if any(query in core.normalize(row[k]) for k in ("title", "objective"))
+    return projections.project_okr_list(
+        service,
+        direction=optional_str(args, "direction"),
+        match_raw=optional_str(args, "match"),
+        limit=limit,
+        offset=offset,
     )
-    page = core.page(rows, limit, offset)
-    page["items"] = [
-        {**okr_cli.result_summary(r), "measurement": okr_cli.short_measurement(r["measurement"])}
-        for r in page["items"]
-    ]
-    return page
 
 
 def okr_show(
@@ -104,46 +96,7 @@ def okr_show(
             compacted_kr: dict[str, Any] = mcp_compact.compact_okr_show(record)
             return compacted_kr
         return record
-    if section == "projects":
-        page = core.page(record["contextProjects"], limit, offset)
-        for project in page["items"]:
-            core.clip_fields(project, ("title",))
-        return {"id": record["id"], "path": record["path"], "revision": record["revision"], **page}
-    if section == "criteria":
-        page = core.page((okr_cli.criterion_summary(c) for c in record["criteria"]), limit, offset)
-        return {
-            "id": record["id"],
-            "path": record["path"],
-            "revision": record["revision"],
-            **okr_cli.assessment_summary(record),
-            **page,
-        }
-    if section in ("tasks", "history"):
-        page = core.page(
-            reversed(record["history"]) if section == "history" else record["tasks"],
-            limit,
-            offset,
-        )
-        if section == "tasks":
-            rows = [
-                {key: task[key] for key in ("id", "title", "path", "project", "missing") if key in task}
-                for task in page["items"]
-            ]
-            for row in rows:
-                core.clip_fields(row, ("title",))
-            page["items"] = rows
-        return {
-            **okr_cli.result_summary(record),
-            **okr_cli.assessment_summary(record),
-            "revision": record["revision"],
-            "measurement": record["measurement"],
-            section: page["items"],
-            section + "Total": page["total"],
-            "projectsTotal": len(record["contextProjects"]),
-            "truncated": page["truncated"],
-            **({"nextOffset": offset + len(page["items"])} if page["truncated"] else {}),
-        }
-    raise ValueError("Parameter 'section' must be 'tasks', 'history', 'criteria', or 'projects'.")
+    return projections.project_okr_section(record, section, limit=limit, offset=offset)
 
 
 def okr_criterion_show(service: Any, args: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:

@@ -15,7 +15,7 @@ from typing import Any, Iterable, Iterator, TypedDict
 from urllib.parse import urlencode
 
 from . import arrival_view as views, inbox_core
-from ..core import brief, state_store, storage
+from ..core import api as core_api, brief, state_store, storage
 from ..core.originals import parse_cutoff, read_metadata as read_metadata, receipt_name, timestamp, PendingArrivals
 from .arrival_scope import ArrivalScope
 from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
@@ -23,8 +23,7 @@ from .inbox_core import EXTENSIONS, ARCHIVE_SUFFIX, file_digest
 
 KINDS = ("meeting", "report", "thread", "recipe", "image", "attachment", "other")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
-_DATE = re.compile(r"(?<!\d)(\d{1,2}) (" + "|".join(_MONTHS) + r") (\d{4})(?!\d)", re.I)
+_DATE = re.compile(r"(?<!\d)(\d{1,2}) (" + "|".join(core_api.RUSSIAN_MONTHS) + r") (\d{4})(?!\d)", re.I)
 _ISO_DATE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 _DOT_DATE = re.compile(r"(?<!\d)(\d{2})\.(\d{2})\.(\d{4})(?!\d)")
 _IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif", ".tif", ".tiff"})
@@ -190,7 +189,7 @@ def _frontmatter(lines: list[str]) -> tuple[dict[str, tuple[int, str]], int]:
 def _parse_line_date(line: str) -> tuple[str, str] | None:
     hits = [
         (m.start(), m.end(), int(m[1]) if idx == 0 else int(m[3]),
-         int(m[2]) if idx != 2 else _MONTHS.index(m[2].lower()) + 1,
+         int(m[2]) if idx != 2 else core_api.RUSSIAN_MONTHS.index(m[2].lower()) + 1,
          int(m[3]) if idx == 0 else int(m[1]))
         for idx, pat in enumerate((_ISO_DATE, _DOT_DATE, _DATE))
         for m in pat.finditer(line)

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from datetime import date, datetime, timezone
-import hashlib
 import ipaddress
 import json
 from pathlib import Path
@@ -17,8 +16,9 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from ..core import brief, storage
+from ..core.api import RUSSIAN_MONTHS, sha256_bytes
 from ..core.types import PLAN_SCALARS
-from ..planning.api import Planning, closed_metadata, frozen_rows
+from ..planning.api import TASK_DATE_LABELS, Planning, closed_metadata, frozen_rows
 from .report_formats import WEEKLY_COLLECTION
 from .weekly_evidence import (
     Snapshot, WeeklyEvidence, WeeklyFact, WeeklySource, WeeklyWarning, build_weekly_evidence, review_period,
@@ -36,19 +36,6 @@ _KIND_LABELS = {
     "change": "С прошлого выпуска",
     "snapshot": "На момент закрытия",
 }
-_DATE_LABELS = {
-    "start": "начало",
-    "due": "согласованный срок",
-    "forecast": "прогноз",
-    "completed": "факт завершения",
-}
-_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
-           "июля", "августа", "сентября", "октября", "ноября", "декабря")
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
 
 def _parse_iso_dt(raw: str) -> datetime:
     if not isinstance(raw, str):
@@ -231,7 +218,7 @@ def _changes(old: Snapshot, facts: list[WeeklyFact]) -> list[WeeklyFact]:
         row = rows[fact["taskId"]]
         earlier: Mapping[str, object] = row
         changed = []
-        for key, name in _DATE_LABELS.items():
+        for key, name in TASK_DATE_LABELS.items():
             before, after = earlier[key], fact["dates"][key]
             if before != after:
                 changed.append(f"{name} {before or '—'} → {after or '—'}")
@@ -248,7 +235,7 @@ def _changes(old: Snapshot, facts: list[WeeklyFact]) -> list[WeeklyFact]:
 def _display_date(value: str, year: int | None = None) -> str:
     moment = date.fromisoformat(value)
     suffix = "" if moment.year == year else f" {moment.year}"
-    return f"{moment.day} {_MONTHS[moment.month - 1]}" + suffix
+    return f"{moment.day} {RUSSIAN_MONTHS[moment.month - 1]}" + suffix
 
 
 def _finding(fact: WeeklyFact, year: int) -> str:
@@ -364,7 +351,7 @@ def _collect_draft_guards(
 
     plan_path = storage.inside_vault(root, data["planPath"])
     plan_bytes = plan_path.read_bytes()
-    plan_sha = _sha256_bytes(plan_bytes)
+    plan_sha = sha256_bytes(plan_bytes)
     plan_rec, _ = storage.parse_record(plan_path, plan_bytes, kinds=("plan",), optional_scalars=PLAN_SCALARS)
     base_versions[data["planPath"]] = plan_sha
     guards.append({
@@ -379,7 +366,7 @@ def _collect_draft_guards(
     })
 
     fmt_path = storage.inside_vault(root, _FORMAT_PATH)
-    fmt_sha = _sha256_bytes(fmt_path.read_bytes()) if fmt_path.is_file() else None
+    fmt_sha = sha256_bytes(fmt_path.read_bytes()) if fmt_path.is_file() else None
     base_versions[_FORMAT_PATH] = fmt_sha
     guards.append({
         "guard_type": "template_format",
@@ -391,10 +378,10 @@ def _collect_draft_guards(
 
     if previous_issue is not None:
         prev_rel = previous_issue["path"]
-        prev_sha = _sha256_bytes(storage.inside_vault(root, prev_rel).read_bytes())
+        prev_sha = sha256_bytes(storage.inside_vault(root, prev_rel).read_bytes())
         base_versions[prev_rel] = prev_sha
         old_rel = old_snapshot["path"] if old_snapshot else None
-        old_sha = _sha256_bytes(storage.inside_vault(root, old_rel).read_bytes()) if old_rel else None
+        old_sha = sha256_bytes(storage.inside_vault(root, old_rel).read_bytes()) if old_rel else None
         if old_rel is not None:
             base_versions[old_rel] = old_sha
         guards.append({
@@ -421,7 +408,7 @@ def _collect_draft_guards(
             seen_paths.add(src_rel)
             src_path = storage.inside_vault(root, src_rel)
             if src_path.is_file() and not src_path.is_symlink():
-                src_sha = _sha256_bytes(src_path.read_bytes())
+                src_sha = sha256_bytes(src_path.read_bytes())
                 base_versions[src_rel] = src_sha
                 guards.append({
                     "guard_type": "source_revision",

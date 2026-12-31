@@ -7,18 +7,21 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from .http_params import parse_page_params, validate_keys
 from .source_html import render_source_lines
 
 
 def _fields(data: Mapping[str, Any], required: Collection[str] = (), optional: Collection[str] = ()) -> None:
-    if set(required) - data.keys() or data.keys() - set(required) - set(optional):
-        raise ValueError("Проверьте обязательные и дополнительные поля запроса к отчётам.")
+    validate_keys(
+        data,
+        required=required,
+        optional=optional,
+        message="Проверьте обязательные и дополнительные поля запроса к отчётам.",
+    )
 
 
 def _page(data: Mapping[str, Any]) -> dict[str, int]:
-    limit, offset = int(data.get("limit", 20)), int(data.get("offset", 0))
-    if not 1 <= limit <= 100 or offset < 0:
-        raise ValueError("Укажите от 1 до 100 записей и неотрицательное смещение.")
+    limit, offset = parse_page_params(data)
     return {"limit": limit, "offset": offset}
 
 

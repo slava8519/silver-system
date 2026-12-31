@@ -17,7 +17,7 @@ _DEFAULT_CONTEXT_ISSUE_MSG = "Проверьте настройки ситуат
 _DEFAULT_CONTEXT_UNREADABLE_MSG = "Не удалось прочитать настройки ситуативных навыков в разделе «Персонализация»."
 
 
-def _emit_finding(
+def emit_finding(
     report: Any,
     severity: str,
     code: str,
@@ -28,6 +28,7 @@ def _emit_finding(
     group: str | None = None,
     area: str | None = None,
 ) -> None:
+    """Emit a finding via grouped Findings.emit when available, or standard Report methods."""
     if hasattr(report, "emit"):
         report.emit(severity, code, path, line, message, group=group, area=area)
     elif severity == "warn":
@@ -38,7 +39,7 @@ def _emit_finding(
 
 
 def _emit_unreadable(root: Path, report: Any, *, group: str, message: str) -> None:
-    _emit_finding(
+    emit_finding(
         report,
         "unreadable",
         "state.unreadable",
@@ -50,7 +51,8 @@ def _emit_unreadable(root: Path, report: Any, *, group: str, message: str) -> No
     )
 
 
-def _read_regular_bytes(path: Path) -> bytes:
+def read_regular_bytes(path: Path) -> bytes:
+    """Read raw bytes from a non-symlink regular file, raising OSError otherwise."""
     if os.path.islink(path):
         raise OSError("symlink")
     info = os.lstat(path)
@@ -106,7 +108,7 @@ def check_preferences_bucket(
         try:
             if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                 raise OSError("not file")
-            _read_regular_bytes(entry_path)
+            read_regular_bytes(entry_path)
         except OSError:
             _emit_unreadable(root, report, group=_UNREADABLE_GROUP_P5, message="Не удалось прочитать файл служебного состояния.")
             p5_unreadable = True
@@ -130,7 +132,7 @@ def check_context_sync(root: Path, report: Any) -> None:
             continue
         group = str(issue.get("group") or f"context:{code}")
         message = str(issue.get("message") or _DEFAULT_CONTEXT_ISSUE_MSG)
-        _emit_finding(
+        emit_finding(
             report,
             "error",
             code,
@@ -141,7 +143,7 @@ def check_context_sync(root: Path, report: Any) -> None:
             area=None,
         )
     if personalization_api.count_legacy_p5_files(root) > 0:
-        _emit_finding(
+        emit_finding(
             report,
             "warn",
             "glossary.legacy_p5",

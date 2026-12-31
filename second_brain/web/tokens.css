@@ -5,6 +5,7 @@
   --accent-text: #b83e0d;
   --accent-soft: #ffede3;
   --rail: #f7f7f5;
+  --masthead-height: 60px;
   --sidebar-width: 236px;
   --gutter: clamp(24px, 3.2vw, 48px);
   --paper: #fdfdfc;
@@ -104,6 +105,12 @@
   --z-header: 10;
   --z-popover: 20;
   --z-toast: 40;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --masthead-height: 54px;
+  }
 }
 
 @media screen {

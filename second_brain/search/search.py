@@ -9,7 +9,7 @@ from typing import Any, Iterable, Optional
 
 from . import card_names, query_parser, search_index
 from .candidate_visibility import register_line_filter
-from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines
+from .line_reader import MAX_READ_LINES as _MAX_READ_LINES, read_lines as read_lines, read_shared_person_line
 from .search_index import rebuild as rebuild
 from ..core.source_lines import visible_body_lines as visible_body_lines
 from ..core.types import SearchHit
@@ -138,18 +138,9 @@ def fragment(root: Path, path: str, start: int, end: int) -> str:
     if archive_reader.archive_path(relative):
         return _shared_fragment(root, relative, start, end)
     if relative.as_posix() == "Settings/Owner.md" or relative.parts[:1] == ("People",):
-        from ..people.api import Teams
         if ".." in relative.parts:
             raise ValueError("Нужен относительный путь к Markdown-файлу в области поиска.")
-        link = Teams(root).link_fragment(relative, start, end)
-        if link is not None:
-            return str(link)
-        from ..people.api import People
-        if start == end and start > 0:
-            for fact in People(root).shared_facts(skipped=lambda path: None):
-                if relative.as_posix() == fact["path"] and start == fact["cardLine"]:
-                    return str(fact["text"])
-        raise ValueError("Укажите одну подтверждённую общую строку карточки человека.")
+        return read_shared_person_line(root, relative, start, end)
     if (relative.is_absolute() or ".." in relative.parts or not relative.parts
             or relative.parts[0] not in KINDS.values() or relative.suffix.lower() != ".md"):
         raise ValueError("Нужен относительный путь к Markdown-файлу в области поиска.")

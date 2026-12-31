@@ -3,9 +3,9 @@ import {appendGroupLabel, goalProgress, openQuickMeasureModal} from "./gantt-boa
 import {appendOutcome, compositionText, decisionText, deliveryLabel, monthCaption} from "./gantt-outcomes.js";
 import {appendCaption, appendMetricFacts} from "./metric-caption.js";
 import {addFragment} from "./delivery-fragment.js";
-import {evidence} from "./gantt-detail-facts.js";
+import {evidence, resultURL, withDraftParam} from "./gantt-detail-facts.js";
 import {krTypeBadge, renderMonthlyMetricBand, renderQuarterlyMetricBand, resolveKrKind} from "./delivery-metric-band.js";
-import {objectiveEditor, openKrForm, openOkrDeleteModal, openOkrMoveModal, openWeightModal, wordingButton} from "./gantt-okr-forms.js";
+import {objectiveEditor, openKrForm, openOkrDeleteModal, openOkrMoveModal, openWeightModal, reorderPlanItems, wordingButton} from "./gantt-okr-forms.js";
 
 function readiness(ui, title, row, goal = false, ctx = {}) {
   if (ctx.draftShowMode) {
@@ -32,18 +32,11 @@ function readiness(ui, title, row, goal = false, ctx = {}) {
 function linkToPlan(ui, data, result, ctx) {
   const query = new URLSearchParams({okr:result.id, asOf:data.asOf});
   if (data.metricMonth) query.set("metricMonth", data.metricMonth);
-  if (ctx?.draftParam === "1" || ctx?.draftParam === "0") query.set("draft", ctx.draftParam);
-  return ui.link(uiText("Гант"), "#plan/" + encodeURIComponent(data.id) + "?" + query, "text-link delivery-chart-link");
+  return ui.link(uiText("Гант"), withDraftParam("#plan/" + encodeURIComponent(data.id) + "?" + query, ctx?.draftParam), "text-link delivery-chart-link");
 }
 
 function resultURLWithDraft(ctx) {
-  return (id, planId, section) => {
-    const params = new URLSearchParams();
-    if (planId) params.set("plan", planId);
-    if (section) params.set("section", section);
-    if (ctx.draftParam === "1" || ctx.draftParam === "0") params.set("draft", ctx.draftParam);
-    return "#okr/" + encodeURIComponent(id) + (params.size ? "?" + params : "");
-  };
+  return (id, planId, section) => withDraftParam(resultURL(id, planId, section), ctx.draftParam);
 }
 
 function reading(ui, card, metric, parentTitle, presenting, draftShowMode = false) {
@@ -74,15 +67,10 @@ function goalMetricsStrip(ui, panel, goal, ctx) {
 }
 
 async function reorderReport(ui, report, kind, ownerId, list, id, delta, onReload) {
-  const idx = list.findIndex(r => r.id === id);
-  const nextIdx = idx + delta;
-  if (idx < 0 || nextIdx < 0 || nextIdx >= list.length) return;
-  const ids = list.map(r => r.id);
-  [ids[idx], ids[nextIdx]] = [ids[nextIdx], ids[idx]];
-  await ui.api("plan/okr/order", kind === "objective"
-    ? {id: report.id, revision: report.planRevision || report.revision, objectiveOrder: ids}
-    : {id: report.id, revision: report.planRevision || report.revision, objectiveId: ownerId, resultOrder: ids});
-  await onReload?.();
+  const moved = await reorderPlanItems(ui, {
+    planId: report.id, revision: report.planRevision || report.revision, kind, ownerId, list, id, delta,
+  });
+  if (moved) await onReload?.();
 }
 
 function appendKrEditActions(ui, host, goal, result, bandList, ctx) {
@@ -231,8 +219,7 @@ function monthGrid(ui, panel, goal, results, ctx) {
       if (ctx.presenting || ctx.report.snapshotId || ctx.report.readOnly) line.textContent = text;
       else {
         const query = new URLSearchParams({tab:"report", okr:result.id, asOf:month + "-01"});
-        if (ctx.draftParam === "1" || ctx.draftParam === "0") query.set("draft", ctx.draftParam);
-        line.append(ui.link(text, "#plan/" + encodeURIComponent(ctx.report.id) + "?" + query, "text-link"));
+        line.append(ui.link(text, withDraftParam("#plan/" + encodeURIComponent(ctx.report.id) + "?" + query, ctx.draftParam), "text-link"));
       }
       other.append(line);
     }
@@ -252,13 +239,11 @@ function decisions(ui, panel, rows, ctx) {
     if (!ctx.presenting && row.sources?.length) line.append(evidence(ui, null, row));
     if (!ctx.presenting && row.taskId && !ctx.report.snapshotId) {
       const params = new URLSearchParams({task:row.taskId, asOf:ctx.report.asOf});
-      if (ctx.draftParam === "1" || ctx.draftParam === "0") params.set("draft", ctx.draftParam);
-      line.append(ui.link(uiText("Гант"), "#plan/" + encodeURIComponent(ctx.report.id) + "?" + params, "text-link"));
+      line.append(ui.link(uiText("Гант"), withDraftParam("#plan/" + encodeURIComponent(ctx.report.id) + "?" + params, ctx.draftParam), "text-link"));
     }
     if (!ctx.presenting && row.targetPlanId && row.targetPlanId !== ctx.report.id && !ctx.report.snapshotId) {
       const params = new URLSearchParams({okr:row.resultId});
-      if (ctx.draftParam === "1" || ctx.draftParam === "0") params.set("draft", ctx.draftParam);
-      line.append(ui.link(uiText("Перейти к плану"), "#plan/" + encodeURIComponent(row.targetPlanId) + "?" + params, "text-link"));
+      line.append(ui.link(uiText("Перейти к плану"), withDraftParam("#plan/" + encodeURIComponent(row.targetPlanId) + "?" + params, ctx.draftParam), "text-link"));
     }
     panel.append(line);
   }

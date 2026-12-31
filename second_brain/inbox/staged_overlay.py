@@ -25,17 +25,22 @@ from . import (
     receipts_api,
 )
 from .receipt_visibility import private_receipt_lines
-from ..core import storage
+from ..core import state_store, storage
 from ..people.visibility_api import private_fact_lines, staged_visibility
 
 
 _SAFE_DRAFT_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
 _MIRROR_DIRS = (
     "Inbox", "Sources/Originals", "Sources/Processed", "Sources/Arrivals", "Archive/Inbox",
-    "Directions", "Projects", "Plans", "Objectives", "KeyResults", "Settings/Intake",
-    "Settings/State/directions", "Settings/State/projects", "Settings/State/plans",
-    "Settings/State/objectives", "Settings/State/key_results", "Settings/State/receipts",
-    "Settings/State/history_links", "Settings/State/card_questions",
+    "Directions", "Projects", "Plans", "Plans/OKR", "Plans/OKR/Objectives", "Settings/Intake",
+    state_store.state_bucket_rel_dir("direction"),
+    state_store.state_bucket_rel_dir("project"),
+    state_store.state_bucket_rel_dir("plan"),
+    state_store.state_bucket_rel_dir("objective"),
+    state_store.state_bucket_rel_dir("key_result"),
+    state_store.state_bucket_rel_dir("receipt"),
+    state_store.HISTORY_LINKS_REL_DIR,
+    state_store.state_bucket_rel_dir("card_question"),
 )
 
 
@@ -185,6 +190,7 @@ class StagedVaultView:
             dest = self.stage / "Settings/Inbox.md"
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(inbox_cfg.read_bytes())
+        copied: set[Path] = set()
         for rel_dir in _MIRROR_DIRS:
             src_dir = storage.inside_vault(self.live_root, rel_dir)
             if not src_dir.is_dir() or src_dir.is_symlink():
@@ -193,8 +199,9 @@ class StagedVaultView:
                 if item.is_symlink() or not item.is_file():
                     continue
                 rel = item.relative_to(self.live_root)
-                if any(part.startswith(".") for part in rel.parts) or (rel_dir == "Sources/Originals" and len(rel.parts) > 3):
+                if rel in copied or any(part.startswith(".") for part in rel.parts) or (rel_dir == "Sources/Originals" and len(rel.parts) > 3):
                     continue
+                copied.add(rel)
                 dest = self.stage / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(item.read_bytes())
@@ -232,32 +239,6 @@ def _validate_source_file(rel_path: str, overlay: Mapping[str, Any]) -> None:
         raise storage.ConflictError("Черновик уже привязан к другому входящему файлу.")
 
 
-def _collect_draft_catalog(
-    stage: Path, live_root: Path, *, direction: str | None, include_krs: bool,
-) -> dict[str, Any]:
-    directions_data, raw_projects = inbox_chunk_session.collect_directions_and_projects(stage, direction)
-    dir_code_by_id, session_dirs, prompt_dirs = inbox_chunk_plan.build_direction_maps(directions_data)
-    enriched_projects = inbox_chunk_session.enrich_selected_projects(
-        stage, inbox_chunk_plan.rank_projects(raw_projects, limit=30),
-    )
-    proj_code_by_id, session_projects, prompt_projects = inbox_chunk_plan.build_project_maps(enriched_projects, dir_code_by_id)
-    people_records, owner_id, team_member_ids, owner_ctx, unit_by_person = inbox_chunk_session.collect_people_context(live_root)
-    session_people, prompt_people, compact_owner = inbox_chunk_plan.build_people_maps(
-        people_records, owner_id, team_member_ids, owner_ctx, unit_by_person=unit_by_person, limit=30,
-    )
-    session_krs: dict[str, dict[str, Any]] = {}
-    prompt_krs: list[dict[str, Any]] | None = None
-    if include_krs:
-        kr_items = inbox_chunk_session.collect_active_krs(stage, direction, raw_projects)
-        session_krs, prompt_krs = inbox_chunk_plan.build_kr_maps(kr_items, dir_code_by_id, proj_code_by_id, limit=25)
-    return {
-        "session_dirs": session_dirs, "prompt_dirs": prompt_dirs,
-        "session_projects": session_projects, "prompt_projects": prompt_projects,
-        "session_people": session_people, "prompt_people": prompt_people,
-        "compact_owner": compact_owner, "session_krs": session_krs, "prompt_krs": prompt_krs,
-    }
-
-
 def prepare_draft_chunk(
     root: Path | str, *, draft_id: str, generation: int, vault_binding: str = "",
     path: str | None = None, start_line: int | None = None, window_size: int = 40,
@@ -269,21 +250,11 @@ def prepare_draft_chunk(
     prior_scope: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Prepare one chunk window against generation N's staged overlay without incrementing N."""
-    if type(window_size) is not int or window_size < 1:
-        raise ValueError("Параметр window_size должен быть положительным целым числом.")
-    if type(overlap) is not int or not 0 <= overlap <= 10:
-        raise ValueError("Параметр overlap должен быть целым числом от 0 до 10.")
-    if start_line is not None and (type(start_line) is not int or start_line < 1):
-        raise ValueError("Параметр start_line должен быть положительным целым числом.")
-    if type(include_krs) is not bool:
-        raise ValueError("Параметр include_krs должен быть логическим значением.")
-    if max_chars is not None and (type(max_chars) is not int or not 1000 <= max_chars <= 1024 * 1024):
-        raise ValueError("Параметр max_chars должен быть целым числом от 1000 до 1048576.")
-    catalog_mode = ("full" if include_catalog is True or include_catalog == "full" else
-                    "none" if include_catalog is False or include_catalog == "none" else
-                    "auto" if include_catalog == "auto" else None)
-    if catalog_mode is None:
-        raise ValueError("Параметр include_catalog должен быть 'auto', true или false.")
+    from .inbox_chunks import collect_chunk_catalog, validate_chunk_window_args
+    catalog_mode = validate_chunk_window_args(
+        window_size=window_size, overlap=overlap, start_line=start_line,
+        include_krs=include_krs, max_chars=max_chars, include_catalog=include_catalog,
+    )
 
     live_root = Path(inbox_core.ensure_inbox_folders(root))
     draft_id, generation = _validate_draft_id(draft_id), _validate_generation(generation)
@@ -324,7 +295,9 @@ def prepare_draft_chunk(
         if reused and reused.get("response"):
             return dict(reused["response"])
 
-        cat = _collect_draft_catalog(view.stage, live_root, direction=direction, include_krs=include_krs)
+        cat = collect_chunk_catalog(
+            view.stage, people_root=live_root, direction=direction, include_krs=include_krs,
+        )
         chunk_id = "chk_" + secrets.token_hex(6)
         remaining_after, win_end = window_data["remaining_after"], int(window_data["win_end"])
         next_after = next((n for n in remaining_after if n > win_end), None)

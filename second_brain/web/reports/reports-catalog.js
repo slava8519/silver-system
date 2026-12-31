@@ -1,13 +1,13 @@
 import {uiText} from "../shared/i18n.js";
 import {formatUtcDateRange} from "../shared/date-format.js";
-import {cardLinks} from "../gantt/gantt-detail.js";
+import {cardLinks} from "../shared/obsidian.js";
 import {icon} from "../shared/icons.js";
 import {recordDocument} from "../shared/record-document.js";
 import {reportPrompt, reportRequestText} from "./report-prompt.js";
 import {renderShowMore} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
 
-export {reportRequestText};
+export {cardLinks, reportRequestText};
 
 const primary = "button button-primary", secondary = "button button-secondary";
 export const cadenceNames = {daily: uiText("Ежедневно"), weekly: uiText("Еженедельно"), biweekly: uiText("Раз в две недели"), monthly: uiText("Ежемесячно"), quarterly: uiText("Ежеквартально"), yearly: uiText("Ежегодно")};

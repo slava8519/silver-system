@@ -4,10 +4,10 @@ import {catalogSearchText, uiText} from "../shared/i18n.js";
 import {button, labelled, link, node, notice, option, pageHead, recordURL} from "../shared/dom.js";
 import {renderPager} from "../shared/pager.js";
 import {isAnalysis, isEnvironment, userAliases} from "../shared/environment.js";
-import {renderEnvironmentCatalog} from "../environments/catalog.js";
-import {renderComparison} from "../environments/compare.js";
+import {renderComparison, renderEnvironmentCatalog} from "../environments/catalog.js";
+import {typeNames} from "../shared/record-document.js";
 
-export const typeNames = {direction: uiText("Направление"), project: uiText("Проект"), note: uiText("Заметка")};
+export {typeNames};
 const recordsTitle = uiText("Карточки");
 
 export function newRecordURL(kind = "note", direction = "") {

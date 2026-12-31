@@ -47,7 +47,7 @@ test("theme helpers cycle modes, persist preferences, and update document metada
   assert.deepEqual(lightRes, {mode: "light", dark: false});
   assert.equal(doc.documentElement.dataset.theme, "light");
   assert.equal(doc.documentElement.dataset.resolvedTheme, "light");
-  assert.equal(meta.getAttribute("content"), "#f8f8f3");
+  assert.equal(meta.getAttribute("content"), "#fdfdfc");
 
   writeThemePreference("auto", storage);
   assert.equal(store.has(THEME_STORAGE_KEY), false);

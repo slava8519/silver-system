@@ -10,7 +10,7 @@ import re
 from typing import Any, Iterator, Mapping
 from urllib.parse import unquote
 
-from ...core import state_store, storage
+from ...core import entry_matcher, state_store, storage
 from ...planning import api as cycle_snapshots
 from ...planning import api as plan_scope_rules
 from ...planning import api as plan_tree_core
@@ -19,6 +19,7 @@ from ...people import api as people_api
 from ...reports import api as reports
 from ...core.types import Record
 from ...core.api import note_references
+from .. import ops_visibility
 from .gantt_links import plan_reference_reasons as base_plan_reference_reasons
 from .common import (
     ALL_CARD_FOLDERS,
@@ -42,15 +43,6 @@ from .common import (
 _ID_MARKER = re.compile(
     r"<!-- (task|predecessor|member|person|team|owner|project|objective)-id: ([A-Za-z0-9._~%\-]+) -->"
 )
-_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-_SOURCE_COMMENTS: dict[str, str] = {
-    "<!-- okr-source: ": "single",
-    "<!-- okr-criterion: ": "source_nested",
-    "<!-- task-readiness: ": "source_nested",
-    "<!-- brain-schedule: ": "sources_list",
-    "<!-- brain-project-entry: ": "sources_list",
-    "<!-- brain-gantt: ": "sources_list",
-}
 
 
 def _comment_json_payload(line: str, prefix: str) -> dict[str, Any] | None:
@@ -67,19 +59,7 @@ def _comment_json_payload(line: str, prefix: str) -> dict[str, Any] | None:
 
 
 def _source_comment_matches(line: str, record_id: str) -> bool:
-    for prefix, mode in _SOURCE_COMMENTS.items():
-        if prefix not in line:
-            continue
-        payload = _comment_json_payload(line, prefix)
-        if payload is None:
-            continue
-        if mode == "single" and payload.get("id") == record_id:
-            return True
-        if mode == "source_nested" and isinstance(payload.get("source"), dict) and payload["source"].get("id") == record_id:
-            return True
-        if mode == "sources_list" and any(isinstance(s, dict) and s.get("id") == record_id for s in payload.get("sources") or ()):
-            return True
-    return False
+    return any(ref.get("id") == record_id for ref in ops_visibility.extract_comment_sources(line))
 
 
 def _extract_card_header_info(
@@ -182,7 +162,7 @@ def _scan_body_references(
                 in_history = False
             continue
 
-        clean = _INLINE_CODE.sub("", line)
+        clean = entry_matcher.INLINE_CODE_RE.sub("", line)
         for marker_match in _ID_MARKER.finditer(clean):
             with suppress(ValueError, UnicodeDecodeError):
                 if unquote(marker_match[2], errors="strict") == record_id:

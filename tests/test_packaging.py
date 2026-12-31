@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 from contextlib import contextmanager
 from email.parser import Parser
 import http.client
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,38 +18,14 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from second_brain.core import storage
+from second_brain.gateway import client_contract
 from second_brain.interfaces.web import guide_web
+from second_brain.vault import skills_install, vault_starter
 from tools import build_package, build_wheel
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _find_uv():
-    found = shutil.which("uv")
-    if found:
-        return found
-    for candidate in ("/opt/homebrew/bin/uv", "/usr/local/bin/uv"):
-        if Path(candidate).is_file():
-            return candidate
-    return None
-
-
-def _stage_source_copy(dest):
-    shutil.copy2(ROOT / "pyproject.toml", dest / "pyproject.toml")
-    shutil.copy2(ROOT / "README.md", dest / "README.md")
-    shutil.copy2(ROOT / "LICENSE", dest / "LICENSE")
-    shutil.copytree(
-        ROOT / "second_brain",
-        dest / "second_brain",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    shutil.copytree(ROOT / "docs", dest / "docs")
-    shutil.copytree(
-        ROOT / ".agents" / "skills",
-        dest / ".agents" / "skills",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
 
 
 def _executable(folder: Path, name: str) -> Path:
@@ -57,17 +36,6 @@ def _venv_executable(venv: Path, name: str) -> Path:
     return _executable(venv / ("Scripts" if os.name == "nt" else "bin"), name)
 
 
-def _clean_env(extra=None):
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
-    }
-    if extra:
-        env.update(extra)
-    return env
-
-
 @contextmanager
 def _temp_dir():
     with tempfile.TemporaryDirectory() as raw:
@@ -75,45 +43,18 @@ def _temp_dir():
 
 
 class PackagingTests(unittest.TestCase):
-    def _build_wheel(self, source_dir, dist_dir):
-        uv = _find_uv()
-        if uv:
-            subprocess.run(
-                [uv, "build", "--offline", "--wheel", str(source_dir), "--out-dir", str(dist_dir)],
-                cwd=dist_dir, env=_clean_env(),
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            return next(dist_dir.glob("*.whl"))
-        check = subprocess.run(
-            [sys.executable, "-c", "import setuptools, wheel; assert int(setuptools.__version__.split('.')[0]) >= 61"],
-            cwd=dist_dir,
-            env=_clean_env(),
-            capture_output=True,
-            text=True,
-        )
-        if check.returncode == 0:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "wheel",
-                    "--no-build-isolation",
-                    "--no-deps",
-                    "--wheel-dir",
-                    str(dist_dir),
-                    str(source_dir),
-                ],
+    def _build_wheel(self, source_dir: Path, dist_dir: Path) -> Path:
+        if not build_wheel.find_uv():
+            check = subprocess.run(
+                [sys.executable, "-c", "import setuptools, wheel; assert int(setuptools.__version__.split('.')[0]) >= 61"],
                 cwd=dist_dir,
-                env=_clean_env(),
-                check=True,
+                env=build_wheel.clean_env(),
                 capture_output=True,
                 text=True,
             )
-            return next(dist_dir.glob("*.whl"))
-        self.skipTest("Neither uv nor setuptools>=61+wheel is available to build a PEP 621 wheel offline.")
+            if check.returncode != 0:
+                self.skipTest("Neither uv nor setuptools>=61+wheel is available to build a PEP 621 wheel offline.")
+        return build_wheel.run_wheel_build(source_dir, dist_dir)
 
     def test_pyproject_metadata_and_docs_dir_resolution(self):
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -149,7 +90,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(guide_web._docs_dir(), installed_docs)
 
     def _check_installed_cli(self, cli: Path, vault: Path, outside: Path) -> None:
-        env = _clean_env({"HOME": str(outside), "CLAUDE_CONFIG_DIR": str(outside / ".claude")})
+        env = build_wheel.clean_env({"HOME": str(outside), "CLAUDE_CONFIG_DIR": str(outside / ".claude")})
         overview = subprocess.run(
             [str(cli), "--vault", str(vault), "overview", "--brief"],
             cwd=outside, env=env, check=True, capture_output=True, text=True,
@@ -175,7 +116,7 @@ class PackagingTests(unittest.TestCase):
         with _temp_dir() as tmp:
             src = tmp / "src"
             src.mkdir()
-            _stage_source_copy(src)
+            build_wheel.stage_clean_source(ROOT, src)
             scripts = src / ".agents/skills/brain-environment/scripts"
             (scripts / "local.py").write_text("UNPUBLISHED", encoding="utf-8")
             dist = tmp / "dist"
@@ -237,7 +178,7 @@ class PackagingTests(unittest.TestCase):
 
             outside = tmp / "outside"
             outside.mkdir()
-            env = _clean_env()
+            env = build_wheel.clean_env()
             venv = tmp / "venv"
             subprocess.run([sys.executable, "-m", "venv", str(venv)], cwd=outside, env=env,
                            check=True, capture_output=True)
@@ -327,18 +268,18 @@ print("ISOLATED_OK")
             self.assertEqual(res.stdout.strip(), "ISOLATED_OK")
 
     def test_uv_tool_and_editable_installs_work_offline(self):
-        uv = _find_uv()
+        uv = build_wheel.find_uv()
         if not uv:
             self.skipTest("uv is not installed")
         with _temp_dir() as tmp:
             src = tmp / "src"
             src.mkdir()
-            _stage_source_copy(src)
+            build_wheel.stage_clean_source(ROOT, src)
 
             tool_dir = tmp / "uv-tools"
             tool_bin = tmp / "uv-bin"
             cache_dir = Path.home() / ".cache" / "uv"
-            env = _clean_env(
+            env = build_wheel.clean_env(
                 {
                     "UV_TOOL_DIR": str(tool_dir),
                     "UV_TOOL_BIN_DIR": str(tool_bin),
@@ -437,7 +378,7 @@ print("ISOLATED_OK")
         with _temp_dir() as tmp:
             src = tmp / "src"
             src.mkdir()
-            _stage_source_copy(src)
+            build_wheel.stage_clean_source(ROOT, src)
             for stale_rel in build_wheel.RETIRED_P5_PATHS:
                 stale = src / "build" / "lib" / stale_rel
                 stale.parent.mkdir(parents=True, exist_ok=True)
@@ -487,7 +428,7 @@ print("ISOLATED_OK")
             new_wheel = Path(build_wheel.build_clean_wheel(ROOT, new_dist)["wheel"])
 
             venv = tmp / "venv"
-            env = _clean_env()
+            env = build_wheel.clean_env()
             subprocess.run([sys.executable, "-m", "venv", str(venv)], env=env, check=True, capture_output=True)
             vpy = _venv_executable(venv, "python")
             subprocess.run([str(vpy), "-m", "pip", "install", "--no-index", "--no-deps", str(old_wheel)], env=env, check=True, capture_output=True)
@@ -503,6 +444,158 @@ print("ISOLATED_OK")
             )
             for rel in build_wheel.RETIRED_P5_PATHS:
                 self.assertFalse((sp_dir / rel).exists(), f"Retired P5 file survived wheel upgrade: {rel}")
+
+    @staticmethod
+    def _load_script_module(rel_path: str, mod_name: str):
+        script_path = ROOT / rel_path
+        spec = importlib.util.spec_from_file_location(mod_name, script_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_skills_manifest_path_parity(self) -> None:
+        compare = self._load_script_module(".agents/skills/brain-update/scripts/compare.py", "_test_compare_parity")
+        self.assertEqual(compare.SKILLS_MANIFEST.as_posix(), skills_install.MANIFEST_PATH)
+        self.assertEqual(compare.SKILLS_MANIFEST, Path(skills_install.MANIFEST_PATH))
+
+    def test_client_contract_and_skill_client_adapters_parity(self) -> None:
+        adapters = self._load_script_module(
+            ".agents/skills/brain-environment/scripts/client_adapters.py", "_test_client_adapters_parity",
+        )
+        for ad_attr, cc_attr in (
+            ("ENV_ID_RE", "ENV_ID_RE"), ("GATEWAY_NAME_RE", "GATEWAY_NAME_RE"), ("AGENT_NAME_RE", "AGENT_NAME_RE"),
+            ("HEX64_RE", "DIGEST_RE"), ("VARIABLE_RE", "VARIABLE_RE"), ("TOOL_RE", "TOOL_RE"),
+            ("CLAUDE_AGENT_RE", "CLAUDE_AGENT_RE"), ("CODEX_AGENT_RE", "CODEX_AGENT_RE"),
+            ("AG_HOOK_RE", "AG_HOOK_RE"), ("AG_SUBAGENT_RE", "AG_SUBAGENT_RE"),
+        ):
+            self.assertEqual(getattr(adapters, ad_attr).pattern, getattr(client_contract, cc_attr).pattern, ad_attr)
+        for ad_attr, cc_attr in (
+            ("FORBIDDEN_AGENTS", "RESERVED_AGENT_NAMES"), ("REQUIRED_CLAUDE_DISALLOWED", "CLAUDE_DISALLOWED_TOOLS"),
+            ("CLAUDE_ALLOWED_KEYS", "CLAUDE_ALLOWED_KEYS"), ("CODEX_REQUIRED_KEYS", "CODEX_REQUIRED_KEYS"),
+            ("CODEX_ALLOWED_KEYS", "CODEX_ALLOWED_KEYS"), ("MAX_MAIN_CONFIG_BYTES", "MAIN_CONFIG_MAX_BYTES"),
+            ("MAX_ARTIFACT_BYTES", "ARTIFACT_MAX_BYTES"), ("MAX_ARTIFACTS", "MAX_CLIENT_FILES"),
+        ):
+            self.assertEqual(getattr(adapters, ad_attr), getattr(client_contract, cc_attr), ad_attr)
+        self.assertEqual(tuple(adapters.SERVE), client_contract.SERVE_PREFIX)
+        self.assertEqual(
+            adapters.render_antigravity_hook("second-brain-gateway-qa", "gateway-qa", ["b:read", "a__list", "a__list"]),
+            client_contract.render_antigravity_hook("second-brain-gateway-qa", "gateway-qa", ["b:read", "a__list", "a__list"]),
+        )
+
+        valid_md = '---\nname: gateway-qa\nomitClaudeMd: true\ntools: ["mcp__second-brain-gateway-qa__srv:read"]\n---\nBody.\n'
+        self.assertEqual(
+            adapters.parse_limited_yaml_frontmatter(valid_md.encode("utf-8")),
+            client_contract.parse_yaml_frontmatter_with_body(valid_md),
+        )
+        for bad_md in (
+            "---\n  name: gateway-qa\n---\nBody\n", "---\nname: a\nname: b\n---\nBody\n",
+            "---\n<<: {a: 1}\n---\nBody\n", "---\n\tname: a\n---\nBody\n",
+            "---\n---\nBody\n", "---\na: !tag 1\n---\nBody\n",
+        ):
+            with self.assertRaises(ValueError, msg=bad_md):
+                client_contract.parse_yaml_frontmatter_with_body(bad_md)
+            with self.assertRaises(adapters.Refused, msg=bad_md):
+                adapters.parse_limited_yaml_frontmatter(bad_md.encode("utf-8"))
+
+        base_cx = {"name": "gateway-qa", "description": "Desc", "developer_instructions": "Read."}
+        for doc, ok in (
+            (base_cx, True), ({**base_cx, "sandbox_mode": "read-only", "approval_policy": "never"}, True),
+            ({**base_cx, "sandbox_mode": "danger-full-access"}, False), ({**base_cx, "approval_policy": "on-request"}, False),
+            ({**base_cx, "name": "other"}, False), ({"description": "Desc", "developer_instructions": "Read."}, False),
+            ({**base_cx, "extra": "x"}, False),
+        ):
+            if ok:
+                self.assertEqual(adapters.validate_codex_agent_doc("gateway-qa", doc), client_contract.validate_codex_agent_doc("gateway-qa", doc))
+            else:
+                self.assertRaises(ValueError, client_contract.validate_codex_agent_doc, "gateway-qa", doc)
+                self.assertRaises(adapters.Refused, adapters.validate_codex_agent_doc, "gateway-qa", doc)
+        if sys.version_info >= (3, 11):
+            bad_toml = b'name = "gateway-qa"\ndescription = "D"\ndeveloper_instructions = "I"\nsandbox_mode = "danger-full-access"\n'
+            self.assertRaises(adapters.Refused, adapters.validate_codex_agent_toml, ".codex/agents/gateway-qa.toml", bad_toml)
+
+        rev = "a" * 64
+        with _temp_dir() as tmp:
+            for tokens, ok in (
+                (["--home", str(tmp), "--revision", rev, "--environment", "qa"], True),
+                (["--home", str(tmp), "--revision", rev, "--environment=-qa", "--session-units", "15"], True),
+                (["--home", str(tmp), "--revision", rev, "--environment="], False),
+                (["--home", "--revision", rev, "--environment", "qa"], False),
+                (["--home", str(tmp), "--revision", "--environment", "--environment", "qa"], False),
+                (["--home", str(tmp), "--revision", rev, "--environment", "--home"], False),
+                (["--home", str(tmp), "--revision", rev, "--environment", "qa", "--session-units", "--home"], False),
+                (["--home", "relative/home", "--revision", rev, "--environment", "qa"], False),
+                (["--home", str(tmp) + "\x00x", "--revision", rev, "--environment", "qa"], False),
+            ):
+                self.assertEqual(client_contract.parse_canonical_serve_options(tokens)[0], ok, msg=str(tokens))
+                if ok:
+                    self.assertEqual(adapters.parse_serve_options(tokens)["revision"], rev)
+                else:
+                    self.assertRaises(adapters.Refused, adapters.parse_serve_options, tokens)
+
+            args_list = [*client_contract.SERVE_PREFIX, "--home", str(tmp), "--revision", rev, "--environment", "qa"]
+            base_fm = {
+                "name": "gateway-qa", "description": "Read", "omitClaudeMd": True,
+                "tools": ["mcp__second-brain-gateway-qa__grafana:query_logs"],
+                "disallowedTools": list(client_contract.CLAUDE_DISALLOWED_TOOLS),
+                "mcpServers": [{"second-brain-gateway-qa": {"type": "stdio", "command": sys.executable, "args": args_list}}],
+            }
+            def _render_claude(fm_dict: dict, body_txt: str) -> bytes:
+                lines = ["---"] + [f"{k}: {json.dumps(v)}" for k, v in fm_dict.items()] + ["---", body_txt]
+                return ("\n".join(lines) + "\n").encode("utf-8")
+
+            _, _, tools_cc = client_contract.validate_claude_agent_frontmatter("gateway-qa", base_fm, "Use approved tools.")
+            self.assertEqual(adapters.validate_claude_agent_md(".claude/agents/gateway-qa.md", _render_claude(base_fm, "Use approved tools."))["tools"], tools_cc)
+            for bad_fm, bad_body in (
+                (base_fm, "   "),
+                ({**base_fm, "tools": [*base_fm["tools"], *base_fm["tools"]]}, "Body."),
+                ({**base_fm, "disallowedTools": list(client_contract.CLAUDE_DISALLOWED_TOOLS[:-1])}, "Body."),
+            ):
+                self.assertRaises(ValueError, client_contract.validate_claude_agent_frontmatter, "gateway-qa", bad_fm, bad_body)
+                self.assertRaises(adapters.Refused, adapters.validate_claude_agent_md, ".claude/agents/gateway-qa.md", _render_claude(bad_fm, bad_body))
+
+            plain_dir, sym_vault, manifest_vault = tmp / "plain", tmp / "sym-vault", tmp / "manifest-vault"
+            plain_dir.mkdir()
+            sym_vault.mkdir()
+            (sym_vault / "Home.md").symlink_to(tmp / "missing-home.md")
+            (sym_vault / "Settings").symlink_to(tmp / "missing-settings")
+            (manifest_vault / ".agents").mkdir(parents=True)
+            (manifest_vault / ".agents" / "second-brain-manifest.json").symlink_to(tmp / "missing-manifest.json")
+            for candidate, expected in ((plain_dir, False), (sym_vault, True), (manifest_vault, True)):
+                self.assertEqual(client_contract.is_vault_root(candidate), expected)
+                self.assertEqual(adapters.is_vault_root(candidate), expected)
+
+        scripts_dir = str(ROOT / ".agents/skills/brain-environment/scripts")
+        for flags in (["-B", "-S"], ["-I"]):
+            subprocess.run(
+                [sys.executable, *flags, "-c",
+                 f"import sys; sys.path.insert(0, {scripts_dir!r}); import client_adapters; "
+                 "assert client_adapters.TOOL_RE.fullmatch('grafana:query_logs')"],
+                cwd=ROOT, env=build_wheel.clean_env(), check=True, capture_output=True, text=True,
+            )
+
+    def test_vault_starter_storage_parity_and_stdlib_autonomy(self) -> None:
+        self.assertEqual(vault_starter.STARTER_FOLDERS, storage.FOLDERS)
+        self.assertEqual(vault_starter.START_PAGES, storage.START_PAGES)
+        self.assertEqual(vault_starter.ENGLISH_START_PAGES, storage.ENGLISH_START_PAGES)
+        self.assertEqual(vault_starter.LANGUAGE_FILE, storage.LANGUAGE_FILE)
+
+        starter_dir = str(ROOT / "second_brain" / "vault")
+        for flags in (["-B", "-S"], ["-I"]):
+            subprocess.run(
+                [
+                    sys.executable,
+                    *flags,
+                    "-c",
+                    f"import sys; sys.path.insert(0, {starter_dir!r}); import vault_starter; "
+                    "assert 'second_brain' not in sys.modules and vault_starter.STARTER_FOLDERS",
+                ],
+                cwd=ROOT,
+                env=build_wheel.clean_env(),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
 
 
 if __name__ == "__main__":

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 from ...core import api as core
+from .. import projections
 from ..record_access import full_record, sliced_record, validate_section_query
-from ...search import api as search_index
 from ...vault import api as vault_api
 from . import mcp_budgets
 from .mcp_arguments import int_arg, required_int_arg
@@ -77,49 +77,19 @@ def tool_record_get(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Unsupported record type '{kind}'.")
     direction = optional_str(args, "direction")
     match_raw = optional_str(args, "match")
-    match = None
-    if match_raw is not None:
-        match = core.normalize(match_raw.strip())
-        if not match:
-            raise ValueError("Укажите фрагмент названия или алиаса.")
     limit = int_arg(args, "limit", 10, minimum=1, maximum=100)
     offset = int_arg(args, "offset", 0, minimum=0)
-
-    def candidates(records: Iterable[tuple[Path, Any]]) -> Iterator[dict[str, Any]]:
-        for rec_path, rec in records:
-            if direction and rec["direction"] != direction:
-                continue
-            if kind and rec["type"] != kind:
-                continue
-            if match and not any(
-                match in core.normalize(name) for name in (rec["title"], *rec["aliases"])
-            ):
-                continue
-            yield {
-                "id": rec["id"],
-                "type": rec["type"],
-                "title": rec["title"],
-                "direction": rec["direction"],
-                "path": rec_path.relative_to(root).as_posix(),
-            }
-
-    with search_index.optional(root, allow_sync=False) as db:
-        if direction:
-            if db is None:
-                parent: Any = core.read_record(core.find_record(root, direction))
-            else:
-                parent = search_index.find(db, direction)
-            if parent["type"] != "direction":
-                raise ValueError("Для --direction требуется ID направления.")
-        records: Iterable[tuple[Path, Any]] = (
-            search_index.records(root, db, kind=kind, direction=direction)
-            if db is not None
-            else core.iter_records(root)
-        )
-        result = core.page(candidates(records), limit, offset)
-        for item in result["items"]:
-            core.clip_fields(item, ("title",))
-        return result
+    listed = projections.list_cards(
+        root,
+        direction=direction,
+        kind=kind,
+        match_raw=match_raw,
+        limit=limit,
+        offset=offset,
+        paginate=True,
+    )
+    assert isinstance(listed, dict)
+    return listed
 
 
 def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
@@ -163,20 +133,13 @@ def tool_record_write(root: Path, args: dict[str, Any]) -> dict[str, Any]:
     else:
         raise ValueError(f"Unsupported record_write action '{action}'.")
 
-    receipt: dict[str, Any] = {key: record[key] for key in ("id", "type", "title", "direction", "path", "revision")}
-    if append_text is not None:
-        receipt.update(changed=record["changed"], line=record["line"])
     body_arg = args.get("body")
-    if record["type"] == "note" and isinstance(body_arg, str):
-        saved = record["body"]
-        receipt["bodyMatches"] = isinstance(saved, str) and (
-            saved.replace("\r\n", "\n").replace("\r", "\n")
-            == body_arg.replace("\r\n", "\n").replace("\r", "\n")
-        )
-    warnings = record.get("projectUpdates", {}).get("warnings")
-    if warnings:
-        receipt["warnings"] = warnings
-    return receipt
+    return projections.build_record_write_receipt(
+        record,
+        include_revision=True,
+        appended=append_text is not None,
+        body_arg=body_arg if isinstance(body_arg, str) else None,
+    )
 
 
 def tool_record_lifecycle(root: Path, args: dict[str, Any]) -> dict[str, Any]:

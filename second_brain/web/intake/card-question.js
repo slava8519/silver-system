@@ -1,4 +1,5 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {uiText} from "../shared/i18n.js";
+import {formatMediumDateTime} from "../shared/date-format.js";
 import {renderConflictAction} from "../shared/conflict.js";
 import {rememberFocus, restoreFocus} from "../shared/dom.js";
 
@@ -48,7 +49,7 @@ function questionHistory(node, item, hidden) {
   for (const entry of item.history) {
     const row = node("li");
     const actor = entry.actor === "owner" ? uiText("Владелец") : uiText("ИИ");
-    const date = new Date(entry.at).toLocaleString(uiLocale, {dateStyle: "medium", timeStyle: "short"});
+    const date = formatMediumDateTime(entry.at);
     row.append(node("strong", "", actions[entry.action]), node("span", "muted", " · " + actor + " · " + date));
     if (!hidden && entry.text) row.append(node("p", "", resultText(item, entry)));
     if (!hidden && entry.change) row.append(node("p", "", describeChange(item.sources, entry.change)));

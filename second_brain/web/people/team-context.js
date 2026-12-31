@@ -172,8 +172,17 @@ export async function readTeamContext(ui) {
   catch (error) { return {error: error.message}; }
 }
 
+export function renderManagerLine(ui, manager) {
+  if (!manager || manager.missing) return null;
+  const {node, link} = ui;
+  const line = node("p", "org-manager-line");
+  line.append(node("span", "muted", uiText("Руководитель: ")), link(manager.name, personURL(manager.id), "text-link"));
+  if (manager.role) line.append(node("span", "muted", " · " + manager.role));
+  return line;
+}
+
 export function renderContextPanel(ui, context) {
-  const {node, link, button, notice, section, counted, go} = ui;
+  const {node, button, notice, section, counted, go} = ui;
   const box = section(uiText("Я и моя команда"), "work-panel team-context");
   if (context.error) {
     box.append(notice(context.error), button(uiText("Перечитать профиль"), "intake-action", () => go(location.hash)));
@@ -182,12 +191,8 @@ export function renderContextPanel(ui, context) {
   if (context.orgPath?.length && (context.orgPath.length > 1 || context.orgPath[0].id !== context.team?.id)) {
     box.append(renderOrgBreadcrumbs(context.orgPath, ui));
   }
-  if (context.manager && !context.manager.missing) {
-    const mgrRow = node("p", "org-manager-line");
-    mgrRow.append(node("span", "muted", uiText("Руководитель: ")), link(context.manager.name, personURL(context.manager.id), "text-link"));
-    if (context.manager.role) mgrRow.append(node("span", "muted", " · " + context.manager.role));
-    box.append(mgrRow);
-  }
+  const mgrRow = renderManagerLine(ui, context.manager);
+  if (mgrRow) box.append(mgrRow);
   const fields = node("div", "team-context-fields");
   for (const [field, title] of [["owner", uiText("Я")], ["team", uiText("Моя команда")]]) {
     const group = node("div");

@@ -1,7 +1,9 @@
 import {todayLocalIso} from "../shared/date-format.js";
 import {counted} from "../shared/dom.js";
 import {uiLocale, uiText} from "../shared/i18n.js";
+import {fetchOps, isOwnerSession} from "../shared/api.js";
 import {dateText} from "../gantt/gantt-axis.js";
+import {draftKindLabel, opCommandLabel} from "./ops-shared.js";
 
 function buildLinkedCheckModel(data) {
   const check = data.lastCheck && typeof data.lastCheck === "object" ? data.lastCheck : null;
@@ -345,9 +347,7 @@ function renderOpsStatus({node, link, icon}, opsStatus) {
     const list = node("ul", "attention-ops-list");
     for (const op of opsStatus.items.slice(0, 5)) {
       const li = node("li", "attention-ops-row");
-      const label = op.command === "close_with_cascade" ? uiText("Каскадное закрытие")
-        : op.command === "ops.undo" ? uiText("Отмена операции") : (op.command || "");
-      li.append(link("#" + op.seq + " · " + label, "#ops?opId=" + encodeURIComponent(op.opId), "text-link"), node("span", "muted", op.status || ""));
+      li.append(link("#" + op.seq + " · " + opCommandLabel(op), "#ops?opId=" + encodeURIComponent(op.opId), "text-link"), node("span", "muted", op.status || ""));
       list.append(li);
     }
     box.append(list);
@@ -374,7 +374,7 @@ function renderDraftsStatus({node, link, icon}, draftsStatus) {
     const list = node("ul", "attention-ops-list");
     for (const draft of draftsStatus.items.slice(0, 5)) {
       const li = node("li", "attention-ops-row");
-      const label = draft.summary || draft.intent || (draft.kind === "weekly_review" ? uiText("Недельный обзор") : draft.kind || draft.draftId);
+      const label = draft.summary || (draft.intent && !draft.redacted ? draft.intent : "") || (draft.kind ? draftKindLabel(draft) : draft.draftId || draftKindLabel(draft));
       li.append(link(label, "#drafts?draftId=" + encodeURIComponent(draft.draftId), "text-link"), node("span", "muted", draft.status || ""));
       list.append(li);
     }
@@ -395,11 +395,11 @@ export function renderOverviewAttention({node, link, icon}, api) {
   body.append(node("p", "loading-state attention-loading", uiText("Проверяем активные дела…")));
   panel.append(head, body);
 
-  const ownerDenied = globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute?.("data-owner") === "0";
+  const ownerDenied = !isOwnerSession();
   let opsPromise = null;
   if (!ownerDenied) {
     try {
-      opsPromise = Promise.resolve(api("ops?limit=5&personal=1")).catch(err =>
+      opsPromise = Promise.resolve(fetchOps({limit: 5, personal: true}, api)).catch(err =>
         err && err.status !== 403
           ? {__opsReadError: err.message || uiText("Не удалось прочитать локальный журнал операций.")}
           : null

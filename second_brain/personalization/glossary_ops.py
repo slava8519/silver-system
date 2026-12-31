@@ -26,6 +26,7 @@ from .glossary_transitions import (
     sync_queue_from_book as sync_queue_from_book,
     try_parse_glossary_card as try_parse_glossary_card,
 )
+from .primitives import check_personalization_access as check_access
 
 _CHANNEL_MAP = {"cli": "owner_cli", "mcp": "agent_mcp", "owner_web": "owner_web", "owner_cli": "owner_cli", "agent_cli": "agent_cli", "agent_mcp": "agent_mcp", "migration": "migration"}
 _LOOKUP_KEYS = frozenset({"terms", "term", "directionId", "direction_id", "projectId", "project_id", "includeProposed", "include_proposed", "audience", "withoutPersonalization"})
@@ -37,12 +38,6 @@ def map_channel(channel: str) -> str:
     """Validate and normalize an action channel name."""
     need(channel in _CHANNEL_MAP)
     return _CHANNEL_MAP[channel]
-
-
-def check_access(audience: Any, without_p: Any) -> bool:
-    """Validate audience/withoutPersonalization flags and return True if personalization is allowed."""
-    need(audience in ("owner", "third_party", "unknown") and type(without_p) is bool)
-    return audience == "owner" and not without_p
 
 
 def make_glossary_receipt(

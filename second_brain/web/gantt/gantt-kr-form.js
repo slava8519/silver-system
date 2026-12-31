@@ -1,7 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {createRequest} from "../shared/api.js";
-import {renderConflictAction} from "../shared/conflict.js";
-import {editorDialogOpen, openEditorDialog, rememberFocus, restoreFocus} from "../shared/editor-dialog.js";
+import {openFormActionDialog} from "../shared/editor-dialog.js";
 import {quarterMonths} from "./draft-mode.js";
 import {resolveKrKind} from "./kr-type-badge.js";
 import {symbols} from "./gantt-okr-values.js";
@@ -32,49 +31,72 @@ function makeTick(ui, label, name, checked = false) {
   return {box, wrap};
 }
 
-function taskChecklist(ui, form, rows, initialIds = []) {
-  const {node, labelled} = ui;
+export const taskScope = row => row.projectTitle || row.directionTitle || row.project || row.direction || "";
+
+export function taskPicker(ui, form, rows, multiple = true, {initialIds = [], pageSize = 15} = {}) {
+  const {node, labelled, button, counted} = ui;
   const group = node("fieldset", "okr-picker");
-  group.append(node("legend", "", uiText("Связанные задачи")));
+  group.append(node("legend", "", multiple ? uiText("Связанные задачи") : uiText("Задача")));
   const search = node("input");
   search.type = "search";
-  search.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+  search.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
   group.append(labelled(uiText("Поиск по названию, проекту или направлению"), search));
   const list = node("div", "okr-choices");
+  const pages = node("div", "okr-pager");
   const picked = node("p", "gantt-context");
-  const hidden = node("input");
-  hidden.type = "hidden";
-  group.append(list, picked, hidden);
+  picked.setAttribute("aria-live", "polite");
+  group.append(list, pages, picked);
   form.append(group);
+  // Filtering replaces the checkbox nodes. Keep the actual selection in
+  // the dialog's dirty check even when every selected row is off screen.
+  const selection = node("input");
+  selection.type = "hidden";
+  group.append(selection);
   const selected = new Set(initialIds || []);
-  const syncText = () => {
-    hidden.value = [...selected].join("\n");
-    picked.textContent = selected.size ? uiText("Выбрано: ") + selected.size : "";
-  };
+  let offset = 0;
+  function tally() {
+    selection.value = [...selected].join("\n");
+    picked.textContent = selected.size
+      ? uiText("Выбрано: ") + (counted ? counted(selected.size, [uiText("задача"), uiText("задачи"), uiText("задач")]) : selected.size)
+      : "";
+  }
   function draw() {
-    const q = search.value.trim().toLowerCase();
-    const visible = rows.filter(r => [r.title, r.projectTitle, r.directionTitle, r.id]
-      .some(v => String(v || "").toLowerCase().includes(q))).slice(0, 20);
+    const q = search.value.trim().toLocaleLowerCase("ru");
+    const found = rows.filter(row => [row.title, row.projectTitle, row.directionTitle, row.id]
+      .some(value => String(value || "").toLocaleLowerCase("ru").includes(q)));
     list.replaceChildren();
-    for (const row of visible) {
+    for (const row of found.slice(offset, offset + pageSize)) {
       const label = node("label", "okr-choice");
-      const cb = node("input");
-      cb.type = "checkbox";
-      cb.value = row.id;
-      cb.checked = selected.has(row.id);
-      cb.addEventListener("change", () => {
-        if (cb.checked) selected.add(row.id); else selected.delete(row.id);
-        syncText();
+      const box = node("input");
+      box.type = multiple ? "checkbox" : "radio";
+      box.name = "taskId";
+      box.value = row.id;
+      box.checked = selected.has(row.id);
+      box.addEventListener("change", () => {
+        if (!multiple) selected.clear();
+        if (box.checked) selected.add(row.id);
+        else selected.delete(row.id);
+        tally();
       });
-      label.append(cb, node("span", "", row.title || row.id));
+      const copy = node("span");
+      copy.append(node("span", "", row.title || row.id), node("small", "gantt-context", taskScope(row)));
+      label.append(box, copy);
       list.append(label);
     }
-    if (!visible.length) list.append(node("p", "gantt-context", uiText("Совпадений нет.")));
+    if (!found.length) list.append(node("p", "gantt-context", rows.length ? uiText("Совпадений нет.") : uiText("Доступных задач пока нет.")));
+    pages.replaceChildren();
+    if (found.length > pageSize) {
+      const prev = button(uiText("Назад"), "text-link", () => { offset -= pageSize; draw(); });
+      const next = button(uiText("Дальше"), "text-link", () => { offset += pageSize; draw(); });
+      prev.disabled = offset === 0;
+      next.disabled = offset + pageSize >= found.length;
+      pages.append(prev, node("span", "gantt-context", (offset + 1) + "–" + Math.min(offset + pageSize, found.length) + uiText(" из ") + found.length), next);
+    }
   }
-  search.addEventListener("input", draw);
-  syncText();
+  search.addEventListener("input", () => { offset = 0; draw(); });
+  tally();
   draw();
-  return () => [...selected];
+  return selected;
 }
 
 function buildOutcomeSection(ui, form, current = {}) {
@@ -350,102 +372,85 @@ export function openKrForm(ui, {
   plan = null, objectives = [], tasks = [], projects = [],
   result = null, objectiveId = "", done = null, trigger = null,
 }) {
-  if (editorDialogOpen()) return null;
-  const {node, labelled, button} = ui;
+  const {node, labelled} = ui;
   const isEdit = Boolean(result);
   const initialKind = isEdit ? resolveKrKind(result) : "deadline";
-  const form = node("form", "gantt-form dialog-form okr-form");
-
-  const objSelect = makeSelect(ui, "objectiveId", [
-    ["", uiText("Выберите цель")],
-    ...objectives.map(o => [o.id, o.title]),
-  ], result?.objectiveId || objectiveId || (objectives.length === 1 ? objectives[0].id : ""));
-  objSelect.required = true;
-  if (isEdit && result.objectiveId) objSelect.disabled = true;
-
-  const title = node("input"); title.type = "text"; title.name = "title"; title.required = true;
-  title.value = result?.title || "";
-  const weight = node("input"); weight.type = "number"; weight.name = "weight"; weight.min = "0"; weight.max = "100"; weight.step = "any";
-  weight.value = result?.weight != null ? String(Math.round(Number(result.weight) * 10000) / 100) : "";
-  const krKind = makeSelect(ui, "krKind", [
-    ["monthly_metric", uiText("Ежемесячная метрика")],
-    ["quarterly_metric", uiText("Квартальная метрика")],
-    ["deadline", uiText("Проектный КР")],
-  ], initialKind);
-  const project = makeSelect(ui, "contextProjectId", [
-    ["", uiText("Без привязки")],
-    ...projects.map(p => [p.id, p.title]),
-  ], result?.contextProjects?.[0]?.id || "");
-  const headerGrid = node("div", "kr-form-grid");
-  headerGrid.append(
-    labelled(uiText("Цель"), objSelect), labelled(uiText("Тип результата"), krKind),
-    labelled(uiText("Вес КР в цели, %"), weight), labelled(uiText("Контекстный проект"), project),
-  );
-  form.append(labelled(uiText("Название ключевого результата"), title), headerGrid);
-
-  const outcome = buildOutcomeSection(ui, form, result?.outcome || {});
-  const reason = node("input"); reason.type = "text"; reason.name = "reason"; reason.maxLength = 600;
-  const reasonWrap = labelled(uiText("Основание изменения"), reason);
-  const confirmed = makeTick(ui, uiText("Подтверждаю решение вручную"), "ownerConfirmed", isEdit);
-  form.append(reasonWrap, confirmed.wrap);
-
-  const criteriaBuilder = buildCriteriaBuilder(ui, form, plan, [], {defaultPrimary: !isEdit || Boolean(result?.unit)});
-  const readTasks = isEdit ? () => result.taskIds || [] : taskChecklist(ui, form, tasks, result?.taskIds || []);
-  const hasExistingCriteria = isEdit && Boolean((result?.criteria || []).length);
-
-  function syncMode() {
-    const k = krKind.value;
-    outcome.sync(k === "deadline");
-    if (!hasExistingCriteria && (!isEdit || k !== "deadline")) criteriaBuilder.mount(k);
-    else criteriaBuilder.unmount?.();
-    const hadDeadline = Boolean(result?.outcome?.due || result?.outcome?.dueMonth || result?.outcome?.dueQuarter || result?.outcome?.proposedMonth);
-    const switchingOffDeadline = isEdit && initialKind === "deadline" && k !== "deadline" && hadDeadline;
-    reasonWrap.hidden = confirmed.wrap.hidden = reason.disabled = !isEdit;
-    reason.required = switchingOffDeadline;
-  }
-  krKind.addEventListener("change", syncMode);
-  syncMode();
-
-  const errors = node("div"); errors.setAttribute("role", "alert");
-  const actions = node("div", "work-tools");
-  const submit = node("button", "button button-primary", isEdit ? uiText("Сохранить") : uiText("Создать результат"));
-  submit.type = "submit";
-  actions.append(submit, button(uiText("Отмена"), "button button-secondary", () => dialog.requestClose()));
-  form.append(errors, actions);
-
-  const dialog = openEditorDialog({
-    title: isEdit ? uiText("Изменить КР") : uiText("Добавить ключевой результат"),
-    context: isEdit ? result.title : (plan?.title || ""), trigger, content: form, size: "full",
-    initialFocus: title, isBusy: () => submit.disabled,
-  });
-
   const create = createRequest(ui.api);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled || !form.reportValidity()) return;
-    const previousFocus = rememberFocus(form);
-    errors.replaceChildren();
-    submit.disabled = form.inert = true;
-    try {
-      const saved = await submitKrForm({
-        ui, create, isEdit, result, plan, initialKind, hasExistingCriteria,
-        state: {objSelect, title, krKind, weight, project, outcome, criteriaBuilder, readTasks, reason, confirmed},
-      });
-      dialog.close();
-      if (typeof done === "function") await done(saved);
-    } catch (error) {
-      renderConflictAction(errors, error, {
-        reloadLabel: uiText("Перечитать данные"), buttonClass: "text-link",
-        onReload: () => dialog.requestClose(() => ui.go(location.hash)),
-        noticeFn: ui.notice, buttonFn: ui.button,
-      });
-      errors.scrollIntoView?.({block: "nearest"});
-    } finally {
-      submit.disabled = form.inert = false;
-      if (form.isConnected) restoreFocus(previousFocus, {container: form, fallback: () => errors.querySelector("button") || submit});
-    }
+
+  return openFormActionDialog(ui, {
+    title: isEdit ? uiText("Изменить КР") : uiText("Добавить ключевой результат"),
+    context: isEdit ? result.title : (plan?.title || ""),
+    trigger,
+    size: "full",
+    formClass: "gantt-form dialog-form okr-form",
+    submitLabel: isEdit ? uiText("Сохранить") : uiText("Создать результат"),
+    checkValidity: true,
+    build(form) {
+      const objSelect = makeSelect(ui, "objectiveId", [
+        ["", uiText("Выберите цель")],
+        ...objectives.map(o => [o.id, o.title]),
+      ], result?.objectiveId || objectiveId || (objectives.length === 1 ? objectives[0].id : ""));
+      objSelect.required = true;
+      if (isEdit && result.objectiveId) objSelect.disabled = true;
+
+      const title = node("input"); title.type = "text"; title.name = "title"; title.required = true;
+      title.value = result?.title || "";
+      const weight = node("input"); weight.type = "number"; weight.name = "weight"; weight.min = "0"; weight.max = "100"; weight.step = "any";
+      weight.value = result?.weight != null ? String(Math.round(Number(result.weight) * 10000) / 100) : "";
+      const krKind = makeSelect(ui, "krKind", [
+        ["monthly_metric", uiText("Ежемесячная метрика")],
+        ["quarterly_metric", uiText("Квартальная метрика")],
+        ["deadline", uiText("Проектный КР")],
+      ], initialKind);
+      const project = makeSelect(ui, "contextProjectId", [
+        ["", uiText("Без привязки")],
+        ...projects.map(p => [p.id, p.title]),
+      ], result?.contextProjects?.[0]?.id || "");
+      const headerGrid = node("div", "kr-form-grid");
+      headerGrid.append(
+        labelled(uiText("Цель"), objSelect), labelled(uiText("Тип результата"), krKind),
+        labelled(uiText("Вес КР в цели, %"), weight), labelled(uiText("Контекстный проект"), project),
+      );
+      form.append(labelled(uiText("Название ключевого результата"), title), headerGrid);
+
+      const outcome = buildOutcomeSection(ui, form, result?.outcome || {});
+      const reason = node("input"); reason.type = "text"; reason.name = "reason"; reason.maxLength = 600;
+      const reasonWrap = labelled(uiText("Основание изменения"), reason);
+      const confirmed = makeTick(ui, uiText("Подтверждаю решение вручную"), "ownerConfirmed", isEdit);
+      form.append(reasonWrap, confirmed.wrap);
+
+      const criteriaBuilder = buildCriteriaBuilder(ui, form, plan, [], {defaultPrimary: !isEdit || Boolean(result?.unit)});
+      const pickedTasks = isEdit ? null : taskPicker(ui, form, tasks, true, {initialIds: result?.taskIds || [], pageSize: 20});
+      const readTasks = isEdit ? () => result.taskIds || [] : () => [...pickedTasks];
+      const hasExistingCriteria = isEdit && Boolean((result?.criteria || []).length);
+
+      function syncMode() {
+        const k = krKind.value;
+        outcome.sync(k === "deadline");
+        if (!hasExistingCriteria && (!isEdit || k !== "deadline")) criteriaBuilder.mount(k);
+        else criteriaBuilder.unmount?.();
+        const hadDeadline = Boolean(result?.outcome?.due || result?.outcome?.dueMonth || result?.outcome?.dueQuarter || result?.outcome?.proposedMonth);
+        const switchingOffDeadline = isEdit && initialKind === "deadline" && k !== "deadline" && hadDeadline;
+        reasonWrap.hidden = confirmed.wrap.hidden = reason.disabled = !isEdit;
+        reason.required = switchingOffDeadline;
+      }
+      krKind.addEventListener("change", syncMode);
+      syncMode();
+
+      return {
+        focus: title,
+        async onSubmit({dialog}) {
+          const saved = await submitKrForm({
+            ui, create, isEdit, result, plan, initialKind, hasExistingCriteria,
+            state: {objSelect, title, krKind, weight, project, outcome, criteriaBuilder, readTasks, reason, confirmed},
+          });
+          dialog.close();
+          if (typeof done === "function") await done(saved);
+          return true;
+        },
+      };
+    },
   });
-  return dialog;
 }
 
 export function krFormTrigger(ui, options) {

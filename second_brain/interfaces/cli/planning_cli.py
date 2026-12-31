@@ -12,6 +12,7 @@ import json
 import sys
 
 from ...core import api as core
+from .. import projections
 from . import gantt_report_cli, plan_changes
 
 
@@ -75,7 +76,7 @@ def _evidence_sources(args: Namespace) -> list[dict[str, Any]]:
         parsed = _parse_json_value(raw_sources, expect_type=list, message="Для --sources передайте JSON-список ссылок.")
         if not all(isinstance(item, dict) for item in parsed):
             raise ValueError("Для --sources передайте JSON-список ссылок.")
-        return parsed
+        return [dict(item) for item in parsed]
     if (args.source is None) != (args.line is None) or (args.quote is not None and args.source is None):
         raise ValueError("Для ссылки передайте --source ПУТЬ и --line N вместе.")
     sources = []
@@ -447,22 +448,24 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
             request_id=args.request_id,
         )
         return {key: plan[key] for key in ("id", "title", "path", "revision", "status", "period", "start", "end") if key in plan}
-    if command in ("task-list", "plan-list"):
-        rows: Iterable[dict[str, Any]]
-        if command == "task-list":
-            rows = (item for item in planning.tasks()
-                    if (not args.project or item["project"] == args.project)
-                    and (not args.direction or item["direction"] == args.direction))
-        else:
-            from ...planning.api import plan_list
-            rows = plan_list(root, status=args.status, include_counts=args.include_counts)
-        query = core.normalize(args.match.strip())
-        result = core.page((item for item in rows if query in core.normalize(item["title"])), args.limit, args.offset)
-        for item in result["items"]:
-            core.clip_fields(item, ("title",))
-            if command == "task-list":
-                item.pop("revision", None)
-        return result
+    if command == "task-list":
+        return projections.project_tasks_page(
+            root,
+            project=args.project,
+            direction=args.direction,
+            match_raw=args.match,
+            limit=args.limit,
+            offset=args.offset,
+        )
+    if command == "plan-list":
+        return projections.project_plans_page(
+            root,
+            status=args.status,
+            include_counts=args.include_counts,
+            match_raw=args.match,
+            limit=args.limit,
+            offset=args.offset,
+        )
     if command == "task-show":
         return planning.task(args.task_id)
     if command == "plan-add":

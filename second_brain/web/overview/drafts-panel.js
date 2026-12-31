@@ -1,11 +1,14 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {uiText} from "../shared/i18n.js";
 import {button, counted, labelled, link, node, notice, pageHead, section} from "../shared/dom.js";
 import {commitDraft, discardDraft, fetchDraftDiff, fetchDrafts, randomRequestId, resolveDraftItem, validateDraft} from "../shared/api.js";
 import {renderPager} from "../shared/pager.js";
 import {showToast} from "../shared/toast.js";
+import {
+  DIFF_CHUNK, PAGE_SIZE, buildOverviewHash, draftKindLabel, formatOpsStamp,
+  renderOpsBanner, renderOpsConflicts, renderOpsEntries, renderPagedDiff, runBusyButton
+} from "./ops-shared.js";
 
-const PAGE_SIZE = 20;
-const DIFF_CHUNK = 16384;
+export {draftKindLabel};
 
 export function draftStatusInfo(status) {
   if (status === "open") return {label: uiText("Открыт"), tone: "is-info"};
@@ -15,12 +18,6 @@ export function draftStatusInfo(status) {
   if (status === "committed") return {label: uiText("Применён"), tone: "is-ok"};
   if (status === "discarded") return {label: uiText("Отклонён"), tone: "is-info"};
   return {label: status || uiText("Неизвестно"), tone: "is-info"};
-}
-
-export function draftKindLabel(draft) {
-  if (draft?.kind === "weekly_review") return uiText("Недельный обзор");
-  if (draft?.kind === "inbox_batch") return uiText("Пакет Входящих");
-  return draft?.kind || uiText("Черновик");
 }
 
 export function draftInboxBadges(draft, scope) {
@@ -44,34 +41,11 @@ export function draftGanttHref(scope) {
   return "#plan/" + encodeURIComponent(String(scope.planId)) + "?" + q;
 }
 
-function formatStamp(iso) {
-  if (!iso) return "";
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? String(iso) : new Date(parsed).toLocaleString(uiLocale);
-}
-
-function renderBanner(tone, title, text, action = null) {
-  const box = node("div", "ops-banner " + tone);
-  box.setAttribute("role", tone === "is-danger" || tone === "is-warn" ? "alert" : "status");
-  box.append(node("strong", "ops-banner-title", title));
-  if (text) box.append(node("p", "ops-banner-text", text));
-  if (action) box.append(action);
-  return box;
-}
-
 function renderEntriesSection(panel, detail, entriesOffset, handlers) {
   const entries = Array.isArray(detail.entries) ? detail.entries : [];
   if (!entries.length && !entriesOffset) return;
   panel.append(node("h3", "attention-subhead", uiText("Затронутые файлы")));
-  const list = node("ul", "ops-entries");
-  for (const entry of entries) {
-    const li = node("li", "");
-    li.append(node("span", "ops-action-tag", entry.action || "update"), " ", node("code", "", entry.relPath || ""));
-    if (entry.recordKind) li.append(node("span", "muted", " · " + entry.recordKind));
-    if (entry.redacted) li.append(node("span", "muted", " (" + uiText("Личное") + ")"));
-    list.append(li);
-  }
-  panel.append(list);
+  panel.append(renderOpsEntries(entries, {actionFallback: "update", showRecordMeta: true}));
   const pager = renderPager({
     offset: entriesOffset,
     limit: detail.limit || PAGE_SIZE,
@@ -90,16 +64,9 @@ function renderEntriesSection(panel, detail, entriesOffset, handlers) {
 
 function renderConflictsAndWarnings(panel, detail) {
   const conflicts = detail.externalConflicts?.length ? detail.externalConflicts : (detail.conflicts || []);
-  if (conflicts.length) {
-    panel.append(node("h3", "attention-subhead", uiText("Конфликты и расхождения")));
-    const ul = node("ul", "ops-conflicts");
-    for (const c of conflicts) {
-      const li = node("li", "");
-      li.append(node("strong", "", c.code || "conflict"), ": ", c.message || "");
-      if (c.relPath) li.append(" ", node("code", "", c.relPath));
-      ul.append(li);
-    }
-    panel.append(ul);
+  const conflictsList = renderOpsConflicts(conflicts);
+  if (conflictsList) {
+    panel.append(node("h3", "attention-subhead", uiText("Конфликты и расхождения")), conflictsList);
   }
   const warnings = Array.isArray(detail.warnings) ? detail.warnings : [];
   if (warnings.length) {
@@ -157,7 +124,7 @@ function renderDraftDetail(detail, summary, state, handlers) {
     modeLabel,
     summary?.intent && !detail.redacted ? summary.intent : "",
     summary?.targetKey && !detail.redacted ? summary.targetKey : "",
-    summary?.updatedAt ? formatStamp(summary.updatedAt) : ""
+    summary?.updatedAt ? formatOpsStamp(summary.updatedAt) : ""
   ].filter(Boolean).join(" · ");
   panel.append(node("p", "muted ops-meta", meta));
   if (detail.reviewRevision) {
@@ -188,21 +155,7 @@ function renderDraftDetail(detail, summary, state, handlers) {
 
   renderEntriesSection(panel, detail, state.entriesOffset, handlers);
 
-  if (detail.diff) {
-    panel.append(node("h3", "attention-subhead", uiText("Сравнение изменений")));
-    if (detail.diff.suppressed) {
-      panel.append(node("p", "muted", detail.diff.reason || uiText("Содержимое скрыто.")));
-    } else if (state.diffText) {
-      panel.append(node("pre", "ops-diff", state.diffText));
-      if (detail.diff.truncated) {
-        const more = button(uiText("Показать ещё (16 КиБ)"), "button button-secondary", () =>
-          handlers.onMoreDiff(detail.diff.nextOffset, more));
-        panel.append(more);
-      }
-    } else {
-      panel.append(node("p", "muted", uiText("Текстовых отличий нет.")));
-    }
-  }
+  renderPagedDiff(panel, detail.diff, {text: state.diffText, onMore: handlers.onMoreDiff});
 
   const conflicts = renderConflictsAndWarnings(panel, detail);
   const mutable = !["committed", "discarded", "committing"].includes(detail.status);
@@ -261,7 +214,7 @@ function renderDraftsList(listing, offset, selectedId, pageURL) {
       draft.draftId,
       uiText("Поколение: ") + (draft.generation ?? 0),
       draft.approvalMode || "",
-      formatStamp(draft.updatedAt)
+      formatOpsStamp(draft.updatedAt)
     ].filter(Boolean).join(" · ");
     const links = node("div", "draft-item-links");
     links.append(link(uiText("Открыть"), pageURL(offset, draft.draftId), "text-link"));
@@ -283,7 +236,7 @@ function renderDraftsList(listing, offset, selectedId, pageURL) {
     prevHref: pageURL(Math.max(0, offset - (listing.limit || PAGE_SIZE)), selectedId),
     hasNext: Boolean(listing.truncated),
     nextHref: pageURL(offset + items.length, selectedId),
-    rangeText: (offset + 1) + "–" + (offset + items.length) + uiText(" из ") + (listing.total || items.length),
+    localizedRange: true,
     navClass: "pager",
     buttonClass: "text-link",
     rangeClass: "pager-range",
@@ -311,15 +264,12 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
   view.replaceChildren(head, bannerHost, contentHost);
 
   function pageURL(nextOffset, nextDraftId = selectedId) {
-    const q = new URLSearchParams();
-    if (nextOffset) q.set("offset", String(nextOffset));
-    if (nextDraftId) q.set("draftId", nextDraftId);
-    return q.size ? "#drafts?" + q : "#drafts";
+    return buildOverviewHash("#drafts", {offset: nextOffset, draftId: nextDraftId});
   }
 
   function errorBanner(error) {
     if (error?.status === 403) {
-      return renderBanner("is-danger", uiText("Требуется сеанс владельца"),
+      return renderOpsBanner("is-danger", uiText("Требуется сеанс владельца"),
         uiText("Откройте панель в авторизованном сеансе владельца для просмотра и подтверждения черновиков.") + (error.message ? " " + error.message : ""));
     }
     if (error?.status === 409) {
@@ -328,22 +278,16 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
         state.diffText = "";
         return load();
       });
-      return renderBanner("is-warn", uiText("Конфликт или устаревшая ревизия просмотра"),
+      return renderOpsBanner("is-warn", uiText("Конфликт или устаревшая ревизия просмотра"),
         error.message || uiText("Условия изменились. Обновите сравнение без потери черновика."), refreshAction);
     }
-    return renderBanner("is-danger", uiText("Не удалось выполнить действие"), error?.message || "");
+    return renderOpsBanner("is-danger", uiText("Не удалось выполнить действие"), error?.message || "");
   }
 
-  async function runAction(btn, fn) {
-    if (btn) btn.disabled = true;
-    try {
-      await fn();
-    } catch (error) {
-      state.banner = errorBanner(error);
-      bannerHost.replaceChildren(state.banner);
-      if (btn) btn.disabled = false;
-    }
-  }
+  const runAction = (btn, fn) => runBusyButton(btn, fn, error => {
+    state.banner = errorBanner(error);
+    bannerHost.replaceChildren(state.banner);
+  });
 
   async function load() {
     refreshBtn.disabled = true;
@@ -394,8 +338,8 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
             state.diffOffset = 0;
             state.diffText = "";
             state.banner = res.ok
-              ? renderBanner("is-ok", uiText("Черновик проверен."), uiText("Поколение готово к применению."))
-              : renderBanner("is-warn", uiText("Проверка выявила конфликты."),
+              ? renderOpsBanner("is-ok", uiText("Черновик проверен."), uiText("Поколение готово к применению."))
+              : renderOpsBanner("is-warn", uiText("Проверка выявила конфликты."),
                   counted((res.conflicts || []).length, [uiText("конфликт"), uiText("конфликта"), uiText("конфликтов")]));
             await load();
           }),
@@ -405,12 +349,12 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
             state.diffText = "";
             if (res.appliedPendingHistory || res.status === "applied_pending_history") {
               const opHref = res.opId ? "#ops?opId=" + encodeURIComponent(res.opId) : "#ops";
-              state.banner = renderBanner("is-warn", uiText("Изменения применены, журнал ожидает фиксации"),
+              state.banner = renderOpsBanner("is-warn", uiText("Изменения применены, журнал ожидает фиксации"),
                 (res.warning || "") + (res.opId ? " (" + res.opId + ")" : ""),
                 link(uiText("Открыть журнал операций"), opHref, "text-link"));
             } else {
               const extra = [res.opId ? uiText("Операция: ") + res.opId : "", res.searchWarning || "", res.cleanupWarning || ""].filter(Boolean).join(" · ");
-              state.banner = renderBanner("is-ok", uiText("Черновик применён."), extra);
+              state.banner = renderOpsBanner("is-ok", uiText("Черновик применён."), extra);
               showToast(uiText("Черновик применён."), {kind: "ok"});
             }
             await load();
@@ -419,7 +363,7 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
             await discardDraft({draftId, reviewRevision, reason}, api);
             state.diffOffset = 0;
             state.diffText = "";
-            state.banner = renderBanner("is-ok", uiText("Черновик отклонён."), reason || draftId);
+            state.banner = renderOpsBanner("is-ok", uiText("Черновик отклонён."), reason || draftId);
             showToast(uiText("Черновик отклонён."), {kind: "ok"});
             await load();
           }),
@@ -427,7 +371,7 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
             await resolveDraftItem({draftId: detail.draftId, itemId, status, resolution: {}}, api);
             state.diffOffset = 0;
             state.diffText = "";
-            state.banner = renderBanner("is-ok", uiText("Пункт проверки обновлён."), itemId);
+            state.banner = renderOpsBanner("is-ok", uiText("Пункт проверки обновлён."), itemId);
             await load();
           })
         }));

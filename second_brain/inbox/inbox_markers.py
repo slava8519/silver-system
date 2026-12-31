@@ -2,22 +2,95 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 from typing import Any, Mapping
+from urllib.parse import unquote
 
 from ..core import state_store, storage
+from ..core.api import HEX64_RE, UNSET
 from ..core.originals import bytes_digest
 from ..core.types import Record
 
 
-_HEX64 = re.compile(r"[0-9a-f]{64}")
+_HEX64 = HEX64_RE
+FIELD_LABELS: dict[str, str] = {"status": "Статус", "due": "Срок", "next_step": "Следующий шаг"}
+STREAM_EVENT_ACTIONS: tuple[str, ...] = ("project_event", "direction_event", "direction_desk")
+INBOX_EVENT_MARKER_PREFIX = "# inbox-event "
+INBOX_CHANGE_MARKER_PREFIX = "# inbox-change "
+RECEIPT_LINK_RE = re.compile(r"<!-- (person|fact)-id: (.+) -->")
 _INBOX_SUMMARY_STATUSES = frozenset(("updated", "unchanged", "manual_preserved", "older_event", "not_permitted"))
 _LEGACY_EVENT_RE = re.compile(
     rb"^# inbox-event ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{64}) "
     rb"(updated|unchanged|manual_preserved|older_event|not_permitted)$"
 )
 _LEGACY_CHANGE_RE = re.compile(rb"^# inbox-change ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{64})$")
+
+
+def parse_receipt_link_marker(line: str) -> tuple[str, str] | None:
+    """Parse a legacy `<!-- (person|fact)-id: ... -->` marker, unquoting the ID."""
+    match = RECEIPT_LINK_RE.fullmatch(line)
+    if not match:
+        return None
+    return match[1], unquote(match[2].strip())
+
+
+def project_event_key(
+    source_id: str,
+    line: int,
+    quote: str,
+    card_id: str,
+    *,
+    kind: str | None = None,
+    fact_key: object = UNSET,
+) -> str:
+    """Compute the deterministic idempotency key for a project or direction Inbox stream event."""
+    identity: list[Any] = [source_id, line, quote, card_id]
+    if kind is not None:
+        identity.append(kind)
+    if fact_key is not UNSET:
+        identity.append(fact_key)
+    return bytes_digest(json.dumps(identity).encode())
+
+
+def field_change_key(
+    source_id: str,
+    line: int,
+    direction: str | None,
+    card_id: str,
+    field: str,
+    *,
+    target_kind: str = "project",
+) -> str:
+    """Compute the deterministic idempotency key for a project or direction Inbox field change."""
+    payload = (
+        [source_id, line, card_id, "direction", field]
+        if target_kind == "direction"
+        else [source_id, line, direction, card_id, field]
+    )
+    return bytes_digest(json.dumps(payload).encode())
+
+
+def match_stream_event(
+    row: Mapping[str, Any],
+    *,
+    source_id: str,
+    line: int,
+    quote: str,
+    text: str | None = None,
+) -> bool:
+    """Return True when a card event or receipt candidate matches text and (source_id, line, quote)."""
+    if text is not None and row.get("text") != text:
+        return False
+    key = (source_id, line, quote)
+    sources = row.get("sources")
+    if isinstance(sources, list):
+        return any((ref.get("id"), ref.get("line"), ref.get("quote")) == key for ref in sources if isinstance(ref, Mapping))
+    source = row.get("source")
+    if isinstance(source, Mapping):
+        return (source.get("id"), source.get("line"), source.get("quote")) == key
+    return False
 
 
 def validate_applied_inbox_events(data: object) -> dict[str, dict[str, Any]]:

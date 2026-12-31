@@ -43,8 +43,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
   padding: 7px 10px; border: 1px solid var(--border-strong); border-bottom: 0; background: var(--surface-tint); border-radius: 9px 9px 0 0;
 }
 .markdown-history-actions,.markdown-format { display: flex; align-items: center; gap: 2px; }
-.markdown-tools { position: sticky; top: 61px; z-index: var(--z-sticky); background: var(--card); border-radius: 9px 9px 0 0; }
-@media (max-width: 900px) { .markdown-tools { top: 55px; } }
+.markdown-tools { position: sticky; top: calc(var(--masthead-height) + 1px); z-index: var(--z-sticky); background: var(--card); border-radius: 9px 9px 0 0; }
 .editor-dialog .markdown-tools { top: 0; }
 .markdown-format { flex: 1; min-width: 0; }
 .markdown-history-actions { border-right: 1px solid var(--border-strong); padding-right: 8px; }
@@ -83,7 +82,7 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 .markdown-format-choice:is(:hover,:focus-visible) { background: var(--surface-hover); }
 .markdown-choice-name kbd { display: inline-block; margin-inline-start: 5px; padding: 0 3px; border: 1px solid var(--work-stroke); border-radius: 3px; font: 500 11px/1.4 var(--sans); color: var(--muted); white-space: nowrap; }
 .markdown-format-choice code { font: 12px/1.4 var(--mono); color: var(--work-moss); white-space: nowrap; }
-.markdown-feedback:not(:empty) { margin-top: 6px; font-size: 14px; }
+.markdown-feedback:not(:empty) { margin-top: 6px; font-size: 14px; color: var(--danger); }
 .markdown-bar :focus-visible,.markdown-palette :focus-visible { outline-offset: 0; }
 .markdown-live {
   position: relative; cursor: text; caret-color: var(--accent-text); tab-size: 4; outline: 0;
@@ -94,7 +93,6 @@ body:has(.editor-dialog[open]) { overflow: hidden; }
 }
 .editor-dialog .markdown-live { min-height: clamp(10rem,48vh,38rem); }
 .markdown-live:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.markdown-feedback:not(:empty) { color: var(--danger); }
 .markdown-live.md-empty::before {
   content: attr(data-placeholder); position: absolute; pointer-events: none; user-select: none;
   color: var(--muted); max-width: calc(100% - 32px); white-space: normal;

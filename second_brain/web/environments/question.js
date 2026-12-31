@@ -1,8 +1,7 @@
 import {uiText} from "../shared/i18n.js";
-import {node, button, labelled, option} from "../shared/dom.js";
-import {copyText} from "../shared/clipboard.js";
+import {node, labelled, option} from "../shared/dom.js";
+import {openPromptCopyDialog} from "../shared/clipboard.js";
 import {environmentKeys, SOURCE_KEY_PATTERN} from "../shared/environment.js";
-import {editorDialogOpen, openEditorDialog} from "../shared/editor-dialog.js";
 
 // Only fixed instructions, the selected IDs and the owner's input go to the
 // clipboard. Markdown, previous answers and connection details stay in the vault.
@@ -75,7 +74,6 @@ function promptFields(content, context, mode) {
 }
 
 export function openPrompt(context, trigger, mode = "ask") {
-  if (editorDialogOpen()) return;
   const {record, cards} = context;
   const title = mode === "check" ? uiText("Проверка источников") :
     mode === "change" ? uiText("План изменения подключения") : uiText("Подготовить вопрос");
@@ -88,49 +86,23 @@ export function openPrompt(context, trigger, mode = "ask") {
     content.append(chosen);
   }
   const fields = promptFields(content, context, mode);
-  const preview = node("textarea", "env-preview");
-  preview.rows = 7;
-  preview.readOnly = true;
-  const status = node("p", "env-status");
-  status.setAttribute("role", "status");
-  const actions = node("div", "work-tools");
-  let busy = false, copied = "";
-  const copy = button(uiText("Скопировать для чата"), "button button-primary", async () => {
-    if (busy || copy.disabled) return;
-    busy = true;
-    const value = preview.value;
-    copy.disabled = true;
-    try {
-      const {ok} = await copyText(value, {focusTarget:copy});
-      if (preview.value !== value) return;
-      if (ok) {
-        copied = value;
-        status.textContent = uiText("Скопировано. Вставьте запрос в локальный чат.");
-      } else {
-        preview.focus();
-        preview.select();
-        status.textContent = uiText("Текст выделен. Скопируйте его вручную.");
-      }
-    } finally { busy = false; copy.disabled = !preview.value; }
+  openPromptCopyDialog({
+    title, trigger, context: record?.title || uiText("Сравнить записи"), content,
+    label: uiText("Текст для локального чата"), previewClass: "env-preview", statusClass: "env-status",
+    success: uiText("Скопировано. Вставьте запрос в локальный чат."),
+    manual: uiText("Текст выделен. Скопируйте его вручную."),
+    initialFocus: d => fields.question || fields.operation || d.preview,
+    isDirty: d => Boolean(fields.question?.value.trim() || fields.key?.value.trim()) && (!d.preview.value || d.preview.value !== d.copied),
+    onInput(d) {
+      const question = fields.question?.value || "";
+      const key = fields.key?.value || "";
+      const valid = mode === "ask" ? question.trim() : mode === "check" || (key && fields.key.validity.valid);
+      d.setText(valid ? promptText(context, {mode, question, key, period: fields.period?.value || "",
+        external: fields.access?.value === "external", operation: fields.operation?.selectedOptions[0].textContent}) : "");
+      const external = mode === "check" || fields.access?.value === "external";
+      d.status.textContent = valid && external ? uiText("Вставьте запрос в локальный чат. В сеанс Gateway передавайте только проверенный вопрос без пути и содержимого хранилища.")
+        : valid ? uiText("Вставьте запрос в локальный чат.")
+        : mode === "ask" ? uiText("Введите вопрос для предпросмотра.") : uiText("Начните с латинской буквы или цифры. Далее можно добавить точки, дефисы и подчёркивания.");
+    },
   });
-  const close = button(uiText("Закрыть"), "button button-secondary", () => session.requestClose());
-  actions.append(copy, close);
-  content.append(labelled(uiText("Текст для локального чата"), preview), actions, status);
-  function refresh() {
-    const question = fields.question?.value || "";
-    const key = fields.key?.value || "";
-    const valid = mode === "ask" ? question.trim() : mode === "check" || (key && fields.key.validity.valid);
-    preview.value = valid ? promptText(context, {mode, question, key, period:fields.period?.value || "",
-      external:fields.access?.value === "external", operation:fields.operation?.selectedOptions[0].textContent}) : "";
-    copy.disabled = !valid || busy;
-    const external = mode === "check" || fields.access?.value === "external";
-    status.textContent = valid && external ? uiText("Вставьте запрос в локальный чат. В сеанс Gateway передавайте только проверенный вопрос без пути и содержимого хранилища.")
-      : valid ? uiText("Вставьте запрос в локальный чат.")
-      : mode === "ask" ? uiText("Введите вопрос для предпросмотра.") : uiText("Начните с латинской буквы или цифры. Далее можно добавить точки, дефисы и подчёркивания.");
-  }
-  content.addEventListener("input", refresh);
-  refresh();
-  const session = openEditorDialog({title, trigger, context:record?.title || uiText("Сравнить записи"),
-    content, size:"compact", initialFocus:fields.question || fields.operation || preview, isBusy:() => busy,
-    isDirty:() => Boolean(fields.question?.value.trim() || fields.key?.value.trim()) && (!preview.value || preview.value !== copied)});
 }

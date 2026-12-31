@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..core import state_store, storage
+from ..core.api import UNSET as _UNSET
 from ..core.originals import bytes_digest
 from ..core.types import IntakeStepError
 from ..core.intake_rules import (
@@ -17,16 +18,20 @@ from .inbox import Inbox, KINDS, VISIBILITY
 from .inbox_core import StepConflictError
 from .event_sources import event_sources, verify_event_visibility
 from .inbox_markers import (
+    FIELD_LABELS as _LABELS,
+    INBOX_CHANGE_MARKER_PREFIX,
+    INBOX_EVENT_MARKER_PREFIX,
+    STREAM_EVENT_ACTIONS,
+    field_change_key,
     legacy_applied_inbox_events as legacy_applied_inbox_events,
-    replayed, save_marked_state, validate_applied_inbox_events as validate_applied_inbox_events,
+    project_event_key,
+    replayed,
+    save_marked_state,
+    validate_applied_inbox_events as validate_applied_inbox_events,
 )
 from ..core.storage import markdown_label as _label, markdown_link as _link, replace_bytes as _replace
 from ..people.api import is_single_line
 from ..project_records.api import append_field_change, next_brief_history, prepare_inbox_update
-
-
-_UNSET = object()
-_LABELS = {"status": "Статус", "due": "Срок", "next_step": "Следующий шаг"}
 
 
 def _event_signature(fields: list[Any], refs: list[dict[str, Any]], date_info: dict[str, Any]) -> str:
@@ -205,98 +210,49 @@ class Routing(IntakeRules):
         with storage.write_lock(self.root):
             return self.apply_project_locked(action, source)
 
-    def apply_project_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
-        """Store only the reviewed public excerpt from the immutable Inbox original."""
-        project_id, line, quote = action["project"], action["line"], action["quote"]
-        if action.get("visibility", "shared") != "shared":
-            raise StepConflictError(
-                "События проекта доступны в общем поиске. Выберите общую цитату.",
-                reason_code="source_restricted",
-                mask_reason=True,
-                details=_action_visibility_details(source, action),
-            )
-        refs, date_info = _resolve_event_sources(self.root, source, action)
-        date = action.get("date")
-        path = _find_record(self.root, project_id)
-        before = path.read_bytes()
-        record, header = storage.parse_record(path, before)
-        if record["id"] != project_id or record["type"] != "project":
-            raise IntakeStepError("Укажите ID проекта.", reason_code="invalid_target_link")
-        state_store.apply_revision(self.root, record)
-        text = action.get("text") or quote
-        summary = action.get("summary")
-        identity = [source["id"], line, quote, project_id]
-        if "fact_key" in action:
-            identity.append(action["fact_key"])
-        event_key = bytes_digest(json.dumps(identity).encode())
-        prefix = f"# inbox-event {event_key} ".encode()
-        sign_fields = [action["direction"], date, text, summary]
-        signature = _event_signature(sign_fields, refs, date_info)
-        result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
-        expected = action["expected_revision"]
-        replay = replayed(self.root, record, before, header, "event", event_key, prefix, signature, expected, event=True)
-        if replay:
-            return {**result, **replay}
-        rule = self._policy(action)
-        if "event" not in rule["project_fields"]:
-            raise IntakeStepError("Правило направления не разрешает сохранять события проекта.", reason_code="rule_conflict")
-        if record.get("direction") != rule["direction"]:
-            raise IntakeStepError("Проект должен принадлежать выбранному направлению.", reason_code="invalid_target_link")
-        if record["revision"] != expected:
-            raise StepConflictError(
-                "Проект изменился. Перечитайте карточку и сверьте решение.",
-                reason_code="revision_conflict",
-            )
-        allow_summary = "summary" in rule["project_fields"]
-        body, state, brief_change, entries_state = prepare_inbox_update(
-            self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
-            date_basis=date_info.get("dateEvidence"), text=text, distinct="fact_key" in action,
-            reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
-            summary=summary if allow_summary else None,
-        )
-        if summary and not allow_summary:
-            state = "not_permitted"
-        extra_state: dict[str, object] = {}
-        if entries_state is not None:
-            extra_state["entries"] = entries_state
-        if brief_change is not None:
-            extra_state["briefHistory"] = next_brief_history(self.root, record, brief_change)
-        stored = save_marked_state(
-            self.root, path, record, before, header + body.encode("utf-8"),
-            "event", event_key, signature, summary_status=state, extra_state=extra_state or None,
-        )
-        return {**result, "summaryStatus": state, **stored}
-
-    def apply_direction_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
-        """Store a reviewed public event or desk item directly on a direction card."""
-        kind = action.get("kind")
-        if kind not in ("direction_event", "direction_desk"):
+    def _apply_stream_event_locked(
+        self, action: Mapping[str, Any], source: Mapping[str, str], *, target_kind: str,
+    ) -> dict[str, Any]:
+        is_project = target_kind == "project"
+        kind = "project_event" if is_project else action.get("kind")
+        if not is_project and kind not in ("direction_event", "direction_desk"):
             raise IntakeStepError("Укажите действие direction_event или direction_desk.", reason_code="invalid_value")
-        direction_id, line, quote = action["direction"], action["line"], action["quote"]
+        assert kind in STREAM_EVENT_ACTIONS
+        card_id, line, quote = action["project" if is_project else "direction"], action["line"], action["quote"]
         if action.get("visibility", "shared") != "shared":
+            msg = (
+                "События проекта доступны в общем поиске. Выберите общую цитату."
+                if is_project
+                else "События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату."
+            )
             raise StepConflictError(
-                "События и пункты «На столе» направления доступны в общем поиске. Выберите общую цитату.",
-                reason_code="source_restricted",
-                mask_reason=True,
+                msg, reason_code="source_restricted", mask_reason=True,
                 details=_action_visibility_details(source, action),
             )
         refs, date_info = _resolve_event_sources(self.root, source, action)
         date = action.get("date")
-        path = _find_record(self.root, direction_id)
+        path = _find_record(self.root, card_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)
-        if record["id"] != direction_id or record["type"] != "direction":
-            raise IntakeStepError("Укажите ID направления.", reason_code="invalid_target_link")
+        if record["id"] != card_id or record["type"] != target_kind:
+            raise IntakeStepError(
+                "Укажите ID проекта." if is_project else "Укажите ID направления.",
+                reason_code="invalid_target_link",
+            )
         state_store.apply_revision(self.root, record)
         is_desk = kind == "direction_desk"
         text = action.get("text") or quote
         summary = None if is_desk else action.get("summary")
-        identity = [source["id"], line, quote, direction_id, kind]
-        if "fact_key" in action:
-            identity.append(action["fact_key"])
-        event_key = bytes_digest(json.dumps(identity).encode())
-        prefix = f"# inbox-event {event_key} ".encode()
-        sign_fields = [direction_id, kind, date, text, summary]
+        event_key = project_event_key(
+            source["id"], line, quote, card_id,
+            kind=None if is_project else str(kind),
+            fact_key=action["fact_key"] if "fact_key" in action else _UNSET,
+        )
+        prefix = (INBOX_EVENT_MARKER_PREFIX + event_key + " ").encode()
+        sign_fields = (
+            [action["direction"], date, text, summary]
+            if is_project else [card_id, kind, date, text, summary]
+        )
         signature = _event_signature(sign_fields, refs, date_info)
         result = {"eventId": event_key, "path": path.relative_to(self.root).as_posix(), "dateInfo": date_info}
         expected = action["expected_revision"]
@@ -304,29 +260,36 @@ class Routing(IntakeRules):
         if replay:
             return {**result, **replay}
         rule = self._policy(action)
+        perm_key = "project_fields" if is_project else "direction_fields"
         if is_desk:
-            if "desk" not in rule["direction_fields"]:
+            if "desk" not in rule[perm_key]:
                 raise IntakeStepError("Правило направления не разрешает добавлять пункты «На столе».", reason_code="rule_conflict")
-        elif "event" not in rule["direction_fields"]:
-            raise IntakeStepError("Правило направления не разрешает сохранять события направления.", reason_code="rule_conflict")
+        elif "event" not in rule[perm_key]:
+            raise IntakeStepError(
+                "Правило направления не разрешает сохранять события проекта."
+                if is_project else "Правило направления не разрешает сохранять события направления.",
+                reason_code="rule_conflict",
+            )
+        if is_project and record.get("direction") != rule["direction"]:
+            raise IntakeStepError("Проект должен принадлежать выбранному направлению.", reason_code="invalid_target_link")
         if record["revision"] != expected:
             raise StepConflictError(
-                "Направление изменилось. Перечитайте карточку и сверьте решение.",
+                "Проект изменился. Перечитайте карточку и сверьте решение."
+                if is_project else "Направление изменилось. Перечитайте карточку и сверьте решение.",
                 reason_code="revision_conflict",
             )
+        common_kwargs: dict[str, Any] = {
+            "source": refs[0], "additional_sources": refs[1:], "date": date,
+            "reported_on": date_info.get("reportedOn"), "reported_basis": date_info.get("reportedEvidence"),
+            "date_basis": date_info.get("dateEvidence"),
+        }
         if is_desk:
-            body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
-                reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
-                date_basis=date_info.get("dateEvidence"), desk=text,
-            )
+            body, state, brief_change, entries_state = prepare_inbox_update(self.root, path, record, desk=text, **common_kwargs)
         else:
-            allow_summary = "summary" in rule["direction_fields"]
+            allow_summary = "summary" in rule[perm_key]
             body, state, brief_change, entries_state = prepare_inbox_update(
-                self.root, path, record, source=refs[0], additional_sources=refs[1:], date=date,
-                reported_on=date_info.get("reportedOn"), reported_basis=date_info.get("reportedEvidence"),
-                date_basis=date_info.get("dateEvidence"), text=text, distinct="fact_key" in action,
-                summary=summary if allow_summary else None,
+                self.root, path, record, text=text, distinct="fact_key" in action,
+                summary=summary if allow_summary else None, **common_kwargs,
             )
             if summary and not allow_summary:
                 state = "not_permitted"
@@ -341,29 +304,42 @@ class Routing(IntakeRules):
         )
         return {**result, "summaryStatus": state, **stored}
 
-    def apply_direction_locked(
-        self, action: Mapping[str, Any], source: dict[str, str] | str, *, clarification: str | None = None,
+    def apply_project_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
+        """Store only the reviewed public excerpt from the immutable Inbox original."""
+        return self._apply_stream_event_locked(action, source, target_kind="project")
+
+    def apply_direction_event_locked(self, action: Mapping[str, Any], source: Mapping[str, str]) -> dict[str, Any]:
+        """Store a reviewed public event or desk item directly on a direction card."""
+        return self._apply_stream_event_locked(action, source, target_kind="direction")
+
+    def _apply_field_change_locked(
+        self, action: Mapping[str, Any], source: dict[str, str] | str, *, target_kind: str,
     ) -> dict[str, Any]:
-        """Update next_step on a direction card under the vault write lock."""
-        del clarification
+        is_project = target_kind == "project"
         field = action.get("field")
         if action.get("personal") or action.get("visibility", "shared") != "shared":
             raise StepConflictError(
-                "Для направления из Inbox можно обновлять только общедоступное поле next_step.",
-                reason_code="source_restricted",
-                mask_reason=True,
+                "Укажите общедоступное поле проекта."
+                if is_project else "Для направления из Inbox можно обновлять только общедоступное поле next_step.",
+                reason_code="source_restricted", mask_reason=True,
                 details=_action_visibility_details(source, action),
             )
-        if field != "next_step":
+        valid_field = (field in storage.STATE_FIELDS) if is_project else (field == "next_step")
+        if not valid_field or not isinstance(field, str):
             raise IntakeStepError(
-                "Для направления из Inbox можно обновлять только общедоступное поле next_step.",
+                "Укажите общедоступное поле проекта."
+                if is_project else "Для направления из Inbox можно обновлять только общедоступное поле next_step.",
                 reason_code="invalid_value",
             )
-        direction_id, value = action.get("direction"), action.get("value")
+        card_id, value = action.get(target_kind), action.get("value")
         quote, line = action.get("quote"), action.get("line")
-        if (not isinstance(direction_id, str) or not isinstance(value, str) or not isinstance(quote, str)
-                or not is_single_line(direction_id) or not is_single_line(value) or not is_single_line(quote)):
-            raise IntakeStepError("Укажите направление, значение и цитату одной строкой.", reason_code="invalid_value")
+        if (not isinstance(card_id, str) or not isinstance(value, str) or not isinstance(quote, str)
+                or not is_single_line(card_id) or not is_single_line(value) or not is_single_line(quote)):
+            raise IntakeStepError(
+                "Укажите проект, значение и цитату одной строкой."
+                if is_project else "Укажите направление, значение и цитату одной строкой.",
+                reason_code="invalid_value",
+            )
         if type(line) is not int or line < 1:
             raise IntakeStepError("Укажите номер строки оригинала.", reason_code="invalid_quote")
         source_id = source["id"] if isinstance(source, dict) else source
@@ -378,23 +354,30 @@ class Routing(IntakeRules):
         if quote not in evidence["text"]:
             raise IntakeStepError("Цитата не совпадает со строкой оригинала.", reason_code="invalid_quote")
         if value not in quote:
-            raise IntakeStepError("Значение поля направления должно дословно входить в цитату.", reason_code="invalid_value")
+            raise IntakeStepError(
+                "Значение поля проекта должно дословно входить в цитату."
+                if is_project else "Значение поля направления должно дословно входить в цитату.",
+                reason_code="invalid_value",
+            )
         try:
             verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
         except StepConflictError:
             raise
         except storage.ConflictError as error:
             raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
-        path = _find_record(self.root, direction_id)
+        path = _find_record(self.root, card_id)
         before = path.read_bytes()
         record, header = storage.parse_record(path, before)
-        if record["id"] != direction_id or record["type"] != "direction":
-            raise IntakeStepError("Укажите ID направления.", reason_code="invalid_target_link")
+        if record["id"] != card_id or record["type"] != target_kind:
+            raise IntakeStepError(
+                "Укажите ID проекта." if is_project else "Укажите ID направления.",
+                reason_code="invalid_target_link",
+            )
         state_store.apply_revision(self.root, record)
-        key = bytes_digest(json.dumps([source_id, line, direction_id, "direction", field]).encode())
-        prefix = f"# inbox-change {key} ".encode()
+        key = field_change_key(source_id, line, action.get("direction"), card_id, field, target_kind=target_kind)
+        prefix = (INBOX_CHANGE_MARKER_PREFIX + key + " ").encode()
         signature = bytes_digest(value.encode())
-        result = {"direction": direction_id, "field": field, "value": value,
+        result = {target_kind: card_id, "field": field, "value": value,
                   "path": path.relative_to(self.root).as_posix(),
                   "line": line, "source": {"id": source_id, "path": evidence["path"]}}
         replay = replayed(
@@ -403,17 +386,27 @@ class Routing(IntakeRules):
         if replay:
             return {**result, **replay}
         rule = self._policy(action)
-        if field not in rule["direction_fields"]:
+        perm_key = "project_fields" if is_project else "direction_fields"
+        if field not in rule[perm_key]:
             raise IntakeStepError(
-                "Правило направления не разрешает запись в «Следующий шаг» направления.",
+                "Правило направления не разрешает запись в это общее поле проекта."
+                if is_project else "Правило направления не разрешает запись в «Следующий шаг» направления.",
                 reason_code="rule_conflict",
             )
+        if is_project and record["direction"] != rule["direction"]:
+            raise IntakeStepError("Проект должен принадлежать выбранному направлению.", reason_code="invalid_target_link")
         if record["revision"] != action.get("expected_revision"):
             raise StepConflictError(
-                "Направление изменилось. Перечитайте карточку и сверьте решение.",
+                "Проект изменился. Перечитайте карточку и сверьте решение."
+                if is_project else "Направление изменилось. Перечитайте карточку и сверьте решение.",
                 reason_code="revision_conflict",
             )
         old = storage.editable_scalar(record, header, field)
+        if is_project:
+            try:
+                storage.validate_project_dates("project", record, {field: value})
+            except ValueError as error:
+                raise IntakeStepError(str(error), reason_code="invalid_value") from error
         header = storage.patch_header(header, record, {} if old == value else {field: value})
         newline = storage.header_newline(header)
         original = self.root / evidence["path"]
@@ -425,88 +418,16 @@ class Routing(IntakeRules):
         content = header + append_field_change(record["body"], entry, newline).encode()
         return {**result, **save_marked_state(self.root, path, record, before, content, "change", key, signature)}
 
+    def apply_direction_locked(
+        self, action: Mapping[str, Any], source: dict[str, str] | str, *, clarification: str | None = None,
+    ) -> dict[str, Any]:
+        """Update next_step on a direction card under the vault write lock."""
+        del clarification
+        return self._apply_field_change_locked(action, source, target_kind="direction")
+
     def apply_project_locked(
         self, action: Mapping[str, Any], source: dict[str, str] | str, *, clarification: str | None = None,
     ) -> dict[str, Any]:
         """Caller holds the vault write lock, including while checking the rule revision."""
         del clarification
-        field = action.get("field")
-        if action.get("personal") or action.get("visibility", "shared") != "shared":
-            raise StepConflictError(
-                "Укажите общедоступное поле проекта.",
-                reason_code="source_restricted",
-                mask_reason=True,
-                details=_action_visibility_details(source, action),
-            )
-        if field not in storage.STATE_FIELDS:
-            raise IntakeStepError("Укажите общедоступное поле проекта.", reason_code="invalid_value")
-        project_id, value = action.get("project"), action.get("value")
-        quote, line = action.get("quote"), action.get("line")
-        if (not isinstance(project_id, str) or not isinstance(value, str) or not isinstance(quote, str)
-                or not is_single_line(project_id) or not is_single_line(value) or not is_single_line(quote)):
-            raise IntakeStepError("Укажите проект, значение и цитату одной строкой.", reason_code="invalid_value")
-        if type(line) is not int or line < 1:
-            raise IntakeStepError("Укажите номер строки оригинала.", reason_code="invalid_quote")
-        source_id = source["id"] if isinstance(source, dict) else source
-        try:
-            evidence = Inbox(self.root).evidence(source_id, line)
-        except storage.ConflictError:
-            raise
-        except FileNotFoundError as error:
-            raise IntakeStepError(str(error), reason_code="storage_error", mask_reason=True) from error
-        except ValueError as error:
-            raise IntakeStepError(str(error), reason_code="invalid_quote") from error
-        if quote not in evidence["text"]:
-            raise IntakeStepError("Цитата не совпадает со строкой оригинала.", reason_code="invalid_quote")
-        if value not in quote:
-            raise IntakeStepError("Значение поля проекта должно дословно входить в цитату.", reason_code="invalid_value")
-        try:
-            verify_event_visibility(self.root, [{"path": evidence["path"], "id": source_id, "line": line, "quote": quote}])
-        except StepConflictError:
-            raise
-        except storage.ConflictError as error:
-            raise StepConflictError(str(error), reason_code="source_restricted", mask_reason=True) from error
-        path = _find_record(self.root, project_id)
-        before = path.read_bytes()
-        record, header = storage.parse_record(path, before)
-        if record["id"] != project_id or record["type"] != "project":
-            raise IntakeStepError("Укажите ID проекта.", reason_code="invalid_target_link")
-        state_store.apply_revision(self.root, record)
-        key = bytes_digest(json.dumps([source_id, line, action.get("direction"), project_id, field]).encode())
-        prefix = f"# inbox-change {key} ".encode()
-        signature = bytes_digest(value.encode())
-        result = {"project": project_id, "field": field, "value": value, "path": path.relative_to(self.root).as_posix(),
-                  "line": line, "source": {"id": source_id, "path": evidence["path"]}}
-        replay = replayed(
-            self.root, record, before, header, "change", key, prefix, signature, action.get("expected_revision")
-        )
-        if replay:
-            return {**result, **replay}
-        rule = self._policy(action)
-        if field not in rule["project_fields"]:
-            raise IntakeStepError(
-                "Правило направления не разрешает запись в это общее поле проекта.",
-                reason_code="rule_conflict",
-            )
-        if record["direction"] != rule["direction"]:
-            raise IntakeStepError("Проект должен принадлежать выбранному направлению.", reason_code="invalid_target_link")
-        if record["revision"] != action.get("expected_revision"):
-            raise StepConflictError(
-                "Проект изменился. Перечитайте карточку и сверьте решение.",
-                reason_code="revision_conflict",
-            )
-        old = storage.editable_scalar(record, header, field)
-        try:
-            storage.validate_project_dates("project", record, {field: value})
-        except ValueError as error:
-            raise IntakeStepError(str(error), reason_code="invalid_value") from error
-        header = storage.patch_header(header, record, {} if old == value else {field: value})
-        newline = storage.header_newline(header)
-        original = self.root / evidence["path"]
-        link = _link(f"Источник, строка {line}", original, path.parent)
-        old_text = f" (прежде — {_label(old)})" if old and old != value else ""
-        entry = f"- {_LABELS[field]} — {_label(value)}{old_text}. {link}"
-        if not header.endswith((b"\r", b"\n")):
-            header += newline.encode()
-        content = header + append_field_change(record["body"], entry, newline).encode()
-        return {**result, **save_marked_state(self.root, path, record, before, content, "change", key, signature)}
+        return self._apply_field_change_locked(action, source, target_kind="project")

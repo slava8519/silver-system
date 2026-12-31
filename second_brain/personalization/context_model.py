@@ -3,15 +3,33 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
-import json
 from pathlib import Path
 import re
 from typing import Any, Mapping, Sequence
 import unicodedata
-import uuid
 
 from ..core import environment_notes
+from .primitives import (
+    AUDIENCE_VALUES as AUDIENCE_VALUES,
+    CONTROL_CHARS_RE as _CONTROL_CHARS_RE,
+    HEX64_PATTERN as HEX64_PATTERN,
+    HEX64_RE as HEX64_RE,
+    MAX_RECEIPTS as MAX_RECEIPTS,
+    RETENTION_DAYS as RETENTION_DAYS,
+    STRICT_UTC_RE as STRICT_UTC_RE,
+    UUIDV4_ANY_RE as UUIDV4_ANY_RE,
+    UUIDV4_LOWER_RE as UUIDV4_LOWER_RE,
+    UUIDV4_PATTERN as UUIDV4_PATTERN,
+    digest_value as context_digest,
+    parse_strict_utc as parse_strict_utc,
+    validate_hex64 as validate_hex64,
+    validate_uuidv4 as validate_uuidv4,
+)
+
+
+def context_now_utc() -> str:
+    """Return strict UTC timestamp using module datetime for test clock patching."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 CONTEXT_SCHEMA_VERSION = 1
 
@@ -24,7 +42,8 @@ CONTEXT_OPERATIONS: tuple[str, ...] = (
     "prepare",
     "report",
 )
-_OPERATION_SET: frozenset[str] = frozenset(CONTEXT_OPERATIONS)
+OPERATION_SET: frozenset[str] = frozenset(CONTEXT_OPERATIONS)
+_OPERATION_SET: frozenset[str] = OPERATION_SET
 
 TARGET_KINDS: tuple[str, ...] = (
     "vault",
@@ -48,7 +67,6 @@ _TARGET_KIND_SET: frozenset[str] = frozenset(TARGET_KINDS)
 
 COVERAGE_VALUES: tuple[str, ...] = ("self", "subtree")
 PURPOSE_VALUES: tuple[str, ...] = ("owner", "deliverable")
-AUDIENCE_VALUES: tuple[str, ...] = ("owner", "third_party", "unknown")
 VOTE_VALUES: tuple[str, ...] = ("yes", "no", "unclear")
 MATCH_VALUES: tuple[str, ...] = ("always", "when")
 LIFECYCLE_STATUSES: tuple[str, ...] = ("active", "paused", "revoked")
@@ -83,49 +101,20 @@ RESOLVE_MAX_SKILLS = 4
 RESOLVE_MAX_BYTES = 40960
 MAX_OPEN_PROPOSALS = 20
 MAX_PACK_ITEMS = 32
-MAX_RECEIPTS = 10000
-RETENTION_DAYS = 30
 
-UUIDV4_LOWER_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-UUIDV4_ANY_RE = re.compile(UUIDV4_LOWER_RE.pattern, re.IGNORECASE)
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-UUIDV4_PATTERN = UUIDV4_LOWER_RE.pattern
-HEX64_PATTERN = HEX64_RE.pattern
-STRICT_UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 _BODY_FORBIDDEN_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
-def context_now_utc() -> str:
-    """Return current UTC timestamp in strict YYYY-MM-DDTHH:MM:SSZ format."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
-def parse_strict_utc(value: Any, *, error_code: str = "invalid_fields") -> datetime:
-    """Parse strict UTC timestamp YYYY-MM-DDTHH:MM:SSZ without fractional seconds."""
-    if not isinstance(value, str) or STRICT_UTC_RE.fullmatch(value) is None:
-        raise ValueError(error_code)
-    try:
-        return datetime.fromisoformat(value[:-1] + "+00:00")
-    except ValueError as exc:
-        raise ValueError(error_code) from exc
-
-
-def context_digest(value: Any) -> str:
-    """Return SHA-256 hex digest of raw bytes or compact UTF-8 JSON (NaN forbidden)."""
-    if isinstance(value, bytes):
-        return hashlib.sha256(value).hexdigest()
-    try:
-        encoded = json.dumps(
-            value,
-            allow_nan=False,
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    except (TypeError, ValueError) as exc:
-        raise ValueError("invalid_fields") from exc
-    return hashlib.sha256(encoded).hexdigest()
+def target_key(target: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return a canonical hashable comparison tuple for any Target mapping."""
+    kind = target.get("kind")
+    if kind == "vault":
+        return ("vault",)
+    if kind == "source":
+        return ("source", target.get("id"), target.get("sourceKey"))
+    if kind == "report_template":
+        return ("report_template", target.get("id"), target.get("version"))
+    return (kind, target.get("id"), None)
 
 
 def record_revision(
@@ -224,26 +213,6 @@ def selection_query_revision(
         norm_query,
         [list(applicable_records), list(expiry_boundary)],
     ])
-
-
-def validate_uuidv4(value: Any) -> str:
-    """Validate lowercase UUIDv4 string."""
-    if not isinstance(value, str) or UUIDV4_LOWER_RE.fullmatch(value) is None:
-        raise ValueError("invalid_fields")
-    try:
-        parsed = uuid.UUID(value, version=4)
-    except ValueError as exc:
-        raise ValueError("invalid_fields") from exc
-    if str(parsed) != value:
-        raise ValueError("invalid_fields")
-    return value
-
-
-def validate_hex64(value: Any, *, error_code: str = "invalid_fields") -> str:
-    """Validate 64-char lowercase hexadecimal digest/revision string."""
-    if not isinstance(value, str) or HEX64_RE.fullmatch(value) is None:
-        raise ValueError(error_code)
-    return value
 
 
 def _check_single_line(value: Any, *, max_len: int, error_code: str = "invalid_fields", require_trimmed: bool = False) -> str:

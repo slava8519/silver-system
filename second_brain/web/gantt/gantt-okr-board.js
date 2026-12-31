@@ -1,8 +1,8 @@
 import {icon} from "../shared/icons.js";
 import {uiText} from "../shared/i18n.js";
-import {addPlanTask, draftModeBadge, draftToggleControl, isDraftShowMode, membershipButton, planScopeButton, planScopeLabel, readDraftParam, withDraftParam} from "./gantt-scope.js";
+import {addPlanTask, draftModeBadge, draftToggleControl, isDraftShowMode, krKindFilter, membershipButton, planScopeButton, planScopeLabel, readDraftParam, withDraftParam} from "./gantt-scope.js";
 import {archiveStamp, timestampDateText} from "./gantt-cycle.js";
-import {krFormTrigger, objectiveEditor, openCarryoverModal, openKrForm, openOkrDeleteModal, openOkrMoveModal, openWeightModal, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
+import {krFormTrigger, objectiveEditor, openCarryoverModal, openKrForm, openOkrDeleteModal, openOkrMoveModal, openWeightModal, reorderPlanItems, rowActions, taskScope, wordingButton} from "./gantt-okr-forms.js";
 import {
   aggregateReadiness, boardURL, checkOutcome, checkSummary, contributionPoints,
   effectiveWeightLabels, observationDateText, planName, primaryOf, quantity,
@@ -40,16 +40,11 @@ function renderNeedsReview(ui, {needsReview, taskRows, all, plan, planURL}) {
 }
 
 async function reorderOkr(ui, {plan, kind, ownerId = null, list, id, delta, refresh}) {
-  const idx = list.findIndex(r => r.id === id);
-  const targetIdx = idx + delta;
-  if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
-  if (kind === "key_result" && resolveKrKind(list[idx]) !== resolveKrKind(list[targetIdx])) return;
-  const ids = list.map(r => r.id);
-  [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
-  await ui.api("plan/okr/order", kind === "objective"
-    ? {id: plan.id, revision: plan.revision, objectiveOrder: ids}
-    : {id: plan.id, revision: plan.revision, objectiveId: ownerId, resultOrder: ids});
-  await refresh(uiText("Порядок обновлён."), id);
+  const moved = await reorderPlanItems(ui, {
+    planId: plan.id, revision: plan.revision, kind, ownerId, list, id, delta,
+    canSwap: kind === "key_result" ? (a, b) => resolveKrKind(a) === resolveKrKind(b) : null,
+  });
+  if (moved) await refresh(uiText("Порядок обновлён."), id);
 }
 
 function renderEditActions(ui, {plan, row, kind, list, ownerId = null, options, objectives, onRefresh}) {
@@ -330,15 +325,10 @@ function drawBoard(ctx, data, message = "", focusId) {
   else if (data.progress?.value != null) bar.append(node("span", "okr-period-progress",
     uiText("Готовность плана · ") + aggregateReadiness(data.progress) + (data.progress.hasEstimates ? uiText(" с оценками") : "")));
   if (all.length) {
-    const kindFilter = node("select", "gantt-okr-filter");
-    kindFilter.dataset.control = "kr-kind";
-    kindFilter.setAttribute("aria-label", uiText("Тип ключевого результата"));
-    for (const [v, l] of [["", uiText("Все типы")], ["monthly_metric", uiText("Ежемесячные метрики")], ["quarterly_metric", uiText("Квартальные метрики")], ["deadline", uiText("Проектные КР")]]) {
-      kindFilter.append(option(v, l));
-    }
-    kindFilter.value = ctx.krKind || "";
-    kindFilter.addEventListener("change", () => { ctx.krKind = kindFilter.value; drawBoard(ctx, data); });
-    bar.append(kindFilter);
+    bar.append(krKindFilter(ui, ctx.krKind || "", select => {
+      ctx.krKind = select.value;
+      drawBoard(ctx, data);
+    }));
   }
   content.append(bar);
   const taskRows = new Map(data.items.map(row => [row.id, row]));

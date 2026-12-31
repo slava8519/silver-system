@@ -2,28 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
 from pathlib import Path
-import sqlite3
 from typing import Any, Mapping, Sequence
 
-from ..core import op_log, storage
+from ..core import op_log, primitives
 from ..projects import api as projects_api
-from . import ops_recovery, ops_visibility
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _validate_request_id(request_id: str | None) -> str | None:
-    if request_id is None:
-        return None
-    if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128 or request_id.splitlines() != [request_id] or "\0" in request_id:
-        raise ValueError("Некорректный идентификатор запроса request_id.")
-    return request_id
+from . import ops_common
 
 
 def _request_fingerprint(
@@ -62,28 +46,7 @@ def _request_fingerprint(
         "taskIds": list(task_ids) if task_ids is not None else None,
         "previewRevision": preview_revision,
     }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return _sha256_bytes(raw)
-
-
-def _verify_exact_case_paths(root: Path, changes: Sequence[Mapping[str, Any]]) -> None:
-    seen: set[str] = set()
-    for ch in changes:
-        rel_str = str(ch["relPath"])
-        if rel_str in seen:
-            raise op_log.OpLogConflictError(f"Повторяющийся путь в транзакции: {rel_str}")
-        seen.add(rel_str)
-        target = storage.inside_vault(root, rel_str)
-        if os.path.islink(target):
-            raise op_log.OpLogConflictError(f"Символическая ссылка в пути изменения: {rel_str}")
-        if os.path.lexists(target):
-            cur = root
-            for part in Path(rel_str).parts:
-                if os.path.islink(cur / part):
-                    raise op_log.OpLogConflictError(f"Символическая ссылка в пути изменения: {rel_str}")
-                if part not in os.listdir(cur):
-                    raise op_log.OpLogConflictError(f"Несовпадение регистра имени файла на диске: {rel_str}")
-                cur = cur / part
+    return primitives.sha256_json(payload)
 
 
 def _build_entries_and_guards(
@@ -92,36 +55,19 @@ def _build_entries_and_guards(
     target_kind: str,
     target_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    entries: list[dict[str, Any]] = []
-    guards: list[dict[str, Any]] = []
-    for ch in planned["changes"]:
-        before_bytes = ch["beforeBytes"]
-        after_bytes = ch["afterBytes"]
-        entries.append({
+    entries: list[dict[str, Any]] = [
+        {
             "rel_path": ch["relPath"],
             "record_kind": ch["recordKind"],
             "record_id": ch["recordId"],
             "action": ch["action"],
-            "before_bytes": before_bytes,
-            "after_bytes": after_bytes,
+            "before_bytes": ch["beforeBytes"],
+            "after_bytes": ch["afterBytes"],
             "paired_path": ch["pairedPath"],
-        })
-        if after_bytes is None:
-            guards.append({
-                "guard_type": "file_absent",
-                "target_kind": ch["recordKind"],
-                "target_id": ch["recordId"],
-                "rel_path": ch["relPath"],
-                "expected": {"absent": True},
-            })
-        else:
-            guards.append({
-                "guard_type": "file_sha256",
-                "target_kind": ch["recordKind"],
-                "target_id": ch["recordId"],
-                "rel_path": ch["relPath"],
-                "expected": {"sha256": _sha256_bytes(after_bytes), "byteLen": len(after_bytes)},
-            })
+        }
+        for ch in planned["changes"]
+    ]
+    guards: list[dict[str, Any]] = ops_common.build_file_guards(entries)
 
     raw_guards = planned["guards"]
     for plan_info in raw_guards.get("plans", ()):
@@ -198,79 +144,6 @@ def _build_entries_and_guards(
     return entries, guards
 
 
-def _replay_response(
-    vault_root: Path,
-    cached: Mapping[str, Any],
-    *,
-    interface: str,
-    state_home: Path | str | None,
-) -> dict[str, Any]:
-    outcome = cached["outcome"]
-    if outcome == "INCOMPLETE":
-        raise ops_recovery.OpLogOutcomeUnknownError(
-            "Предыдущая попытка с этим request_id завершилась в состоянии INCOMPLETE."
-        )
-    if outcome == "ABORTED":
-        raise op_log.OpLogConflictError(
-            "Предыдущая попытка с этим request_id была прервана (ABORTED). Используйте новый request_id."
-        )
-    policy = ops_visibility.VaultVisibilityPolicy(vault_root)
-    op_id = cached.get("opId")
-    is_private = False
-    if op_id:
-        op_row = op_log.get_operation(
-            vault_root, op_id, state_home=state_home,
-            visibility_policy=policy, include_personal=(interface == "web"),
-            allow_binding_mismatch=True,
-        )
-        is_private = bool(op_row and op_row.get("private"))
-    receipt = dict(cached["receipt"])
-    if is_private and interface != "web":
-        receipt = {
-            "action": "close_with_cascade",
-            "dryRun": False,
-            "redacted": True,
-            "operation": dict(receipt.get("operation") or {}),
-        }
-    op_meta = dict(receipt.get("operation") or {})
-    op_meta["replayed"] = True
-    op_meta["historyExpired"] = cached["historyExpired"]
-    op_meta["replayUntil"] = cached["replayUntil"]
-    receipt["operation"] = op_meta
-    return receipt
-
-
-def _compact_receipt(
-    planned: Mapping[str, Any],
-    *,
-    op_id: str,
-    seq: int,
-    request_id: str | None,
-    entry_count: int,
-    preview_confirmed: bool,
-    private: bool,
-) -> dict[str, Any]:
-    op_meta = {
-        "opId": op_id,
-        "seq": seq,
-        "status": "COMMITTED",
-        "requestId": request_id,
-        "replayed": False,
-        "entryCount": entry_count,
-        "previewConfirmed": preview_confirmed,
-    }
-    if private:
-        return {
-            "action": "close_with_cascade",
-            "dryRun": False,
-            "redacted": True,
-            "operation": op_meta,
-        }
-    res = dict(planned["result"])
-    res["operation"] = op_meta
-    return res
-
-
 def close_with_cascade(
     root: Path | str,
     *,
@@ -297,7 +170,7 @@ def close_with_cascade(
     """Close a project, key result, or task with journaled 7-step commit protocol and op_log guards."""
     if interface not in op_log.OP_INTERFACES:
         raise ValueError(f"Некорректный интерфейс вызова: {interface}")
-    req_id = _validate_request_id(request_id)
+    req_id = ops_common.validate_request_id(request_id)
     if preview_revision is not None and (not isinstance(preview_revision, str) or not preview_revision.strip()):
         raise ValueError("Некорректный токен preview_revision.")
     vault_root = Path(root).expanduser().resolve()
@@ -320,17 +193,7 @@ def close_with_cascade(
         preview_revision=preview_revision,
     )
 
-    with storage.write_lock(vault_root), ops_recovery.translate_op_log_errors():
-        ops_recovery.reconcile_before_write(vault_root, candidate_target_ids={target_id}, state_home=state_home)
-
-        if req_id is not None:
-            try:
-                cached = op_log.check_request(vault_root, "close_with_cascade", req_id, fp, state_home=state_home)
-            except (op_log.OpLogPathError, op_log.OpLogCorruptError, sqlite3.Error, OSError) as error:
-                raise ops_recovery.OpLogStorageUnavailableError(str(error)) from error
-            if cached is not None:
-                return _replay_response(vault_root, cached, interface=interface, state_home=state_home)
-
+    def _prepare_commit() -> dict[str, Any]:
         planned = projects_api.plan_close_with_cascade(
             vault_root, target_kind=target_kind, target_id=target_id, resolution=resolution,
             date=date, reason=reason, source=source, actor=actor, owner_confirmed=owner_confirmed,
@@ -340,55 +203,39 @@ def close_with_cascade(
         )
         tx_ops = planned["txOps"]
         if not tx_ops:
-            return dict(planned["result"])
-
-        _verify_exact_case_paths(vault_root, planned["changes"])
-        cand_paths = {str(ch["relPath"]) for ch in planned["changes"]}
-        cand_targets = {str(ch["recordId"]) for ch in planned["changes"] if ch.get("recordId")} | {target_id}
-        ops_recovery.check_incomplete_overlap(
-            vault_root, candidate_paths=cand_paths, candidate_target_ids=cand_targets, state_home=state_home,
-        )
+            return {"tx_ops": (), "result": planned["result"]}
         entries, guards = _build_entries_and_guards(planned, target_kind=target_kind, target_id=target_id)
         summary: dict[str, Any] = {
-            "action": "close_with_cascade", "resolution": planned["status"], "targetKind": target_kind,
-            "targetTitle": planned["target"].get("title"), "updatedPaths": planned["result"]["updatedPaths"],
-            "entryCount": len(entries), "previewConfirmed": planned["previewConfirmed"],
+            "action": "close_with_cascade",
+            "resolution": planned["status"],
+            "targetKind": target_kind,
+            "targetTitle": planned["target"].get("title"),
+            "updatedPaths": planned["result"]["updatedPaths"],
+            "previewConfirmed": planned["previewConfirmed"],
         }
         if planned.get("source") is not None:
             summary["source"] = planned["source"]
-        if req_id is not None:
-            summary["requestId"] = req_id
-            summary["requestFingerprint"] = fp
-
-        def _pending_payload(op_id: str, seq: int) -> dict[str, Any]:
-            return {
-                **planned["result"], "status": "applied_pending_history", "appliedPendingHistory": True, "opId": op_id,
-                "warning": "Изменения применены в хранилище, но локальный журнал операций не успел зафиксировать запись. Не повторяйте операцию; выполните ops recover --apply.",
-                "operation": {"opId": op_id, "seq": seq, "status": "PREPARED", "appliedPendingHistory": True, "requestId": req_id, "replayed": False, "entryCount": len(entries), "previewConfirmed": planned["previewConfirmed"]},
-            }
-
-        outcome, pending_history = ops_recovery.commit_journaled_tx(
-            vault_root, command="close_with_cascade", interface=interface, actor=actor,
-            owner_confirmed=owner_confirmed, target_kind=target_kind, target_id=target_id,
-            summary=summary, entries=entries, guards=guards, tx_ops=tx_ops,
-            request_id=req_id, request_fingerprint=fp,
-            build_receipt=lambda oid, seq, priv: _compact_receipt(
-                planned, op_id=oid, seq=seq, request_id=req_id, entry_count=len(entries),
-                preview_confirmed=planned["previewConfirmed"], private=priv,
-            ),
-            pending_history_payload=_pending_payload, state_home=state_home,
-        )
-        if pending_history:
-            return outcome
-        result = {
-            **planned["result"],
-            "operation": {
-                "opId": outcome["opId"], "seq": outcome["seq"], "status": "COMMITTED",
-                "committedAt": outcome["committedAt"], "requestId": req_id, "replayed": False,
-                "replayUntil": outcome["replayUntil"], "entryCount": outcome["entryCount"],
-                "previewConfirmed": planned["previewConfirmed"],
-            },
+        return {
+            "command": "close_with_cascade",
+            "tx_ops": tx_ops,
+            "entries": entries,
+            "guards": guards,
+            "target_kind": target_kind,
+            "target_id": target_id,
+            "summary": summary,
+            "result": planned["result"],
+            "preview_confirmed": planned["previewConfirmed"],
         }
-        if outcome["cleanupWarning"] is not None:
-            result["warning"] = outcome["cleanupWarning"]
-        return result
+
+    return ops_common.run_journaled_op(
+        vault_root,
+        check_scopes=("close_with_cascade",),
+        request_id=req_id,
+        request_fingerprint=fp,
+        candidate_target_ids=(target_id,),
+        interface=interface,
+        actor=actor,
+        owner_confirmed=owner_confirmed,
+        prepare_commit=_prepare_commit,
+        state_home=state_home,
+    )

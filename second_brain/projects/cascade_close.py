@@ -12,6 +12,7 @@ from ..core import (
     state_store,
     storage,
 )
+from ..core.api import build_camel_tx_entry
 from . import cascade_close_plan
 from ..okr import api as okr_api
 from ..okr.api import valid_revision
@@ -353,27 +354,6 @@ def _validate_cascade_args(
             raise ValueError("Параметр task_ids должен быть списком непустых ID задач.")
 
 
-def _tx_change_metadata(
-    root: Path,
-    op: tuple[Any, ...],
-    *,
-    record_kind: str,
-    record_id: str,
-) -> dict[str, Any]:
-    path, before, after = op[0], op[1], op[2]
-    paired = op[3] if len(op) == 4 else None
-    action = "create" if before is None else ("delete" if after is None else "update")
-    return {
-        "relPath": path.relative_to(root).as_posix(),
-        "recordKind": record_kind,
-        "recordId": record_id,
-        "action": action,
-        "beforeBytes": before,
-        "afterBytes": after,
-        "pairedPath": paired.relative_to(root).as_posix() if paired is not None else None,
-    }
-
-
 def _plan_cascade_under_lock(
     root: Path,
     *,
@@ -457,7 +437,7 @@ def _plan_cascade_under_lock(
             actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
         )
         tx_ops.extend(ops)
-        changes.extend(_tx_change_metadata(root, op, record_kind="project", record_id=p_rec["id"]) for op in ops)
+        changes.extend(build_camel_tx_entry(root, op, record_kind="project", record_id=p_rec["id"]) for op in ops)
         updated_projects.append(info)
 
     for t_path, t_raw, t_rec, t_hdr in plan["open_tasks"]:
@@ -467,7 +447,7 @@ def _plan_cascade_under_lock(
             actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
         )
         tx_ops.extend(ops)
-        changes.extend(_tx_change_metadata(root, op, record_kind="task", record_id=t_rec["id"]) for op in ops)
+        changes.extend(build_camel_tx_entry(root, op, record_kind="task", record_id=t_rec["id"]) for op in ops)
         updated_tasks.append(info)
 
     kr_entry = plan["kr_entry"]
@@ -479,7 +459,7 @@ def _plan_cascade_under_lock(
             actor=actor, owner_confirmed=owner_confirmed, stamp=op_stamp,
         )
         tx_ops.extend(c_ops)
-        changes.extend(_tx_change_metadata(root, op, record_kind="key_result", record_id=kr_entry[2]["id"]) for op in c_ops)
+        changes.extend(build_camel_tx_entry(root, op, record_kind="key_result", record_id=kr_entry[2]["id"]) for op in c_ops)
 
     updated_paths = list(dict.fromkeys(op[0].relative_to(root).as_posix() for op in tx_ops))
     result = {

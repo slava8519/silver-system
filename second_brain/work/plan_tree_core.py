@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from ..core import state_store, storage
 from ..core.markdown_sections import fenced_lines, has_marker
@@ -20,63 +20,96 @@ KR_KIND_BAND_ORDER: dict[str, int] = {
 }
 
 
-def _result_band(kr: Mapping[str, Any]) -> int:
-    kind = kr.get("krKind")
-    if isinstance(kind, str) and kind in KR_KIND_BAND_ORDER:
-        return KR_KIND_BAND_ORDER[kind]
-    outcome = kr.get("outcome")
+def _is_cancelled_criterion(criterion: Mapping[str, Any]) -> bool:
+    if criterion.get("excludedFromCalculation"):
+        return True
+    res = criterion.get("resolution")
+    if isinstance(res, Mapping) and res.get("status") == "cancelled":
+        return True
+    res_hist = criterion.get("resolutionHistory")
+    if isinstance(res_hist, Sequence) and not isinstance(res_hist, (str, bytes)) and res_hist:
+        last = res_hist[-1]
+        if isinstance(last, Mapping) and last.get("status") == "cancelled":
+            return True
+    return False
+
+
+def effective_kr_kind(
+    outcome: Mapping[str, Any] | None,
+    criteria: Mapping[str, Any] | Sequence[Mapping[str, Any]] | None,
+    kr: Mapping[str, Any] | None = None,
+) -> str:
+    """Deterministically classify a KR into monthly_metric, quarterly_metric, or deadline."""
+    items = list(criteria.values()) if isinstance(criteria, Mapping) else list(criteria or ())
+    active = [c for c in items if isinstance(c, Mapping) and not _is_cancelled_criterion(c)]
     mode = outcome.get("mode") if isinstance(outcome, Mapping) and outcome else None
-    if isinstance(mode, str) and mode in KR_KIND_BAND_ORDER:
-        return KR_KIND_BAND_ORDER[mode]
-    criteria = kr.get("criteria") or ()
-    active = [
-        c for c in criteria
-        if isinstance(c, Mapping)
-        and not c.get("excludedFromCalculation")
-        and not ((isinstance(c.get("resolution"), Mapping) and c["resolution"].get("status") == "cancelled"))
-    ]
+    if mode in ("monthly_metric", "quarterly_metric", "deadline"):
+        return str(mode)
     if mode == "metric":
         if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
-            return KR_KIND_BAND_ORDER["monthly_metric"]
-        return KR_KIND_BAND_ORDER["quarterly_metric"]
-    if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
-        return KR_KIND_BAND_ORDER["monthly_metric"]
+            return "monthly_metric"
+        return "quarterly_metric"
+    if kr is not None and kr.get("krKind") in ("deadline", "monthly_metric", "quarterly_metric"):
+        return str(kr["krKind"])
     has_due = bool(isinstance(outcome, Mapping) and (outcome.get("due") or outcome.get("dueMonth")))
-    if not has_due and (kr.get("unit") is not None or any(c.get("kind") == "numeric" for c in active)):
-        return KR_KIND_BAND_ORDER["quarterly_metric"]
-    return KR_KIND_BAND_ORDER["deadline"]
+    if any(c.get("period") == "month" and c.get("mode") == "every" for c in active):
+        return "monthly_metric"
+    if not has_due and ((kr is not None and kr.get("unit") is not None) or any(c.get("kind") == "numeric" for c in active)):
+        return "quarterly_metric"
+    return "deadline"
 
 
-def _ordered_goals(
-    objectives: list[dict[str, Any]] | Any,
-    plan_order: Mapping[str, Any] | None,
+def sort_objective_results(
+    results: Sequence[dict[str, Any]],
+    result_order: Sequence[str] | None,
+    *,
+    effective_kind_fn: Callable[..., str] = effective_kr_kind,
 ) -> list[dict[str, Any]]:
-    goals = list(objectives)
+    """Group one objective's KRs by krKind band and sort within each band by resultOrder."""
+    rank = {str(kr_id): idx for idx, kr_id in enumerate(result_order or ())}
+    fallback = len(rank)
+    indexed = list(enumerate(results))
+    indexed.sort(
+        key=lambda pair: (
+            KR_KIND_BAND_ORDER.get(
+                str(effective_kind_fn(pair[1].get("outcome"), pair[1].get("criteria"), pair[1])),
+                2,
+            ),
+            rank.get(str(pair[1].get("id", "")), fallback),
+            pair[0],
+        )
+    )
+    return [row for _, row in indexed]
+
+
+def sort_plan_board(
+    objectives: Sequence[dict[str, Any]],
+    plan_order: Mapping[str, Any] | None,
+    *,
+    effective_kind_fn: Callable[..., str] = effective_kr_kind,
+) -> list[dict[str, Any]]:
+    """Sort objectives and KRs by planOrder when present; preserve legacy order untouched when absent."""
     if not isinstance(plan_order, Mapping):
-        return goals
+        return list(objectives)
     obj_order = plan_order.get("objectiveOrder") or ()
     res_order_map = plan_order.get("resultOrder") or {}
     if not obj_order and not res_order_map:
-        return goals
+        return list(objectives)
     obj_rank = {str(obj_id): idx for idx, obj_id in enumerate(obj_order)}
-    obj_fallback = len(obj_rank)
-    indexed_goals = list(enumerate(goals))
-    indexed_goals.sort(key=lambda pair: (obj_rank.get(str(pair[1].get("id", "")), obj_fallback), pair[0]))
+    fallback = len(obj_rank)
+    indexed = list(enumerate(objectives))
+    indexed.sort(key=lambda pair: (obj_rank.get(str(pair[1].get("id", "")), fallback), pair[0]))
     sorted_goals: list[dict[str, Any]] = []
-    for _, goal in indexed_goals:
+    for _, goal in indexed:
         goal_id = str(goal.get("id", ""))
-        res_order = res_order_map.get(goal_id) if isinstance(res_order_map, Mapping) else None
-        res_rank = {str(kr_id): idx for idx, kr_id in enumerate(res_order or ())}
-        res_fallback = len(res_rank)
-        indexed_results = list(enumerate(goal.get("results", ())))
-        indexed_results.sort(
-            key=lambda pair: (
-                _result_band(pair[1]),
-                res_rank.get(str(pair[1].get("id", "")), res_fallback),
-                pair[0],
-            )
-        )
-        sorted_goals.append({**goal, "results": [kr for _, kr in indexed_results]})
+        sorted_goals.append({
+            **goal,
+            "results": sort_objective_results(
+                goal.get("results", ()),
+                res_order_map.get(goal_id) if isinstance(res_order_map, Mapping) else None,
+                effective_kind_fn=effective_kind_fn,
+            ),
+        })
     return sorted_goals
 
 
@@ -220,7 +253,10 @@ def outline(
         board.get("planOrder")
         or (board.get("plan", {}).get("planOrder") if isinstance(board.get("plan"), Mapping) else None)
     )
-    goals = _ordered_goals(board["objectives"], order if isinstance(order, Mapping) else None)
+    goals = sort_plan_board(
+        list(board["objectives"]),
+        order if isinstance(order, Mapping) else None,
+    )
     for goal in goals:
         for result in goal["results"]:
             for task_id in result["taskIds"]:

@@ -1,99 +1,46 @@
-"""Offline launch parsing, Antigravity hook rendering, and Codex/Claude inspection."""
+"""Offline launch parsing and Codex/Claude project inspection using client_contract."""
 
 from __future__ import annotations
 
-import json
-import re
-import stat
 from pathlib import Path, PurePosixPath
+import stat
 from typing import Any
 
+from .client_contract import (
+    AGENT_NAME_RE as AGENT_NAME_RE,
+    ARTIFACT_MAX_BYTES as ARTIFACT_MAX_BYTES,
+    CLAUDE_ALLOWED_KEYS as CLAUDE_ALLOWED_KEYS,
+    CLAUDE_DISALLOWED_TOOLS as CLAUDE_DISALLOWED_TOOLS,
+    CODEX_ALLOWED_KEYS as CODEX_ALLOWED_KEYS,
+    CODEX_REQUIRED_KEYS as CODEX_REQUIRED_KEYS,
+    DIGEST_RE as DIGEST_RE,
+    ENV_ID_RE as ENV_ID_RE,
+    GATEWAY_NAME_RE as GATEWAY_NAME_RE,
+    MAIN_CONFIG_MAX_BYTES as MAIN_CONFIG_MAX_BYTES,
+    MAX_CLIENT_FILES as MAX_CLIENT_FILES,
+    RESERVED_AGENT_NAMES as RESERVED_AGENT_NAMES,
+    SERVER_NAME_RE as SERVER_NAME_RE,
+    TOOL_RE as TOOL_RE,
+    VARIABLE_RE as VARIABLE_RE,
+    is_vault_root as is_vault_root,
+    parse_canonical_serve_options as parse_canonical_serve_options,
+    parse_session_units as parse_session_units,
+    parse_yaml_frontmatter_with_body,
+    render_antigravity_hook as render_antigravity_hook,
+    valid_env_refs as valid_env_refs,
+    valid_tool_list as valid_tool_list,
+    validate_claude_agent_frontmatter,
+    validate_codex_agent_doc,
+)
 from .client_parsers import (
     parse_json_strict,
     parse_toml_strict,
-    parse_yaml_frontmatter,
 )
 
-ENV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-SERVER_NAME_RE = re.compile(r"^second-brain-gateway(?:-[a-z0-9][a-z0-9-]{0,42})?$")
-AGENT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-VARIABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-CLAUDE_TOOL_SUFFIX_RE = re.compile(r"^[A-Za-z0-9_.-]{1,96}$")
-
-RESERVED_AGENT_NAMES = frozenset({
-    "default", "worker", "explorer", "self", "explore", "plan", "general-purpose",
-})
-CLAUDE_DISALLOWED_TOOLS: tuple[str, ...] = (
-    "Bash", "Edit", "Write", "MultiEdit", "Read", "Glob", "Grep",
-    "WebFetch", "WebSearch", "NotebookEdit", "Agent", "Task",
-)
-_CLAUDE_DISALLOWED_SET = frozenset(CLAUDE_DISALLOWED_TOOLS)
-CLAUDE_ALLOWED_KEYS = frozenset({
-    "name", "description", "omitClaudeMd", "tools", "disallowedTools", "mcpServers",
-})
-
-MAIN_CONFIG_MAX_BYTES = 1024 * 1024
-ARTIFACT_MAX_BYTES = 256 * 1024
-MAX_CLIENT_FILES = 64
+TOOL_NAME_RE = TOOL_RE
 
 _PRIORITY = ("direct", "legacy", "stale", "unchecked", "gateway")
 _WARNING_ORDER = ("files_only", "shared_parent_permissions", "hook_fallback_risk", "unprotected_main_window")
-
-
-def parse_session_units(value: str) -> int | None:
-    """Validate strict positive decimal integer 1..10**9 without signs, underscores, or whitespace."""
-    if not isinstance(value, str) or not value or not value.isascii() or not value.isdigit():
-        return None
-    parsed = int(value)
-    return parsed if 1 <= parsed <= 10**9 else None
-
-
-def parse_canonical_serve_options(option_tokens: list[str]) -> tuple[bool, dict[str, str], str | None, str]:
-    """Parse canonical gateway serve options. Returns (ok, seen, valid_env, reason)."""
-    seen: dict[str, str] = {}
-    i = 0
-    valid_syntax = True
-    while i < len(option_tokens):
-        tok = option_tokens[i]
-        if type(tok) is not str or not tok.startswith("--") or "\x00" in tok:
-            valid_syntax = False
-            break
-        if "=" in tok:
-            flag, _, val = tok.partition("=")
-            if flag != "--environment" or flag in seen or not val:
-                valid_syntax = False
-                break
-            seen[flag] = val
-            i += 1
-        else:
-            if tok not in ("--home", "--revision", "--environment", "--session-units") or tok in seen:
-                valid_syntax = False
-                break
-            if i + 1 >= len(option_tokens):
-                valid_syntax = False
-                break
-            val = option_tokens[i + 1]
-            if type(val) is not str or not val or val.startswith("-") or "\x00" in val:
-                valid_syntax = False
-                break
-            seen[tok] = val
-            i += 2
-    env_candidate = seen.get("--environment")
-    valid_env = env_candidate if (isinstance(env_candidate, str) and ENV_ID_RE.fullmatch(env_candidate)) else None
-    if not valid_syntax or not ({"--home", "--revision", "--environment"} <= set(seen)):
-        return False, seen, valid_env, "policy"
-    if valid_env is None or not DIGEST_RE.fullmatch(seen["--revision"]):
-        return False, seen, valid_env, "policy"
-    try:
-        if not Path(seen["--home"]).is_absolute():
-            return False, seen, valid_env, "unsafe_home"
-    except (OSError, ValueError):
-        return False, seen, valid_env, "unsafe_home"
-    if "--session-units" in seen and parse_session_units(seen["--session-units"]) is None:
-        return False, seen, valid_env, "policy"
-    return True, seen, valid_env, ""
 
 
 def _extract_legacy_env(args: list[str]) -> str | None:
@@ -158,77 +105,6 @@ def parse_launch_entry(name: str, data: Any) -> dict[str, Any] | None:
         "home": seen["--home"],
         "revision": seen["--revision"],
     }
-
-
-def render_antigravity_hook(server_name: str, agent_name: str, allowed_tools: list[str]) -> bytes:
-    """Render the deterministic fail-closed Antigravity PreToolUse Python hook template."""
-    tools = sorted(set(allowed_tools))
-    script = (
-        "#!/usr/bin/env python3\n"
-        "from __future__ import annotations\n\n"
-        "import json\n"
-        "import sys\n\n"
-        f"AGENT_NAME = {json.dumps(agent_name)}\n"
-        f"SERVER_NAME = {json.dumps(server_name)}\n"
-        f"ALLOWED_TOOLS = frozenset({json.dumps(tools)})\n\n"
-        "def _deny() -> None:\n"
-        '    msg = \'{"decision":"deny","reason":"gateway_hook_denied"}\\n\'\n'
-        "    sys.stderr.write(msg)\n"
-        "    sys.stdout.write(msg)\n"
-        "    raise SystemExit(2)\n\n"
-        "def main() -> int:\n"
-        "    try:\n"
-        "        payload = json.loads(sys.stdin.read())\n"
-        "    except Exception:\n"
-        "        _deny()\n"
-        "    if not isinstance(payload, dict):\n"
-        "        _deny()\n"
-        '    for key in ("agent_name", "agentName", "subagent", "subagent_name", "subagentName"):\n'
-        "        if key in payload and payload[key] != AGENT_NAME:\n"
-        "            _deny()\n"
-        '    tool_name = payload.get("tool_name")\n'
-        "    if tool_name is None:\n"
-        '        tool_name = payload.get("toolName")\n'
-        "    if not isinstance(tool_name, str) or not tool_name:\n"
-        "        _deny()\n"
-        '    if tool_name == "call_mcp_tool":\n'
-        '        tool_input = payload.get("tool_input")\n'
-        "        if tool_input is None:\n"
-        '            tool_input = payload.get("toolInput")\n'
-        "        if not isinstance(tool_input, dict):\n"
-        "            _deny()\n"
-        '        server = next((tool_input[k] for k in ("ServerName", "serverName", "server") if k in tool_input), None)\n'
-        '        tool = next((tool_input[k] for k in ("ToolName", "toolName", "tool") if k in tool_input), None)\n'
-        "        if server != SERVER_NAME or not isinstance(tool, str) or tool not in ALLOWED_TOOLS:\n"
-        "            _deny()\n"
-        "        return 0\n"
-        '    prefix_single = f"mcp_{SERVER_NAME}_"\n'
-        '    prefix_double = f"mcp__{SERVER_NAME}__"\n'
-        "    if tool_name.startswith(prefix_double):\n"
-        "        if tool_name[len(prefix_double):] in ALLOWED_TOOLS:\n"
-        "            return 0\n"
-        "        _deny()\n"
-        "    if tool_name.startswith(prefix_single):\n"
-        "        if tool_name[len(prefix_single):] in ALLOWED_TOOLS:\n"
-        "            return 0\n"
-        "        _deny()\n"
-        "    _deny()\n"
-        "    return 2\n\n"
-        'if __name__ == "__main__":\n'
-        "    raise SystemExit(main())\n"
-    )
-    return script.encode("utf-8")
-
-
-def is_vault_root(root: Path) -> bool:
-    """Detect whether root looks like a Second Brain vault directory."""
-    try:
-        return (
-            ((root / "Home.md").is_file() and (root / "Settings").is_dir())
-            or (root / ".agents" / "second-brain-manifest.json").is_file()
-        )
-    except OSError:
-        return False
 
 
 def _has_symlink_component(root: Path, rel: Path) -> bool:
@@ -358,18 +234,6 @@ def sorted_warnings(warnings: set[str]) -> list[str]:
     return ordered
 
 
-def valid_env_refs(env: Any) -> bool:
-    """Verify env dict maps valid variable names solely to ${VAR} references."""
-    if type(env) is not dict:
-        return False
-    return all(type(k) is str and VARIABLE_RE.fullmatch(k) and type(v) is str and v == "${" + k + "}" for k, v in env.items())
-
-
-def valid_tool_list(tools: Any) -> bool:
-    """Verify non-empty closed tool list without wildcards."""
-    return type(tools) is list and bool(tools) and all(type(t) is str and "*" not in t and TOOL_NAME_RE.fullmatch(t) for t in tools)
-
-
 def _validate_codex_role(root: Path, role_name: str, inline: Any, disk_files: dict[str, Path]) -> bool:
     if not AGENT_NAME_RE.fullmatch(role_name) or role_name.lower() in RESERVED_AGENT_NAMES or type(inline) is not dict:
         return False
@@ -380,19 +244,23 @@ def _validate_codex_role(root: Path, role_name: str, inline: Any, disk_files: di
         parts = PurePosixPath(cf).parts
         if parts != ("agents", f"{role_name}.toml"):
             return False
+        if not set(inline.keys()) <= {"description", "developer_instructions", "config_file"}:
+            return False
         text, ok = safe_read_file(root, Path(".codex") / parts[0] / parts[1], max_bytes=ARTIFACT_MAX_BYTES)
         if not ok or text is None:
             return False
         try:
-            role_doc = parse_toml_strict(text)
+            role_doc = validate_codex_agent_doc(role_name, parse_toml_strict(text))
         except ValueError:
             return False
-        if ("name" in role_doc and role_doc["name"] != role_name) or type(role_doc.get("description")) is not str or type(role_doc.get("developer_instructions")) is not str:
-            return False
         return all(inline[k] == role_doc[k] for k in ("description", "developer_instructions") if k in inline)
-    if type(inline.get("description")) is not str or type(inline.get("developer_instructions")) is not str:
+    if f"{role_name}.toml" in disk_files:
         return False
-    return f"{role_name}.toml" not in disk_files
+    try:
+        validate_codex_agent_doc(role_name, {**inline, "name": role_name})
+    except ValueError:
+        return False
+    return True
 
 
 def _inspect_codex_roles(root: Path, config: dict[str, Any], agent_entries: list[Path]) -> tuple[bool, bool]:
@@ -408,13 +276,8 @@ def _inspect_codex_roles(root: Path, config: dict[str, Any], agent_entries: list
         if not ok or text is None:
             return True, True
         try:
-            doc = parse_toml_strict(text)
+            validate_codex_agent_doc(entry.stem, parse_toml_strict(text))
         except ValueError:
-            return True, True
-        stem = entry.stem
-        if not AGENT_NAME_RE.fullmatch(stem) or stem.lower() in RESERVED_AGENT_NAMES:
-            return True, True
-        if ("name" in doc and doc["name"] != stem) or type(doc.get("description")) is not str or type(doc.get("developer_instructions")) is not str:
             return True, True
     has_role = bool(agents_table) or bool(disk_files)
     if agents_table:
@@ -486,7 +349,7 @@ def _inspect_claude_agent_file(
     entry: Path, text: str, *, trusted_home: Path | None, active_revision: str, legacy_local: bool,
 ) -> tuple[bool, str | None, dict[str, Any] | None]:
     try:
-        fm = parse_yaml_frontmatter(text)
+        fm, body = parse_yaml_frontmatter_with_body(text)
     except ValueError:
         return True, "unchecked", {"revisionState": "unknown", "state": "unchecked", "scope": "agent"}
     mcp_servers, tools = fm.get("mcpServers"), fm.get("tools")
@@ -511,21 +374,12 @@ def _inspect_claude_agent_file(
         return False, None, None
     valid_srv_name = srv_name if (type(srv_name) is str and SERVER_NAME_RE.fullmatch(srv_name)) else None
     valid_env = parsed.get("environment") if parsed is not None else None
-    name_val = fm.get("name")
-    disallowed = fm.get("disallowedTools")
-    defect = (
-        set(fm.keys()) != CLAUDE_ALLOWED_KEYS
-        or type(name_val) is not str or not AGENT_NAME_RE.fullmatch(name_val) or name_val.lower() in RESERVED_AGENT_NAMES or name_val != entry.stem
-        or type(fm.get("description")) is not str or not fm["description"].strip()
-        or fm.get("omitClaudeMd") is not True
-        or type(disallowed) is not list or not all(type(t) is str for t in disallowed) or not (_CLAUDE_DISALLOWED_SET <= set(disallowed))
-        or parsed is None or parsed["kind"] == "direct" or type(srv_cfg) is not dict
-        or not (set(srv_cfg.keys()) <= {"type", "command", "args", "env"}) or srv_cfg.get("type") != "stdio"
-        or ("env" in srv_cfg and not valid_env_refs(srv_cfg["env"]))
-        or type(tools) is not list or not tools or not all(type(t) is str for t in tools)
-        or valid_srv_name is None
-        or not all(t.startswith(f"mcp__{valid_srv_name}__") and CLAUDE_TOOL_SUFFIX_RE.fullmatch(t[len(f"mcp__{valid_srv_name}__"):]) for t in tools)
-    )
+    defect = parsed is None or parsed["kind"] == "direct"
+    if not defect:
+        try:
+            validate_claude_agent_frontmatter(entry.stem, fm, body)
+        except ValueError:
+            defect = True
     if defect or parsed is None:
         binding: dict[str, Any] = {"revisionState": "unknown", "state": "unchecked", "scope": "agent"}
         if valid_srv_name:

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timezone
-import hashlib
 from pathlib import Path
 from typing import Any
 
 from ..core import state_store, storage
+from ..core.api import build_file_guards, build_tx_entry
 from ..okr import api as okr
 from ..work import api as work
 from .dependencies import Dependencies
@@ -190,34 +190,6 @@ def plan_edit(
         return (service.link if action == "link" else service.unlink)(identifier, task_id, revision)
 
 
-def _scope_tx_entry(root: Path, path: Path, before: bytes | None, after: bytes | None, plan_id: str) -> Row:
-    return {
-        "rel_path": path.relative_to(root).as_posix(),
-        "record_kind": "plan",
-        "record_id": plan_id,
-        "action": "create" if before is None else ("delete" if after is None else "update"),
-        "before_bytes": before,
-        "after_bytes": after,
-        "paired_path": None,
-    }
-
-
-def _scope_tx_guards(entries: list[Row]) -> list[Row]:
-    return [
-        {
-            "guard_type": "file_sha256",
-            "target_kind": entry["record_kind"],
-            "target_id": entry["record_id"],
-            "rel_path": entry["rel_path"],
-            "expected": {
-                "sha256": hashlib.sha256(entry["after_bytes"]).hexdigest(),
-                "byteLen": len(entry["after_bytes"]),
-            },
-        }
-        for entry in entries if entry["after_bytes"] is not None
-    ]
-
-
 def _scope_preview(
     service: okr.KeyResults, identifier: str, revision: str, *, kind: str, row_id: str,
     reason: str | None, actor: str,
@@ -324,11 +296,11 @@ def prepare_plan_edit(
             vault_root, "plan", identifier, plan["md_revision"], state_bytes=s_after,
         )
         tx_ops = [(s_path, s_before, s_after)] if s_before != s_after else []
-        entries = [_scope_tx_entry(vault_root, s_path, s_before, s_after, identifier)] if tx_ops else []
+        entries = [build_tx_entry(vault_root, s_path, s_before, s_after, record_kind="plan", record_id=identifier)] if tx_ops else []
         return {
             "tx_ops": tx_ops,
             "entries": entries,
-            "guards": _scope_tx_guards(entries),
+            "guards": build_file_guards(entries, include_absent=False),
             "target_kind": "plan",
             "target_id": identifier,
             "summary": {

@@ -1,6 +1,6 @@
 import {uiText, uiLocale} from "../shared/i18n.js";
 import {formatLocalDateTime, formatUtcDate} from "../shared/date-format.js";
-import {acceptedOn, quantity, repeatsMetricTitle, symbols} from "./gantt-okr-values.js";
+import {acceptedOn, formatCriterionThreshold, quantity, repeatsMetricTitle} from "./gantt-okr-values.js";
 import {evidence} from "./gantt-detail-facts.js";
 import {progressText} from "./gantt-axis.js";
 import {quarterLabel} from "./gantt-outcomes.js";
@@ -25,7 +25,7 @@ export function formatValue(metric, value, withUnit = true) {
 export function threshold(metric, value, withUnit = true) {
   if (metric.kind === "boolean") return formatValue(metric, value ?? true);
   if (value == null) return "";
-  return (symbols[metric.operator] || "") + formatValue(metric, value, withUnit);
+  return formatCriterionThreshold(metric.operator, value, withUnit ? metric.unit : "", {spaced: false});
 }
 
 export function metricFact(metric) {

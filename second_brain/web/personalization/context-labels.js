@@ -1,4 +1,7 @@
-import {uiLocale, uiText} from "../shared/i18n.js";
+import {uiText} from "../shared/i18n.js";
+import {formatMediumDateTime} from "../shared/date-format.js";
+
+export {formatMediumDateTime as formatContextDateTime};
 
 export const CONTEXT_OPERATIONS = [
   "analyze",
@@ -190,13 +193,6 @@ export function formatOperationsLabel(operations) {
   if (!Array.isArray(operations) || !operations.length) return "—";
   if (operations.length === 1 && operations[0] === "*") return contextOperations["*"];
   return operations.map(op => contextOperations[op] || op).join(", ");
-}
-
-export function formatContextDateTime(utc) {
-  if (!utc) return "";
-  const date = new Date(utc);
-  if (!Number.isFinite(date.valueOf())) return String(utc);
-  return date.toLocaleString(uiLocale, {dateStyle: "medium", timeStyle: "short"});
 }
 
 export function toLocalDateTimeInput(utc) {
@@ -406,7 +402,7 @@ export function formatSnapshotSummary(snap, targetTitles) {
   if (snap.purpose) parts.push(contextPurposes[snap.purpose] || snap.purpose);
   if (snap.group) parts.push(`${uiText("Группа правил")}: ${snap.group}`);
   if (snap.order != null) parts.push(`${uiText("Порядок")}: ${snap.order}`);
-  if (snap.validUntil) parts.push(`${uiText("До ")}${formatContextDateTime(snap.validUntil)}`);
+  if (snap.validUntil) parts.push(`${uiText("До ")}${formatMediumDateTime(snap.validUntil)}`);
   if (snap.brokenScope) parts.push(contextActions.scope_broken);
   if (snap.enabled !== undefined) parts.push(`${uiText("Навыки")}: ${snap.enabled ? uiText("Вкл") : uiText("Выкл")}`);
   if (snap.proposals !== undefined) parts.push(`${uiText("Предложения")}: ${snap.proposals ? uiText("Вкл") : uiText("Выкл")}`);

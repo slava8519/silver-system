@@ -5,19 +5,9 @@ from dataclasses import dataclass
 import ipaddress
 import re
 
-CATEGORY_ORDER: tuple[str, ...] = (
-    "SECRET_PRIVATE_KEY",
-    "SECRET_CONN_STR",
-    "SECRET_BEARER",
-    "SECRET_API_KEY",
-    "CREDENTIAL_PASSWORD",
-    "CREDENTIAL_COOKIE",
-    "PII_EMAIL",
-    "PII_PHONE",
-    "PII_CARD",
-    "PII_NATIONAL_ID",
-    "PII_IP",
-)
+from ..defaults import TEXT_V1_CATEGORY_PRIORITY
+
+CATEGORY_ORDER: tuple[str, ...] = TEXT_V1_CATEGORY_PRIORITY
 CATEGORY_PRIORITY: dict[str, int] = {cat: idx for idx, cat in enumerate(CATEGORY_ORDER)}
 
 # All regexes below strictly obey the RE2-compatible subset:

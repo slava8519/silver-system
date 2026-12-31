@@ -1,13 +1,17 @@
 import {english, uiText} from "../shared/i18n.js";
-import {dayOf, futureReportStart, planQuarter, zoomPeriod} from "./gantt-axis.js";
+import {dayOf, futureReportStart, kindPrefix, planQuarter, zoomPeriod} from "./gantt-axis.js";
 import {openCarryoverModal} from "./gantt-okr-forms.js";
 import {iconSvg, krKindFilter, modeSwitch, planModes} from "./gantt-layers.js";
 import {newWorkForm} from "./gantt-dependencies.js";
 import {archiveStamp, closedDay, closedStamp, cyclePreview} from "./gantt-cycle.js";
 import {planProjects} from "./project-participation.js";
-import {createLayerController, readInspectorDock, writeInspectorDock} from "./gantt-chart-setup.js";
+import {
+  createChartStage, createLayerController, isPopoverOpen, readInspectorDock, setupLifecycleObservers, writeInspectorDock,
+} from "./gantt-chart-setup.js";
 
-export {createLayerController, readInspectorDock, writeInspectorDock};
+export {
+  createChartStage, createLayerController, isPopoverOpen, readInspectorDock, setupLifecycleObservers, writeInspectorDock,
+};
 
 export function resolvePlanClock(plan, projectView, todayDayFn) {
   const closed = !projectView && plan.status === "closed";
@@ -45,11 +49,6 @@ function quarterTitle(period) {
   const n = Math.floor(first.getUTCMonth() / 3);
   const label = english ? "Q" + (n + 1) : ["I", "II", "III", "IV"][n] + uiText(" квартал");
   return label + " " + first.getUTCFullYear();
-}
-
-function kindPrefix(kind, title) {
-  const head = ["КР", "KR"].includes(kind) ? /^(?:кр|ключевой результат|kr|key result)(?=$|[\s.·:—–№\d-])/iu : /^(?:цель|objective)(?=$|[\s.·:—–№\d-])/iu;
-  return kind && !head.test(title.trim()) ? kind : "";
 }
 
 function planHeading(ctx, {intro, connector, heading, titleLine, headActions, total, presentKpi, context}) {
@@ -287,6 +286,12 @@ export function buildTimeGroup(ctx) {
   return timeGroup;
 }
 
+function carryoverTargetURL(ctx, saved, presenting) {
+  const targetId = saved.targetPlanId || saved.id;
+  if (ctx.urlFor) return ctx.urlFor(targetId, null, "", false, presenting);
+  return "#plan/" + encodeURIComponent(targetId) + (presenting ? "?present=1" : "");
+}
+
 export function buildGanttToolbar(ctx) {
   const {
     ui, plan, projectView, closed, mode, setMode, grouping, inspectorDock,
@@ -381,7 +386,7 @@ export function buildGanttToolbar(ctx) {
         openCarryoverModal(ui, {
           plan,
           trigger: addWork,
-          onDone: saved => ui.go(ctx.urlFor ? ctx.urlFor(saved.targetPlanId || saved.id, null, "", false, presenting) : "#gantt?id=" + encodeURIComponent(saved.targetPlanId || saved.id)),
+          onDone: saved => ui.go(carryoverTargetURL(ctx, saved, presenting)),
         });
       }
     });
@@ -395,7 +400,7 @@ export function buildGanttToolbar(ctx) {
       openCarryoverModal(ui, {
         plan,
         trigger: carryBtn,
-        onDone: saved => ui.go(ctx.urlFor ? ctx.urlFor(saved.targetPlanId || saved.id, null, "", false, presenting) : "#gantt?id=" + encodeURIComponent(saved.targetPlanId || saved.id)),
+        onDone: saved => ui.go(carryoverTargetURL(ctx, saved, presenting)),
       });
     });
     mainTools.append(carryBtn);

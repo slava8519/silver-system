@@ -10,6 +10,9 @@ import {
 import {
   extractGlossarySnapshot, mountGlossaryMergePicker, renderGlossaryDiff, resolveGlossaryConflict,
 } from "./glossary-conflict.js";
+import {buildDirectionProjectSelects, buildToggleSwitch, createPreviewTransaction} from "./preview-transaction.js";
+
+export {buildToggleSwitch};
 
 export function buildScopeSelect(name, directions = [], projects = [], initialCode = "vault", allLabel = "") {
   const select = el("select", {name});
@@ -169,78 +172,6 @@ function renderPreviewSummary(previewBox, mode, payload, res, ctx) {
   previewBox.append(wrap);
 }
 
-function showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error) {
-  invalidate(false);
-  previewBox.replaceChildren(notice(describeGlossaryError(error)));
-  const code = error?.payload?.code || error?.payload?.error || error?.message || "";
-  if (code !== "stale_revision" && code !== "conflict") return;
-  st.hadConflict = true;
-  const refreshBtn = button(uiText("Обновить ревизию"), "pager-action", async () => {
-    refreshBtn.disabled = true;
-    try {
-      const outcome = await resolveGlossaryConflict({
-        ctx, mode, item, previewBox, readDraft: readState,
-        applyDraft: next => termCtl?.setValues(next), getBase: () => st.baseSnapshot,
-        onRevision: rev => { st.revision = rev; },
-        onMerged: serverSnap => { st.baseSnapshot = serverSnap; invalidate(true); },
-      });
-      if (!previewBox.isConnected) return;
-      st.blocked = outcome?.ok === false;
-      if (!st.blocked) invalidate(true);
-      else syncButtons();
-    } catch (err) {
-      if (previewBox.isConnected) previewBox.replaceChildren(notice(describeGlossaryError(err)));
-    }
-  });
-  previewBox.append(refreshBtn);
-}
-
-async function runEditorPreview(st, ctx, mode, item, form, previewBox, readState, termCtl, syncButtons, invalidate) {
-  if (st.previewing || st.applying || !st.ready || st.blocked || !form.reportValidity()) return;
-  const seqAtStart = st.editSeq, mySeq = ++st.previewSeq;
-  const payload = buildGlossaryPayload(mode, readState(), item), payloadKey = JSON.stringify(payload);
-  st.previewing = true;
-  invalidate(false);
-  previewBox.replaceChildren(node("span", "muted", uiText("Сверяем…")));
-  try {
-    const res = await glossaryPreview({payload, revision: st.revision}, ctx.api, ctx.binding);
-    if (!form.isConnected || mySeq !== st.previewSeq) return;
-    if (seqAtStart !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== payloadKey) {
-      previewBox.replaceChildren(node("p", "muted", uiText("Форма изменилась во время проверки. Нажмите «Проверить изменение» снова.")));
-      return;
-    }
-    st.revision = res.revision || st.revision;
-    st.reviewed = {payload, payloadKey, editSeq: seqAtStart, revision: st.revision, token: res.token};
-    renderPreviewSummary(previewBox, mode, payload, res, ctx);
-  } catch (error) {
-    if (form.isConnected && mySeq === st.previewSeq) showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error);
-  } finally {
-    if (mySeq === st.previewSeq) { st.previewing = false; if (form.isConnected) syncButtons(); }
-  }
-}
-
-async function runEditorApply(st, ctx, mode, item, form, previewBox, readState, termCtl, session, syncButtons, invalidate, ev) {
-  if (st.previewing || st.applying || st.blocked || !st.reviewed || (ev && ev.isTrusted === false)) return;
-  if (st.reviewed.editSeq !== st.editSeq || JSON.stringify(buildGlossaryPayload(mode, readState(), item)) !== st.reviewed.payloadKey) {
-    invalidate(false);
-    return;
-  }
-  st.applying = true;
-  syncButtons();
-  try {
-    const result = await glossaryApply({payload: st.reviewed.payload, revision: st.reviewed.revision, token: st.reviewed.token}, ctx.api, ctx.binding);
-    if (result?.revision) ctx.revision = result.revision;
-    st.dirty = false; st.saved = true;
-    await ctx.refresh?.(mode, result);
-    session.close();
-  } catch (error) {
-    if (form.isConnected) showEditorError(st, ctx, mode, item, previewBox, readState, termCtl, syncButtons, invalidate, error);
-  } finally {
-    st.applying = false;
-    if (form.isConnected) syncButtons();
-  }
-}
-
 export function openGlossaryEditor(ctx, mode, item = null) {
   if (editorDialogOpen()) return null;
   const form = node("form", "pref-form");
@@ -250,8 +181,7 @@ export function openGlossaryEditor(ctx, mode, item = null) {
   form.append(fieldsBox);
 
   const st = {
-    dirty: false, previewing: false, applying: false, ready: true, blocked: false,
-    hadConflict: false, saved: false, editSeq: 0, previewSeq: 0, reviewed: null,
+    dirty: false, ready: true, blocked: false, hadConflict: false, saved: false,
     revision: ctx.revision || "",
     baseSnapshot: ["edit", "accept"].includes(mode)
       ? extractGlossarySnapshot(item, item?.action === "add_alias" ? "add_alias" : "edit") : null,
@@ -264,13 +194,13 @@ export function openGlossaryEditor(ctx, mode, item = null) {
   previewBtn.dataset.glPreview = mode;
   applyBtn.dataset.glApply = mode;
 
+  let tx = null;
   const syncButtons = () => {
-    const busy = st.previewing || st.applying;
+    const busy = Boolean(tx?.isBusy());
     previewBtn.disabled = busy || !st.ready || st.blocked;
-    applyBtn.disabled = busy || !st.ready || st.blocked || !st.reviewed || st.reviewed.editSeq !== st.editSeq;
-    cancelBtn.disabled = st.applying;
+    applyBtn.disabled = busy || !st.ready || st.blocked || !tx?.canApply();
+    cancelBtn.disabled = Boolean(tx?.state.applying);
   };
-  const invalidate = (bump = true) => { if (bump) st.editSeq += 1; st.reviewed = null; syncButtons(); };
 
   let termCtl = null, readState = () => item || {};
   if (["create", "edit", "accept"].includes(mode)) {
@@ -291,20 +221,56 @@ export function openGlossaryEditor(ctx, mode, item = null) {
     size: ["create", "edit", "accept", "merge_alias"].includes(mode) ? "full" : "compact",
     trigger: ctx.trigger,
     isDirty: () => st.dirty,
-    isBusy: () => st.previewing || st.applying,
+    isBusy: () => Boolean(tx?.isBusy()),
     onClose: () => { if (st.hadConflict && !st.saved) ctx.refresh?.(); },
   });
+
+  tx = createPreviewTransaction({
+    host: form,
+    previewBox,
+    getRevision: () => st.revision,
+    setRevision: rev => { st.revision = rev; },
+    isPreviewBlocked: () => !st.ready || st.blocked || !form.reportValidity(),
+    isApplyBlocked: () => st.blocked,
+    buildPayload: () => buildGlossaryPayload(mode, readState(), item),
+    requestPreview: ({payload, revision}) => glossaryPreview({payload, revision}, ctx.api, ctx.binding),
+    requestApply: ({payload, revision, token}) => glossaryApply({payload, revision, token}, ctx.api, ctx.binding),
+    renderPreview: (res, payload) => renderPreviewSummary(previewBox, mode, payload, res, ctx),
+    describeError: describeGlossaryError,
+    conflictCodes: new Set(["stale_revision", "conflict"]),
+    staleFormMessage: uiText("Форма изменилась во время проверки. Нажмите «Проверить изменение» снова."),
+    onStateChange: syncButtons,
+    onConflict: () => { st.hadConflict = true; },
+    onApplied: async result => {
+      if (result?.revision) ctx.revision = result.revision;
+      st.dirty = false; st.saved = true;
+      await ctx.refresh?.(mode, result);
+      session.close();
+    },
+    onRefreshConflict: async () => {
+      const outcome = await resolveGlossaryConflict({
+        ctx, mode, item, previewBox, readDraft: readState,
+        applyDraft: next => termCtl?.setValues(next), getBase: () => st.baseSnapshot,
+        onRevision: rev => { st.revision = rev; },
+        onMerged: serverSnap => { st.baseSnapshot = serverSnap; tx.invalidate(true); },
+      });
+      if (!previewBox.isConnected) return;
+      st.blocked = outcome?.ok === false;
+      if (!st.blocked) tx.invalidate(true);
+      else syncButtons();
+    },
+  });
+
   syncButtons();
-  const triggerPreview = () => runEditorPreview(st, ctx, mode, item, form, previewBox, readState, termCtl, syncButtons, invalidate);
-  form.addEventListener("input", ev => { if (ev.target?.name !== "targetTermSearch") { st.dirty = true; invalidate(true); } });
+  form.addEventListener("input", ev => { if (ev.target?.name !== "targetTermSearch") { st.dirty = true; tx.invalidate(true); } });
   form.addEventListener("change", ev => {
     if (ev.target?.name === "targetTermSearch") return;
-    st.dirty = true; invalidate(true);
-    if (mode === "reconcile" && ev.target?.name === "reconcileMode") triggerPreview();
+    st.dirty = true; tx.invalidate(true);
+    if (mode === "reconcile" && ev.target?.name === "reconcileMode") tx.runPreview();
   });
-  previewBtn.addEventListener("click", triggerPreview);
-  applyBtn.addEventListener("click", ev => runEditorApply(st, ctx, mode, item, form, previewBox, readState, termCtl, session, syncButtons, invalidate, ev));
-  if (["archive", "restore", "reconcile", "forget", "configure"].includes(mode)) triggerPreview();
+  previewBtn.addEventListener("click", () => tx.runPreview());
+  applyBtn.addEventListener("click", ev => tx.runApply(ev));
+  if (["archive", "restore", "reconcile", "forget", "configure"].includes(mode)) tx.runPreview();
   return session;
 }
 
@@ -315,10 +281,10 @@ export function openGlossaryLookupModal(ctx) {
     name: "lookupTerm", required: true, maxLength: 96,
     placeholder: uiText("Введите термин или алиас для проверки…"),
   });
-  const dirSel = el("select", {name: "directionId"}, option("", uiText("Все направления")));
-  for (const d of ctx.directions || []) dirSel.append(option(d.id, d.title || d.id));
-  const projSel = el("select", {name: "projectId"}, option("", uiText("Все проекты")));
-  for (const p of ctx.projects || []) projSel.append(option(p.id, p.title || p.id));
+  const {dirSel, projSel} = buildDirectionProjectSelects({
+    directions: ctx.directions, projects: ctx.projects,
+    dirAllLabel: uiText("Все направления"), projAllLabel: uiText("Все проекты"),
+  });
   const propCheck = el("input", {type: "checkbox", name: "includeProposed", checked: true});
   const resultsBox = el("div", {className: "gl-lookup-results", role: "status"});
   const submitBtn = button(uiText("Проверить"), "button button-primary");

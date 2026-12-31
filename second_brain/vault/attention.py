@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-import hashlib
-import os
 from pathlib import Path
 import sqlite3
 from typing import Any, cast
 
-from . import check_snapshots, draft_tx
+from . import check_snapshots, draft_tx, history_archive, scheduler
 from ..core import op_log_db, schedule_store, storage
 from ..core.types import TaskRecord
 from ..projects import api as project_layout
@@ -223,7 +221,9 @@ def _directions_archive_attention(vault_root: Path, today: date, incomplete: set
     directions_need_archive = 0
     archive_direction_id: str | None = None
     try:
-        cutoff_iso = (today - timedelta(days=14)).isoformat()
+        cutoff_iso = (today - timedelta(days=history_archive.DIRECTION_KEEP_DAYS)).isoformat()
+        min_kept = history_archive.DIRECTION_MIN_KEPT
+        max_live = history_archive.DIRECTION_MAX_LIVE
         with storage.vault_lock(vault_root, write=False):
             for _, rec in storage.iter_records(vault_root):
                 if rec["type"] != "direction":
@@ -238,7 +238,7 @@ def _directions_archive_attention(vault_root: Path, today: date, incomplete: set
                      if entry["field"] == "event" and entry.get("date") and entry.get("updated") is not None),
                     reverse=True,
                 )
-                if len(dated) > 5 and (len(dated) > 12 or any(day < cutoff_iso for day in dated[5:])):
+                if len(dated) > min_kept and (len(dated) > max_live or any(day < cutoff_iso for day in dated[min_kept:])):
                     directions_need_archive += 1
                     if archive_direction_id is None:
                         archive_direction_id = rec["id"]
@@ -252,46 +252,27 @@ def _nightly_inbox_attention(vault_root: Path, incomplete: set[str]) -> dict[str
     items: list[dict[str, Any]] = []
     unprocessed_count = 0
     duplicate_count = 0
-    inbox_dir = vault_root / "Inbox"
     try:
-        storage.inside_vault(vault_root, "Inbox")
-        if inbox_dir.is_dir() and not inbox_dir.is_symlink():
-            for parent_name, dirs, files in os.walk(inbox_dir):
-                parent = Path(parent_name)
-                dirs[:] = sorted(
-                    d for d in dirs
-                    if not d.startswith(".") and not (parent / d).is_symlink()
-                    and (parent / d).relative_to(vault_root).as_posix() != "Inbox/Transcripts"
-                )
-                for fname in sorted(files):
-                    if fname.startswith("."):
-                        continue
-                    fpath = parent / fname
-                    rel = fpath.relative_to(vault_root).as_posix()
-                    if fpath.is_symlink() or not fpath.is_file():
-                        continue
-                    if fpath.suffix.lower() != ".md":
-                        unprocessed_count += 1
-                        items.append({"path": rel, "status": "unsupported_material", "hasArrival": False})
-                        continue
-                    raw = fpath.read_bytes()
-                    digest = hashlib.sha256(raw).hexdigest()
-                    has_arrival = (vault_root / "Sources" / "Arrivals" / f"{digest}.md").is_file()
-                    has_processed = (vault_root / "Sources" / "Processed" / f"{digest}.md").is_file()
-                    has_original = any(
-                        (vault_root / "Sources" / "Originals" / f"{digest}{ext}").is_file()
-                        for ext in (".md", ".txt")
-                    )
-                    if has_processed or has_original:
-                        duplicate_count += 1
-                        items.append({"path": rel, "sourceId": digest, "status": "duplicate_original", "hasArrival": has_arrival})
-                    else:
-                        unprocessed_count += 1
-                        items.append({
-                            "path": rel, "sourceId": digest,
-                            "status": "arrival_registered" if has_arrival else "unprocessed",
-                            "hasArrival": has_arrival,
-                        })
+        for entry in scheduler.scan_nightly_inbox_files(vault_root, check_utf8=False, include_raw=False):
+            kind = entry["kind"]
+            if kind == "unknown_visibility":
+                continue
+            if kind == "unsupported_material":
+                unprocessed_count += 1
+                items.append({"path": entry["path"], "status": "unsupported_material", "hasArrival": False})
+            elif kind == "duplicate_original":
+                duplicate_count += 1
+                items.append({
+                    "path": entry["path"], "sourceId": entry["sourceId"],
+                    "status": "duplicate_original", "hasArrival": entry["hasArrival"],
+                })
+            else:
+                unprocessed_count += 1
+                items.append({
+                    "path": entry["path"], "sourceId": entry["sourceId"],
+                    "status": "arrival_registered" if entry["hasArrival"] else "unprocessed",
+                    "hasArrival": entry["hasArrival"],
+                })
     except (OSError, ValueError):
         incomplete.add("nightlyInbox")
 

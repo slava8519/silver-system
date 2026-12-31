@@ -8,6 +8,7 @@ from ..core.project_layout import entry_digest as entry_digest
 from ..core.project_layout import parse_layout as parse_layout
 from ..project_records.api import ProjectFeedback as ProjectFeedback
 from ..project_records.api import redact_card as redact_card
+from .card_api import PROJECT_STATE_KEYS as PROJECT_STATE_KEYS
 from .cascade_close import close_with_cascade as close_with_cascade
 from .cascade_close import plan_close_with_cascade as plan_close_with_cascade
 from .cascade_close import resolve_item as resolve_item
@@ -40,6 +41,7 @@ __all__ = [
     "validate_state",
     "COMPACT_ENTRY_MARKER",
     "ENTRY_MARKER",
+    "PROJECT_STATE_KEYS",
     "ProjectActivity",
     "ProjectFeedback",
     "ProjectGantt",

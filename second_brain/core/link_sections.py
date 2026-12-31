@@ -9,16 +9,18 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from . import plan_transaction, state_store, storage
+from .entry_matcher import INLINE_CODE_RE, MD_LINK_RE
 from .markdown_sections import fenced_lines
 from .text_utils import require_line
 
 
-_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-_LINK_RE = re.compile(
-    r"""(?<!\\)\[(?:\\.|[^\[\]\\])*\]\(\s*(?:<([^<>\n]+)>|([^\s()]+|[^()\n]+?(?=\s+(?:"[^"\n]*"|'[^'\n]*')\s*\)|\s*\))))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"""
-)
 _GENERATED_BULLET = re.compile(r"^\s*[-*+]\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
 GENERATED_LABELED_RE = re.compile(r"^(?:Моя карточка|Моя команда)\s+—\s+\[(?:\\.|[^\]\\])*\]\([^)]+\)\s*$")
+
+
+def id_marker_prefix(kind: str) -> str:
+    """Return the legacy HTML comment prefix for a linked entity ID marker."""
+    return f"<!-- {kind}-id:"
 
 
 def marker_bounds(lines: list[str], markers: tuple[str, str]) -> tuple[int, int] | None:
@@ -37,7 +39,7 @@ def connections(
     bounds = marker_bounds(lines, markers)
     rows = {}
     if bounds:
-        prefix = f"<!-- {kind}-id:"
+        prefix = id_marker_prefix(kind)
         pattern = re.compile(r"(?<=\s)" + re.escape(prefix) + r" ([A-Za-z0-9._~%\-]+) -->")
         for index in range(bounds[0] + 1, bounds[1]):
             line = lines[index]
@@ -98,8 +100,8 @@ def extract_line_links(root: Path, card_dir: Path, line: str) -> list[tuple[int,
     """Return [(start, end, norm_rel), ...] for relative Markdown links outside inline code."""
     results: list[tuple[int, int, str]] = []
     # Mask inline code with equal-length spaces so match offsets stay exact.
-    masked = _INLINE_CODE.sub(lambda m: " " * len(m.group(0)), line)
-    for match in _LINK_RE.finditer(masked):
+    masked = INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
+    for match in MD_LINK_RE.finditer(masked):
         raw_url = (match.group(1) or match.group(2) or "").strip()
         norm = resolve_relative_md(root, card_dir, raw_url)
         if norm is not None:
@@ -179,9 +181,9 @@ def _state_basename_map(state_items: Any) -> dict[str, str]:
 
 
 def _extract_raw_relative_urls(line: str) -> list[str]:
-    masked = _INLINE_CODE.sub(lambda m: " " * len(m.group(0)), line)
+    masked = INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
     urls: list[str] = []
-    for match in _LINK_RE.finditer(masked):
+    for match in MD_LINK_RE.finditer(masked):
         raw_url = (match.group(1) or match.group(2) or "").strip()
         if not raw_url:
             continue

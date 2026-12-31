@@ -1,6 +1,6 @@
 import {uiText} from "../shared/i18n.js";
 import {button, el, link, node, notice, pageHead} from "../shared/dom.js";
-import {glossaryProposals, glossaryView} from "../shared/api.js";
+import {glossaryProposals, glossaryView, isOwnerSession, postContextAction} from "../shared/api.js";
 import {
   buildTargetTitlesMap, describeContextError, mergeTargetTitles, mountContextPanel, renderContextProposalCard,
 } from "./context-panel.js";
@@ -21,7 +21,7 @@ function sectionNav(active, onSelect) {
 export async function personalizationPage(view, params, api) {
   const {name, root, binding} = await api("planning-vault");
   if (!view.isConnected) return;
-  const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
+  const ctxRequest = (endpoint, payload = {}) => postContextAction(endpoint, payload, api, binding);
   let activeSection = params.get("section") === "glossary" ? "glossary" : "context";
   let currentParams = params;
   let cachedAreas = null;
@@ -81,8 +81,8 @@ function queueError(err) {
 }
 
 export async function proposalInbox(view, api, binding) {
-  if (globalThis.document?.querySelector?.('meta[name="brain-vault"]')?.getAttribute("data-owner") === "0") return;
-  const ctxRequest = (endpoint, payload = {}) => api("personalization/context/" + endpoint, payload, binding);
+  if (!isOwnerSession()) return;
+  const ctxRequest = (endpoint, payload = {}) => postContextAction(endpoint, payload, api, binding);
   const panel = node("section", "work-panel pref-library");
   view.append(panel);
   let revision = 0, glOffset = 0;

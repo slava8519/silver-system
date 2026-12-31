@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Iterable, Mapping, Sequence, cast
 
-from ..core import entry_matcher, state_store, storage
+from ..core import entry_matcher, link_sections, state_store, storage
 from ..core.entry_dates import footer_date as footer_date
 from ..core.entry_dates import is_footer_line as is_footer_line
 from ..core.entry_dates import validate_due as validate_due
@@ -344,13 +344,15 @@ def match_clean_latest_entries(
 
 def section_window(lines: Sequence[str], field: str, code: set[int], base: int) -> tuple[int, int] | None:
     title = "## " + HEADINGS[field]
-    starts = [n for n, line in enumerate(lines) if n not in code and line.rstrip() == title]
-    if len(starts) > 1:
-        raise _conflict_at(f"Повтор раздела «{HEADINGS[field]}», строка {base + starts[1]}.", base + starts[1])
-    if not starts:
+    masked = ["" if n in code else line.rstrip() for n, line in enumerate(lines)]
+    try:
+        window = link_sections.section_window(masked, title)
+    except storage.ConflictError:
+        second = [n for n, line in enumerate(masked) if line == title][1]
+        raise _conflict_at(f"Повтор раздела «{HEADINGS[field]}», строка {base + second}.", base + second) from None
+    if window is None:
         return None
-    begin = starts[0] + 1
-    end = next((n for n in range(begin, len(lines)) if n not in code and re.match(r"^#{1,2}\s", lines[n])), len(lines))
+    _, begin, end = window
     return begin, end
 
 
