@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 _EXPECTED_SKILLS: list[tuple[str, str, str, list[str], int, int]] = [
     ("dev-workflow", "dev-planning", "Plan-First Engineering Decomposition", ["create", "prepare"], 114, 1010),
-    ("dev-workflow", "dev-review", "Independent Challenger Review", ["analyze"], 109, 1125),
+    ("dev-workflow", "dev-review", "Independent Challenger Review", ["analyze"], 109, 1236),
     ("dev-workflow", "dev-contract", "Safe Contract & Schema Evolution", ["change", "prepare"], 112, 1045),
     ("sre-incidents", "sre-investigation", "Evidence-Based Incident Investigation", ["analyze"], 115, 1048),
     ("sre-incidents", "sre-memory", "Memory Growth & OOM Diagnostics (M1-M6)", ["analyze"], 99, 1129),

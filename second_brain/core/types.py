@@ -233,8 +233,8 @@ def validate_literal_span(quote: str, span: object) -> tuple[int, int]:
     return start, end
 
 
-class IntakeStepError(ValueError):
-    """Structured Inbox step failure carrying a closed ReasonCode."""
+class StructuredStepErrorMixin(ValueError):
+    """Shared initializer for Inbox step errors carrying a closed ReasonCode."""
 
     def __init__(
         self,
@@ -250,6 +250,10 @@ class IntakeStepError(ValueError):
         self.reason_code: ReasonCode = reason_code
         self.mask_reason: bool = mask_reason
         self.details: dict[str, Any] | None = dict(details) if details else None
+
+
+class IntakeStepError(StructuredStepErrorMixin, ValueError):
+    """Structured Inbox step failure carrying a closed ReasonCode."""
 
 
 def validate_resolution(value: object) -> Resolution | None:

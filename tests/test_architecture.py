@@ -12,8 +12,10 @@ import unittest
 
 if __package__:
     from .annotation_guard_helpers import collect_pep585_aliases, is_pep585_subscript
+    from .ast_clone_guard_helpers import EXACT_AST_CLONE_MIN_LINES, find_exact_cross_file_ast_clones
 else:
     from annotation_guard_helpers import collect_pep585_aliases, is_pep585_subscript
+    from ast_clone_guard_helpers import EXACT_AST_CLONE_MIN_LINES, find_exact_cross_file_ast_clones
 
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "second_brain"
@@ -523,11 +525,39 @@ class ArchitectureTests(unittest.TestCase):
 
     def test_layer_zero_and_storage_boundaries(self):
         _, edges = _module_import_graph(PACKAGE_DIR)
-        for leaf in ("core.types", "core.fs_ops", "core.text_utils", "core.markdown_sections"):
+        for leaf in ("core.types", "core.fs_ops", "core.primitives", "core.text_utils", "core.markdown_sections"):
             self.assertEqual(edges.get(leaf, set()), set(), f"{leaf}.py не должен импортировать модули second_brain")
         self.assertLessEqual(edges.get("core.storage", set()), {"core.fs_ops", "core.types"})
         self.assertLessEqual(edges.get("core.plan_transaction", set()), {"core.storage", "core.types"})
         self.assertLessEqual(edges.get("core.state_store", set()), {"core.storage", "core.types"})
+
+    def test_zero_exact_cross_file_ast_clones(self):
+        clones = find_exact_cross_file_ast_clones(PACKAGE_DIR)
+        self.assertEqual(
+            clones,
+            [],
+            f"Обнаружены точные кросс-файловые AST-клоны функций (>= {EXACT_AST_CLONE_MIN_LINES} строк): {clones}",
+        )
+
+    def test_ast_clone_guard_detects_clones_and_ignores_overloads(self):
+        sample_fn = "\n".join([
+            "def compute(items):", "    total = 0", "    for item in items:",
+            "        if item > 0:", "            total += item", "        else:",
+            "            total -= item", "    if total > 100:", "        return 100",
+            "    if total < 0:", "        return 0", "    return total",
+        ]) + "\n"
+        overload_stub = (
+            "from typing import overload\n@overload\ndef fetch(\n"
+            + "".join(f"    p{i}: int,\n" for i in range(10))
+            + ") -> int: ...\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            (pkg / "a.py").write_text(sample_fn + overload_stub, encoding="utf-8")
+            (pkg / "b.py").write_text(sample_fn.replace("compute", "compute_copy") + overload_stub, encoding="utf-8")
+            clones = find_exact_cross_file_ast_clones(pkg)
+            self.assertEqual(len(clones), 1)
+            self.assertEqual({entry[0] for entry in clones[0][1]}, {"a.py", "b.py"})
 
     def test_no_reverse_layer_imports(self):
         violations = find_reverse_layer_imports(PACKAGE_DIR)

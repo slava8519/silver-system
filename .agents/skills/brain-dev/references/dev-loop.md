@@ -32,6 +32,7 @@ git -C "$REPO" worktree remove "$WORKTREE_DIR"
 
 - [ ] **Plan-first:** state touched file paths, public contract boundaries, out-of-scope files, and verification commands before any edit.
 - [ ] **Minimal diff:** touch only files required by `goalAndCriteria`; zero unrelated refactors, silent fallbacks, or hidden stubs.
+- [ ] **Single source of truth:** reuse existing helpers, constants, schemas, and UI primitives instead of copy-pasting shadow logic or hardcoded tables that can drift.
 - [ ] **KV & repeat discipline:** keep prompt prefix immutable, evict large test/build logs to tail references, and stop after 3 identical calls with no new evidence.
 - [ ] **Native verification gate:** execute the target repo's real checks before reporting completion:
   - Python: `ruff check`, `mypy` / `pyright`, `pytest` / `python3 -m unittest`
@@ -48,6 +49,7 @@ Launch Challenger in a **fresh context** with zero Worker reasoning trace. Pass 
 
 - [ ] **Contract & completeness:** every item in `goalAndCriteria` is implemented cleanly without silent scope reduction or backward-compatibility breaks.
 - [ ] **Edge cases & safety:** invalid inputs, null/empty cases, concurrency races, resource cleanup, and privacy/path boundaries are handled.
+- [ ] **No copy-paste drift:** flag duplicated helpers, parallel hardcoded enums/tables, or standalone copies missing a parity test.
 - [ ] **Honest verification:** exact commands ran on the final `SHA` with `0` unapproved skips, `0` weakened assertions, and `0` mocked-out core invariants.
 - [ ] **Grounded findings:** every issue cites `path:line`, failure mechanism, and required closure check.
 - [ ] **Verdict:** end explicitly with `accept` or `changes_required`. If `changes_required`, run a focused Worker fix pass followed by a fresh Challenger check.

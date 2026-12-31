@@ -105,6 +105,7 @@ _SKILL_DEFS: tuple[dict[str, Any], ...] = (
             "- Reconcile actual `git diff` and base commit SHA against every Handoff requirement and `goalAndCriteria`.\n"
             "- Hunt for edge cases: invalid inputs, null/empty collections, concurrency races, resource leaks, and revision drift.\n"
             "- Verify zero leaked secrets, zero private vault paths (`People/`, `Settings/Owner.md`), and intact access boundaries.\n"
+            "- Flag copy-pasted helpers or shadow hardcoded tables/enums that duplicate an existing single source of truth.\n"
             "- Anchor every finding to exact `path:line`, failure mechanism, and the concrete evidence required to close it.\n"
             "\n"
             "VERIFICATION GATE:\n"

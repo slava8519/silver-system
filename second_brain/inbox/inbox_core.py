@@ -12,7 +12,13 @@ import re
 import stat
 
 from ..core import storage
-from ..core.types import REASON_CODES, RETRYABLE_REASON_CODES, TRIAGE_KINDS, ReasonCode
+from ..core.types import (
+    REASON_CODES,
+    RETRYABLE_REASON_CODES,
+    TRIAGE_KINDS,
+    ReasonCode,
+    StructuredStepErrorMixin,
+)
 from ..core.receipts import (
     BATCH_MARKER as BATCH_MARKER, VISIBILITY as VISIBILITY, journal_rows as journal_rows,
     load_receipt_state as load_receipt_state, receipt_path as receipt_path, receipt_bytes as receipt_bytes,
@@ -86,23 +92,8 @@ _FINGERPRINT_KEYS = (
 )
 
 
-class StepConflictError(storage.ConflictError):
+class StepConflictError(StructuredStepErrorMixin, storage.ConflictError):
     """Structured Inbox step conflict carrying a closed ReasonCode."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        reason_code: ReasonCode,
-        mask_reason: bool = False,
-        details: Mapping[str, Any] | None = None,
-    ) -> None:
-        if reason_code not in REASON_CODES:
-            raise ValueError(f"Unsupported reason_code: {reason_code!r}")
-        super().__init__(message)
-        self.reason_code: ReasonCode = reason_code
-        self.mask_reason: bool = mask_reason
-        self.details: dict[str, Any] | None = dict(details) if details else None
 
 
 def retry_code(action: Mapping[str, Any], reason: str) -> str | None:

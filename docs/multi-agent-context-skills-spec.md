@@ -264,7 +264,7 @@ Use `second-brain --vault "$VAULT" --json` (or `python3 -m second_brain --vault 
 1. **Никакой молчаливой активации:** стартовые пакеты **никогда** не устанавливаются и не активируются автоматически при `second-brain init`, `install-skills` или обновлении пакета.
 2. **Путь подключения:** владелец просматривает состав пакета в каталоге (§ 5.4, с RU/EN-локализацией витрины), выбирает целевое `Направление` (`direction`) или `Проект` (`project`) с охватом `coverage: "subtree"` (или `self`), задаёт привязку и утверждает каждую пару/привязку в локальной веб-панели (`#personalization?section=context`) через `preview → token → apply` (или через пошаговую очередь `Proposals/` из CLI с ограничением `MAX_OPEN_PROPOSALS = 20`).
 3. **Точный бюджет и защита от со-срабатывания (`SkillsBench` + `context_selection.py`):**
-   - Каждый из 11 модулей написан на плотном техническом английском без завершающего `\n` (`context_model.py:validate_body`), объёмом **`1 010–1 142` байт UTF-8** (в границах `~1–2,5 КБ` и компактного EN-коридора `1 000–1 500` Б) и **`~252–336` оцениваемых токенов** (на ~33–40% компактнее русскоязычного эквивалента `1 476–1 811` Б по байтам и токенам `prefill` при полном сохранении всех запретов и проверок).
+   - Каждый из 11 модулей написан на плотном техническом английском без завершающего `\n` (`context_model.py:validate_body`), объёмом **`1 010–1 236` байт UTF-8** (в границах `~1–2,5 КБ` и компактного EN-коридора `1 000–1 500` Б) и **`~252–364` оцениваемых токенов** (на ~33–40% компактнее русскоязычного эквивалента `1 476–1 811` Б по байтам и токенам `prefill` при полном сохранении всех запретов и проверок).
    - Внутри **Пакета 1** (`dev-planning`, `dev-review`, `dev-contract`) разведены не только `condition`, но и **`operations`**: `1.1 Plan-First` привязан к `["create", "prepare"]` (без `"analyze"`), `1.2 Challenger` — к `["analyze"]` (без `"prepare"`), `1.3 Contract/Schema` — к `["change", "prepare"]` (без `"analyze"`). Это гарантирует, что на операции `"analyze"` в кандидаты попадают только `1.2`, `2.1`, `2.2` и привязанные языки (`<= 5` кандидатов для 1–2-языкового проекта — одна страница `<= PAGE_MAX_ITEMS = 8`), а на `"change"` не подмешиваются `1.1` и `1.2`.
    - Условия `when` в Пакете 2 (`2.1` общие сбои/латентность/не-OOM рестарты vs `2.2` рост RSS/heap, `OOMKilled`, GC и рестарты по памяти) сформулированы без хрупких отрицаний, а языковые условия `3.1–3.6` используют **инклюзивную формулировку** (`When the task touches <Language> code or tests (including ... or ...)`), чтобы sync-задачи без `async`/`unsafe` давали уверенный голос `yes`, а не `no`/`unclear`.
    - Благодаря этому стандартный запрос активирует **2–3 модуля**, сложный смешанный запрос (например, разбор инцидента с утечкой + язык + узкий аддон R4, либо ревью/изменение контракта в 2-языковом проекте + R4) — не более **3–4 модулей** (строго `<= RESOLVE_MAX_SKILLS = 4`, без `over_budget`). Для редких полиглотных `prepare`-задач, где одновременно подходят `1.1 + 1.3 + 2 языка + R4` (`5` кандидатов), фазу `prepare` разделяют от `change` либо отключают `1.1 Plan-First` голосованием `"no"` в `votes`, сохраняя лимит `<= 4`.
@@ -297,7 +297,7 @@ VERIFICATION GATE:
 ##### 1.2. `Independent Challenger Review`
 - **Метаданные привязки:** `group: "dev-review"` | `operations: ["analyze"]` | `coverage: "subtree"` | `purpose: "owner"` | `match: "when"`
 - **`condition` (`109` симв.):** `When performing an independent review of a diff, worker output, or acceptance evidence before committing work`
-- **Тело (`body`, `1 125` Б UTF-8, `1 125` симв., `~281–331` токенов):**
+- **Тело (`body`, `1 236` Б UTF-8, `1 236` симв., `~309–364` токенов):**
 ```text
 Scope & role: audit a code diff and worker report in a fresh context without trusting self-reported summaries.
 
@@ -310,6 +310,7 @@ REQUIRED:
 - Reconcile actual `git diff` and base commit SHA against every Handoff requirement and `goalAndCriteria`.
 - Hunt for edge cases: invalid inputs, null/empty collections, concurrency races, resource leaks, and revision drift.
 - Verify zero leaked secrets, zero private vault paths (`People/`, `Settings/Owner.md`), and intact access boundaries.
+- Flag copy-pasted helpers or shadow hardcoded tables/enums that duplicate an existing single source of truth.
 - Anchor every finding to exact `path:line`, failure mechanism, and the concrete evidence required to close it.
 
 VERIFICATION GATE:
