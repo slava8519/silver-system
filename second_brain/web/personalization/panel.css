@@ -251,6 +251,44 @@
 .gl-select-check { width: 16px; height: 16px; flex: none; cursor: pointer; }
 .gl-select-col, .gl-select-cell { width: 2.5rem; }
 
+/* Stage 4: Context GateReport passport, 4-line proposal card, and dead-skills audit */
+.pref-count-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+.ctx-proposal-card { gap: 10px; }
+.ctx-prop-line1, .ctx-prop-line2, .ctx-prop-line3 { display: grid; gap: 6px; min-width: 0; }
+.ctx-prop-line4 { padding-top: 4px; border-top: 1px solid var(--border-subtle); }
+.ctx-badge-escalate { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+.ctx-badge-v2 { background: var(--ok-bg); color: var(--ok); }
+.ctx-badge-v1 { background: var(--surface-tint); color: var(--muted); }
+.ctx-audit-badge { font-size: 11px; }
+.ctx-gate-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ctx-gate-chip {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-sm);
+  border: 1px solid var(--work-stroke); background: var(--surface-subtle);
+  color: var(--ink); font: 560 12px/1.35 var(--sans); font-variant-numeric: tabular-nums;
+}
+.ctx-gate-chip.is-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+.ctx-gate-chip.is-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+.ctx-gate-chip.is-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+.ctx-gate-chip.is-muted { color: var(--muted); }
+.ctx-gate-card {
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--work-stroke); background: var(--surface-subtle); min-width: 0;
+}
+.ctx-gate-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.ctx-prop-bullets { margin: 0; padding-inline-start: 1.2rem; display: grid; gap: 3px; font-size: 13px; color: var(--ink); }
+.ctx-prop-cond-diff { display: grid; gap: 2px; }
+.ctx-prop-spoiler { display: grid; gap: 8px; min-width: 0; }
+.ctx-prop-spoiler > summary { width: fit-content; font-size: 13px; color: var(--forest); font-weight: 560; }
+.ctx-dead-banner {
+  display: grid; gap: 8px; padding: 10px 14px; border-radius: var(--radius-md);
+  border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--work-ink); font-size: 13px;
+}
+.ctx-dead-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ctx-dead-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 12px; padding-top: 6px; border-top: 1px solid var(--warn-border);
+}
+
 @container (max-width: 26rem) {
   .pref-tabs { gap: 0 12px; }
   .pref-tabs button { font-size: 13px; gap: 4px; }

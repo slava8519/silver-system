@@ -11,6 +11,8 @@ export function opCommandLabel(op) {
   if (op?.command === "glossary.bulk_archive") return uiText("Массовая архивация словаря");
   if (op?.command === "glossary.bulk_defer") return uiText("Перенос терминов в бэклог");
   if (op?.command === "glossary.reject_proposed") return uiText("Отклонение предложений словаря");
+  if (op?.command === "context.interactive_apply") return uiText("Применение навыка из чата");
+  if (op?.command === "context.bulk_forget") return uiText("Массовое удаление предложений навыков");
   return op?.summary?.label || op?.command || uiText("Операция");
 }
 
@@ -18,6 +20,7 @@ export function draftKindLabel(draft) {
   if (draft?.kind === "weekly_review") return uiText("Недельный обзор");
   if (draft?.kind === "inbox_batch") return uiText("Пакет Входящих");
   if (draft?.kind === "glossary_triage") return uiText("Разбор словаря");
+  if (draft?.kind === "skill_migration") return uiText("Миграция навыков (v2)");
   return draft?.kind || uiText("Черновик");
 }
 

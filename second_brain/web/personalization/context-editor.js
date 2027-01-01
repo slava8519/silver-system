@@ -18,19 +18,39 @@ export {
   buildSaveSkillPayload, buildToggleSwitch, collectExistingGroups, renderContextPreview,
 };
 
-function buildSkillFieldsSection(form, initial = {}) {
+function buildSkillFieldsSection(form, initial = {}, {isNew = false} = {}) {
   const titleInput = el("input", {name: "title", required: true, maxLength: 96, value: initial.title || ""});
+  const specSel = el("select", {name: "specVersion"});
+  specSel.append(
+    option("skill-spec/v2", uiText("Формат skill-spec/v2 (рекомендуется)")),
+    option("skill-spec/v1", uiText("Прежний формат skill-spec/v1")),
+  );
+  specSel.value = initial.specVersion || (isNew ? "skill-spec/v2" : "skill-spec/v1");
   const bodyInput = el("textarea", {name: "body", rows: 6, required: true, value: initial.body || ""});
   bodyInput.placeholder = uiText("Опишите методику в Markdown без команд и личных данных…");
+  const hintEl = node("p", "muted", "");
+  const syncHint = () => {
+    hintEl.textContent = specSel.value === "skill-spec/v2"
+      ? uiText("skill-spec/v2: секция ### Правила (1–7 пунктов с ОБЯЗАТЕЛЬНО/ЗАПРЕЩЕНО/РЕКОМЕНДУЕТСЯ), до 500 токенов (~2200 знаков).")
+      : uiText("До 96 символов в названии и до 8192 байт в тексте.");
+  };
+  specSel.addEventListener("change", syncHint);
+  syncHint();
   form.append(el("div", {className: "pref-grid"},
-    labelled(uiText("Название навыка"), titleInput), labelled(uiText("Текст методики (Markdown)"), bodyInput),
-    node("p", "muted", uiText("До 96 символов в названии и до 8192 байт в тексте."))));
+    labelled(uiText("Название навыка"), titleInput),
+    labelled(uiText("Формат спецификации"), specSel),
+    labelled(uiText("Текст методики (Markdown)"), bodyInput),
+    hintEl));
   return {
-    titleInput, bodyInput,
-    read: () => ({title: titleInput.value, body: bodyInput.value}),
+    titleInput, bodyInput, specSel,
+    read: () => ({title: titleInput.value, body: bodyInput.value, specVersion: specSel.value}),
     setValues: (next, force = false) => {
       if (next.title != null && (force || !titleInput.value)) titleInput.value = next.title;
       if (next.body != null && (force || !bodyInput.value)) bodyInput.value = next.body;
+      if (next.specVersion && (force || !initial.specVersion)) {
+        specSel.value = next.specVersion;
+        syncHint();
+      }
     },
   };
 }
@@ -94,6 +114,9 @@ function buildBindingFieldsSection(form, ctx, initial = {}, {needSkillPicker = f
   const condInput = el("input", {name: "condition", maxLength: 240, value: initial.condition || ""});
   condInput.placeholder = uiText("Например: когда оцениваем готовность или риски срока");
   const condWrap = labelled(uiText("Условие срабатывания"), condInput);
+  const whenNotInput = el("input", {name: "whenNot", maxLength: 180, value: initial.whenNot || ""});
+  whenNotInput.placeholder = uiText("Например: когда спрашивают только дату срока без оценки риска");
+  const whenNotWrap = labelled(uiText("Когда НЕ применять (when_not)"), whenNotInput);
 
   const opsFieldset = el("fieldset", {className: "pref-steps"}, node("legend", "", uiText("Применимые действия")));
   const initialOps = Array.isArray(initial.operations) && initial.operations.length ? initial.operations : ["*"];
@@ -121,6 +144,7 @@ function buildBindingFieldsSection(form, ctx, initial = {}, {needSkillPicker = f
   const syncUi = () => {
     condWrap.hidden = matchSel.value !== "when";
     condInput.required = matchSel.value === "when";
+    whenNotWrap.hidden = matchSel.value !== "when";
     for (const box of Object.values(opBoxes)) box.disabled = allOpsBox.checked;
     coverageNote.textContent = coverageSel.value === "subtree"
       ? uiText("Правило также будет действовать на дочерние объекты этой области.")
@@ -129,14 +153,14 @@ function buildBindingFieldsSection(form, ctx, initial = {}, {needSkillPicker = f
   matchSel.addEventListener("change", syncUi); allOpsBox.addEventListener("change", syncUi); coverageSel.addEventListener("change", syncUi);
   syncUi();
   form.append(el("div", {className: "pref-grid"},
-    labelled(uiText("Когда применять"), matchSel), condWrap, opsFieldset,
+    labelled(uiText("Когда применять"), matchSel), condWrap, whenNotWrap, opsFieldset,
     labelled(uiText("Охват"), coverageSel), coverageNote, labelled(uiText("Назначение результата"), purposeSel), extraDetails));
   return {
     isPickerReady: () => (skillPicker ? skillPicker.isReady() : true),
     read: () => ({
       skillId: skillPicker ? skillPicker.read() : fixedSkillId, target: targetCtl.read(), coverage: coverageSel.value,
       operations: allOpsBox.checked ? ["*"] : CONTEXT_OPERATIONS.filter(op => opBoxes[op].checked),
-      purpose: purposeSel.value, match: matchSel.value, condition: condInput.value,
+      purpose: purposeSel.value, match: matchSel.value, condition: condInput.value, whenNot: whenNotInput.value,
       group: groupInput.value, order: Number(orderInput.value), validUntil: fromLocalDateTimeInput(validInput.value),
     }),
     setValues: next => {
@@ -146,6 +170,7 @@ function buildBindingFieldsSection(form, ctx, initial = {}, {needSkillPicker = f
       if (next.purpose != null) purposeSel.value = next.purpose;
       if (next.match != null) matchSel.value = next.match;
       if (next.condition !== undefined) condInput.value = next.condition || "";
+      if (next.whenNot !== undefined) whenNotInput.value = next.whenNot || "";
       if (Array.isArray(next.operations)) {
         const hasAll = next.operations.includes("*");
         allOpsBox.checked = hasAll;
@@ -187,7 +212,7 @@ function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, on
     ctx.request("detail", {id: mode === "save_skill" ? opts.skill.id : opts.binding.skillId}).then(detail => {
       if (!form.isConnected) return;
       if (detail?.targetTitles) mergeTargetTitles(ctx.targetTitles, detail.targetTitles);
-      skillSection.setValues({title: detail.fields?.title, body: detail.body});
+      skillSection.setValues({title: detail.fields?.title, body: detail.body, specVersion: detail.fields?.specVersion || detail.specVersion});
       onSkillLoaded(detail);
     }).catch(() => {}).finally(() => onHydrating(false));
   }
@@ -199,7 +224,12 @@ function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, on
     fieldsBox.replaceChildren();
     const ch = detail.fields?.change || {};
     const acceptMeta = {subAction: ch.action || "save_pair", skillId: ch.skill?.id, skillRev: ch.skill?.revision, bindingId: ch.binding?.id, bindingRev: ch.binding?.revision};
-    const nextSkill = ch.action === "save_pair" || ch.action === "save_skill" ? buildSkillFieldsSection(fieldsBox, {title: ch.skill?.title || "", body: detail.body || ch.skill?.body || ""}) : null;
+    const nextSkill = ch.action === "save_pair" || ch.action === "save_skill"
+      ? buildSkillFieldsSection(fieldsBox, {
+        title: ch.skill?.title || "", body: detail.body || ch.skill?.body || "",
+        specVersion: ch.skill?.specVersion || detail.specVersion || "",
+      }, {isNew: !ch.skill?.id})
+      : null;
     const nextBinding = ch.action === "save_pair" || ch.action === "save_binding" ? buildBindingFieldsSection(fieldsBox, ctx, ch.binding || {}, {needSkillPicker: false, lockTarget: false}) : null;
     onAcceptLoaded({acceptMeta, skillSection: nextSkill, bindingCtl: nextBinding});
   }).catch(err => { if (form.isConnected) fieldsBox.replaceChildren(notice(describeContextError(err))); }).finally(() => onHydrating(false));
@@ -207,10 +237,10 @@ function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, on
 
 function initEditorModeFields(st, ctx, mode, opts, fieldsBox, syncButtons) {
   if (mode === "save_pair") {
-    st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill);
+    st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill, {isNew: true});
     st.bindingCtl = buildBindingFieldsSection(fieldsBox, ctx, {...(opts.binding || {}), target: opts.target}, {lockTarget: Boolean(opts.target)});
-  } else if (mode === "save_skill") st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill);
-  else if (mode === "fork") st.skillSection = buildSkillFieldsSection(fieldsBox, {title: opts.skillTitle || "", body: opts.body || ""});
+  } else if (mode === "save_skill") st.skillSection = buildSkillFieldsSection(fieldsBox, opts.skill, {isNew: !opts.skill?.id});
+  else if (mode === "fork") st.skillSection = buildSkillFieldsSection(fieldsBox, {title: opts.skillTitle || "", body: opts.body || "", specVersion: opts.specVersion}, {isNew: true});
   else if (mode === "save_binding") st.bindingCtl = buildBindingFieldsSection(fieldsBox, ctx, opts.binding || {skillId: opts.skill?.id, target: opts.target}, {needSkillPicker: !opts.binding, lockTarget: Boolean(opts.target || opts.binding), onPickerChange: syncButtons});
   else if (mode === "restore" && opts.kind === "context_binding") st.restoreState = setupRestoreField(fieldsBox, opts);
   else if (mode === "reconcile") st.readReconcileMode = setupReconcileField(fieldsBox, opts);
@@ -221,7 +251,7 @@ export function openContextEditor(ctx, mode, opts = {}) {
   if (editorDialogOpen()) return null;
   const form = node("form", "pref-form ctx-editor-form");
   const infoText = consequenceText(mode, opts);
-  if (infoText) form.append(node("p", ["forget", "revoke", "pause"].includes(mode) ? "pref-caution" : "muted", infoText));
+  if (infoText) form.append(node("p", ["forget", "revoke", "pause", "bulk_forget_proposals"].includes(mode) ? "pref-caution" : "muted", infoText));
   const fieldsBox = el("div", {className: "pref-grid"});
   form.append(fieldsBox);
 
@@ -235,7 +265,7 @@ export function openContextEditor(ctx, mode, opts = {}) {
   const previewBox = el("div", {className: "pref-preview", role: "status"});
   const previewBtn = button(uiText("Проверить изменения"), "button button-secondary");
   const applyLabel = mode === "accept_edit" ? contextActions.accept_edited : (contextActions[mode] || uiText("Применить"));
-  const applyBtn = button(applyLabel, ["forget", "revoke"].includes(mode) ? "button pref-danger" : "button button-primary");
+  const applyBtn = button(applyLabel, ["forget", "revoke", "bulk_forget_proposals"].includes(mode) ? "button pref-danger" : "button button-primary");
   const cancelBtn = button(uiText("Отменить"), "button button-secondary", () => session.requestClose());
   applyBtn.dataset.contextApply = mode; previewBtn.dataset.contextPreview = mode;
 
@@ -309,6 +339,6 @@ export function openContextEditor(ctx, mode, opts = {}) {
   form.addEventListener("change", ev => { st.dirty = true; tx.invalidate(true); if (mode === "reconcile" && ev.target?.name === "reconcileMode") tx.runPreview(); });
   previewBtn.addEventListener("click", () => tx.runPreview());
   applyBtn.addEventListener("click", ev => tx.runApply(ev));
-  if (["configure", "pause", "resume", "revoke", "forget", "reconcile", "accept", "reject"].includes(mode)) tx.runPreview();
+  if (["configure", "pause", "resume", "revoke", "forget", "bulk_forget_proposals", "reconcile", "accept", "reject"].includes(mode)) tx.runPreview();
   return session;
 }

@@ -231,9 +231,9 @@ class SkillsMigrationTests(unittest.TestCase):
                 if rel.endswith(".md"):
                     existing_md_files.append(SKILLS_DIR / skill / rel)
 
-        self.assertEqual(len(existing_md_files), 40)
+        self.assertEqual(len(existing_md_files), 41)
         total_utf8_bytes = sum(len(path.read_bytes()) for path in existing_md_files)
-        self.assertLessEqual(total_utf8_bytes, 360_000, f"Migrated 40 MD bytes {total_utf8_bytes} exceed 360,000 B")
+        self.assertLessEqual(total_utf8_bytes, 360_000, f"Migrated 41 MD bytes {total_utf8_bytes} exceed 360,000 B")
         self.assertLessEqual(total_utf8_bytes, int(572_927 * 0.65), "Reduction from 572,927 B must be >= 35%")
 
         skill_mds = sorted(SKILLS_DIR.glob("brain-*/SKILL.md"))
@@ -246,7 +246,15 @@ class SkillsMigrationTests(unittest.TestCase):
             body_head = text.split("---\n", 2)[2][:2000]
             self.assertIn("Respond in the owner's language.", body_head, str(path))
 
-        for compact_skill in ("brain-ask", "brain-overview", "brain-plan", "brain-record", "brain-delegate", "brain-dev"):
+        for compact_skill in (
+            "brain-ask",
+            "brain-overview",
+            "brain-plan",
+            "brain-record",
+            "brain-personalize",
+            "brain-delegate",
+            "brain-dev",
+        ):
             raw_len = len((SKILLS_DIR / compact_skill / "SKILL.md").read_bytes())
             self.assertLessEqual(raw_len, 6144, f"{compact_skill}/SKILL.md exceeds 6,144 B: {raw_len}")
 

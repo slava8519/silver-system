@@ -96,6 +96,8 @@ export const contextActions = {
   accept_edited: uiText("Принять с уточнением"),
   reject: uiText("Отклонить"),
   forget: uiText("Забыть"),
+  bulk_forget_proposals: uiText("Забыть выбранные"),
+  interactive_apply: uiText("Применение из чата"),
   configure: uiText("Применить режим"),
   propose: uiText("Предложено"),
   scope_broken: uiText("Нарушена область"),
@@ -230,6 +232,12 @@ export function describeContextError(error) {
     missing: uiText("Запись не найдена. Обновите список."),
     gone: uiText("Запись была забыта и больше недоступна."),
     over_budget: uiText("Превышен предел числа или объёма правил для одной цели."),
+    layer0_failed: uiText("Навык не прошёл базовый линтер формата skill-spec/v2."),
+    body_hash_mismatch: uiText("Контрольная сумма текста навыка не совпала с паспортом гейта."),
+    gate_threshold_not_met: uiText("Показатели качества гейта ниже минимального порога."),
+    zero_net_lift: uiText("Слепой A/B-прогон не показал прироста: навык избыточен."),
+    background_mode_forbidden: uiText("Прямое применение навыков запрещено в фоновом режиме."),
+    interactive_disabled: uiText("Прямое применение навыков из чата отключено в настройках."),
   };
   if (Object.hasOwn(messages, code)) return messages[code];
   if (error?.payload?.error && typeof error.payload.error === "string") return error.payload.error;
@@ -239,16 +247,17 @@ export function describeContextError(error) {
   return error?.message || uiText("Не удалось выполнить запрос.");
 }
 
-export function buildSaveSkillPayload({id = null, revision = null, title, body}) {
+export function buildSaveSkillPayload({id = null, revision = null, title, body, specVersion = ""}) {
   const skill = {title: String(title || "").trim(), body: String(body || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "")};
   if (id) skill.id = id;
   if (id && revision) skill.revision = revision;
+  if (specVersion) skill.specVersion = String(specVersion);
   return {action: "save_skill", skill};
 }
 
 export function buildSaveBindingPayload({
   id = null, revision = null, skillId, target, coverage = "self", operations = ["*"],
-  purpose = "owner", match = "always", condition = "", group = "", order = 100, validUntil = null,
+  purpose = "owner", match = "always", condition = "", whenNot = "", group = "", order = 100, validUntil = null,
 }) {
   const cleanOps = operations.includes("*") ? ["*"] : [...new Set(operations)].sort();
   const binding = {
@@ -262,7 +271,11 @@ export function buildSaveBindingPayload({
   };
   if (id) binding.id = id;
   if (id && revision) binding.revision = revision;
-  if (match === "when") binding.condition = String(condition || "").trim();
+  if (match === "when") {
+    binding.condition = String(condition || "").trim();
+    const cleanWhenNot = String(whenNot || "").trim();
+    if (cleanWhenNot) binding.whenNot = cleanWhenNot;
+  }
   const cleanGroup = String(group || "").trim();
   if (cleanGroup) binding.group = cleanGroup;
   if (validUntil) binding.validUntil = validUntil;
@@ -291,7 +304,7 @@ export function initEditorBaseSnapshot(mode, opts) {
     return {
       skillId: b.skillId || "", target: b.target || null, coverage: b.coverage || "self",
       operations: Array.isArray(b.operations) ? [...b.operations] : ["*"], purpose: b.purpose || "owner",
-      match: b.match || "when", condition: b.condition || "", group: b.group || "", order: b.order ?? 100, validUntil: b.validUntil ?? null,
+      match: b.match || "when", condition: b.condition || "", whenNot: b.whenNot || "", group: b.group || "", order: b.order ?? 100, validUntil: b.validUntil ?? null,
     };
   }
   return null;
@@ -302,7 +315,12 @@ export function buildEditorPayload(mode, opts, st) {
   if (mode === "save_skill") return buildSaveSkillPayload({id: opts.skill?.id, revision: st.recordRevision || opts.skill?.revision, ...st.skillSection.read()});
   if (mode === "save_binding") return buildSaveBindingPayload({id: opts.binding?.id, revision: st.recordRevision || opts.binding?.revision, ...st.bindingCtl.read()});
   if (mode === "fork") return buildForkPayload({bindingId: opts.binding.id, ...st.skillSection.read()});
-  if (mode === "configure") return {action: "configure", enabled: Boolean(opts.enabled), proposals: Boolean(opts.proposals)};
+  if (mode === "configure") {
+    const p = {action: "configure", enabled: Boolean(opts.enabled), proposals: Boolean(opts.proposals)};
+    if (opts.allowInteractiveSkills !== undefined) p.allowInteractiveSkills = Boolean(opts.allowInteractiveSkills);
+    return p;
+  }
+  if (mode === "bulk_forget_proposals") return {action: "bulk_forget_proposals", ids: Array.isArray(opts.ids) ? opts.ids : []};
   if (mode === "restore") {
     const p = {action: "restore", id: opts.id, version: opts.version};
     const r = st.restoreState?.read();
@@ -335,9 +353,12 @@ export function consequenceText(mode, opts = {}) {
   const map = {
     configure: !opts.enabled
       ? uiText("Все ситуативные навыки и приём предложений из чата остановятся. Сохранённые карточки останутся.")
-      : !opts.proposals
+      : !opts.proposals && !opts.allowInteractiveSkills
         ? uiText("Действующие ситуативные навыки продолжат работать, но новые предложения из чата приниматься не будут.")
-        : uiText("Ситуативные навыки и приём предложений из чата будут включены независимо от словаря и расписания."),
+        : opts.allowInteractiveSkills
+          ? uiText("Ситуативные навыки включены. Узкие owner-навыки (project/direction), прошедшие гейт в чистой сессии, смогут применяться напрямую с записью в журнале операций (ops undo). Область vault, deliverable и tainted-сессии всегда требуют подтверждения в панели.")
+          : uiText("Ситуативные навыки и приём предложений из чата будут включены независимо от словаря и расписания."),
+    bulk_forget_proposals: uiText("Выбранные предложения ситуативных навыков будут забыты единой операцией (opId), которую можно отменить в журнале операций."),
     pause: opts.kind === "context_skill"
       ? uiText("Навык и все его привязки перестанут применяться, пока вы его не возобновите. Собственный статус каждой привязки сохранится, а более общее правило сможет вступить в силу.")
       : uiText("Эта привязка перестанет применяться для выбранной области. Общий навык и соседние привязки продолжат работать; более общее правило может вступить в силу."),
@@ -370,6 +391,7 @@ export const contextEditorTitles = {
   resume: () => uiText("Возобновить запись"),
   revoke: () => uiText("Отозвать запись"),
   forget: () => uiText("Забыть запись"),
+  bulk_forget_proposals: () => uiText("Забыть выбранные предложения"),
   configure: () => uiText("Изменить режим ситуативных навыков"),
   restore: () => uiText("Восстановить версию"),
   reconcile: () => uiText("Сверка внешней правки"),
@@ -397,6 +419,8 @@ export function formatSnapshotSummary(snap, targetTitles) {
   if (snap.version != null && !snap.record) parts.push(`v${snap.version}`);
   if (snap.target) parts.push(buildTargetLabel(snap.target, targetTitles));
   if (snap.match) parts.push(snap.match === "always" ? contextMatches.always : snap.condition || contextMatches.when);
+  if (snap.whenNot) parts.push(`${uiText("Не применять")}: ${snap.whenNot}`);
+  if (snap.specVersion) parts.push(String(snap.specVersion));
   if (snap.coverage) parts.push(contextCoverages[snap.coverage] || snap.coverage);
   if (Array.isArray(snap.operations) && snap.operations.length) parts.push(formatOperationsLabel(snap.operations));
   if (snap.purpose) parts.push(contextPurposes[snap.purpose] || snap.purpose);
@@ -406,6 +430,9 @@ export function formatSnapshotSummary(snap, targetTitles) {
   if (snap.brokenScope) parts.push(contextActions.scope_broken);
   if (snap.enabled !== undefined) parts.push(`${uiText("Навыки")}: ${snap.enabled ? uiText("Вкл") : uiText("Выкл")}`);
   if (snap.proposals !== undefined) parts.push(`${uiText("Предложения")}: ${snap.proposals ? uiText("Вкл") : uiText("Выкл")}`);
+  if (snap.allowInteractiveSkills !== undefined) {
+    parts.push(`${uiText("Прямое применение из чата")}: ${snap.allowInteractiveSkills ? uiText("Вкл") : uiText("Выкл")}`);
+  }
   if (snap.body) parts.push(snap.body);
   return parts.join(" · ") || JSON.stringify(snap);
 }

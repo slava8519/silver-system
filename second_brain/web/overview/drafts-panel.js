@@ -8,6 +8,7 @@ import {
   renderOpsBanner, renderOpsConflicts, renderOpsEntries, renderPagedDiff, runBusyButton
 } from "./ops-shared.js";
 import {renderGlossaryTriageSection} from "./drafts-glossary-triage.js";
+import {renderSkillMigrationSection} from "./drafts-skill-migration.js";
 
 export {draftKindLabel};
 
@@ -155,10 +156,13 @@ function renderDraftDetail(detail, summary, state, handlers) {
   }
 
   const isGlossaryTriage = (detail.kind || summary?.kind) === "glossary_triage" && detail.glossaryTriage && typeof detail.glossaryTriage === "object";
+  const isSkillMigration = (detail.kind || summary?.kind) === "skill_migration" && detail.skillMigration && typeof detail.skillMigration === "object";
   const mutable = !["committed", "discarded", "committing"].includes(detail.status);
 
   if (isGlossaryTriage) {
     panel.append(renderGlossaryTriageSection(detail, mutable, handlers));
+  } else if (isSkillMigration) {
+    panel.append(renderSkillMigrationSection(detail, mutable, handlers));
   } else {
     renderEntriesSection(panel, detail, state.entriesOffset, handlers);
     renderPagedDiff(panel, detail.diff, {text: state.diffText, onMore: handlers.onMoreDiff});
@@ -173,7 +177,7 @@ function renderDraftDetail(detail, summary, state, handlers) {
       handlers.onValidate(detail.draftId, detail.generation, validateBtn));
     validateBtn.disabled = !(detail.generation > 0);
     actions.append(validateBtn);
-    if (!isGlossaryTriage) {
+    if (!isGlossaryTriage && !isSkillMigration) {
       const commitBtn = button(uiText("Одобрить и применить"), "button button-primary", () =>
         handlers.onCommit(detail.draftId, detail.reviewRevision, commitBtn));
       commitBtn.disabled = !(detail.status === "validated" && detail.generation > 0 && detail.reviewRevision && !conflicts.length);

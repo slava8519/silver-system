@@ -41,9 +41,10 @@ export function sourceScopeLabel(item, currentTarget, targetTitles = null) {
 export function whenSummary(item) {
   if (!item) return "—";
   const base = item.match === "always" ? contextMatches.always : (item.condition || contextMatches.when);
+  const notPart = item.match === "when" && item.whenNot ? ` · ${uiText("Не применять")}: ${item.whenNot}` : "";
   const ops = formatOperationsLabel(item.operations);
   const until = item.validUntil ? ` · ${uiText("До ")}${formatContextDateTime(item.validUntil)}` : "";
-  return ops && ops !== contextMatches.always ? `${base} (${ops}${until})` : `${base}${until}`;
+  return ops && ops !== contextMatches.always ? `${base}${notPart} (${ops}${until})` : `${base}${notPart}${until}`;
 }
 
 export function activeFlagLabel(item, globalEnabled) {

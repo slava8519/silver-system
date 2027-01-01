@@ -9,6 +9,7 @@ import {
 } from "./context-labels.js";
 import {openContextEditor} from "./context-editor.js";
 import {renderContextDiff} from "./context-preview.js";
+import {formatEscalationReason, renderAuditBadge, renderGateReportCard} from "./context-gate-passport.js";
 
 export function appendDetailLifecycleActions(actions, ctx, detail, shownVer, session) {
   const isBinding = detail.kind === "context_binding";
@@ -66,7 +67,13 @@ export function appendDetailLifecycleActions(actions, ctx, detail, shownVer, ses
     } else {
       actions.append(button(uiText("Изменить"), "button button-secondary", () => {
         session.close();
-        openContextEditor(ctx, "save_skill", {skill: {id: detail.id, revision: detail.revision, title: detail.fields?.title, body: detail.body}});
+        openContextEditor(ctx, "save_skill", {
+          skill: {
+            id: detail.id, revision: detail.revision,
+            title: detail.fields?.title, body: detail.body,
+            specVersion: detail.fields?.specVersion || detail.specVersion || "",
+          },
+        });
       }));
     }
     const act = detail.status === "active" ? "pause" : "resume";
@@ -88,6 +95,7 @@ export function renderBindingFieldsBox(statusEl, f, targetTitles) {
     node("p", "", `${uiText("Действие")}: ${formatOperationsLabel(f.operations)}`),
     node("p", "", `${uiText("Назначение результата")}: ${contextPurposes[f.purpose] || f.purpose || "owner"}`),
     node("p", "", `${uiText("Когда")}: ${f.match === "always" ? contextMatches.always : (f.condition || "")}`));
+  if (f.match === "when" && f.whenNot) box.append(node("p", "", `${uiText("Когда НЕ применять (when_not)")}: ${f.whenNot}`));
   if (f.group) box.append(node("p", "", `${uiText("Группа правил")}: ${f.group}`));
   if (f.validUntil) box.append(node("p", "", `${uiText("До ")}${formatContextDateTime(f.validUntil)}`));
   statusEl.append(box);
@@ -135,11 +143,30 @@ export function openContextDetail(ctx, item) {
       node("span", "ctx-badge", effStatusLabel),
       detail.version != null ? node("span", "muted", `v${detail.version}`) : null,
       node("span", "muted", contextOrigins[detail.origin] || detail.origin));
+    const specVer = detail.specVersion || detail.fields?.specVersion || "";
+    if (specVer) {
+      const isV2 = specVer === "skill-spec/v2";
+      meta.append(el("span", {className: isV2 ? "ctx-badge ctx-badge-v2" : "ctx-badge ctx-badge-v1"}, isV2 ? "v2" : uiText("v1 legacy")));
+    }
+    const approvedVia = detail.approvedVia || detail.fields?.approvedVia || "";
+    const auditEl = renderAuditBadge(approvedVia);
+    if (auditEl) meta.append(auditEl);
+    const escReasons = detail.escalationReasons || detail.fields?.escalationReasons || [];
+    if (Array.isArray(escReasons)) {
+      for (const code of escReasons) {
+        if (code) meta.append(el("span", {className: "ctx-badge ctx-badge-escalate"}, formatEscalationReason(code)));
+      }
+    }
     if (detail.cardPath && (ctx.root || ctx.vault)) {
       const href = ctx.root ? obsidianOpenUrl({root: ctx.root, path: detail.cardPath}) : obsidianOpenUrl({vault: ctx.vault, file: detail.cardPath});
       meta.append(link(uiText("Открыть в Obsidian ↗"), href, "text-link obsidian-open-link"));
     }
     statusEl.append(meta, node("code", "pref-version", `${detail.id} · ${detail.revision}`));
+    const gateReport = detail.gateReport || detail.fields?.gateReport || null;
+    if (gateReport) {
+      const gateCard = renderGateReportCard(gateReport, {auditBadge: approvedVia});
+      if (gateCard) statusEl.append(gateCard);
+    }
 
     if (Array.isArray(detail.versions) && detail.versions.length > 0) {
       const verSel = el("select", {name: "detailVersion"});

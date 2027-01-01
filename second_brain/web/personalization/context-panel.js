@@ -8,10 +8,10 @@ import {
 } from "./context-labels.js";
 import {buildDirectionProjectSelects, buildToggleSwitch, openContextEditor} from "./context-editor.js";
 import {openContextSimulation} from "./context-simulate.js";
-import {openContextDetail} from "./context-detail.js";
+import {openContextDetail, renderAuditBadge, renderContextProposalCard} from "./context-proposal-card.js";
 import {openStarterPacks} from "./starter-packs.js";
 
-export {describeContextError, mergeTargetTitles, openContextDetail};
+export {describeContextError, mergeTargetTitles, openContextDetail, renderContextProposalCard};
 
 export function buildTargetTitlesMap(directions = [], projects = []) {
   const map = new Map();
@@ -36,14 +36,21 @@ function buildModeSwitches(ctx, state) {
       uiText("Автономный режим, не зависит от общих настроек ответов. Пауза останавливает и приём предложений.")],
     ["proposals", uiText("Предложения из чата"),
       uiText("Просьбы запомнить методику попадут во Входящие для вашего подтверждения.")],
+    ["allowInteractiveSkills", uiText("Разрешить прямое применение навыков из чата (opt-in)"),
+      uiText("Узкие owner-навыки (project/direction), прошедшие гейт в чистой сессии, применятся с записью в журнале операций (ops undo). Область vault, deliverable, tainted-сессии и конфликты всегда требуют подтверждения в панели.")],
   ];
   for (const [key, title, desc] of rows) {
     const next = !state[key];
-    const nextSettings = {enabled: state.enabled, proposals: state.proposals, [key]: next};
+    const nextSettings = {
+      enabled: Boolean(state.enabled),
+      proposals: Boolean(state.proposals),
+      allowInteractiveSkills: Boolean(state.allowInteractiveSkills),
+      [key]: next,
+    };
     const help = node("p", "", desc);
     help.id = "ctx-mode-" + key;
     const toggle = buildToggleSwitch({
-      title, checked: state[key], disabled: key !== "enabled" && !state.enabled,
+      title, checked: Boolean(state[key]), disabled: key !== "enabled" && !state.enabled,
       dataset: {ctxMode: key}, describedBy: help.id,
       onClick: () => openContextEditor(ctx, "configure", nextSettings),
     });
@@ -53,38 +60,8 @@ function buildModeSwitches(ctx, state) {
   return panel;
 }
 
-export function renderContextProposalCard(ctx, item) {
-  const card = el("article", {className: "ctx-card", dataset: {status: item.status, kind: "context_proposal", id: item.id}});
-  const statusLabel = contextStatuses[item.status] || item.status;
-  const actionLabel = contextActions[item.action] || item.action || uiText("Предложение");
-  card.append(el("div", {className: "ctx-badges"},
-    node("span", "ctx-badge", statusLabel),
-    node("span", "ctx-badge", uiText("ситуативный навык")),
-    node("span", "muted", actionLabel),
-    node("span", "muted", contextOrigins[item.origin] || item.origin)));
-  card.append(node("h3", "ctx-card-title", item.title || actionLabel));
-  const metaParts = [item.target ? buildTargetLabel(item.target, ctx.targetTitles) : "", formatContextDateTime(item.createdAt)].filter(Boolean);
-  if (metaParts.length) card.append(node("p", "muted ctx-meta", metaParts.join(" · ")));
-  if (item.snippet) card.append(node("p", "ctx-condition", item.snippet.slice(0, 200)));
-  if (item.status === "needs_review") {
-    card.append(node("p", "pref-caution", uiText("Файл предложения изменён или повреждён. Простое принятие заблокировано; можно открыть полностью или отклонить.")));
-  }
-  const tools = el("div", {className: "work-tools"});
-  if (item.status === "proposed") {
-    tools.append(
-      button(uiText("Принять"), "button button-primary", () => openContextEditor(ctx, "accept", {id: item.id, target: item.target})),
-      button(uiText("Уточнить и принять"), "button button-secondary", () => openContextEditor(ctx, "accept_edit", {id: item.id, target: item.target})),
-    );
-  }
-  if (item.status === "proposed" || item.status === "needs_review") {
-    tools.append(button(uiText("Отклонить"), "button button-secondary", () => openContextEditor(ctx, "reject", {id: item.id, target: item.target})));
-  }
-  tools.append(button(uiText("Открыть полностью"), "text-link", () => openContextDetail(ctx, item)));
-  card.append(tools);
-  return card;
-}
-
-function renderContextCard(ctx, state, item, onFilterSkill) {
+function renderContextCard(ctx, state, item, onFilterSkill, deadSkillIds = new Set()) {
+  if (item.kind === "context_proposal") return renderContextProposalCard(ctx, item);
   const isSkill = item.kind === "context_skill";
   const card = el("article", {className: "ctx-card", dataset: {status: item.status, kind: item.kind, id: item.id}});
   let statusLabel = !state.enabled && item.status === "active"
@@ -101,10 +78,29 @@ function renderContextCard(ctx, state, item, onFilterSkill) {
     node("span", "muted", isSkill ? uiText("Навык") : uiText("Привязка")),
     node("span", "muted", `v${item.version}`),
     node("span", "muted", contextOrigins[item.origin] || item.origin));
+  if (isSkill && item.specVersion) {
+    const isV2 = item.specVersion === "skill-spec/v2";
+    badges.append(el("span", {
+      className: isV2 ? "ctx-badge ctx-badge-v2" : "ctx-badge ctx-badge-v1",
+      dataset: {specVersion: item.specVersion},
+    }, isV2 ? "v2" : uiText("v1 legacy")));
+  }
+  if (isSkill && item.approvedVia) {
+    const auditEl = renderAuditBadge(item.approvedVia);
+    if (auditEl) badges.append(auditEl);
+  }
+  if (isSkill && (item.isDead || deadSkillIds.has(item.id))) {
+    badges.append(el("span", {className: "ctx-badge gl-badge-warn", dataset: {ctxDeadBadge: "1"}}, uiText("0 срабатываний за 60 дн.")));
+  }
   card.append(badges, node("h4", "ctx-card-title", titleText));
 
   if (isSkill) {
-    card.append(node("p", "muted ctx-meta", `${uiText("Привязок: ")}${item.bindingCount ?? 0}`));
+    const skillMeta = [
+      `${uiText("Привязок: ")}${item.bindingCount ?? 0}`,
+      item.bodyTokens != null ? `${item.bodyTokens} tok` : "",
+      item.lastTriggeredAt ? `${uiText("Последнее срабатывание")}: ${formatContextDateTime(item.lastTriggeredAt)}` : "",
+    ].filter(Boolean);
+    card.append(node("p", "muted ctx-meta", skillMeta.join(" · ")));
   } else {
     const metaParts = [
       buildTargetLabel(item.target, ctx.targetTitles), contextCoverages[item.coverage] || item.coverage,
@@ -114,6 +110,9 @@ function renderContextCard(ctx, state, item, onFilterSkill) {
     if (item.validUntil) metaParts.push(uiText("До ") + formatContextDateTime(item.validUntil));
     card.append(node("p", "muted ctx-meta", metaParts.filter(Boolean).join(" · ")),
       item.match === "when" ? node("p", "ctx-condition", item.condition || "") : node("p", "muted", contextMatches.always));
+    if (item.match === "when" && item.whenNot) {
+      card.append(node("p", "muted ctx-meta", `${uiText("Не применять")}: ${item.whenNot}`));
+    }
   }
 
   const tools = el("div", {className: "work-tools"});
@@ -258,9 +257,40 @@ function initFilterFromParams(params) {
     targetId: get("targetId"),
     sourceKey: get("sourceKey"),
     templateVersion: Number.isInteger(tplVerRaw) && tplVerRaw >= 1 ? tplVerRaw : 1,
+    deadOnly: get("dead") === "1" || get("dead") === "true",
     offset: Number.isInteger(offsetRaw) && offsetRaw >= 0 ? offsetRaw : 0,
     limit: 20,
   };
+}
+
+function renderDeadSkillsBanner(ctx, deadSkills, filter, onToggleDead) {
+  if (!deadSkills.length) return null;
+  const bar = el("div", {className: "ctx-dead-banner", dataset: {ctxDeadBanner: "1"}},
+    node("span", "", `${uiText("Неиспользуемые навыки (0 срабатываний за 60 дней)")}: ${deadSkills.length}`));
+  const tools = el("div", {className: "work-tools"});
+  const filterBtn = button(
+    filter.deadOnly ? uiText("Показать все навыки") : uiText("Показать неиспользуемые"),
+    "button button-secondary",
+    onToggleDead,
+  );
+  filterBtn.dataset.ctxDeadFilter = "1";
+  tools.append(filterBtn);
+  bar.append(tools);
+  if (filter.deadOnly) {
+    const quickList = el("ul", {className: "ctx-dead-list"});
+    for (const ds of deadSkills) {
+      if (!ds?.id) continue;
+      const days = ds.daysSinceLastUse != null ? ` · ${ds.daysSinceLastUse} ${uiText("дн.")}` : "";
+      const li = el("li", {className: "ctx-dead-row", dataset: {ctxDeadId: ds.id}},
+        node("span", "", `${ds.title || ds.id}${days}`),
+        el("div", {className: "work-tools"},
+          button(uiText("Приостановить"), "pager-action", () => openContextEditor(ctx, "pause", {id: ds.id, kind: "context_skill"})),
+          button(uiText("Отозвать"), "pager-action", () => openContextEditor(ctx, "revoke", {id: ds.id, kind: "context_skill"}))));
+      quickList.append(li);
+    }
+    if (quickList.childElementCount) bar.append(quickList);
+  }
+  return bar;
 }
 
 export async function mountContextPanel(host, {
@@ -313,6 +343,20 @@ export async function mountContextPanel(host, {
         uiText("Есть записи ситуативных навыков, требующие сверки. "),
         link(uiText("Проверить хранилище"), "#check", "text-link")));
     }
+    const deadSkills = Array.isArray(data.deadSkills) ? data.deadSkills : [];
+    const deadSkillIds = new Set(deadSkills.map(d => d?.id).filter(Boolean));
+    const deadBanner = renderDeadSkillsBanner(ctx, deadSkills, filter, () => {
+      filter.deadOnly = !filter.deadOnly;
+      if (filter.deadOnly) filter.kind = "context_skill";
+      filter.offset = 0;
+      refresh();
+    });
+    if (deadBanner) section.append(deadBanner);
+    if (Number(data.legacySpecCount) > 0) {
+      section.append(el("p", {className: "gl-legacy-banner", dataset: {ctxLegacyCount: String(data.legacySpecCount)}},
+        `${uiText("Навыков в прежнем формате v1")}: ${data.legacySpecCount}. `,
+        uiText("При редактировании или пакетной миграции их можно перевести в формат skill-spec/v2.")));
+    }
 
     const searchInput = el("input", {type: "search", name: "ctxQuery", value: filter.query, placeholder: uiText("Поиск по названию или условию…")});
     const statusSel = el("select", {name: "ctxStatus"});
@@ -346,15 +390,22 @@ export async function mountContextPanel(host, {
       }));
     }
 
+    if (filter.deadOnly) {
+      filtersBar.append(button(`${uiText("Неиспользуемые (60+ дн.)")} ×`, "pager-action", () => {
+        filter.deadOnly = false; filter.offset = 0; refresh();
+      }));
+    }
+
     const listWrap = el("div", {className: "ctx-list"});
-    const visible = filterContextItems(data.items || [], filter.kind, targetFilter ? "" : filter.targetKind);
+    let visible = filterContextItems(data.items || [], filter.kind, targetFilter ? "" : filter.targetKind);
+    if (filter.deadOnly) visible = visible.filter(item => item.isDead || deadSkillIds.has(item.id));
     if (!visible.length) {
       listWrap.append(node("p", "empty-state", uiText("Подходящих записей ситуативных навыков пока нет.")));
     } else {
       for (const item of visible) {
         listWrap.append(renderContextCard(ctx, data, item, skill => {
           filter.skillId = skill.id; filter.skillTitle = skill.title || ""; filter.kind = ""; filter.offset = 0; refresh();
-        }));
+        }, deadSkillIds));
       }
     }
 

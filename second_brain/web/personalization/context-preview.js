@@ -97,10 +97,33 @@ export function renderComparisonBlock(wrap, comparison, targetTitles = null) {
   if (box.childElementCount > 0) wrap.append(box);
 }
 
+function renderBulkForgetPreview(wrap, previewRes, opts, targetTitles) {
+  const list = Array.isArray(previewRes.items) && previewRes.items.length
+    ? previewRes.items
+    : (Array.isArray(opts.items) && opts.items.length ? opts.items : (Array.isArray(previewRes.affected) ? previewRes.affected : []));
+  const count = Number.isInteger(previewRes.forgottenCount)
+    ? previewRes.forgottenCount
+    : (Number.isInteger(previewRes.count) ? previewRes.count : list.length);
+  const box = el("div", {className: "pref-example"});
+  box.append(node("strong", "", `${uiText("Затронуто предложений")}: ${count}`));
+  if (list.length) {
+    const ul = el("ul", {className: "gl-bulk-preview-list"});
+    for (const entry of list.slice(0, 50)) {
+      const label = typeof entry === "string"
+        ? entry
+        : [entry.title || entry.id, entry.target ? buildTargetLabel(entry.target, targetTitles) : ""].filter(Boolean).join(" · ");
+      ul.append(node("li", "", label));
+    }
+    box.append(ul);
+  }
+  wrap.append(box);
+}
+
 export function renderContextPreview(box, mode, previewRes, targetTitles = null, opts = {}) {
   if (targetTitles && previewRes?.targetTitles) mergeTargetTitles(targetTitles, previewRes.targetTitles);
   box.replaceChildren();
   const wrap = el("div", {className: "pref-grid"});
+  if (mode === "bulk_forget_proposals") renderBulkForgetPreview(wrap, previewRes, opts, targetTitles);
   if (previewRes.firstApproval) {
     wrap.append(el("p", {className: "pref-caution"},
       uiText("Первое одобрение: ИИ-клиент получит текст навыка, область, ID и версию при подходящем запросе. Эти данные могут остаться в истории чата.")));
