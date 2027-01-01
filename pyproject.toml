@@ -130,6 +130,7 @@ second_brain = ["web-messages.en.json", "web/**"]
 "share/second-brain/skills/brain-personalize/references" = [
     ".agents/skills/brain-personalize/references/context-skills.md",
     ".agents/skills/brain-personalize/references/glossary-triage.md",
+    ".agents/skills/brain-personalize/references/skill-gate.md",
 ]
 "share/second-brain/skills/brain-plan" = [".agents/skills/brain-plan/SKILL.md"]
 "share/second-brain/skills/brain-plan/references" = [
