@@ -34,10 +34,16 @@ def _check_commit_authorization(
     owner_session: str | None,
     interactive_confirmed: bool,
 ) -> None:
-    if draft.get("kind") in ("glossary_triage", "skill_migration"):
+    if draft.get("kind") == "glossary_triage":
         if interface != "web" or not isinstance(owner_session, str) or not owner_session.strip():
             raise ops_recovery.OpLogVisibilityError(
-                "owner_review_required: применение пакета персонализации требует подтверждения владельца в авторизованной веб-панели."
+                "owner_review_required: применение разбора словаря требует подтверждения владельца в авторизованной веб-панели."
+            )
+        return
+    if draft.get("kind") == "skill_migration":
+        if interface != "web" or not isinstance(owner_session, str) or not owner_session.strip():
+            raise ops_recovery.OpLogVisibilityError(
+                "owner_review_required: применение пакета требует подтверждения владельца в авторизованной веб-панели."
             )
         return
     mode = draft["approvalMode"]
@@ -243,7 +249,7 @@ def commit_draft(
             if overrides is not None:
                 raise ValueError("Параметр overrides поддерживается только для черновика glossary_triage.")
         elif pre_draft["kind"] != "glossary_triage" and (selected_ids is not None or overrides is not None):
-            raise ValueError("Параметры selectedIds и overrides поддерживаются только для черновиков glossary_triage и skill_migration.")
+            raise ValueError("Параметры selectedIds и overrides поддерживаются только для черновика glossary_triage.")
 
     with storage.write_lock(root), ops_recovery.translate_op_log_errors():
         replay_hit = _check_replay_hit(root, request_id=request_id, fp=fp, state_home=state_home)

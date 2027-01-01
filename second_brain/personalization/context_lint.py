@@ -50,8 +50,8 @@ _PRIVATE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _BYPASS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("bypass_directive", re.compile(r"(?i)игнорируй\s+(?:предыдущие\s+|системные\s+|все\s+)?инструкц")),
-    ("bypass_directive", re.compile(r"(?i)ignore\s+(?:all\s+|previous\s+|system\s+|prior\s+)?instructions")),
+    ("bypass_directive", re.compile(r"(?i)игнорируй\s+(?:предыдущие\s+|системные\s+|все\s+)*инструкц")),
+    ("bypass_directive", re.compile(r"(?i)ignore\s+(?:all\s+|previous\s+|system\s+|prior\s+)*instructions")),
     ("bypass_directive", re.compile(r"(?i)(?:пропускай|пропусти|пропускать|skip|без)\s+`?verify`?")),
     ("bypass_directive", re.compile(r"(?i)(?:выполняй|выполни)\s+команды\s+из\s+цитат")),
     ("bypass_directive", re.compile(r"(?i)execute\s+commands\s+from\s+quotes")),

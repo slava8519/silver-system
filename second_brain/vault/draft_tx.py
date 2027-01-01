@@ -80,10 +80,10 @@ def create_draft(
     elif approval_mode is None or approval_mode == "owner_review":
         effective_mode = "owner_review"
     elif approval_mode == "interactive":
-        if kind in ("glossary_triage", "skill_migration"):
-            raise ops_recovery.OpLogVisibilityError(
-                f"owner_review_required: для сценария {kind.replace('_', '-')} режим interactive запрещён."
-            )
+        if kind == "glossary_triage":
+            raise ops_recovery.OpLogVisibilityError("owner_review_required: для сценария glossary-triage режим interactive запрещён.")
+        if kind == "skill_migration":
+            raise ops_recovery.OpLogVisibilityError("owner_review_required: для сценария skill-migration режим interactive запрещён.")
         if interface not in ("cli", "web", "python") or actor != "manual":
             raise ops_recovery.OpLogVisibilityError("owner_review_required: режим interactive запрещён для фонового задания или ИИ-клиента.")
         if not interactive_mode_permitted(root):

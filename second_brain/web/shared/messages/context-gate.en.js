@@ -82,7 +82,6 @@ export const contextGateMessages = {
   "Токены": "Tokens",
   "Токены и паспорт гейта": "Tokens and gate passport",
   "Узкие owner-навыки (project/direction), прошедшие гейт в чистой сессии, применятся с записью в журнале операций (ops undo). Область vault, deliverable, tainted-сессии и конфликты всегда требуют подтверждения в панели.": "Narrow owner skills (project/direction) passing the gate in a clean session apply directly with an undoable operation log entry (ops undo). Vault scope, deliverables, tainted sessions, and conflicts always require dashboard approval.",
-  "Утвердить": "Approve",
   "Формат skill-spec/v2 (рекомендуется)": "Format skill-spec/v2 (recommended)",
   "Формат спецификации": "Spec format",
   "Черновик миграции навыков": "Skill migration draft",

@@ -267,7 +267,13 @@ def save_skill(
         raise ValueError("invalid_transition")
     cur_ver = int(existing["version"])
     prev_card = approved_snapshot_card(book, existing) or book.cards.get(sid)
-    eff_spec = clean_spec if clean_spec is not None else (prev_card.get("specVersion") if isinstance(prev_card, Mapping) else None)
+    prev_spec = prev_card.get("specVersion") if isinstance(prev_card, Mapping) else None
+    if clean_spec == "skill-spec/v1" and prev_spec is None:
+        eff_spec: str | None = None
+    elif clean_spec is not None:
+        eff_spec = clean_spec
+    else:
+        eff_spec = prev_spec if isinstance(prev_spec, str) else None
     cur_card: dict[str, Any] = {
         "type": "context_skill",
         "schema_version": CONTEXT_SCHEMA_VERSION,
