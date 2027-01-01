@@ -76,6 +76,8 @@ ORIGIN_VALUES: tuple[str, ...] = ("owner_entry", "agent_proposal", "owner_fork")
 CHANNEL_VALUES: tuple[str, ...] = ("owner_web", "cli")
 PROPOSAL_CHANNELS: tuple[str, ...] = ("cli", "mcp")
 RECORD_KINDS: tuple[str, ...] = ("context_skill", "context_binding", "context_proposal")
+SPEC_VERSIONS: tuple[str, ...] = ("skill-spec/v1", "skill-spec/v2")
+APPROVED_VIA_VALUES: tuple[str, ...] = ("owner_web", "chat_gate_verified")
 CONTEXT_WEB_SECTION_HASH = "#personalization?section=context"
 
 CONTEXT_ISSUE_CODES: tuple[str, ...] = (
@@ -91,6 +93,12 @@ CONTEXT_ISSUE_CODES: tuple[str, ...] = (
 MAX_TITLE_LEN = 96
 MAX_BODY_BYTES = 8192
 MAX_CONDITION_LEN = 240
+MAX_WHEN_NOT_LEN = 240
+V2_MAX_CONDITION_LEN = 180
+V2_MAX_WHEN_NOT_LEN = 180
+V2_MAX_BODY_TOKENS = 500
+V2_WARN_BODY_TOKENS = 350
+V2_MAX_ATOMIC_RULES = 7
 MAX_GROUP_LEN = 64
 MAX_ORDER = 999
 MAX_TARGET_ID_LEN = 128
@@ -139,20 +147,25 @@ def registry_revision(
     enabled: bool,
     proposals: bool,
     records: Mapping[str, tuple[str, str]] | Sequence[tuple[str, str, str]],
+    *,
+    allow_interactive: bool = False,
 ) -> str:
     """Compute domain-separated context-registry-v1 revision hash."""
     if isinstance(records, Mapping):
         rows = sorted([rec_id, rev, status] for rec_id, (rev, status) in records.items())
     else:
         rows = sorted([rec_id, rev, status] for rec_id, rev, status in records)
-    return context_digest([
+    payload: list[Any] = [
         "context-registry-v1",
         str(root),
         generation,
         enabled,
         proposals,
         rows,
-    ])
+    ]
+    if allow_interactive:
+        payload.append(True)
+    return context_digest(payload)
 
 
 def proposal_evidence_fingerprint(
@@ -254,6 +267,71 @@ def validate_condition(value: Any) -> str:
     return _check_single_line(value, max_len=MAX_CONDITION_LEN, require_trimmed=False)
 
 
+def validate_when_not(value: Any, *, max_len: int = MAX_WHEN_NOT_LEN) -> str:
+    """Validate non-empty single-line negative trigger boundary (whenNot) without control chars."""
+    return _check_single_line(value, max_len=max_len, require_trimmed=False)
+
+
+def validate_spec_version(value: Any) -> str:
+    """Validate skill specVersion ('skill-spec/v1' | 'skill-spec/v2')."""
+    if not isinstance(value, str) or value not in SPEC_VERSIONS:
+        raise ValueError("invalid_fields")
+    return value
+
+
+def _validate_eval_str(value: Any, *, max_len: int = 500) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > max_len:
+        raise ValueError("invalid_fields")
+    if _BODY_FORBIDDEN_CHARS_RE.search(value) is not None or "\r" in value:
+        raise ValueError("invalid_fields")
+    return value.strip()
+
+
+def validate_eval_spec(value: Any, *, require_ab: bool = True) -> dict[str, Any]:
+    """Validate external Level 3 evalSpec ({triggerTests, abScenarios}) for metadata storage."""
+    if not isinstance(value, Mapping):
+        raise ValueError("invalid_fields")
+    keys = set(value.keys())
+    allowed = {"triggerTests", "abScenarios"}
+    if keys - allowed or "triggerTests" not in keys:
+        raise ValueError("invalid_fields")
+    raw_tt = value["triggerTests"]
+    if not isinstance(raw_tt, Mapping) or set(raw_tt.keys()) != {"should", "shouldNot"}:
+        raise ValueError("invalid_fields")
+    should_raw, should_not_raw = raw_tt["should"], raw_tt["shouldNot"]
+    if not isinstance(should_raw, list) or not isinstance(should_not_raw, list):
+        raise ValueError("invalid_fields")
+    if not (2 <= len(should_raw) <= 20) or not (2 <= len(should_not_raw) <= 20):
+        raise ValueError("invalid_fields")
+    should = [_validate_eval_str(item, max_len=400) for item in should_raw]
+    should_not = [_validate_eval_str(item, max_len=400) for item in should_not_raw]
+    raw_ab = value.get("abScenarios")
+    if raw_ab is None:
+        if require_ab:
+            raise ValueError("invalid_fields")
+        ab_scenarios: list[dict[str, Any]] = []
+    else:
+        if not isinstance(raw_ab, list) or len(raw_ab) > 10 or (require_ab and not raw_ab):
+            raise ValueError("invalid_fields")
+        ab_scenarios = []
+        for scen in raw_ab:
+            if not isinstance(scen, Mapping) or set(scen.keys()) != {"given", "when", "then", "assertions"}:
+                raise ValueError("invalid_fields")
+            raw_asserts = scen["assertions"]
+            if not isinstance(raw_asserts, list) or not (1 <= len(raw_asserts) <= 20):
+                raise ValueError("invalid_fields")
+            ab_scenarios.append({
+                "given": _validate_eval_str(scen["given"]),
+                "when": _validate_eval_str(scen["when"]),
+                "then": _validate_eval_str(scen["then"]),
+                "assertions": [_validate_eval_str(a, max_len=400) for a in raw_asserts],
+            })
+    return {
+        "triggerTests": {"should": should, "shouldNot": should_not},
+        "abScenarios": ab_scenarios,
+    }
+
+
 def normalize_group_key(value: str) -> str:
     """Return NFKC + whitespace-collapsed + casefolded group comparison key."""
     return unicodedata.normalize("NFKC", " ".join(value.split())).casefold()
@@ -349,7 +427,7 @@ def validate_skill_fields(
     """Validate skill payload fields."""
     if not isinstance(data, Mapping):
         raise ValueError("invalid_fields")
-    allowed = {"title", "body"}
+    allowed = {"title", "body", "specVersion"}
     if allow_id:
         allowed.add("id")
     if allow_revision:
@@ -367,6 +445,8 @@ def validate_skill_fields(
         "title": validate_title(data["title"]),
         "body": validate_body(data["body"]),
     }
+    if "specVersion" in data and data["specVersion"] is not None:
+        out["specVersion"] = validate_spec_version(data["specVersion"])
     if "id" in data:
         out["id"] = validate_uuidv4(data["id"])
     if "revision" in data:
@@ -391,7 +471,7 @@ def validate_binding_fields(
     required = {"target", "operations", "match"}
     if require_skill_id:
         required.add("skillId")
-    optional = {"coverage", "purpose", "order", "condition", "group", "validUntil"}
+    optional = {"coverage", "purpose", "order", "condition", "whenNot", "when_not", "group", "validUntil"}
     if allow_id:
         optional.add("id")
     if allow_revision:
@@ -399,6 +479,9 @@ def validate_binding_fields(
     keys = set(data.keys())
     if required - keys or keys - (required | optional):
         raise ValueError("invalid_fields")
+    if "whenNot" in keys and "when_not" in keys:
+        if data["whenNot"] is not None and data["when_not"] is not None and data["whenNot"] != data["when_not"]:
+            raise ValueError("invalid_fields")
     if "revision" in keys and "id" not in keys:
         raise ValueError("invalid_fields")
     if require_revision_with_id and "id" in keys and "revision" not in keys:
@@ -425,13 +508,16 @@ def validate_binding_fields(
     out["operations"] = ops
     out["purpose"] = purpose
     out["match"] = match_mode
+    raw_when_not = data.get("whenNot") if data.get("whenNot") is not None else data.get("when_not")
     if match_mode == "always":
-        if "condition" in data:
+        if "condition" in data or raw_when_not is not None:
             raise ValueError("invalid_fields")
     else:
         if "condition" not in data:
             raise ValueError("invalid_fields")
         out["condition"] = validate_condition(data["condition"])
+        if raw_when_not is not None:
+            out["whenNot"] = validate_when_not(raw_when_not)
     if "group" in data:
         out["group"] = validate_group(data["group"])
     out["order"] = order
@@ -456,7 +542,7 @@ def validate_proposal_change(
         raise ValueError("invalid_fields")
     keys = set(change.keys())
     if action == "save_skill":
-        if keys != {"action", "skill"}:
+        if not {"action", "skill"} <= keys or keys - {"action", "skill", "evalSpec"}:
             raise ValueError("invalid_fields")
         skill = validate_skill_fields(
             change["skill"],
@@ -464,9 +550,12 @@ def validate_proposal_change(
             allow_revision=allow_existing_id,
             require_revision_with_id=require_record_revision,
         )
-        return {"action": "save_skill", "skill": skill}
+        out: dict[str, Any] = {"action": "save_skill", "skill": skill}
+        if "evalSpec" in change and change["evalSpec"] is not None:
+            out["evalSpec"] = validate_eval_spec(change["evalSpec"], require_ab=True)
+        return out
     if action == "save_binding":
-        if keys != {"action", "binding"}:
+        if not {"action", "binding"} <= keys or keys - {"action", "binding", "evalSpec"}:
             raise ValueError("invalid_fields")
         binding = validate_binding_fields(
             change["binding"],
@@ -477,8 +566,11 @@ def validate_proposal_change(
             now=now,
             require_future=require_future,
         )
-        return {"action": "save_binding", "binding": binding}
-    if keys != {"action", "skill", "binding"}:
+        out = {"action": "save_binding", "binding": binding}
+        if "evalSpec" in change and change["evalSpec"] is not None:
+            out["evalSpec"] = validate_eval_spec(change["evalSpec"], require_ab=False)
+        return out
+    if not {"action", "skill", "binding"} <= keys or keys - {"action", "skill", "binding", "evalSpec"}:
         raise ValueError("invalid_fields")
     skill = validate_skill_fields(change["skill"], allow_id=False, allow_revision=False)
     binding = validate_binding_fields(
@@ -489,4 +581,7 @@ def validate_proposal_change(
         now=now,
         require_future=require_future,
     )
-    return {"action": "save_pair", "skill": skill, "binding": binding}
+    out = {"action": "save_pair", "skill": skill, "binding": binding}
+    if "evalSpec" in change and change["evalSpec"] is not None:
+        out["evalSpec"] = validate_eval_spec(change["evalSpec"], require_ab=True)
+    return out

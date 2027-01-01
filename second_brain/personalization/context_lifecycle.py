@@ -87,6 +87,7 @@ def accept_proposal(
     expected_revision: str | None = None,
     scope_resolver: ScopeResolver | None = None,
     channel: str = "owner_web",
+    skip_evidence_check: bool = False,
 ) -> dict[str, Any]:
     """Accept an intact 'proposed' context_proposal, creating/updating the target skill/binding."""
     ensure_writable(book)
@@ -106,19 +107,20 @@ def accept_proposal(
         raise ValueError("needs_review")
 
     p_change = p_card["change"]
-    stored_fp = p_item.get("evidenceFingerprint")
-    current_fp = compute_proposal_evidence_fingerprint(book, p_change, scope_resolver=scope_resolver)
-    if not isinstance(stored_fp, str) or current_fp != stored_fp:
-        raise ValueError("stale_revision")
+    if not skip_evidence_check:
+        stored_fp = p_item.get("evidenceFingerprint")
+        current_fp = compute_proposal_evidence_fingerprint(book, p_change, scope_resolver=scope_resolver)
+        if not isinstance(stored_fp, str) or current_fp != stored_fp:
+            raise ValueError("stale_revision")
 
-    base_rev = p_item.get("baseRevision")
-    p_action = p_change["action"]
-    if p_action == "save_skill" and "id" in p_change["skill"] and base_rev is not None:
-        if book.revisions.get(p_change["skill"]["id"]) != base_rev:
-            raise ValueError("stale_revision")
-    elif p_action == "save_binding" and "id" in p_change["binding"] and base_rev is not None:
-        if book.revisions.get(p_change["binding"]["id"]) != base_rev:
-            raise ValueError("stale_revision")
+        base_rev = p_item.get("baseRevision")
+        p_action = p_change["action"]
+        if p_action == "save_skill" and "id" in p_change["skill"] and base_rev is not None:
+            if book.revisions.get(p_change["skill"]["id"]) != base_rev:
+                raise ValueError("stale_revision")
+        elif p_action == "save_binding" and "id" in p_change["binding"] and base_rev is not None:
+            if book.revisions.get(p_change["binding"]["id"]) != base_rev:
+                raise ValueError("stale_revision")
 
     raw_change = edited_change if edited_change is not None else p_change
     change = validate_proposal_change(
@@ -133,10 +135,16 @@ def accept_proposal(
             raise ValueError("stale_revision")
 
     origin = "owner_entry" if edited_change is not None else p_item["origin"]
+    eff_eval = change.get("evalSpec") if change.get("evalSpec") is not None else p_item.get("evalSpec")
+    eff_gate = p_item.get("gateReport") if isinstance(p_item.get("gateReport"), Mapping) else None
     affected: list[dict[str, Any]] = []
     if action == "save_skill":
         sk = change["skill"]
-        res_skill = save_skill(book, title=sk["title"], body=sk["body"], skill_id=sk.get("id"), new_id=new_skill_id, origin=origin, channel=channel)
+        res_skill = save_skill(
+            book, title=sk["title"], body=sk["body"], spec_version=sk.get("specVersion"),
+            eval_spec=eff_eval, gate_report=eff_gate,
+            skill_id=sk.get("id"), new_id=new_skill_id, origin=origin, channel=channel,
+        )
         affected.append({"kind": "context_skill", "id": res_skill["id"], "version": res_skill["version"]})
     elif action == "save_binding":
         if scope_fingerprint is None:
@@ -152,7 +160,8 @@ def accept_proposal(
             raise ValueError("invalid_scope")
         res_skill, res_bind = save_pair(
             book, skill_data=change["skill"], binding_data=change["binding"],
-            scope_fingerprint=scope_fingerprint, new_skill_id=new_skill_id, new_binding_id=new_binding_id, origin=origin, channel=channel,
+            scope_fingerprint=scope_fingerprint, eval_spec=eff_eval, gate_report=eff_gate,
+            new_skill_id=new_skill_id, new_binding_id=new_binding_id, origin=origin, channel=channel,
         )
         affected.append({"kind": "context_skill", "id": res_skill["id"], "version": res_skill["version"]})
         affected.append({"kind": "context_binding", "id": res_bind["id"], "version": res_bind["version"]})
@@ -394,6 +403,31 @@ def forget_record(
             book.control["gone"][req_id] = book.now
     _prune_gone(book)
     return {"forgotten": delete_ids, "anonymizedBindings": anonymized_bindings}
+
+
+def bulk_forget_proposals(book: ContextBook, proposal_ids: Any) -> dict[str, Any]:
+    """Atomically forget 1..50 context_proposal records in memory on ContextBook."""
+    ensure_writable(book)
+    if not isinstance(proposal_ids, list) or not (1 <= len(proposal_ids) <= 50):
+        raise ValueError("invalid_fields")
+    seen: set[str] = set()
+    clean_ids: list[str] = []
+    for raw_id in proposal_ids:
+        pid = validate_uuidv4(raw_id)
+        if pid in seen:
+            raise ValueError("invalid_fields")
+        seen.add(pid)
+        item = book.items.get(pid)
+        if item is None:
+            raise ValueError("missing")
+        if item.get("kind") != "context_proposal":
+            raise ValueError("invalid_transition")
+        clean_ids.append(pid)
+    forgotten: list[str] = []
+    for pid in clean_ids:
+        res = forget_record(book, pid)
+        forgotten.extend(res["forgotten"])
+    return {"forgotten": forgotten, "forgottenCount": len(forgotten)}
 
 
 def prepare_scope_break_changes(

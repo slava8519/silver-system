@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .context_model import (
+    APPROVED_VIA_VALUES,
     CHANNEL_VALUES,
     CONTEXT_SCHEMA_VERSION,
     LIFECYCLE_STATUSES,
@@ -38,8 +39,10 @@ def default_context_control() -> dict[str, Any]:
 
 def validate_control_dict(ctrl: dict[str, Any]) -> None:
     """Validate context/control.json structure and cryptographic seal."""
-    expected = {"schema_version", "enabled", "proposals", "generation", "members", "receipts", "gone", "seal"}
-    if set(ctrl.keys()) != expected:
+    required = {"schema_version", "enabled", "proposals", "generation", "members", "receipts", "gone", "seal"}
+    optional = {"allowInteractiveSkills"}
+    keys = set(ctrl.keys())
+    if required - keys or keys - (required | optional):
         raise ValueError("damaged")
     sv = ctrl["schema_version"]
     if type(sv) is not int:
@@ -47,6 +50,8 @@ def validate_control_dict(ctrl: dict[str, Any]) -> None:
     if sv != CONTEXT_SCHEMA_VERSION:
         raise ValueError("incompatible")
     if type(ctrl["enabled"]) is not bool or type(ctrl["proposals"]) is not bool:
+        raise ValueError("damaged")
+    if "allowInteractiveSkills" in ctrl and type(ctrl["allowInteractiveSkills"]) is not bool:
         raise ValueError("damaged")
     validate_uuidv4(ctrl["generation"])
     for key in ("members", "receipts", "gone"):
@@ -116,7 +121,7 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
     keys = set(item.keys())
     if kind == "context_proposal":
         req = {"schema_version", "kind", "id", "status", "createdAt", "origin", "digest", "events", "evidenceFingerprint"}
-        opt = {"requestId", "baseRevision", "reviewedDigest", "affectedIds", "referencedIds"}
+        opt = {"requestId", "baseRevision", "reviewedDigest", "affectedIds", "referencedIds", "evalSpec", "gateReport", "escalationReasons"}
         if req - keys or keys - (req | opt) or item["status"] not in PROPOSAL_STATUSES:
             raise ValueError("damaged")
         validate_hex64(item["evidenceFingerprint"], error_code="damaged")
@@ -124,6 +129,14 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
             validate_uuidv4(item["requestId"])
         if "baseRevision" in item:
             validate_hex64(item["baseRevision"], error_code="damaged")
+        if "evalSpec" in item and item["evalSpec"] is not None and not isinstance(item["evalSpec"], dict):
+            raise ValueError("damaged")
+        if "gateReport" in item and item["gateReport"] is not None and not isinstance(item["gateReport"], dict):
+            raise ValueError("damaged")
+        if "escalationReasons" in item:
+            reasons = item["escalationReasons"]
+            if not isinstance(reasons, list) or not all(isinstance(r, str) and bool(r.strip()) for r in reasons):
+                raise ValueError("damaged")
         if "affectedIds" in item:
             affected_ids = item["affectedIds"]
             if not isinstance(affected_ids, list) or not affected_ids:
@@ -146,6 +159,8 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
     req = {"schema_version", "kind", "id", "status", "createdAt", "origin", "digest", "events",
            "version", "approvedAt", "approvedDigest", "approvedVia", "versions"}
     opt = {"reviewedDigest"}
+    if kind == "context_skill":
+        opt = opt | {"evalSpec", "gateReport"}
     if kind == "context_binding":
         req = req | {"scopeFingerprint"}
         opt = opt | {"brokenScope"}
@@ -155,8 +170,13 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
         raise ValueError("damaged")
     parse_strict_utc(item["approvedAt"], error_code="damaged")
     validate_hex64(item["approvedDigest"], error_code="damaged")
-    if item["approvedVia"] != "owner_web":
+    if item["approvedVia"] not in APPROVED_VIA_VALUES:
         raise ValueError("damaged")
+    if kind == "context_skill":
+        if "evalSpec" in item and item["evalSpec"] is not None and not isinstance(item["evalSpec"], dict):
+            raise ValueError("damaged")
+        if "gateReport" in item and item["gateReport"] is not None and not isinstance(item["gateReport"], dict):
+            raise ValueError("damaged")
     if kind == "context_binding":
         validate_hex64(item["scopeFingerprint"], error_code="damaged")
         if "brokenScope" in item and type(item["brokenScope"]) is not bool:

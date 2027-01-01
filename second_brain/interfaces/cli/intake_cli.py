@@ -183,15 +183,18 @@ def _chunk(root: Path, args: Namespace) -> dict[str, Any]:
         values = request.get(field)
         if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
             raise ValueError(f"{field} должен быть массивом объектов.")
-    return projections.dispatch_inbox_chunk_apply(
-        root,
-        chunk_id=key,
-        actions=request["actions"],
-        default_context=request.get("default_context", False),
-        suggestions=request.get("suggestions"),
-        draft_id=draft_id,
-        generation=int(generation) if generation is not None else None,
-    )
+    from ...vault.api import background_execution
+
+    with background_execution():
+        return projections.dispatch_inbox_chunk_apply(
+            root,
+            chunk_id=key,
+            actions=request["actions"],
+            default_context=request.get("default_context", False),
+            suggestions=request.get("suggestions"),
+            draft_id=draft_id,
+            generation=int(generation) if generation is not None else None,
+        )
 
 
 def run(root: Path, args: Namespace) -> dict[str, Any]:
@@ -205,7 +208,7 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
         archive_inbox,
     )
     from ...people.api import People, list_people
-    from ...vault.api import history_operation
+    from ...vault.api import background_execution, history_operation
 
     if args.command in ("inbox-prepare-chunk", "inbox-apply-chunk"):
         return _chunk(root, args)
@@ -243,9 +246,10 @@ def run(root: Path, args: Namespace) -> dict[str, Any]:
                 return Routing(root).save_rule(data)
             if args.command == "inbox-triage":
                 return CardQuestions(root).ask(data)
-            if "card_question" in data:
-                return CardQuestions(root).apply(data)
-            return Batch(root).apply(data)
+            with background_execution():
+                if "card_question" in data:
+                    return CardQuestions(root).apply(data)
+                return Batch(root).apply(data)
         batch = Batch(root)
         if args.command == "inbox-resolve":
             if args.id.startswith("card-"):

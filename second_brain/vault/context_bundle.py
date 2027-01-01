@@ -252,7 +252,12 @@ def _select_skills(
         )
         status = str(res["status"])
         sel_rev = res.get("revision") if status == "stale_revision" else (res.get("revision") or parsed["selectionRevision"])
-        return status, sel_rev, [], list(res.get("selected", ())), list(res.get("omitted", ()))
+        selected = list(res.get("selected", ()))
+        if status == "ok" and selected:
+            skill_ids = [str(r["skillId"]) for r in selected if isinstance(r, Mapping) and isinstance(r.get("skillId"), str)]
+            if skill_ids:
+                personalization_api.record_context_skill_triggers(vault_root, skill_ids, now=book.now)
+        return status, sel_rev, [], selected, list(res.get("omitted", ()))
 
     all_candidates: list[dict[str, Any]] = []
     offset = 0
@@ -280,7 +285,12 @@ def _select_skills(
             book, {**base_query, "revision": cand_rev, "votes": {}}, target_resolution, include_bodies=True,
         )
         if resolved.get("status") == "ok":
-            return "ok", cand_rev, all_candidates, list(resolved.get("selected", ())), list(resolved.get("omitted", ()))
+            selected = list(resolved.get("selected", ()))
+            if selected:
+                skill_ids = [str(r["skillId"]) for r in selected if isinstance(r, Mapping) and isinstance(r.get("skillId"), str)]
+                if skill_ids:
+                    personalization_api.record_context_skill_triggers(vault_root, skill_ids, now=book.now)
+            return "ok", cand_rev, all_candidates, selected, list(resolved.get("omitted", ()))
         return str(resolved.get("status", status)), cand_rev, all_candidates, [], list(resolved.get("omitted", ()))
     return status, cand_rev, all_candidates, [], []
 

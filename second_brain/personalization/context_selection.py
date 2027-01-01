@@ -10,7 +10,7 @@ from typing import Any, Mapping, Sequence
 from ..core import storage, text_utils
 from .context_cards import parse_context_card
 from .context_model import (
-    AUDIENCE_VALUES, CONTEXT_OPERATIONS, MAX_CANDIDATES, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, PURPOSE_VALUES,
+    APPROVED_VIA_VALUES, AUDIENCE_VALUES, CONTEXT_OPERATIONS, MAX_CANDIDATES, PAGE_MAX_BYTES, PAGE_MAX_ITEMS, PURPOSE_VALUES,
     RESOLVE_MAX_BYTES, RESOLVE_MAX_SKILLS, VOTE_VALUES, context_digest, normalize_group_key,
     parse_strict_utc, selection_query_revision, validate_hex64, validate_target_shape, validate_uuidv4,
 )
@@ -329,6 +329,8 @@ def _candidate_entry(row: _CandidateRow) -> dict[str, Any]:
     }
     if b_card["match"] == "when":
         entry["condition"] = str(b_card["condition"])
+        if isinstance(b_card.get("whenNot"), str):
+            entry["whenNot"] = str(b_card["whenNot"])
     entry["group"] = b_card.get("group", None)
     entry["order"] = order
     return entry
@@ -397,7 +399,7 @@ def _verify_record_pair_bytes(book: ContextBook, item: Mapping[str, Any], kind: 
     rec_id, ver = str(item["id"]), int(item["version"])
     if item.get("status") != "active":
         return "needs_review"
-    if item.get("approvedVia") != "owner_web":
+    if item.get("approvedVia") not in APPROVED_VIA_VALUES:
         return "damaged"
     versions = item.get("versions")
     if (

@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from .context_cards import inspect_context_card, parse_context_card
 from .context_lifecycle import (
     accept_proposal as accept_proposal,
+    bulk_forget_proposals as bulk_forget_proposals,
     forget_record as forget_record,
     prepare_scope_break_changes as prepare_scope_break_changes,
     reject_proposal as reject_proposal,
@@ -17,8 +18,10 @@ from .context_model import (
     context_digest,
     validate_binding_fields,
     validate_body,
+    validate_eval_spec,
     validate_hex64,
     validate_skill_fields,
+    validate_spec_version,
     validate_title,
     validate_uuidv4,
     validate_valid_until,
@@ -115,7 +118,8 @@ def fork_binding(
     if sid == bid:
         raise ValueError("conflict")
     forked_skill = save_skill(
-        book, title=norm_skill["title"], body=norm_skill["body"], new_id=sid, origin="owner_fork", channel=channel,
+        book, title=norm_skill["title"], body=norm_skill["body"],
+        spec_version=norm_skill.get("specVersion"), new_id=sid, origin="owner_fork", channel=channel,
     )
     new_ver = int(b_item["version"]) + 1
     b_item["version"] = new_ver
@@ -294,7 +298,8 @@ def _reconcile_accept_edit(
         raise ValueError("invalid_fields")
     new_ver = int(item["version"]) + 1
     if kind == "context_skill":
-        if set(fields.keys()) != {"type", "schema_version", "id", "version", "title"}:
+        req_sk = {"type", "schema_version", "id", "version", "title"}
+        if req_sk - set(fields.keys()) or set(fields.keys()) - (req_sk | {"specVersion"}):
             raise ValueError("invalid_fields")
         card: dict[str, Any] = {
             "type": "context_skill",
@@ -304,6 +309,8 @@ def _reconcile_accept_edit(
             "title": validate_title(fields["title"]),
             "body": validate_body(insp.get("body")),
         }
+        if "specVersion" in fields:
+            card["specVersion"] = validate_spec_version(fields["specVersion"])
     else:
         approved_card = approved_snapshot_card(book, item)
         if approved_card is None:
@@ -423,6 +430,7 @@ def _unwrap_change(
     payload: Mapping[str, Any],
     action: str,
     expected_keys: frozenset[str],
+    optional_keys: frozenset[str] = frozenset(),
 ) -> Mapping[str, Any]:
     if "change" in payload:
         _check_payload_keys(payload, frozenset({"action", "change"}))
@@ -431,9 +439,9 @@ def _unwrap_change(
             raise ValueError("invalid_fields")
         if "action" in change and change["action"] != action:
             raise ValueError("invalid_fields")
-        _check_payload_keys(change, expected_keys, frozenset({"action"}))
+        _check_payload_keys(change, expected_keys, frozenset({"action"}) | optional_keys)
         return change
-    _check_payload_keys(payload, frozenset({"action"}) | expected_keys)
+    _check_payload_keys(payload, frozenset({"action"}) | expected_keys, optional_keys)
     return payload
 
 
@@ -509,20 +517,23 @@ def apply_owner_action(
     action = payload["action"]
     reserved = dict(reserved_ids or {})
     if action == "configure":
-        _check_payload_keys(payload, frozenset({"action", "enabled", "proposals"}))
-        res = configure(book, enabled=payload["enabled"], proposals=payload["proposals"])
+        _check_payload_keys(payload, frozenset({"action", "enabled", "proposals"}), frozenset({"allowInteractiveSkills"}))
+        res = configure(
+            book, enabled=payload["enabled"], proposals=payload["proposals"],
+            allow_interactive_skills=payload.get("allowInteractiveSkills") if "allowInteractiveSkills" in payload else None,
+        )
         return {"status": "configured", "changed": bool(book.changes), "affected": [], **res, "revision": book.revision()}
     if action == "save_skill":
-        change = _unwrap_change(payload, "save_skill", frozenset({"skill"}))
+        change = _unwrap_change(payload, "save_skill", frozenset({"skill"}), frozenset({"evalSpec"}))
         sk = validate_skill_fields(change["skill"], allow_id=True, allow_revision=True, require_revision_with_id=False)
+        ev = validate_eval_spec(change["evalSpec"], require_ab=True) if change.get("evalSpec") is not None else None
         item = save_skill(
-            book, title=sk["title"], body=sk["body"],
-            skill_id=sk.get("id"), expected_revision=sk.get("revision"),
-            new_id=reserved.get("skillId"), channel=channel,
+            book, title=sk["title"], body=sk["body"], spec_version=sk.get("specVersion"), eval_spec=ev,
+            skill_id=sk.get("id"), expected_revision=sk.get("revision"), new_id=reserved.get("skillId"), channel=channel,
         )
         return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": "context_skill", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "save_binding":
-        change = _unwrap_change(payload, "save_binding", frozenset({"binding"}))
+        change = _unwrap_change(payload, "save_binding", frozenset({"binding"}), frozenset({"evalSpec"}))
         bd = validate_binding_fields(
             change["binding"], require_skill_id=True, allow_id=True, allow_revision=True,
             require_revision_with_id=False, now=book.now, require_future=True,
@@ -537,17 +548,18 @@ def apply_owner_action(
         )
         return {"status": book.status(item), "changed": bool(book.changes), "affected": [{"kind": "context_binding", "id": item["id"], "version": item["version"]}], "revision": book.revision()}
     if action == "save_pair":
-        change = _unwrap_change(payload, "save_pair", frozenset({"skill", "binding"}))
+        change = _unwrap_change(payload, "save_pair", frozenset({"skill", "binding"}), frozenset({"evalSpec"}))
         norm_skill = validate_skill_fields(change["skill"], allow_id=False, allow_revision=False)
         norm_binding = validate_binding_fields(
             change["binding"], require_skill_id=False, allow_id=False, allow_revision=False,
             now=book.now, require_future=True,
         )
+        ev = validate_eval_spec(change["evalSpec"], require_ab=True) if change.get("evalSpec") is not None else None
         if scope_fingerprint is None:
             raise ValueError("invalid_scope")
         sk_item, bd_item = save_pair(
             book, skill_data=norm_skill, binding_data=norm_binding,
-            scope_fingerprint=scope_fingerprint, new_skill_id=reserved.get("skillId"),
+            scope_fingerprint=scope_fingerprint, eval_spec=ev, new_skill_id=reserved.get("skillId"),
             new_binding_id=reserved.get("bindingId"), channel=channel,
         )
         return {"status": "active", "changed": bool(book.changes), "affected": [
@@ -606,4 +618,8 @@ def apply_owner_action(
         _check_payload_keys(payload, frozenset({"action", "id"}))
         res = forget_record(book, payload["id"])
         return {"status": "forgotten", "changed": bool(book.changes), "affected": [{"id": did} for did in res["forgotten"]], **res, "revision": book.revision()}
+    if action == "bulk_forget_proposals":
+        _check_payload_keys(payload, frozenset({"action", "ids"}))
+        res = bulk_forget_proposals(book, payload["ids"])
+        return {"status": "forgotten", "changed": bool(book.changes), "affected": [{"kind": "context_proposal", "id": did} for did in res["forgotten"]], **res, "revision": book.revision()}
     raise ValueError("invalid_fields")

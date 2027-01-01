@@ -30,7 +30,7 @@ CONTRACT_PATH = ROOT / "docs/context-skills-contract.md"
 CLI_MODULE_PATH = ROOT / "second_brain/interfaces/cli/context_skills_cli.py"
 SKILLS_DIR = ROOT / ".agents/skills"
 
-SUBCOMMANDS = ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
+SUBCOMMANDS = ("candidates", "resolve", "verify", "preview", "propose", "lint", "apply", "migration-stage", "receipt", "check")
 STOP_STATUSES = ("conflict", "uncertain", "needs_review", "damaged", "over_budget")
 FORBIDDEN_VERBATIM_C06 = (
     "ближайшей поставки",

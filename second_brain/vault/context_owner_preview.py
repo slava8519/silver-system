@@ -97,6 +97,7 @@ def _skill_snapshot(book: personalization_api.ContextBook, sid: str | None) -> d
     card = context_owner_views.snapshot_card(book, sid, kind="context_skill")
     return {
         "id": sid, "title": card.get("title") if card else None,
+        "specVersion": card.get("specVersion") if card else None,
         "status": book.status(item), "version": int(item["version"]),
         "body": card.get("body") if card else None,
     }
@@ -118,7 +119,8 @@ def _binding_snapshot(book: personalization_api.ContextBook, bid: str | None) ->
         "target": dict(target) if isinstance(target, Mapping) else None,
         "coverage": card.get("coverage") if card else None, "match": card.get("match") if card else None,
         "operations": list(ops) if isinstance(ops, list) else None, "purpose": card.get("purpose") if card else None,
-        "condition": card.get("condition") if card else None, "group": card.get("group") if card else None,
+        "condition": card.get("condition") if card else None, "whenNot": card.get("whenNot") if card else None,
+        "group": card.get("group") if card else None,
         "order": card.get("order") if card else None, "validUntil": card.get("validUntil") if card else None,
         "brokenScope": bool(item.get("brokenScope", False)),
     }
@@ -214,7 +216,9 @@ def _collect_preview_before(
 ) -> dict[str, Any]:
     action = str(payload["action"])
     before: dict[str, Any] = {
-        "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+        "enabled": bool(book.control["enabled"]),
+        "proposals": bool(book.control["proposals"]),
+        "allowInteractiveSkills": bool(book.control.get("allowInteractiveSkills", False)),
         "record": None, "bindings": [], "broaderRules": [],
     }
     rec_id: str | None = payload.get("id") if isinstance(payload.get("id"), str) else None
@@ -293,6 +297,12 @@ def _collect_preview_before(
             "ids": del_ids,
             "summaries": {did: _summarize_item(book, did) for did in del_ids},
         }
+    if action == "bulk_forget_proposals" and isinstance(payload.get("ids"), list):
+        before["bulkForgetSummaries"] = {
+            str(pid): _summarize_item(book, str(pid))
+            for pid in payload["ids"]
+            if isinstance(pid, str) and pid in book.items
+        }
     return before
 
 
@@ -308,6 +318,11 @@ def _build_preview_warnings(
             warnings.append("Пауза всех ситуативных навыков отключает передачу условий и текстов клиенту и приостанавливает приём новых предложений из чата; Словарь и расписание не затрагиваются.")
         elif not book.control["proposals"]:
             warnings.append("Приём предложений ситуативных навыков из чата будет отключён; действующие одобренные навыки продолжат работать.")
+        if bool(book.control.get("allowInteractiveSkills", False)) and not bool(before.get("allowInteractiveSkills", False)):
+            warnings.append("Включено прямое применение узких owner-навыков (project/direction) из чата после 4-слойного гейта с обратимым opId; vault, deliverable, tainted-сессии и конфликты по-прежнему требуют подтверждения в браузере.")
+    if action == "bulk_forget_proposals":
+        cnt = int(sim_result.get("forgottenCount") or 0)
+        warnings.append(f"Массовое удаление уберёт выбранные предложения из очереди ({cnt}) единым обратимым opId (доступен откат через #ops).")
     before_rec = before.get("record")
     rec_kind = before_rec.get("kind") if isinstance(before_rec, Mapping) else None
     before_bindings, broader_rules = before.get("bindings") or [], before.get("broaderRules") or []
@@ -389,6 +404,11 @@ def context_owner_preview(
             for did in sim_result.get("forgotten", ()):
                 affected.append({**summaries.get(did, {"id": did}), "status": "forgotten"})
                 seen_ids.add(str(did))
+        elif action == "bulk_forget_proposals" and isinstance(before.get("bulkForgetSummaries"), Mapping):
+            summaries = before["bulkForgetSummaries"]
+            for did in sim_result.get("forgotten", ()):
+                affected.append({**summaries.get(str(did), {"id": str(did)}), "status": "forgotten"})
+                seen_ids.add(str(did))
         else:
             for entry in sim_result.get("affected", ()):
                 eid = str(entry["id"])
@@ -401,7 +421,9 @@ def context_owner_preview(
                         affected.append(_summarize_item(book, bid) if bid in book.items else dict(b_row))
                         seen_ids.add(bid)
         after = {
-            "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+            "enabled": bool(book.control["enabled"]),
+            "proposals": bool(book.control["proposals"]),
+            "allowInteractiveSkills": bool(book.control.get("allowInteractiveSkills", False)),
             "status": sim_result.get("status"),
             "records": [_summarize_item(book, str(r["id"])) if str(r["id"]) in book.items else {"id": r["id"], "status": "forgotten"} for r in sim_result.get("affected", ())],
         }

@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 from ..core import storage
 from ..personalization import api as personalization_api
-from . import context_owner_views, context_targets
+from . import context_gate_apply, context_owner_views, context_targets, skill_migration
 from .context_owner_preview import context_owner_preview as context_owner_preview
 from .context_proposals import (
     context_preview as context_preview,
@@ -121,7 +121,16 @@ def _run_context_selection(
         if action == "candidates":
             return personalization_api.context_candidates(book, norm, target_resolution)
         if action == "resolve":
-            return personalization_api.context_resolve(book, norm, target_resolution, include_bodies=True)
+            res = personalization_api.context_resolve(book, norm, target_resolution, include_bodies=True)
+            if res.get("status") == "ok" and res.get("selected"):
+                skill_ids = [
+                    str(row["skillId"])
+                    for row in res["selected"]
+                    if isinstance(row, Mapping) and isinstance(row.get("skillId"), str)
+                ]
+                if skill_ids:
+                    personalization_api.record_context_skill_triggers(vault_root, skill_ids, now=book.now)
+            return res
         return personalization_api.context_verify(book, norm, target_resolution)
 
 
@@ -157,6 +166,10 @@ def context_apply_owner_action(
     """Validate revisions and target scopes under write_lock, apply owner action, and publish atomically."""
     if not isinstance(payload, Mapping) or not isinstance(payload.get("action"), str):
         raise ValueError("invalid_fields")
+    if payload["action"] == "bulk_forget_proposals":
+        if expected_revision is None:
+            raise ValueError("stale_revision")
+        return context_gate_apply.apply_owner_bulk_forget_proposals(root, payload, expected_revision, now=now)
     vault_root = _vault_root(root)
     with storage.write_lock(vault_root):
         session = context_targets.TargetResolverSession(vault_root)
@@ -201,10 +214,11 @@ def context_owner_view(
         session = context_targets.TargetResolverSession(vault_root)
         chain = context_owner_views.resolve_target(session, flt["target"])["chain"] if flt["target"] is not None else None
         book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
+        usage = personalization_api.read_context_usage(vault_root)
         out = personalization_api.context_owner_view_data(
             book, chain=chain, skill_id=flt["skill_id"], status=flt["status"],
             kind=flt["kind"], target_kind=flt["target_kind"],
-            query=flt["query"], offset=flt["offset"], limit=flt["limit"],
+            query=flt["query"], offset=flt["offset"], limit=flt["limit"], usage=usage,
         )
         out["targetTitles"] = context_owner_views.view_target_titles(session, out)
         return out
@@ -239,4 +253,5 @@ def context_owner_proposals(
         book = context_targets.load_context_book_for_session(vault_root, session, now=now, normalize_error_code=True)
         out = personalization_api.context_owner_proposals_data(book, offset=offset, limit=limit)
         out["targetTitles"] = context_owner_views.proposals_target_titles(session, out)
+        out["pendingMigrationDrafts"] = skill_migration.pending_skill_migration_drafts(vault_root)
         return out

@@ -12,6 +12,7 @@ from .context_model import (
     validate_binding_fields,
     validate_body,
     validate_proposal_change,
+    validate_spec_version,
     validate_title,
     validate_uuidv4,
 )
@@ -101,7 +102,10 @@ def _parse_h1_and_section(rest_text: str) -> tuple[str, str]:
 
 
 def _parse_skill_card(fm: dict[str, Any], rest_text: str) -> dict[str, Any]:
-    if set(fm.keys()) != {"type", "schema_version", "id", "version", "title"}:
+    required = {"type", "schema_version", "id", "version", "title"}
+    optional = {"specVersion"}
+    keys = set(fm.keys())
+    if required - keys or keys - (required | optional):
         raise ValueError("invalid_fields")
     rec_id = validate_uuidv4(fm["id"])
     version = _validate_version_int(fm["version"])
@@ -110,7 +114,7 @@ def _parse_skill_card(fm: dict[str, Any], rest_text: str) -> dict[str, Any]:
     if h1 != title:
         raise ValueError("invalid_fields")
     clean_body = validate_body(body)
-    return {
+    out: dict[str, Any] = {
         "type": "context_skill",
         "schema_version": CONTEXT_SCHEMA_VERSION,
         "id": rec_id,
@@ -118,11 +122,14 @@ def _parse_skill_card(fm: dict[str, Any], rest_text: str) -> dict[str, Any]:
         "title": title,
         "body": clean_body,
     }
+    if "specVersion" in fm:
+        out["specVersion"] = validate_spec_version(fm["specVersion"])
+    return out
 
 
 def _parse_binding_card(fm: dict[str, Any], rest_text: str) -> dict[str, Any]:
     required = {"type", "schema_version", "id", "version", "skillId", "target", "coverage", "operations", "purpose", "match", "order"}
-    optional = {"condition", "group", "validUntil"}
+    optional = {"condition", "whenNot", "group", "validUntil"}
     keys = set(fm.keys())
     if required - keys or keys - (required | optional):
         raise ValueError("invalid_fields")
@@ -229,7 +236,9 @@ def serialize_context_card(card: Mapping[str, Any]) -> bytes:
         version = _validate_version_int(card.get("version"))
         title = validate_title(card.get("title"))
         body = validate_body(card.get("body"))
-        header = {"type": "context_skill", "schema_version": 1, "id": rec_id, "version": version, "title": title}
+        header: dict[str, Any] = {"type": "context_skill", "schema_version": 1, "id": rec_id, "version": version, "title": title}
+        if card.get("specVersion") is not None:
+            header["specVersion"] = validate_spec_version(card["specVersion"])
         lines.extend(f"{k}: {_dump_json_inline(v)}" for k, v in header.items())
         lines.append("---")
         content = "\n".join(lines) + f"\n# {title}\n\n{body}\n"
@@ -240,7 +249,7 @@ def serialize_context_card(card: Mapping[str, Any]) -> bytes:
         norm = validate_binding_fields(raw_binding, require_skill_id=True, allow_id=False, require_future=False)
         order_keys = (
             "type", "schema_version", "id", "version", "skillId", "target",
-            "coverage", "operations", "purpose", "match", "condition", "group", "order", "validUntil",
+            "coverage", "operations", "purpose", "match", "condition", "whenNot", "group", "order", "validUntil",
         )
         full = {"type": "context_binding", "schema_version": 1, "id": rec_id, "version": version, **norm}
         for key in order_keys:

@@ -13,7 +13,7 @@ from ..core import api as core_api, op_log_db, primitives, schedule_store, stora
 from ..personalization import api as personalization_api
 from ..planning import api as planning_api
 from ..reports import api as reports_api
-from . import draft_tx, egress_policy, glossary_triage, ops_recovery, vault_check
+from . import context_gate_apply, draft_tx, egress_policy, glossary_triage, ops_recovery, vault_check
 
 SUPPORTED_JOBS = core_api.VALID_JOBS
 
@@ -97,9 +97,12 @@ def _run_health_check(
         existing = schedule_store.get_schedule_run(root, job_key, state_home=state_home)
         planned, reason = _dry_status_for_existing(existing, "run_health_check", dst)
         planned_expired = glossary_triage.plan_expired_glossary_archive(root, now=now_iso)
+        dead_audit = context_gate_apply.audit_dead_context_skills(root, now=now_iso)
         return {
             **meta, "jobKey": job_key, "status": "dry_run", "plannedAction": planned,
             "includeLinks": eff_links, "plannedExpiredGlossaryCount": int(planned_expired["count"]),
+            "deadSkillsCount": int(dead_audit["deadSkillsCount"]),
+            "deadSkills": dead_audit["deadSkills"],
             "diagnosticReason": reason,
         }
     res = schedule_store.reserve_schedule_run(
@@ -111,17 +114,20 @@ def _run_health_check(
     run_id = res["run"]["runId"]
     try:
         auto_arch = glossary_triage.auto_archive_expired_glossary(root, now=now_iso, state_home=state_home)
+        dead_audit = context_gate_apply.audit_dead_context_skills(root, now=now_iso)
         chk = vault_check.check_vault(root, snapshot="new", links=False)
         links_res = vault_check.check_vault(root, links=True) if eff_links else None
         cst = str(chk.get("status", "incomplete"))
         ecode = 1 if (cst in ("issues", "incomplete") or (links_res is not None and links_res.get("status") in ("issues", "incomplete"))) else 0
         arch_count = int(auto_arch.get("archivedCount", 0))
         arch_op_id = auto_arch.get("opId")
+        dead_count = int(dead_audit["deadSkillsCount"])
         schedule_store.finalize_schedule_run(
             root, run_id, status="completed", op_id=arch_op_id,
             summary={
                 "checkStatus": cst, "exitCode": ecode, "snapshot": chk.get("snapshot"),
                 "archivedExpiredGlossaryCount": arch_count, "glossaryAutoArchiveOpId": arch_op_id,
+                "deadSkillsCount": dead_count,
             },
             state_home=state_home,
         )
@@ -129,6 +135,7 @@ def _run_health_check(
             **meta, "runId": run_id, "jobKey": job_key, "status": cst, "runStatus": "completed", "checkStatus": cst,
             "snapshot": chk.get("snapshot"), "exitCode": ecode, "skipped": False,
             "archivedExpiredGlossaryCount": arch_count, "glossaryAutoArchiveOpId": arch_op_id, "opId": arch_op_id,
+            "deadSkillsCount": dead_count, "deadSkills": dead_audit["deadSkills"],
             "diagnosticReason": "dst_transition" if dst else None,
         }
         if chk.get("snapshotWarning") is not None:

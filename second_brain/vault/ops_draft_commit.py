@@ -7,7 +7,7 @@ import uuid
 
 from ..core import draft_store, op_log, primitives, storage
 from ..inbox import api as inbox_api
-from . import draft_tx, glossary_triage, ops_common, ops_recovery
+from . import draft_tx, glossary_triage, ops_common, ops_recovery, skill_migration
 
 
 def _commit_request_fingerprint(
@@ -34,10 +34,10 @@ def _check_commit_authorization(
     owner_session: str | None,
     interactive_confirmed: bool,
 ) -> None:
-    if draft.get("kind") == "glossary_triage":
+    if draft.get("kind") in ("glossary_triage", "skill_migration"):
         if interface != "web" or not isinstance(owner_session, str) or not owner_session.strip():
             raise ops_recovery.OpLogVisibilityError(
-                "owner_review_required: применение разбора словаря требует подтверждения владельца в авторизованной веб-панели."
+                "owner_review_required: применение пакета персонализации требует подтверждения владельца в авторизованной веб-панели."
             )
         return
     mode = draft["approvalMode"]
@@ -239,8 +239,11 @@ def commit_draft(
             root, pre_draft, interface=interface, actor=actor,
             owner_session=owner_session, interactive_confirmed=interactive_confirmed,
         )
-        if pre_draft["kind"] != "glossary_triage" and (selected_ids is not None or overrides is not None):
-            raise ValueError("Параметры selectedIds и overrides поддерживаются только для черновика glossary_triage.")
+        if pre_draft["kind"] == "skill_migration":
+            if overrides is not None:
+                raise ValueError("Параметр overrides поддерживается только для черновика glossary_triage.")
+        elif pre_draft["kind"] != "glossary_triage" and (selected_ids is not None or overrides is not None):
+            raise ValueError("Параметры selectedIds и overrides поддерживаются только для черновиков glossary_triage и skill_migration.")
 
     with storage.write_lock(root), ops_recovery.translate_op_log_errors():
         replay_hit = _check_replay_hit(root, request_id=request_id, fp=fp, state_home=state_home)
@@ -251,6 +254,14 @@ def commit_draft(
                 root, draft_id, review_revision=review_revision, request_id=request_id, fp=fp,
                 owner_session=owner_session, actor=actor, interface=interface, owner_actor=owner_actor,
                 selected_ids=selected_ids, overrides=overrides, state_home=state_home,
+            )
+            if result.get("appliedPendingHistory"):
+                return result
+        elif pre_draft["kind"] == "skill_migration":
+            result = skill_migration.commit_skill_migration_draft(
+                root, draft_id, review_revision=review_revision, request_id=request_id, fp=fp,
+                owner_session=owner_session, actor=actor, interface=interface, owner_actor=owner_actor,
+                selected_ids=selected_ids, state_home=state_home,
             )
             if result.get("appliedPendingHistory"):
                 return result

@@ -7,6 +7,7 @@ import uuid
 
 from ..core import storage
 from .context_cards import serialize_context_card
+from .context_lint import compute_body_hash
 from .context_model import (
     CONTEXT_SCHEMA_VERSION,
     MAX_OPEN_PROPOSALS,
@@ -16,6 +17,7 @@ from .context_model import (
     normalize_group_key,
     proposal_evidence_fingerprint,
     proposal_preview_revision,
+    target_key,
     validate_hex64,
     validate_proposal_change,
     validate_title,
@@ -55,14 +57,45 @@ def count_active_receipts(book: ContextBook) -> int:
     )
 
 
+def _card_change_without_eval(change: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in change.items() if k != "evalSpec"}
+
+
+def _proposal_dedup_key(change: Mapping[str, Any]) -> tuple[Any, ...]:
+    action = str(change.get("action") or "")
+    sk = change.get("skill") if isinstance(change.get("skill"), Mapping) else None
+    bd = change.get("binding") if isinstance(change.get("binding"), Mapping) else None
+    norm_title = normalize_group_key(str(sk["title"])) if sk and isinstance(sk.get("title"), str) else ""
+    if action == "save_pair" and bd is not None:
+        return ("save_pair", target_key(bd["target"]), norm_title)
+    if action == "save_skill" and sk is not None:
+        return ("save_skill", sk.get("id") or None, norm_title)
+    if action == "save_binding" and bd is not None:
+        return ("save_binding", bd.get("id") or None, bd.get("skillId"), target_key(bd["target"]))
+    return (action,)
+
+
+def _proposal_body_hash(change: Mapping[str, Any]) -> str | None:
+    sk = change.get("skill")
+    if isinstance(sk, Mapping) and isinstance(sk.get("body"), str):
+        return compute_body_hash(sk["body"])
+    return None
+
+
 def find_matching_open_proposal(
     book: ContextBook,
     norm_change: Mapping[str, Any],
     evidence_fp: str,
     base_revision: str | None = None,
+    *,
+    allow_semantic_update: bool = False,
 ) -> str | None:
-    """Find an identical open agent proposal that has not been flagged for review."""
-    for pid, p_item in book.items.items():
+    """Find an identical or semantically duplicate open agent proposal not flagged for review."""
+    card_change = _card_change_without_eval(norm_change)
+    cand_key = _proposal_dedup_key(card_change)
+    cand_body_hash = _proposal_body_hash(card_change)
+    semantic_hit: str | None = None
+    for pid, p_item in sorted(book.items.items()):
         if (
             p_item["kind"] != "context_proposal"
             or p_item["status"] != "proposed"
@@ -71,14 +104,27 @@ def find_matching_open_proposal(
         ):
             continue
         p_card = book.cards.get(pid)
+        if not isinstance(p_card, Mapping):
+            continue
+        existing_change = p_card.get("change")
+        if not isinstance(existing_change, Mapping):
+            continue
         if (
-            p_card is not None
-            and p_card.get("change") == norm_change
+            existing_change == card_change
             and p_item.get("evidenceFingerprint") == evidence_fp
             and p_item.get("baseRevision") == base_revision
         ):
             return pid
-    return None
+        if (
+            p_item.get("evidenceFingerprint") == evidence_fp
+            and p_item.get("baseRevision") == base_revision
+            and _proposal_dedup_key(existing_change) == cand_key
+        ):
+            ex_body_hash = _proposal_body_hash(existing_change)
+            if (cand_body_hash is not None and ex_body_hash == cand_body_hash) or allow_semantic_update:
+                if semantic_hit is None:
+                    semantic_hit = pid
+    return semantic_hit
 
 
 def _resolve_target_evidence(
@@ -314,7 +360,8 @@ def _prune_expired_receipts_and_gone(book: ContextBook) -> None:
     }
 
 
-def _extract_referenced_ids(change: Mapping[str, Any]) -> list[str]:
+def extract_proposal_referenced_ids(change: Mapping[str, Any]) -> list[str]:
+    """Return sorted context record IDs referenced by a proposal change payload."""
     refs: set[str] = set()
     sk = change.get("skill")
     if isinstance(sk, Mapping) and isinstance(sk.get("id"), str):
@@ -338,6 +385,8 @@ def propose_change(
     without_personalization: Any = False,
     scope_resolver: ScopeResolver | None = None,
     channel: str = "cli",
+    gate_report: Mapping[str, Any] | None = None,
+    escalation_reasons: list[str] | None = None,
 ) -> dict[str, Any]:
     """Submit an agent proposal idempotently into Settings/Workflows/Context/Proposals."""
     if not _check_channel_access(audience, without_personalization):
@@ -379,17 +428,54 @@ def propose_change(
     if len(book.control["receipts"]) >= MAX_RECEIPTS:
         raise ValueError("queue_full")
 
-    matching_id = find_matching_open_proposal(book, norm_change, evidence_fp, base_revision)
+    matching_id = find_matching_open_proposal(
+        book, norm_change, evidence_fp, base_revision, allow_semantic_update=(gate_report is not None),
+    )
+    card_change = _card_change_without_eval(norm_change)
+    eval_spec = norm_change.get("evalSpec")
+    deduplicated = matching_id is not None
 
     if matching_id is not None:
         pid = matching_id
-        ctrl_path = storage.inside_vault(book.root, CONTEXT_CONTROL_PATH)
-        book.changes.setdefault(ctrl_path, b"")
+        p_item = book.items[pid]
+        p_card = book.cards.get(pid)
+        card_changed = not isinstance(p_card, Mapping) or p_card.get("change") != card_change
+        meta_changed = (
+            (eval_spec is not None and p_item.get("evalSpec") != eval_spec)
+            or (gate_report is not None and p_item.get("gateReport") != dict(gate_report))
+            or (escalation_reasons is not None and p_item.get("escalationReasons") != list(escalation_reasons))
+        )
+        if card_changed or meta_changed:
+            updated_card = {"type": "context_proposal", "schema_version": CONTEXT_SCHEMA_VERSION, "id": pid, "change": card_change}
+            md_bytes = serialize_context_card(updated_card)
+            p_item["digest"] = context_digest(md_bytes)
+            p_item["evidenceFingerprint"] = evidence_fp
+            p_item["referencedIds"] = extract_proposal_referenced_ids(card_change)
+            if base_revision is not None:
+                p_item["baseRevision"] = base_revision
+            else:
+                p_item.pop("baseRevision", None)
+            if eval_spec is not None:
+                p_item["evalSpec"] = eval_spec
+            if gate_report is not None:
+                p_item["gateReport"] = dict(gate_report)
+            if escalation_reasons is not None:
+                p_item["escalationReasons"] = list(escalation_reasons)
+            p_item["events"].append({"action": "propose_update", "at": book.now, "channel": persisted_channel})
+            state_bytes = serialize_context_json(p_item)
+            book.changes[proposal_path(book.root, pid)] = md_bytes
+            book.changes[state_path(book.root, pid)] = state_bytes
+            book.cards[pid] = updated_card
+            book.control["members"][pid] = context_digest(state_bytes)
+            book.revisions[pid] = book.compute_record_revision(pid, p_item, md_bytes=md_bytes, state_bytes=state_bytes)
+        else:
+            ctrl_path = storage.inside_vault(book.root, CONTEXT_CONTROL_PATH)
+            book.changes.setdefault(ctrl_path, b"")
     else:
         if count_open_proposals(book) >= MAX_OPEN_PROPOSALS:
             raise ValueError("queue_full")
         pid = str(uuid.uuid4())
-        card = {"type": "context_proposal", "schema_version": CONTEXT_SCHEMA_VERSION, "id": pid, "change": norm_change}
+        card = {"type": "context_proposal", "schema_version": CONTEXT_SCHEMA_VERSION, "id": pid, "change": card_change}
         md_bytes = serialize_context_card(card)
         item: dict[str, Any] = {
             "schema_version": CONTEXT_SCHEMA_VERSION,
@@ -401,11 +487,17 @@ def propose_change(
             "digest": context_digest(md_bytes),
             "events": [{"action": "propose", "at": book.now, "channel": persisted_channel}],
             "evidenceFingerprint": evidence_fp,
-            "referencedIds": _extract_referenced_ids(norm_change),
+            "referencedIds": extract_proposal_referenced_ids(card_change),
             "requestId": req_id,
         }
         if base_revision is not None:
             item["baseRevision"] = base_revision
+        if eval_spec is not None:
+            item["evalSpec"] = eval_spec
+        if gate_report is not None:
+            item["gateReport"] = dict(gate_report)
+        if escalation_reasons is not None:
+            item["escalationReasons"] = list(escalation_reasons)
         state_bytes = serialize_context_json(item)
         book.changes[proposal_path(book.root, pid)] = md_bytes
         book.changes[state_path(book.root, pid)] = state_bytes
@@ -421,12 +513,15 @@ def propose_change(
         "createdAt": book.now,
         "status": "proposed",
     }
-    return {
+    out: dict[str, Any] = {
         "status": "proposed",
         "proposalId": pid,
         "requestId": req_id,
         "revision": book.revisions[pid],
     }
+    if deduplicated:
+        out["deduplicated"] = True
+    return out
 
 
 def read_receipt(

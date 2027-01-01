@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any, cast
 
-from . import check_snapshots, draft_tx, glossary_triage, history_archive, scheduler
+from . import check_snapshots, draft_tx, glossary_triage, history_archive, scheduler, skill_migration
 from ..core import op_log_db, schedule_store, storage
 from ..core.types import TaskRecord
 from ..personalization import api as personalization_api
@@ -304,12 +304,11 @@ def _nightly_inbox_attention(vault_root: Path, incomplete: set[str]) -> dict[str
     }
 
 
-def _latest_active_op_by_command(vault_root: Path, command: str) -> dict[str, Any]:
-    empty: dict[str, Any] = {"opId": None, "count": 0, "at": None}
+def _query_latest_active_op(vault_root: Path, command: str) -> tuple[str, dict[str, Any], str | None] | None:
     try:
         with op_log_db.read_db(vault_root) as (conn, _, _):
             if conn is None or not op_log_db.table_exists(conn, "operations"):
-                return empty
+                return None
             row = conn.execute(
                 "SELECT o.op_id, o.summary_json, o.committed_at FROM operations o "
                 "WHERE o.command = ? AND o.status = 'COMMITTED' "
@@ -318,21 +317,52 @@ def _latest_active_op_by_command(vault_root: Path, command: str) -> dict[str, An
                 (command,),
             ).fetchone()
     except (op_log_db.OpLogError, sqlite3.Error, OSError, ValueError):
-        return empty
+        return None
     if row is None:
-        return empty
-    count = 0
+        return None
+    summary: dict[str, Any] = {}
     try:
-        summary = json.loads(str(row[1] or "{}"))
-        if isinstance(summary, dict):
-            count = int(summary.get("count", 0))
+        parsed = json.loads(str(row[1] or "{}"))
+        if isinstance(parsed, dict):
+            summary = parsed
+    except (ValueError, TypeError):
+        summary = {}
+    return str(row[0]), summary, (str(row[2]) if row[2] else None)
+
+
+def _latest_active_op_by_command(vault_root: Path, command: str) -> dict[str, Any]:
+    hit = _query_latest_active_op(vault_root, command)
+    if hit is None:
+        return {"opId": None, "count": 0, "at": None}
+    op_id, summary, at = hit
+    try:
+        count = int(summary.get("count", 0))
     except (ValueError, TypeError):
         count = 0
-    return {"opId": str(row[0]), "count": count, "at": str(row[2]) if row[2] else None}
+    return {"opId": op_id, "count": count, "at": at}
+
+
+def _latest_active_interactive_skill_op(vault_root: Path) -> dict[str, Any]:
+    hit = _query_latest_active_op(vault_root, "context.interactive_apply")
+    if hit is None:
+        return {"opId": None, "skillId": None, "skillTitle": None, "auditBadge": None, "count": 0, "at": None}
+    op_id, summary, at = hit
+    try:
+        count = int(summary.get("count", 1))
+    except (ValueError, TypeError):
+        count = 1
+    return {
+        "opId": op_id,
+        "skillId": str(summary["skillId"]) if summary.get("skillId") else None,
+        "skillTitle": str(summary["skillTitle"]) if summary.get("skillTitle") else None,
+        "auditBadge": str(summary["auditBadge"]) if summary.get("auditBadge") else "chat_gate_verified",
+        "count": count,
+        "at": at,
+    }
 
 
 def _personalization_attention(vault_root: Path) -> dict[str, Any]:
-    ctx_proposals = 0
+    ctx_proposals = ctx_legacy_spec = ctx_dead_skills = 0
     try:
         ctx_book = personalization_api.load_context_book(vault_root, require_scopes=False, use_lock=False)
         if ctx_book.initialized and not ctx_book.fatal:
@@ -342,8 +372,11 @@ def _personalization_attention(vault_root: Path) -> dict[str, Any]:
                 if item.get("kind") == "context_proposal"
                 and ctx_book.status(item) in ("proposed", "needs_review")
             )
+            ctx_legacy_spec = personalization_api.count_legacy_spec_skills(ctx_book)
+            usage = personalization_api.read_context_usage(vault_root)
+            ctx_dead_skills = len(personalization_api.compute_dead_context_skills(ctx_book, usage))
     except (OSError, ValueError):
-        ctx_proposals = 0
+        ctx_proposals = ctx_legacy_spec = ctx_dead_skills = 0
 
     gl_inbox = gl_backlog = gl_stale = 0
     try:
@@ -360,9 +393,14 @@ def _personalization_attention(vault_root: Path) -> dict[str, Any]:
         gl_inbox = gl_backlog = gl_stale = 0
 
     pending_triage = len(glossary_triage.pending_glossary_triage_drafts(vault_root))
+    pending_migration = len(skill_migration.pending_skill_migration_drafts(vault_root))
     return {
         "contextProposals": ctx_proposals,
         "contextProposalLimit": int(personalization_api.MAX_OPEN_PROPOSALS),
+        "contextLegacySpecCount": ctx_legacy_spec,
+        "contextDeadSkillsCount": ctx_dead_skills,
+        "pendingSkillMigrationDrafts": pending_migration,
+        "lastInteractiveSkillOp": _latest_active_interactive_skill_op(vault_root),
         "glossaryInbox": gl_inbox,
         "glossaryBacklog": gl_backlog,
         "glossaryStale": gl_stale,

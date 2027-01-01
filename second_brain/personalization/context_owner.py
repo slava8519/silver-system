@@ -6,9 +6,11 @@ from collections import Counter
 from typing import Any, Mapping, Sequence
 
 from .context_cards import parse_context_card
-from .context_model import TARGET_KINDS, validate_uuidv4
+from .context_lint import count_skill_tokens
+from .context_model import MAX_OPEN_PROPOSALS, TARGET_KINDS, validate_uuidv4
 from .context_repo import ContextBook, card_path_for, version_path
 from .context_stage import approved_snapshot_card
+from .context_usage import compute_dead_skills, count_legacy_spec_skills
 
 _SNIPPET_LIMIT = 200
 
@@ -20,6 +22,8 @@ def _step_key(step: Mapping[str, Any]) -> tuple[Any, ...]:
 def _card_or_snapshot(book: ContextBook, item: Mapping[str, Any]) -> dict[str, Any] | None:
     rec_id = str(item["id"])
     if item["kind"] in ("context_skill", "context_binding"):
+        if rec_id not in book.review and item.get("digest") == item.get("approvedDigest") and rec_id in book.cards:
+            return book.cards[rec_id]
         snap = approved_snapshot_card(book, item)
         if snap is not None:
             return snap
@@ -51,6 +55,7 @@ def context_owner_view_data(
     query: str | None = None,
     offset: int = 0,
     limit: int = 20,
+    usage: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build lightweight paginated library view for the owner web panel (no full bodies)."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= 50):
@@ -64,6 +69,11 @@ def context_owner_view_data(
     chain_targets = {_step_key(step) for step in (chain or ())}
     self_key = _step_key(chain[0]) if chain else None
     q_norm = query.strip().casefold() if isinstance(query, str) and query.strip() else ""
+
+    usage_map = usage or {}
+    dead_skills = compute_dead_skills(book, usage_map)
+    dead_ids = {str(d["id"]) for d in dead_skills}
+    legacy_spec_count = count_legacy_spec_skills(book)
 
     binding_counts: Counter[str] = Counter()
     for b_item in book.items.values():
@@ -128,12 +138,19 @@ def context_owner_view_data(
             "version": item["version"],
             "createdAt": item["createdAt"],
             "approvedAt": item["approvedAt"],
+            "approvedVia": str(item.get("approvedVia") or "owner_web"),
             "origin": item["origin"],
             "brokenScope": bool(item.get("brokenScope", False)),
         }
         if item["kind"] == "context_skill":
+            body_text = str(card.get("body") or "") if card else ""
+            u_entry = usage_map.get(rec_id) if isinstance(usage_map, Mapping) else None
             row["title"] = title
             row["bindingCount"] = binding_counts.get(rec_id, 0)
+            row["specVersion"] = str(card.get("specVersion") or "skill-spec/v1") if card else "skill-spec/v1"
+            row["bodyTokens"] = count_skill_tokens(body_text)
+            row["lastTriggeredAt"] = u_entry.get("lastTriggeredAt") if isinstance(u_entry, Mapping) else None
+            row["isDead"] = rec_id in dead_ids
         else:
             row["skillId"] = card.get("skillId") if card else None
             row["skillTitle"] = skill_card.get("title") if skill_card else None
@@ -146,6 +163,7 @@ def context_owner_view_data(
             row["purpose"] = card.get("purpose") if card else None
             row["match"] = card.get("match") if card else None
             row["condition"] = card.get("condition") if card else None
+            row["whenNot"] = card.get("whenNot") if card else None
             row["group"] = card.get("group") if card else None
             row["order"] = card.get("order") if card else None
             row["validUntil"] = card.get("validUntil") if card else None
@@ -158,6 +176,10 @@ def context_owner_view_data(
     out: dict[str, Any] = {
         "enabled": bool(book.control["enabled"]),
         "proposals": bool(book.control["proposals"]),
+        "allowInteractiveSkills": bool(book.control.get("allowInteractiveSkills", False)),
+        "proposalLimit": int(MAX_OPEN_PROPOSALS),
+        "legacySpecCount": legacy_spec_count,
+        "deadSkills": dead_skills,
         "revision": book.revision(),
         "issues": sorted(book.issues),
         "counts": dict(sorted(book.issue_counts.items())),
@@ -246,6 +268,7 @@ def context_owner_detail_data(
             detail["requestedVersion"] = version
             detail["selectedText"] = selected_raw.decode("utf-8", errors="replace") if isinstance(selected_raw, bytes) else None
         detail["approvedAt"] = item["approvedAt"]
+        detail["approvedVia"] = str(item.get("approvedVia") or "owner_web")
         detail["versions"] = list(item["versions"])
         if kind == "context_skill":
             count = 0
@@ -255,11 +278,18 @@ def context_owner_detail_data(
                     if b_card and b_card.get("skillId") == record_id:
                         count += 1
             detail["bindingCount"] = count
+            detail["specVersion"] = str(selected_card.get("specVersion") or "skill-spec/v1") if isinstance(selected_card, Mapping) else "skill-spec/v1"
+            detail["bodyTokens"] = count_skill_tokens(body or "")
+            if item.get("evalSpec") is not None:
+                detail["evalSpec"] = item["evalSpec"]
+            if item.get("gateReport") is not None:
+                detail["gateReport"] = item["gateReport"]
         else:
             detail["brokenScope"] = bool(item.get("brokenScope", False))
             detail["scopeMismatch"] = record_id in book.scope_mismatches
             detail["scopeFingerprint"] = item["scopeFingerprint"]
             src_card = card if isinstance(card, Mapping) else selected_card
+            detail["whenNot"] = src_card.get("whenNot") if isinstance(src_card, Mapping) else None
             skill_ref = src_card.get("skillId") if isinstance(src_card, Mapping) else None
             skill_item = book.items.get(str(skill_ref)) if isinstance(skill_ref, str) else None
             detail["skillStatus"] = book.status(skill_item) if skill_item else "missing"
@@ -267,6 +297,9 @@ def context_owner_detail_data(
         detail["requestId"] = item.get("requestId")
         detail["baseRevision"] = item.get("baseRevision")
         detail["evidenceFingerprint"] = item["evidenceFingerprint"]
+        detail["evalSpec"] = item.get("evalSpec")
+        detail["gateReport"] = item.get("gateReport")
+        detail["escalationReasons"] = list(item.get("escalationReasons") or ())
     return detail
 
 
@@ -279,13 +312,6 @@ def context_owner_proposals_data(
     """Build Inbox proposals projection for context skills (separated from P5)."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= 50):
         raise ValueError("invalid_fields")
-    binding_counts: Counter[str] = Counter()
-    for b_item in book.items.values():
-        if b_item["kind"] == "context_binding":
-            b_card = _card_or_snapshot(book, b_item)
-            sid = b_card.get("skillId") if b_card else None
-            if isinstance(sid, str):
-                binding_counts[sid] += 1
 
     rows: list[dict[str, Any]] = []
     for rec_id, item in book.items.items():
@@ -302,6 +328,27 @@ def context_owner_proposals_data(
         title = skill.get("title") if isinstance(skill, dict) else None
         body = skill.get("body") if isinstance(skill, dict) else (book.inspected.get(rec_id, {}).get("body"))
         target = binding.get("target") if isinstance(binding, dict) else None
+        before_body: str | None = None
+        if isinstance(skill, dict) and isinstance(skill.get("id"), str):
+            ex_sk = book.items.get(skill["id"])
+            ex_sk_card = _card_or_snapshot(book, ex_sk) if ex_sk else None
+            if isinstance(ex_sk_card, Mapping) and isinstance(ex_sk_card.get("body"), str):
+                before_body = ex_sk_card["body"]
+        before_cond: str | None = None
+        if isinstance(binding, dict) and isinstance(binding.get("id"), str):
+            ex_bd = book.items.get(binding["id"])
+            ex_bd_card = _card_or_snapshot(book, ex_bd) if ex_bd else None
+            if isinstance(ex_bd_card, Mapping) and isinstance(ex_bd_card.get("condition"), str):
+                before_cond = ex_bd_card["condition"]
+        if title is None and isinstance(binding, dict) and isinstance(binding.get("skillId"), str):
+            ref_sk = book.items.get(binding["skillId"])
+            ref_sk_card = _card_or_snapshot(book, ref_sk) if ref_sk else None
+            if isinstance(ref_sk_card, Mapping) and isinstance(ref_sk_card.get("title"), str):
+                title = ref_sk_card["title"]
+        spec_ver: str | None = None
+        if isinstance(skill, dict):
+            spec_ver = str(skill.get("specVersion") or "skill-spec/v1")
+        when_not_val = binding.get("whenNot") if isinstance(binding, dict) else None
         rows.append({
             "id": rec_id,
             "kind": "context_proposal",
@@ -313,6 +360,16 @@ def context_owner_proposals_data(
             "target": target,
             "title": title,
             "snippet": _snippet(body if isinstance(body, str) else None),
+            "specVersion": spec_ver,
+            "whenNot": when_not_val,
+            "gateReport": item.get("gateReport"),
+            "escalationReasons": list(item.get("escalationReasons") or ()),
+            "beforeBody": before_body,
+            "afterBody": body if isinstance(body, str) else None,
+            "beforeCondition": before_cond,
+            "afterCondition": binding.get("condition") if isinstance(binding, dict) else None,
+            "afterWhenNot": when_not_val,
+            "evalSpec": item.get("evalSpec"),
             "requestId": item.get("requestId"),
             "baseRevision": item.get("baseRevision"),
         })
@@ -323,6 +380,9 @@ def context_owner_proposals_data(
     return {
         "enabled": bool(book.control["enabled"]),
         "proposals": bool(book.control["proposals"]),
+        "allowInteractiveSkills": bool(book.control.get("allowInteractiveSkills", False)),
+        "proposalLimit": int(MAX_OPEN_PROPOSALS),
+        "openCount": total,
         "revision": book.revision(),
         "issues": sorted(book.issues),
         "counts": dict(sorted(book.issue_counts.items())),

@@ -11,6 +11,9 @@ from .context_bundle import DEFAULT_MAX_BYTES as CONTEXT_BUNDLE_DEFAULT_MAX_BYTE
 from .context_bundle import MAX_MAX_BYTES as CONTEXT_BUNDLE_MAX_MAX_BYTES
 from .context_bundle import MIN_MAX_BYTES as CONTEXT_BUNDLE_MIN_MAX_BYTES
 from .context_bundle import build_context_bundle as build_context_bundle
+from .context_gate_apply import audit_dead_context_skills as audit_dead_context_skills
+from .context_gate_apply import context_apply as context_apply
+from .context_gate_apply import context_lint as context_lint
 from .context_proposals import context_preview as context_preview
 from .context_proposals import context_propose as context_propose
 from .context_proposals import context_receipt as context_receipt
@@ -54,9 +57,12 @@ from ..personalization.api import read_schedule_policy as read_schedule_policy
 from ..personalization.api import write_schedule_policy as write_schedule_policy
 from .environments import source_contexts as source_contexts
 from .glossary_triage import apply_owner_glossary_bulk as _apply_owner_glossary_bulk
+from .glossary_triage import background_execution as background_execution
 from .glossary_triage import glossary_reject_proposed as glossary_reject_proposed
 from .glossary_triage import pending_glossary_triage_drafts as pending_glossary_triage_drafts
 from .glossary_triage import stage_glossary_triage_draft as stage_glossary_triage_draft
+from .skill_migration import pending_skill_migration_drafts as pending_skill_migration_drafts
+from .skill_migration import stage_skill_migration_draft as stage_skill_migration_draft
 from .history_archive import rotate as rotate
 from .lifecycle import archive_record as archive_record
 from .lifecycle import delete_record as delete_record
@@ -247,15 +253,19 @@ __all__ = [
     "apply_inbox_draft_chunk",
     "archive_okr_card",
     "archive_record",
+    "audit_dead_context_skills",
+    "background_execution",
     "build_context_bundle",
     "check_after_intake",
     "check_vault",
     "close_with_cascade",
     "commit_draft",
     "commit_prepared_okr_op",
+    "context_apply",
     "context_apply_owner_action",
     "context_candidates",
     "context_check",
+    "context_lint",
     "context_owner_apply",
     "context_owner_detail",
     "context_owner_preview",
@@ -315,6 +325,7 @@ __all__ = [
     "overview_attention",
     "pending_drafts_summary",
     "pending_glossary_triage_drafts",
+    "pending_skill_migration_drafts",
     "plan_activate",
     "plan_carryover",
     "plan_close",
@@ -335,6 +346,7 @@ __all__ = [
     "show_draft",
     "source_contexts",
     "stage_glossary_triage_draft",
+    "stage_skill_migration_draft",
     "stage_weekly_review_draft",
     "sync_card_filename",
     "task_readiness",

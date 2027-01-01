@@ -39,11 +39,14 @@ SAFE_SUMMARY_VOCABULARY: dict[str, str] = {
     "glossary.bulk_archive": "Массовое архивирование записей словаря",
     "glossary.bulk_defer": "Перенос предложений словаря в бэклог",
     "glossary.reject_proposed": "Отклонение предложений словаря агентом",
+    "context.interactive_apply": "Прямое применение ситуативного навыка из чата",
+    "context.bulk_forget": "Массовое удаление предложений ситуативных навыков",
 }
 
 _PRIVATE_RECORD_KINDS = frozenset({
     "person", "owner", "preference", "glossary_term",
-    "context_skill", "context_binding", "context_proposal",
+    "context_skill", "context_binding", "context_proposal", "context_version",
+    "context_batch", "skill_migration",
 })
 PRIVATE_LINK_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/(?:preferences|glossary|workflows)/|settings/state/(?:people|owner|preferences)/"

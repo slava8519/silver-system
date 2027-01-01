@@ -117,7 +117,14 @@ class ContextBook:
 
     def revision(self) -> str:
         records = {rec_id: (self.revisions[rec_id], self.status(item)) for rec_id, item in self.items.items()}
-        return registry_revision(self.root, self.control["generation"], self.control["enabled"], self.control["proposals"], records)
+        return registry_revision(
+            self.root,
+            self.control["generation"],
+            self.control["enabled"],
+            self.control["proposals"],
+            records,
+            allow_interactive=bool(self.control.get("allowInteractiveSkills", False)),
+        )
 
     def prepare_publish(self) -> tuple[list[tuple[Path, bytes | None, bytes | None]], list[Path]]:
         """Prepare atomic publish_transaction updates and post-commit cleanup directories."""
@@ -434,9 +441,9 @@ def _read_context_control_status_unlocked(vault_root: Path) -> dict[str, Any]:
     try:
         versions = storage.previous_versions(vault_root)
     except (OSError, ValueError):
-        return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+        return {"initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False, "status": "damaged"}
     if not has_context_presence(vault_root, versions):
-        return {"initialized": False, "enabled": True, "proposals": True, "status": "ok"}
+        return {"initialized": False, "enabled": True, "proposals": True, "allowInteractiveSkills": False, "status": "ok"}
     try:
         if _check_workflows_parent(vault_root):
             wf_dir = safe_inside_vault(vault_root, CONTEXT_WORKFLOW_DIR)
@@ -453,20 +460,29 @@ def _read_context_control_status_unlocked(vault_root: Path) -> dict[str, Any]:
         except FileNotFoundError:
             validate_workflows_context_dir(vault_root)
             if walk_flat_dir(st_dir, versions, expected_suffix=".json", require_uuid_stem=True, allow_control=True):
-                return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+                return {"initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False, "status": "damaged"}
             for folder_rel in CARD_FOLDERS.values():
                 if walk_flat_dir(safe_inside_vault(vault_root, folder_rel), versions, expected_suffix=".md", require_uuid_stem=True):
-                    return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
+                    return {"initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False, "status": "damaged"}
             if walk_versions_metadata(safe_inside_vault(vault_root, VERSIONS_DIR), versions):
-                return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
-            return {"initialized": False, "enabled": True, "proposals": True, "status": "ok"}
+                return {"initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False, "status": "damaged"}
+            return {"initialized": False, "enabled": True, "proposals": True, "allowInteractiveSkills": False, "status": "ok"}
         ctrl = parse_json_bytes(ctrl_raw)
         validate_control_dict(ctrl)
     except ValueError as exc:
-        return {"initialized": True, "enabled": False, "proposals": False, "status": ("incompatible" if str(exc) == "incompatible" else "damaged")}
+        return {
+            "initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False,
+            "status": ("incompatible" if str(exc) == "incompatible" else "damaged"),
+        }
     except OSError:
-        return {"initialized": True, "enabled": False, "proposals": False, "status": "damaged"}
-    return {"initialized": True, "enabled": bool(ctrl["enabled"]), "proposals": bool(ctrl["proposals"]), "status": "ok"}
+        return {"initialized": True, "enabled": False, "proposals": False, "allowInteractiveSkills": False, "status": "damaged"}
+    return {
+        "initialized": True,
+        "enabled": bool(ctrl["enabled"]),
+        "proposals": bool(ctrl["proposals"]),
+        "allowInteractiveSkills": bool(ctrl.get("allowInteractiveSkills", False)),
+        "status": "ok",
+    }
 
 
 def read_context_control_status(root: Path, *, use_lock: bool = False) -> dict[str, Any]:

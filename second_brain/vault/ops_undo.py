@@ -21,35 +21,67 @@ SUPPORTED_UNDO_COMMANDS = frozenset({
     "plan.scope", "plan.activate", "plan.rename", "plan.delete",
     "plan.carryover", "gantt.outcome", "task.readiness", "plan.close",
     "glossary.auto_archive", "glossary.bulk_archive", "glossary.bulk_defer", "glossary.reject_proposed",
+    "context.interactive_apply", "context.bulk_forget",
 })
 _GLOSSARY_UNDO_COMMANDS = frozenset({
     "draft.commit", "ops.undo",
     "glossary.auto_archive", "glossary.bulk_archive", "glossary.bulk_defer", "glossary.reject_proposed",
 })
 _GLOSSARY_UNDO_TARGET_KINDS = frozenset({"glossary_triage", "glossary_batch"})
+_CONTEXT_UNDO_COMMANDS = frozenset({
+    "draft.commit", "ops.undo", "context.interactive_apply", "context.bulk_forget",
+})
+_CONTEXT_UNDO_TARGET_KINDS = frozenset({
+    "context_skill", "context_binding", "context_proposal", "context_batch", "skill_migration",
+})
 _PEOPLE_OR_OWNER_RE = re.compile(
     r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/state/(?:people|owner)/"
 )
 
 
-def _is_glossary_only_undoable_op(raw_op: Mapping[str, Any]) -> bool:
-    if raw_op.get("targetKind") not in _GLOSSARY_UNDO_TARGET_KINDS or raw_op.get("command") not in _GLOSSARY_UNDO_COMMANDS:
+def _is_personalization_only_undoable_op(raw_op: Mapping[str, Any]) -> bool:
+    tk, cmd = raw_op.get("targetKind"), raw_op.get("command")
+    if tk in _GLOSSARY_UNDO_TARGET_KINDS and cmd in _GLOSSARY_UNDO_COMMANDS:
+        path_check = personalization_api.is_glossary_rel_path
+    elif tk in _CONTEXT_UNDO_TARGET_KINDS and cmd in _CONTEXT_UNDO_COMMANDS:
+        path_check = personalization_api.is_context_rel_path
+    else:
         return False
     entries = raw_op.get("entries") or ()
     if not entries:
         return False
     for e in entries:
         rel = str(e.get("relPath") or e.get("rel_path") or "")
-        if not rel or not personalization_api.is_glossary_rel_path(rel):
+        if not rel or not path_check(rel):
             return False
         paired = e.get("pairedPath") or e.get("paired_path")
-        if paired is not None and not personalization_api.is_glossary_rel_path(str(paired)):
+        if paired is not None and not path_check(str(paired)):
             return False
     for g in raw_op.get("guards") or ():
         grel = g.get("relPath") or g.get("rel_path")
-        if grel is not None and not personalization_api.is_glossary_rel_path(str(grel)):
+        if grel is not None and not path_check(str(grel)):
             return False
     return True
+
+
+def _cleanup_context_undo_dirs(vault_root: Path, inverse_plan: Sequence[Mapping[str, Any]]) -> None:
+    deleted = [str(it["relPath"]) for it in inverse_plan if it.get("action") == "delete"]
+    if not deleted:
+        return
+    dirs: list[Path] = []
+    for rel in deleted:
+        if rel.startswith("Settings/Workflows/Context/Versions/"):
+            dirs.append(storage.inside_vault(vault_root, rel).parent)
+    if "Settings/State/preferences/context/control.json" in deleted:
+        for rel_dir in (
+            "Settings/Workflows/Context/Skills", "Settings/Workflows/Context/Bindings",
+            "Settings/Workflows/Context/Versions", "Settings/Workflows/Context/Proposals",
+            "Settings/Workflows/Context", "Settings/State/preferences/context",
+        ):
+            dirs.append(storage.inside_vault(vault_root, rel_dir))
+    for d in dict.fromkeys(dirs):
+        if d.exists() and not d.is_symlink() and d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
 
 
 def _blobs_mention_people_or_owner(*blobs: bytes | None) -> bool:
@@ -175,8 +207,8 @@ def _evaluate_undo(
             raise FileNotFoundError(f"Операция не найдена: {op_id}")
 
         effective_private = policy.is_operation_private(raw_op)
-        glossary_only_undo = effective_private and _is_glossary_only_undoable_op(raw_op)
-        owner_review_required = effective_private and not personal and not glossary_only_undo
+        personalization_only_undo = effective_private and _is_personalization_only_undoable_op(raw_op)
+        owner_review_required = effective_private and not personal and not personalization_only_undo
         is_inbox_batch = raw_op.get("targetKind") == "inbox_batch"
         target_id = str(raw_op.get("targetId") or "")
         conflicts: list[dict[str, Any]] = []
@@ -223,7 +255,7 @@ def _evaluate_undo(
                     ops_common.check_no_vault_symlink(root, str(entry["pairedPath"]), islink=os.path.islink)
                 b_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(b_sha), preserved_originals) if b_sha is not None else None
                 a_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(a_sha), preserved_originals) if a_sha is not None else None
-                if glossary_only_undo and not personal and _blobs_mention_people_or_owner(b_bytes, a_bytes):
+                if personalization_only_undo and not personal and _blobs_mention_people_or_owner(b_bytes, a_bytes):
                     owner_review_required = True
                     conflicts.append({"code": "owner_review_required", "message": "Операция относится к личной области. Просмотр и отмена доступны только в веб-панели владельца."})
                     continue
@@ -250,7 +282,7 @@ def _evaluate_undo(
                     conflicts.append({"code": "file_modified", "relPath": rel, "message": f"Файл {rel} был изменён после операции."})
                     continue
 
-            if not is_inbox_batch and b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
+            if not is_inbox_batch and not personalization_only_undo and b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
                 rec_id = str(entry["recordId"])
                 blocking_refs = _blocking_incoming_refs(
                     root, rec_id, is_rename_or_archive=(rec_id in renamed_or_moved_ids), all_entry_paths=all_entry_paths,
@@ -510,6 +542,8 @@ def ops_undo(
         )
         if pending_history:
             return outcome
+        if raw_op["targetKind"] in _CONTEXT_UNDO_TARGET_KINDS:
+            _cleanup_context_undo_dirs(vault_root, inverse_plan)
         res = {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
         if raw_op["targetKind"] in ("weekly_review", "inbox_batch", "glossary_triage", "glossary_batch"):
             search_warn = ops_undo_drafts.refresh_search_after_undo(vault_root)

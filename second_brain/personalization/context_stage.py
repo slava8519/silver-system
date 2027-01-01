@@ -8,14 +8,17 @@ import uuid
 from ..core import storage
 from .context_cards import parse_context_card, serialize_context_card
 from .context_model import (
+    APPROVED_VIA_VALUES,
     CHANNEL_VALUES,
     CONTEXT_SCHEMA_VERSION,
     ORIGIN_VALUES,
     context_digest,
     validate_binding_fields,
     validate_body,
+    validate_eval_spec,
     validate_hex64,
     validate_skill_fields,
+    validate_spec_version,
     validate_title,
     validate_uuidv4,
 )
@@ -69,7 +72,10 @@ def stage_approved(
     card_dict: dict[str, Any],
     *,
     write_snapshot: bool = True,
+    approved_via: str = "owner_web",
 ) -> None:
+    if approved_via not in APPROVED_VIA_VALUES:
+        raise ValueError("invalid_fields")
     rec_id = str(item["id"])
     md_bytes = serialize_context_card(card_dict)
     md_digest = context_digest(md_bytes)
@@ -79,7 +85,7 @@ def stage_approved(
     item["digest"] = md_digest
     item["approvedAt"] = book.now
     item["approvedDigest"] = md_digest
-    item["approvedVia"] = "owner_web"
+    item["approvedVia"] = approved_via
     item.pop("reviewedDigest", None)
     if write_snapshot:
         ver = int(item["version"])
@@ -153,18 +159,40 @@ def reserve_new_id(book: ContextBook, kind: str, candidate: str | None) -> str:
     return rec_id
 
 
-def configure(book: ContextBook, *, enabled: bool, proposals: bool) -> dict[str, Any]:
-    """Update autonomous context-skills enabled and proposals flags without touching P5."""
+def configure(
+    book: ContextBook,
+    *,
+    enabled: bool,
+    proposals: bool,
+    allow_interactive_skills: bool | None = None,
+) -> dict[str, Any]:
+    """Update autonomous context-skills enabled, proposals, and optional opt-in flags without touching P5."""
     ensure_writable(book)
     if type(enabled) is not bool or type(proposals) is not bool:
         raise ValueError("invalid_fields")
-    changed = (not book.initialized) or book.control["enabled"] != enabled or book.control["proposals"] != proposals
+    if allow_interactive_skills is not None and type(allow_interactive_skills) is not bool:
+        raise ValueError("invalid_fields")
+    cur_interactive = bool(book.control.get("allowInteractiveSkills", False))
+    new_interactive = cur_interactive if allow_interactive_skills is None else allow_interactive_skills
+    changed = (
+        (not book.initialized)
+        or book.control["enabled"] != enabled
+        or book.control["proposals"] != proposals
+        or cur_interactive != new_interactive
+    )
     book.control["enabled"] = enabled
     book.control["proposals"] = proposals
+    if allow_interactive_skills is not None:
+        book.control["allowInteractiveSkills"] = new_interactive
     if changed:
         ctrl_path = storage.inside_vault(book.root, CONTEXT_CONTROL_PATH)
         book.changes.setdefault(ctrl_path, b"")
-    return {"status": "configured", "enabled": enabled, "proposals": proposals}
+    return {
+        "status": "configured",
+        "enabled": enabled,
+        "proposals": proposals,
+        "allowInteractiveSkills": new_interactive,
+    }
 
 
 def save_skill(
@@ -172,19 +200,26 @@ def save_skill(
     *,
     title: str,
     body: str,
+    spec_version: str | None = None,
+    eval_spec: Mapping[str, Any] | None = None,
+    gate_report: Mapping[str, Any] | None = None,
     skill_id: str | None = None,
     expected_revision: str | None = None,
     new_id: str | None = None,
     origin: str = "owner_entry",
     channel: str = "owner_web",
+    approved_via: str = "owner_web",
 ) -> dict[str, Any]:
     """Create v1 or update an existing non-revoked, non-needs_review context_skill to v+1."""
     ensure_writable(book)
     check_channel(channel)
-    if origin not in ORIGIN_VALUES:
+    if origin not in ORIGIN_VALUES or approved_via not in APPROVED_VIA_VALUES:
         raise ValueError("invalid_fields")
     clean_title = validate_title(title)
     clean_body = validate_body(body)
+    clean_spec = validate_spec_version(spec_version) if spec_version is not None else None
+    clean_eval = validate_eval_spec(eval_spec, require_ab=True) if eval_spec is not None else None
+    clean_gate = dict(gate_report) if isinstance(gate_report, Mapping) else None
 
     if skill_id is None:
         sid = reserve_new_id(book, "context_skill", new_id)
@@ -200,11 +235,24 @@ def save_skill(
             "version": 1,
             "approvedAt": book.now,
             "approvedDigest": "",
-            "approvedVia": "owner_web",
+            "approvedVia": approved_via,
             "versions": [],
         }
-        card = {"type": "context_skill", "schema_version": CONTEXT_SCHEMA_VERSION, "id": sid, "version": 1, "title": clean_title, "body": clean_body}
-        stage_approved(book, item, card)
+        if clean_eval is not None:
+            item["evalSpec"] = clean_eval
+        if clean_gate is not None:
+            item["gateReport"] = clean_gate
+        card: dict[str, Any] = {
+            "type": "context_skill",
+            "schema_version": CONTEXT_SCHEMA_VERSION,
+            "id": sid,
+            "version": 1,
+            "title": clean_title,
+            "body": clean_body,
+        }
+        if clean_spec is not None:
+            card["specVersion"] = clean_spec
+        stage_approved(book, item, card, approved_via=approved_via)
         return item
 
     sid = validate_uuidv4(skill_id)
@@ -218,14 +266,37 @@ def save_skill(
     if eff == "revoked":
         raise ValueError("invalid_transition")
     cur_ver = int(existing["version"])
-    cur_card = {"type": "context_skill", "schema_version": CONTEXT_SCHEMA_VERSION, "id": sid, "version": cur_ver, "title": clean_title, "body": clean_body}
-    if context_digest(serialize_context_card(cur_card)) == existing["approvedDigest"]:
+    prev_card = approved_snapshot_card(book, existing) or book.cards.get(sid)
+    eff_spec = clean_spec if clean_spec is not None else (prev_card.get("specVersion") if isinstance(prev_card, Mapping) else None)
+    cur_card: dict[str, Any] = {
+        "type": "context_skill",
+        "schema_version": CONTEXT_SCHEMA_VERSION,
+        "id": sid,
+        "version": cur_ver,
+        "title": clean_title,
+        "body": clean_body,
+    }
+    if isinstance(eff_spec, str):
+        cur_card["specVersion"] = eff_spec
+    card_same = context_digest(serialize_context_card(cur_card)) == existing["approvedDigest"]
+    meta_same = (
+        (clean_eval is None or existing.get("evalSpec") == clean_eval)
+        and (clean_gate is None or existing.get("gateReport") == clean_gate)
+    )
+    if card_same and meta_same:
+        return existing
+    if clean_eval is not None:
+        existing["evalSpec"] = clean_eval
+    if clean_gate is not None:
+        existing["gateReport"] = clean_gate
+    if card_same:
+        stage_state(book, existing)
         return existing
     new_ver = cur_ver + 1
     existing["version"] = new_ver
     append_event(existing, "save_skill", book.now, channel, version=new_ver)
-    card = {"type": "context_skill", "schema_version": CONTEXT_SCHEMA_VERSION, "id": sid, "version": new_ver, "title": clean_title, "body": clean_body}
-    stage_approved(book, existing, card)
+    card = {**cur_card, "version": new_ver}
+    stage_approved(book, existing, card, approved_via=approved_via)
     return existing
 
 
@@ -239,11 +310,12 @@ def save_binding(
     new_id: str | None = None,
     origin: str = "owner_entry",
     channel: str = "owner_web",
+    approved_via: str = "owner_web",
 ) -> dict[str, Any]:
     """Create v1 or update an existing non-revoked, non-needs_review context_binding to v+1."""
     ensure_writable(book)
     check_channel(channel)
-    if origin not in ORIGIN_VALUES:
+    if origin not in ORIGIN_VALUES or approved_via not in APPROVED_VIA_VALUES:
         raise ValueError("invalid_fields")
     validate_hex64(scope_fingerprint, error_code="invalid_scope")
     norm = validate_binding_fields(binding_data, require_skill_id=True, allow_id=False, now=book.now, require_future=True)
@@ -270,13 +342,13 @@ def save_binding(
             "version": 1,
             "approvedAt": book.now,
             "approvedDigest": "",
-            "approvedVia": "owner_web",
+            "approvedVia": approved_via,
             "versions": [],
             "scopeFingerprint": scope_fingerprint,
             "brokenScope": False,
         }
         card = {"type": "context_binding", "schema_version": CONTEXT_SCHEMA_VERSION, "id": bid, "version": 1, **norm}
-        stage_approved(book, item, card)
+        stage_approved(book, item, card, approved_via=approved_via)
         return item
 
     bid = validate_uuidv4(binding_id)
@@ -303,7 +375,7 @@ def save_binding(
     existing["brokenScope"] = False
     append_event(existing, "save_binding", book.now, channel, version=new_ver)
     card = {"type": "context_binding", "schema_version": CONTEXT_SCHEMA_VERSION, "id": bid, "version": new_ver, **norm}
-    stage_approved(book, existing, card)
+    stage_approved(book, existing, card, approved_via=approved_via)
     return existing
 
 
@@ -313,10 +385,13 @@ def save_pair(
     skill_data: Mapping[str, Any],
     binding_data: Mapping[str, Any],
     scope_fingerprint: str,
+    eval_spec: Mapping[str, Any] | None = None,
+    gate_report: Mapping[str, Any] | None = None,
     new_skill_id: str | None = None,
     new_binding_id: str | None = None,
     origin: str = "owner_entry",
     channel: str = "owner_web",
+    approved_via: str = "owner_web",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Atomically create a new context_skill v1 and context_binding v1 in one transaction."""
     ensure_writable(book)
@@ -329,7 +404,16 @@ def save_pair(
     if sid == bid:
         raise ValueError("conflict")
     skill_item = save_skill(
-        book, title=norm_skill["title"], body=norm_skill["body"], new_id=sid, origin=origin, channel=channel,
+        book,
+        title=norm_skill["title"],
+        body=norm_skill["body"],
+        spec_version=norm_skill.get("specVersion"),
+        eval_spec=eval_spec,
+        gate_report=gate_report,
+        new_id=sid,
+        origin=origin,
+        channel=channel,
+        approved_via=approved_via,
     )
     binding_item = save_binding(
         book,
@@ -338,5 +422,6 @@ def save_pair(
         new_id=bid,
         origin=origin,
         channel=channel,
+        approved_via=approved_via,
     )
     return skill_item, binding_item

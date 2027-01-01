@@ -11,6 +11,9 @@ from ...vault import api as vault_api
 from .stdin_json import DEFAULT_FIELDS_HINT as _DEFAULT_FIELDS_HINT, read_stdin_json_object
 
 
+_APPLY_MAX_STDIN_BYTES = 262144
+_MIGRATION_MAX_STDIN_BYTES = 524288
+
 _EPILOGS: dict[str, str] = {
     "candidates": (
         "Stdin JSON (1 line):\n"
@@ -31,6 +34,18 @@ _EPILOGS: dict[str, str] = {
     "propose": (
         "Stdin JSON (1 line):\n"
         '{"audience":"owner","revision":"<64-hex>","requestId":"<uuidv4>","change":{"action":"save_binding","binding":{"skillId":"<uuidv4>","target":{"kind":"project","id":"ID"},"operations":["analyze"],"match":"always"}}}'
+    ),
+    "lint": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","change":{"action":"save_pair","skill":{"specVersion":"skill-spec/v2","title":"Title","body":"### Правила\\n1. ОБЯЗАТЕЛЬНО проверять статус."},"binding":{"target":{"kind":"project","id":"ID"},"operations":["analyze"],"match":"when","condition":"Когда...","whenNot":"Не применять..."}}}'
+    ),
+    "apply": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","revision":"<64-hex>","requestId":"<uuidv4>","sessionContext":{"tainted":false,"source":"interactive_chat"},"change":{},"gateReport":{}}'
+    ),
+    "migration-stage": (
+        "Stdin JSON (1 line):\n"
+        '{"audience":"owner","requestId":"<uuidv4>","operations":[{"action":"migrate_skill","skillId":"<uuidv4>","skillRevision":"<64-hex>","skill":{},"gateReport":{},"rationale":"v2"}]}'
     ),
     "receipt": (
         "Stdin JSON (1 line):\n"
@@ -77,6 +92,19 @@ _SCHEMA_HINTS: dict[str, str] = {
         "optional {withoutPersonalization}; "
         "audience in (owner, third_party, unknown); "
         "change.action in (save_skill, save_binding, save_pair)"
+    ),
+    "lint": (
+        "required keys {audience, change}; optional {withoutPersonalization}; "
+        "change.action in (save_skill, save_binding, save_pair) conforming to skill-spec/v2"
+    ),
+    "apply": (
+        "required keys {audience, revision, requestId, sessionContext, change}; "
+        "gateReport required for save_skill|save_binding|save_pair; "
+        "lifecycle change.action in (pause, resume, revoke, forget_proposal)"
+    ),
+    "migration-stage": (
+        "requires --draft-id ID --generation N --stdin JSON with {audience, requestId, operations[]} "
+        "(1..100 ops, action in migrate_skill|split_skill|migrate_proposal|disable_redundant)"
     ),
     "receipt": (
         "required keys {audience, requestId}; "
@@ -147,6 +175,8 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
         ("verify", "повторно проверить выбранные ситуативные навыки без тел"),
         ("preview", "проверить предложение или ссылку на запись перед передачей"),
         ("propose", "передать предложение ситуативного навыка или привязки владельцу"),
+        ("lint", "выполнить детерминированный линтер skill-spec/v2 (Layer 0) без записи"),
+        ("apply", "применить проверенный гейтом навык (Variant B opt-in) или эскалировать в Inbox"),
         ("receipt", "сверить квитанцию предложения по requestId"),
         ("check", "проверить целостность ситуативных навыков без выдачи содержимого"),
     ):
@@ -158,6 +188,16 @@ def add_commands(actions: argparse._SubParsersAction[argparse.ArgumentParser]) -
             epilog=_EPILOGS[action],
         )
         cmd.add_argument("--stdin", action="store_true", required=True, help="прочитать один JSON-объект из stdin")
+    mig_cmd = sub.add_parser(
+        "migration-stage",
+        help="добавить пакет операций миграции навыков (skill-spec/v2) в черновик skill-migration",
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_EPILOGS["migration-stage"],
+    )
+    mig_cmd.add_argument("--draft-id", required=True, metavar="DRAFT_ID", help="идентификатор черновика skill-migration")
+    mig_cmd.add_argument("--generation", required=True, type=int, help="ожидаемое текущее поколение черновика")
+    mig_cmd.add_argument("--stdin", action="store_true", required=True, help="прочитать JSON-пакет операций из stdin (до 512 КиБ)")
     _register_packs_subcommands(sub)
 
 
@@ -189,12 +229,22 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     try:
         if action == "packs":
             return _run_packs(root, args)
+        if action == "migration-stage":
+            if not getattr(args, "stdin", False):
+                raise ValueError("invalid_fields")
+            return vault_api.stage_skill_migration_draft(
+                root,
+                draft_id=args.draft_id,
+                generation=args.generation,
+                payload=read_stdin_json_object(max_bytes=_MIGRATION_MAX_STDIN_BYTES),
+            )
         if (
-            action not in ("candidates", "resolve", "verify", "preview", "propose", "receipt", "check")
+            action not in ("candidates", "resolve", "verify", "preview", "propose", "lint", "apply", "receipt", "check")
             or not getattr(args, "stdin", False)
         ):
             raise ValueError("invalid_fields")
-        data = read_stdin_json_object()
+        max_bytes = _APPLY_MAX_STDIN_BYTES if action in ("lint", "apply") else 65536
+        data = read_stdin_json_object(max_bytes=max_bytes)
         if action == "check":
             if data:
                 raise ValueError("invalid_fields")
@@ -209,6 +259,10 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
             return vault_api.context_preview(root, data)
         if action == "propose":
             return vault_api.context_propose(root, data, channel="cli")
+        if action == "lint":
+            return vault_api.context_lint(root, data)
+        if action == "apply":
+            return vault_api.context_apply(root, data)
         return vault_api.context_receipt(root, data)
     except ValueError as exc:
         code = str(exc)

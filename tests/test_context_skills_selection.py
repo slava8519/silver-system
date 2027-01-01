@@ -362,7 +362,8 @@ class ContextSkillsSelectionTests(unittest.TestCase):
             # 1. skipSkillIds: excludes narrowed rule b03 -> opens general rule b02 without changing disk bytes
             before_files = {
                 p.relative_to(root).as_posix(): p.read_bytes()
-                for p in sorted((root / "Settings").rglob("*")) if p.is_file()
+                for p in sorted((root / "Settings").rglob("*"))
+                if p.is_file() and p.relative_to(root).as_posix() != "Settings/State/preferences/context_usage.json"
             }
             q_skip = {
                 "target": fx["targets"]["P"], "operation": "analyze", "audience": "owner", "purpose": "owner",
@@ -387,7 +388,8 @@ class ContextSkillsSelectionTests(unittest.TestCase):
 
             after_files = {
                 p.relative_to(root).as_posix(): p.read_bytes()
-                for p in sorted((root / "Settings").rglob("*")) if p.is_file()
+                for p in sorted((root / "Settings").rglob("*"))
+                if p.is_file() and p.relative_to(root).as_posix() != "Settings/State/preferences/context_usage.json"
             }
             self.assertEqual(before_files, after_files)
 

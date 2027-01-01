@@ -10,12 +10,40 @@ from .context_cards import (
     serialize_context_card as serialize_context_card,
 )
 from .context_fast_load import load_context_selection_book as load_context_selection_book
+from .context_gate import (
+    LIFECYCLE_APPLY_ACTIONS as CONTEXT_LIFECYCLE_APPLY_ACTIONS,
+    check_gate_thresholds as check_context_gate_thresholds,
+    enrich_gate_report_with_lint as enrich_context_gate_report,
+    evaluate_escalation_reasons as evaluate_context_escalation_reasons,
+    is_background_source as is_context_background_source,
+    validate_gate_report as validate_context_gate_report,
+)
 from .context_lifecycle import (
+    bulk_forget_proposals as context_bulk_forget_proposals,
     plan_forget as plan_forget,
     proposal_references_any as proposal_references_any,
     snapshot_card as snapshot_card,
 )
+from .context_lint import (
+    compute_body_hash as compute_context_body_hash,
+    count_skill_tokens as count_context_skill_tokens,
+    lint_context_change as lint_context_change,
+)
+from .context_migration_core import (
+    MAX_MIGRATION_OPS as MAX_SKILL_MIGRATION_OPS,
+    MIGRATION_ACTIONS as SKILL_MIGRATION_ACTIONS,
+    count_migration_by_action as count_skill_migration_by_action,
+    op_target_ids as skill_migration_op_target_ids,
+    parse_migration_stage_payload as parse_skill_migration_payload,
+    select_migration_ops as select_skill_migration_ops,
+    validate_migration_op as validate_skill_migration_op,
+)
+from .context_migration_exec import (
+    apply_migration_ops_to_book as apply_skill_migration_ops,
+    evaluate_migration_rows as evaluate_skill_migration_rows,
+)
 from .context_model import (
+    APPROVED_VIA_VALUES as APPROVED_VIA_VALUES,
     AUDIENCE_VALUES as AUDIENCE_VALUES,
     CONTEXT_ISSUE_CODES as CONTEXT_ISSUE_CODES, CONTEXT_OPERATIONS as CONTEXT_OPERATIONS,
     CONTEXT_WEB_SECTION_HASH as CONTEXT_WEB_SECTION_HASH,
@@ -24,11 +52,13 @@ from .context_model import (
     MAX_CONDITION_LEN as MAX_CONDITION_LEN, MAX_GROUP_LEN as MAX_GROUP_LEN,
     MAX_OPEN_PROPOSALS as MAX_OPEN_PROPOSALS, MAX_ORDER as MAX_ORDER, MAX_PACK_ITEMS as MAX_PACK_ITEMS,
     MAX_RECEIPTS as MAX_RECEIPTS,
-    MAX_TITLE_LEN as MAX_TITLE_LEN, OPERATION_SET as OPERATION_SET, PAGE_MAX_BYTES as PAGE_MAX_BYTES, PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
+    MAX_TITLE_LEN as MAX_TITLE_LEN, MAX_WHEN_NOT_LEN as MAX_WHEN_NOT_LEN,
+    OPERATION_SET as OPERATION_SET, PAGE_MAX_BYTES as PAGE_MAX_BYTES, PAGE_MAX_ITEMS as PAGE_MAX_ITEMS,
     PROPOSAL_ACTIONS as PROPOSAL_ACTIONS, PROPOSAL_CHANNELS as PROPOSAL_CHANNELS,
     PROPOSAL_STATUSES as PROPOSAL_STATUSES,
     PURPOSE_VALUES as PURPOSE_VALUES, RESOLVE_MAX_BYTES as RESOLVE_MAX_BYTES,
     RESOLVE_MAX_SKILLS as RESOLVE_MAX_SKILLS, RETENTION_DAYS as RETENTION_DAYS,
+    SPEC_VERSIONS as SPEC_VERSIONS,
     TARGET_KINDS as TARGET_KINDS, UUIDV4_PATTERN as UUIDV4_PATTERN, VOTE_VALUES as VOTE_VALUES,
     context_digest as context_digest,
     normalize_group_key as normalize_group_key,
@@ -37,12 +67,15 @@ from .context_model import (
     registry_revision as registry_revision, selection_query_revision as selection_query_revision,
     target_key as target_key,
     validate_binding_fields as validate_binding_fields, validate_body as validate_body,
-    validate_condition as validate_condition, validate_group as validate_group,
+    validate_condition as validate_condition, validate_eval_spec as validate_eval_spec,
+    validate_group as validate_group,
     validate_hex64 as validate_hex64,
     validate_operations as validate_operations, validate_order as validate_order,
     validate_proposal_change as validate_proposal_change, validate_skill_fields as validate_skill_fields,
+    validate_spec_version as validate_spec_version,
     validate_target_shape as validate_target_shape, validate_title as validate_title,
     validate_uuidv4 as validate_uuidv4, validate_valid_until as validate_valid_until,
+    validate_when_not as validate_when_not,
 )
 from .context_proposals import (
     ScopeResolver as ScopeResolver, compute_proposal_evidence_fingerprint as compute_proposal_evidence_fingerprint,
@@ -52,6 +85,7 @@ from .context_proposals import (
 from .context_repo import (
     ContextBook as ContextBook, ScopeChecker as ScopeChecker, card_path_for as card_path_for,
     check_context_issues as check_context_issues,
+    is_context_rel_path as is_context_rel_path,
     load_context, read_context_control_status as read_context_control_status,
     version_path as version_path,
 )
@@ -59,7 +93,19 @@ from .context_selection import (
     context_candidates as context_candidates, context_resolve as context_resolve, context_verify as context_verify,
     validate_candidates_query as validate_candidates_query, validate_resolve_query as validate_resolve_query,
 )
-from .context_stage import approved_snapshot_card as approved_snapshot_card
+from .context_stage import (
+    approved_snapshot_card as approved_snapshot_card,
+    save_binding as context_save_binding,
+    save_pair as context_save_pair,
+    save_skill as context_save_skill,
+)
+from .context_usage import (
+    DEAD_SKILL_DAYS as CONTEXT_DEAD_SKILL_DAYS,
+    compute_dead_skills as compute_dead_context_skills,
+    count_legacy_spec_skills as count_legacy_spec_skills,
+    read_context_usage as read_context_usage,
+    record_skill_triggers as record_context_skill_triggers,
+)
 from .context_packs import (
     STARTER_PACK_IDS as STARTER_PACK_IDS,
     STARTER_PACK_LANGUAGES as STARTER_PACK_LANGUAGES,
@@ -75,7 +121,11 @@ from .context_transitions import (
     context_owner_detail_data as context_owner_detail_data,
     context_owner_proposals_data as context_owner_proposals_data,
     context_owner_view_data as context_owner_view_data,
+    forget_record as context_forget_record,
+    pause_record as context_pause_record,
     prepare_scope_break_changes as prepare_scope_break_changes,
+    resume_record as context_resume_record,
+    revoke_record as context_revoke_record,
 )
 from .glossary_batch import (
     parse_reject_proposed_payload as parse_glossary_reject_payload,
@@ -471,35 +521,38 @@ def write_schedule_policy(root: Path | str, data: Mapping[str, Any], *, expected
 
 
 __all__ = [
-    "AUDIENCE_VALUES",
+    "APPROVED_VIA_VALUES", "AUDIENCE_VALUES",
     "CARD_FIELD_KEYS",
-    "CONTEXT_ISSUE_CODES", "CONTEXT_OPERATIONS", "CONTEXT_WEB_SECTION_HASH", "COVERAGE_VALUES", "ContextBook", "EGRESS_MODES",
+    "CONTEXT_DEAD_SKILL_DAYS", "CONTEXT_ISSUE_CODES", "CONTEXT_LIFECYCLE_APPLY_ACTIONS", "CONTEXT_OPERATIONS", "CONTEXT_WEB_SECTION_HASH", "COVERAGE_VALUES", "ContextBook", "EGRESS_MODES",
     "GLOSSARY_ARCHIVE_REASONS", "GLOSSARY_BULK_OWNER_ACTIONS", "GLOSSARY_CARDS_DIR", "GLOSSARY_CONTROL_PATH",
     "GLOSSARY_MAX_ALIASES", "GLOSSARY_MAX_BULK_ITEMS", "GLOSSARY_MAX_SOURCES", "GLOSSARY_ORIGINS",
     "GLOSSARY_OWNER_ACTIONS", "GLOSSARY_SCOPES", "GLOSSARY_STATE_DIR", "GLOSSARY_STATUSES",
     "GLOSSARY_TRIAGE_ACTIONS", "GLOSSARY_TRIAGE_REASON_CODES", "GLOSSARY_VISIBILITIES",
     "GlossaryBook", "GlossaryScopeResolver", "HEX64_PATTERN", "LIFECYCLE_STATUSES", "MATCH_VALUES",
     "MAX_BODY_BYTES", "MAX_CANDIDATES", "MAX_CONDITION_LEN", "MAX_GROUP_LEN", "MAX_OPEN_PROPOSALS",
-    "MAX_ORDER", "MAX_PACK_ITEMS", "MAX_RECEIPTS", "MAX_TITLE_LEN", "OPERATION_SET", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
+    "MAX_ORDER", "MAX_PACK_ITEMS", "MAX_RECEIPTS", "MAX_SKILL_MIGRATION_OPS",
+    "MAX_TITLE_LEN", "MAX_WHEN_NOT_LEN", "OPERATION_SET", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
     "PROPOSAL_ACTIONS", "PROPOSAL_CHANNELS", "PROPOSAL_STATUSES", "PURPOSE_VALUES", "RESOLVE_MAX_BYTES", "RESOLVE_MAX_SKILLS",
-    "RETENTION_DAYS", "SCHEDULE_JOBS", "SCHEDULE_POLICY_PATH", "STARTER_PACK_IDS", "STARTER_PACK_LANGUAGES", "ScopeResolver",
+    "RETENTION_DAYS", "SCHEDULE_JOBS", "SCHEDULE_POLICY_PATH", "SKILL_MIGRATION_ACTIONS", "SPEC_VERSIONS", "STARTER_PACK_IDS", "STARTER_PACK_LANGUAGES", "ScopeResolver",
     "TARGET_KINDS", "UUIDV4_PATTERN", "VOTE_VALUES",
-    "apply_glossary_triage_ops", "approved_snapshot_card", "archive_glossary_state", "archive_proposed_ids", "build_starter_pack_changes", "card_path_for", "check", "check_context_issues", "collect_glossary_proposal_rows", "compute_glossary_proposal_counts", "compute_proposal_evidence_fingerprint",
-    "context_apply_owner_action", "context_candidates", "context_configure", "context_digest",
-    "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
-    "context_owner_view_data", "context_preview_proposal", "context_propose_change",
-    "context_read_receipt", "context_resolve", "context_verify", "count_glossary_triage_by_action", "count_legacy_p5_files", "defer_proposed_ids", "dispatch_glossary_owner_action", "drop_glossary_queue_entry", "evaluate_glossary_triage_rows", "filter_glossary_rows", "find_glossary_intra_draft_conflicts",
+    "apply_glossary_triage_ops", "apply_skill_migration_ops", "approved_snapshot_card", "archive_glossary_state", "archive_proposed_ids", "build_starter_pack_changes", "card_path_for", "check", "check_context_gate_thresholds", "check_context_issues", "collect_glossary_proposal_rows", "compute_context_body_hash", "compute_dead_context_skills", "compute_glossary_proposal_counts", "compute_proposal_evidence_fingerprint",
+    "context_apply_owner_action", "context_bulk_forget_proposals", "context_candidates", "context_configure", "context_digest",
+    "context_forget_record", "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
+    "context_owner_view_data", "context_pause_record", "context_preview_proposal", "context_propose_change",
+    "context_read_receipt", "context_resolve", "context_resume_record", "context_revoke_record",
+    "context_save_binding", "context_save_pair", "context_save_skill", "context_verify",
+    "count_context_skill_tokens", "count_glossary_triage_by_action", "count_legacy_p5_files", "count_legacy_spec_skills", "count_skill_migration_by_action", "defer_proposed_ids", "dispatch_glossary_owner_action", "drop_glossary_queue_entry", "enrich_context_gate_report", "evaluate_context_escalation_reasons", "evaluate_glossary_triage_rows", "evaluate_skill_migration_rows", "filter_glossary_rows", "find_glossary_intra_draft_conflicts",
     "get_starter_pack_skills", "glossary_check", "glossary_lookup", "glossary_migrate_v1_apply", "glossary_migrate_v1_preview",
     "glossary_migrate_v1_rollback", "glossary_owner_apply", "glossary_owner_preview",
     "glossary_owner_proposals", "glossary_owner_view", "glossary_preview", "glossary_propose",
-    "glossary_receipt", "glossary_search", "glossary_settings", "glossary_unique_source_count", "inspect_context_card", "is_glossary_rel_path", "list_stale_proposed_ids", "list_starter_packs", "list_vault_scopes", "load_context_book",
+    "glossary_receipt", "glossary_search", "glossary_settings", "glossary_unique_source_count", "inspect_context_card", "is_context_background_source", "is_context_rel_path", "is_glossary_rel_path", "lint_context_change", "list_stale_proposed_ids", "list_starter_packs", "list_vault_scopes", "load_context_book",
     "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "map_glossary_channel", "norm_term",
-    "normalize_group_key", "parse_context_card", "parse_glossary_query", "parse_glossary_reject_payload", "parse_glossary_triage_payload", "pick_alias_key", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
+    "normalize_group_key", "parse_context_card", "parse_glossary_query", "parse_glossary_reject_payload", "parse_glossary_triage_payload", "parse_skill_migration_payload", "pick_alias_key", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
     "prepare_scope_break_changes", "proposal_evidence_fingerprint", "proposal_preview_revision",
-    "proposal_references_any", "propose_pack_changes", "read_context_control_status", "read_schedule_policy", "record_revision",
-    "registry_revision", "resolve_glossary_payload_origin", "resolve_glossary_scope", "scope_fingerprint", "select_glossary_triage_ops", "selection_query_revision", "serialize_context_card", "snapshot_card", "starter_packs_catalog", "sync_glossary_queue_from_book", "target_key", "validate_binding_fields",
-    "validate_body", "validate_candidates_query", "validate_condition", "validate_glossary_aliases", "validate_glossary_reject_item", "validate_glossary_sources", "validate_glossary_term_fields", "validate_glossary_triage_op", "validate_group", "validate_hex64",
+    "proposal_references_any", "propose_pack_changes", "read_context_control_status", "read_context_usage", "read_schedule_policy", "record_context_skill_triggers", "record_revision",
+    "registry_revision", "resolve_glossary_payload_origin", "resolve_glossary_scope", "scope_fingerprint", "select_glossary_triage_ops", "select_skill_migration_ops", "selection_query_revision", "serialize_context_card", "skill_migration_op_target_ids", "snapshot_card", "starter_packs_catalog", "sync_glossary_queue_from_book", "target_key", "validate_binding_fields",
+    "validate_body", "validate_candidates_query", "validate_condition", "validate_context_gate_report", "validate_eval_spec", "validate_glossary_aliases", "validate_glossary_reject_item", "validate_glossary_sources", "validate_glossary_term_fields", "validate_glossary_triage_op", "validate_group", "validate_hex64",
     "validate_operations", "validate_order", "validate_proposal_change", "validate_proposal_origin", "validate_resolve_query",
-    "validate_schedule_policy", "validate_schedule_policy_bytes", "validate_skill_fields",
-    "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "version_path", "write_schedule_policy",
+    "validate_schedule_policy", "validate_schedule_policy_bytes", "validate_skill_fields", "validate_skill_migration_op", "validate_spec_version",
+    "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "validate_when_not", "version_path", "write_schedule_policy",
 ]
