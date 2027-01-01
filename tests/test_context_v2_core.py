@@ -591,6 +591,7 @@ class ContextV2CoreTests(unittest.TestCase):
             rev2 = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
             r_v = vault_api.context_owner_apply(root, _pair_change({"kind": "vault"}, title="Ваулт доставка", purpose="deliverable"), rev2, now=FIXED_NOW)
             sid_v = next(a["id"] for a in r_v["affected"] if a["kind"] == "context_skill")
+            bid_v = next(a["id"] for a in r_v["affected"] if a["kind"] == "context_binding")
             det_v = vault_api.context_owner_detail(root, sid_v, now=FIXED_NOW)
             edit_chg = {
                 "action": "save_skill",
@@ -606,6 +607,36 @@ class ContextV2CoreTests(unittest.TestCase):
             self.assertEqual(esc["status"], "escalated_to_ui")
             self.assertIn("scope_vault", esc["reasonCodes"])
             self.assertIn("purpose_deliverable", esc["reasonCodes"])
+
+            # Editing existing vault/deliverable binding -> project/owner via save_binding MUST also escalate!
+            det_bv = vault_api.context_owner_detail(root, bid_v, now=FIXED_NOW)
+            retarget_chg = {
+                "action": "save_binding",
+                "binding": {
+                    "id": bid_v, "revision": det_bv["revision"], "skillId": sid_v,
+                    "target": targets["P"], "coverage": "self", "operations": ["analyze"],
+                    "purpose": "owner", "match": "when", "condition": "Только проект", "whenNot": "Не для дома",
+                },
+            }
+            ep_b = vault_api.context_preview(root, {"audience": "owner", "change": retarget_chg}, now=FIXED_NOW)
+            esc_b = vault_api.context_apply(root, {
+                "audience": "owner", "revision": ep_b["revision"], "requestId": str(uuid.uuid4()),
+                "sessionContext": {"tainted": False, "source": "interactive_chat"},
+                "change": retarget_chg, "gateReport": _make_gate(VALID_V2_BODY),
+            }, now=FIXED_NOW)
+            self.assertEqual(esc_b["status"], "escalated_to_ui")
+            self.assertIn("scope_vault", esc_b["reasonCodes"])
+            self.assertIn("purpose_deliverable", esc_b["reasonCodes"])
+
+            # CLI forget_proposal MUST reject already-rejected proposals (preserve 30-day audit trail)
+            rej_rev = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
+            vault_api.context_owner_apply(root, {"action": "reject", "id": esc["proposalId"]}, rej_rev, now=FIXED_NOW)
+            with self.assertRaisesRegex(ValueError, "invalid_transition"):
+                vault_api.context_apply(root, {
+                    "audience": "owner", "requestId": str(uuid.uuid4()),
+                    "sessionContext": {"tainted": False, "source": "interactive_chat"},
+                    "change": {"action": "forget_proposal", "id": esc["proposalId"]},
+                }, now=FIXED_NOW)
 
 
 if __name__ == "__main__":
