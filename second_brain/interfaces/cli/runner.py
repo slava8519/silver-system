@@ -532,6 +532,8 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))
+    if isinstance(result, Mapping) and result.get("errorCode"):
+        return 1
     if args.command == "schedule-run" and isinstance(result, Mapping):
         if (
             result.get("exitCode") == 1

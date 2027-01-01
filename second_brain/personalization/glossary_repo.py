@@ -16,6 +16,12 @@ from .glossary_model import (
     glossary_digest, glossary_now_utc, need, parse_strict_utc, record_revision,
     registry_revision, scope_fingerprint,
 )
+from .glossary_visibility import (
+    ActiveCollisionIndex,
+    build_active_collision_index,
+    enrich_item_metadata,
+    glossary_settings,
+)
 from .glossary_schemas import (
     IGNORED_NAMES as IGNORED_NAMES,
     card_path as card_path,
@@ -72,6 +78,22 @@ class GlossaryBook:
     changes: dict[Path, bytes | None] = field(default_factory=dict)
     fatal: bool = False
     scope_resolver: ScopeResolver | None = field(default=None, repr=False, compare=False)
+    _collision_cache: ActiveCollisionIndex | None = field(default=None, repr=False, compare=False)
+    _dir_cache: dict[str, str | None] = field(default_factory=dict, repr=False, compare=False)
+
+    def settings(self) -> dict[str, Any]:
+        """Return effective glossary settings from control.json with backward-compatible defaults."""
+        return glossary_settings(self.control)
+
+    def invalidate_collision_cache(self) -> None:
+        """Clear cached active collision index after mutating items/cards."""
+        self._collision_cache = None
+
+    def active_collision_index(self) -> ActiveCollisionIndex:
+        """Return cached (scope, scopeId) -> norm_key -> active term lookup index."""
+        if self._collision_cache is None:
+            self._collision_cache = build_active_collision_index(self.items, self.cards, self.review)
+        return self._collision_cache
 
     def add_issue(self, code: str) -> None:
         self.issues.add(code)
@@ -111,6 +133,16 @@ class GlossaryBook:
         if rec_id not in self.cards and snap is not None and (insp is None or not insp.get("valid")):
             card = _merge_with_snapshot(card, snap)
         edited = sanitize_card_fields(insp["fields"]) if isinstance(insp, dict) and isinstance(insp.get("fields"), dict) else None
+        meta_extra = enrich_item_metadata(
+            item,
+            card,
+            now_str=self.now,
+            settings=self.settings(),
+            active_index=self.active_collision_index(),
+            scope_resolver=self.scope_resolver,
+            dir_cache=self._dir_cache,
+            exclude_id=rec_id,
+        )
         return {
             "id": rec_id, "term": card["term"], "aliases": list(card["aliases"]),
             "definition": card["definition"], "outputForm": card["outputForm"], "question": card["question"],
@@ -122,6 +154,7 @@ class GlossaryBook:
             "origin": item["origin"], "revision": self.revisions.get(rec_id, ""),
             "createdAt": item["createdAt"], "updatedAt": item["updatedAt"], "approvedAt": item["approvedAt"],
             "snapshot": snap, "edited": edited, "path": f"{GLOSSARY_CARDS_DIR}/{rec_id}.md",
+            **meta_extra,
         }
 
     def find_conflicts(self, scope: str, scope_id: str | None, term: str, aliases: Sequence[str], *, exclude_id: str | None = None) -> list[dict[str, Any]]:
@@ -163,6 +196,7 @@ class GlossaryBook:
             "status": item["status"], "scope": clean["scope"], "scopeId": clean["scopeId"], "stateDigest": glossary_digest(item),
         }
         self.revisions[rec_id] = self.compute_record_revision(rec_id, md_bytes=md_bytes, state_bytes=state_bytes)
+        self.invalidate_collision_cache()
 
     def stage_state(self, rec_id: str, item: dict[str, Any], scope: str, scope_id: str | None) -> None:
         item.pop("missingState", None)
@@ -174,6 +208,7 @@ class GlossaryBook:
             "status": item["status"], "scope": scope, "scopeId": scope_id, "stateDigest": glossary_digest(item),
         }
         self.revisions[rec_id] = self.compute_record_revision(rec_id, state_bytes=state_bytes)
+        self.invalidate_collision_cache()
 
     def prepare_publish(self) -> tuple[list[tuple[Path, bytes | None, bytes | None]], list[Path]]:
         """Prepare atomic publish_transaction updates."""

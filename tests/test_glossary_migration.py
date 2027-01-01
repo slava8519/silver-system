@@ -51,7 +51,7 @@ p_dead = storage.read_record(storage.create(root, "project", "GoneProj", directi
 for data in [
     dict(action="configure", enabled=True, learning=False, proposals=True),
     dict(action="save", operation="glossary", key="glossary.term", scope="direction", scope_id=d1, term="DTO", value="Data Transfer Object"),
-    dict(action="save", operation="glossary", key="glossary.term", scope="project", scope_id=p1, term="SLA", value="Service Level Agreement", valid_until="2027-01-01T00:00:00Z"),
+    dict(action="save", operation="glossary", key="glossary.term", scope="project", scope_id=p1, term="SLA", value="Service Level Agreement", valid_until="2028-01-01T00:00:00Z"),
     dict(action="save", operation="glossary", key="glossary.term", scope="direction", scope_id=d1, term="REJ", value="Rejected Term"),
     dict(action="save", operation="glossary", key="glossary.term", scope="direction", scope_id=d1, term="REV", value="Revoked Term"),
     dict(action="save", operation="glossary", key="glossary.term", scope="project", scope_id=p_dead, term="BRK", value="Broken Scope Term"),

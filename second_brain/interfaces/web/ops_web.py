@@ -112,11 +112,20 @@ def _drafts_post(root: Path, path: str, data: Mapping[str, Any], *, session_scop
         )
         return 200, result
     if path == "/api/drafts/commit":
-        if data.keys() - {"draftId", "reviewRevision", "requestId"}:
+        if data.keys() - {"draftId", "reviewRevision", "requestId", "selectedIds", "overrides"}:
             raise ValueError("Проверьте поля применения черновика.")
         draft_id = _nonempty_str(data.get("draftId"), "Укажите идентификатор черновика draftId.")
         review_rev = _nonempty_str(data.get("reviewRevision"), "Укажите корректный reviewRevision.")
         req_id = _nonempty_str(data.get("requestId"), "Для применения черновика требуется непустой requestId.")
+        selected_ids = data.get("selectedIds")
+        if selected_ids is not None and (not isinstance(selected_ids, list) or not all(isinstance(x, str) for x in selected_ids)):
+            raise ValueError("Параметр selectedIds должен быть списком идентификаторов.")
+        overrides = data.get("overrides")
+        if overrides is not None and (
+            not isinstance(overrides, Mapping)
+            or not all(isinstance(k, str) and isinstance(v, Mapping) for k, v in overrides.items())
+        ):
+            raise ValueError("Параметр overrides должен быть словарём правок.")
         result = _run_op_call(
             lambda: commit_draft(
                 root,
@@ -127,6 +136,8 @@ def _drafts_post(root: Path, path: str, data: Mapping[str, Any], *, session_scop
                 interactive_confirmed=bool(session_scope),
                 interface="web",
                 actor="manual",
+                selected_ids=selected_ids,
+                overrides=overrides,
             )
         )
         return mutation_status(result), result

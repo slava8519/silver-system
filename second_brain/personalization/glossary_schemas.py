@@ -11,9 +11,11 @@ from .glossary_cards import (
     validate_output_form, validate_question, validate_scope, validate_sources, validate_term, validate_uuidv4,
 )
 from .glossary_model import (
-    GLOSSARY_CARDS_DIR, GLOSSARY_CHANNELS, GLOSSARY_EVENT_TYPES, GLOSSARY_ORIGINS,
-    GLOSSARY_PROPOSAL_ACTIONS, GLOSSARY_SCHEMA_VERSION, GLOSSARY_SCOPES, GLOSSARY_STATE_DIR,
-    GLOSSARY_STATUSES, glossary_digest, need, parse_strict_utc, validate_hex64,
+    GLOSSARY_ARCHIVE_REASONS, GLOSSARY_CARDS_DIR, GLOSSARY_CHANNELS, GLOSSARY_EVENT_TYPES,
+    GLOSSARY_ORIGINS, GLOSSARY_PROPOSAL_ACTIONS, GLOSSARY_SCHEMA_VERSION, GLOSSARY_SCOPES,
+    GLOSSARY_STATE_DIR, GLOSSARY_STATUSES, GLOSSARY_VISIBILITIES,
+    MAX_INBOX_MIN_SOURCES, MAX_PROPOSED_TTL_DAYS, MIN_INBOX_MIN_SOURCES, MIN_PROPOSED_TTL_DAYS,
+    glossary_digest, need, parse_strict_utc, validate_hex64,
 )
 from .primitives import (
     parse_json_bytes as parse_json_bytes,
@@ -82,10 +84,31 @@ def validate_queue_entry(entry: Any) -> None:
     parse_strict_utc(entry["proposedAt"], error_code="damaged")
 
 
+CONTROL_REQUIRED_KEYS = frozenset({
+    "schema_version", "enabled", "proposals", "generation", "members", "proposalsQueue", "receipts", "gone", "seal",
+})
+CONTROL_OPTIONAL_SETTINGS_KEYS = frozenset({
+    "inboxMinSources", "proposedTtlDays", "autoArchiveExpired", "allowAgentRejectProposed",
+})
+STATE_OPTIONAL_KEYS = frozenset({
+    "requestId", "reviewedDigest", "brokenScope", "snapshot",
+    "lastSeenAt", "visibility", "visibilityManual", "archiveReason", "mergedIntoId",
+})
+
+
 def validate_control_dict(ctrl: dict[str, Any]) -> None:
-    """Validate glossary/control.json schema and SHA-256 seal."""
-    need(set(ctrl.keys()) == {"schema_version", "enabled", "proposals", "generation", "members", "proposalsQueue", "receipts", "gone", "seal"})
+    """Validate glossary/control.json schema and SHA-256 seal without mutating ctrl."""
+    keys = set(ctrl.keys())
+    need(not (CONTROL_REQUIRED_KEYS - keys) and not (keys - (CONTROL_REQUIRED_KEYS | CONTROL_OPTIONAL_SETTINGS_KEYS)))
     need(type(ctrl["schema_version"]) is int and ctrl["schema_version"] == GLOSSARY_SCHEMA_VERSION and type(ctrl["enabled"]) is bool and type(ctrl["proposals"]) is bool)
+    if "inboxMinSources" in ctrl:
+        need(type(ctrl["inboxMinSources"]) is int and MIN_INBOX_MIN_SOURCES <= ctrl["inboxMinSources"] <= MAX_INBOX_MIN_SOURCES, "damaged")
+    if "proposedTtlDays" in ctrl:
+        need(type(ctrl["proposedTtlDays"]) is int and MIN_PROPOSED_TTL_DAYS <= ctrl["proposedTtlDays"] <= MAX_PROPOSED_TTL_DAYS, "damaged")
+    if "autoArchiveExpired" in ctrl:
+        need(type(ctrl["autoArchiveExpired"]) is bool, "damaged")
+    if "allowAgentRejectProposed" in ctrl:
+        need(type(ctrl["allowAgentRejectProposed"]) is bool, "damaged")
     validate_uuidv4(ctrl["generation"], error_code="damaged")
     need(isinstance(ctrl["members"], dict) and isinstance(ctrl["proposalsQueue"], list) and isinstance(ctrl["receipts"], dict) and isinstance(ctrl["gone"], dict))
     for mid, meta in ctrl["members"].items():
@@ -125,7 +148,7 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
     """Validate Settings/State/preferences/glossary/<uuidv4>.json schema."""
     req = {"schema_version", "id", "status", "origin", "createdAt", "updatedAt", "approvedAt", "approvedVia", "digest", "approvedDigest", "scopeFingerprint", "events"}
     keys = set(item.keys())
-    need(not (req - keys) and not (keys - (req | {"requestId", "reviewedDigest", "brokenScope", "snapshot"})))
+    need(not (req - keys) and not (keys - (req | STATE_OPTIONAL_KEYS)))
     need(type(item["schema_version"]) is int and item["schema_version"] == GLOSSARY_SCHEMA_VERSION and item["id"] == expected_id)
     validate_uuidv4(expected_id, error_code="damaged")
     need(item["status"] in GLOSSARY_STATUSES and item["origin"] in GLOSSARY_ORIGINS)
@@ -146,6 +169,16 @@ def validate_state_item(item: dict[str, Any], expected_id: str) -> None:
         validate_uuidv4(item["requestId"], error_code="damaged")
     if "reviewedDigest" in item:
         validate_hex64(item["reviewedDigest"], error_code="damaged")
+    if "lastSeenAt" in item:
+        parse_strict_utc(item["lastSeenAt"], error_code="damaged")
+    if "visibility" in item:
+        need(item["visibility"] in GLOSSARY_VISIBILITIES, "damaged")
+    if "visibilityManual" in item:
+        need(type(item["visibilityManual"]) is bool, "damaged")
+    if "archiveReason" in item:
+        need(item["archiveReason"] is None or item["archiveReason"] in GLOSSARY_ARCHIVE_REASONS, "damaged")
+    if "mergedIntoId" in item and item["mergedIntoId"] is not None:
+        validate_uuidv4(item["mergedIntoId"], error_code="damaged")
     need(("brokenScope" not in item or type(item["brokenScope"]) is bool) and ("snapshot" not in item or isinstance(item["snapshot"], dict)))
 
 

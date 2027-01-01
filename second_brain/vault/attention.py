@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import json
 from pathlib import Path
 import sqlite3
 from typing import Any, cast
 
-from . import check_snapshots, draft_tx, history_archive, scheduler
+from . import check_snapshots, draft_tx, glossary_triage, history_archive, scheduler
 from ..core import op_log_db, schedule_store, storage
 from ..core.types import TaskRecord
+from ..personalization import api as personalization_api
 from ..projects import api as project_layout
 from ..okr import api as okr_api
 from ..people import api as people_api
@@ -302,6 +304,74 @@ def _nightly_inbox_attention(vault_root: Path, incomplete: set[str]) -> dict[str
     }
 
 
+def _latest_active_op_by_command(vault_root: Path, command: str) -> dict[str, Any]:
+    empty: dict[str, Any] = {"opId": None, "count": 0, "at": None}
+    try:
+        with op_log_db.read_db(vault_root) as (conn, _, _):
+            if conn is None or not op_log_db.table_exists(conn, "operations"):
+                return empty
+            row = conn.execute(
+                "SELECT o.op_id, o.summary_json, o.committed_at FROM operations o "
+                "WHERE o.command = ? AND o.status = 'COMMITTED' "
+                "AND NOT EXISTS (SELECT 1 FROM operations u WHERE u.undoes_op_id = o.op_id AND u.status = 'COMMITTED') "
+                "ORDER BY o.seq DESC LIMIT 1",
+                (command,),
+            ).fetchone()
+    except (op_log_db.OpLogError, sqlite3.Error, OSError, ValueError):
+        return empty
+    if row is None:
+        return empty
+    count = 0
+    try:
+        summary = json.loads(str(row[1] or "{}"))
+        if isinstance(summary, dict):
+            count = int(summary.get("count", 0))
+    except (ValueError, TypeError):
+        count = 0
+    return {"opId": str(row[0]), "count": count, "at": str(row[2]) if row[2] else None}
+
+
+def _personalization_attention(vault_root: Path) -> dict[str, Any]:
+    ctx_proposals = 0
+    try:
+        ctx_book = personalization_api.load_context_book(vault_root, require_scopes=False, use_lock=False)
+        if ctx_book.initialized and not ctx_book.fatal:
+            ctx_proposals = sum(
+                1
+                for item in ctx_book.items.values()
+                if item.get("kind") == "context_proposal"
+                and ctx_book.status(item) in ("proposed", "needs_review")
+            )
+    except (OSError, ValueError):
+        ctx_proposals = 0
+
+    gl_inbox = gl_backlog = gl_stale = 0
+    try:
+        resolver = personalization_api.make_vault_scope_resolver(vault_root)
+        gl_book = personalization_api.load_glossary(vault_root, scope_resolver=resolver, require_scopes=False, use_lock=False)
+        if gl_book.initialized and not gl_book.fatal:
+            p_counts = personalization_api.compute_glossary_proposal_counts(
+                personalization_api.collect_glossary_proposal_rows(gl_book)
+            )
+            gl_inbox = int(p_counts["inbox"])
+            gl_backlog = int(p_counts["backlog"])
+            gl_stale = int(p_counts["stale"])
+    except (OSError, ValueError):
+        gl_inbox = gl_backlog = gl_stale = 0
+
+    pending_triage = len(glossary_triage.pending_glossary_triage_drafts(vault_root))
+    return {
+        "contextProposals": ctx_proposals,
+        "contextProposalLimit": int(personalization_api.MAX_OPEN_PROPOSALS),
+        "glossaryInbox": gl_inbox,
+        "glossaryBacklog": gl_backlog,
+        "glossaryStale": gl_stale,
+        "pendingGlossaryTriageDrafts": pending_triage,
+        "lastAutoArchive": _latest_active_op_by_command(vault_root, "glossary.auto_archive"),
+        "lastAgentReject": _latest_active_op_by_command(vault_root, "glossary.reject_proposed"),
+    }
+
+
 def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str, Any]:
     """Collect actionable Inbox, Gantt feedback, task deadline, and vault check counters."""
     vault_root = Path(root)
@@ -329,6 +399,7 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
     if pending_drafts.get("draftReadError"):
         incomplete.add("pendingDrafts")
     nightly_inbox = _nightly_inbox_attention(vault_root, incomplete)
+    personalization_summary = _personalization_attention(vault_root)
     upcoming_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     limit = max(1, min(int(upcoming_limit), 20))
     result: dict[str, Any] = {
@@ -353,6 +424,7 @@ def overview_attention(root: Path | str, *, upcoming_limit: int = 5) -> dict[str
         "snapshotReadError": snapshot_read_error,
         "pendingDrafts": pending_drafts,
         "nightlyInbox": nightly_inbox,
+        "personalization": personalization_summary,
     }
     # Positive counts in a partial section represent confirmed observations only.
     for field in incomplete:

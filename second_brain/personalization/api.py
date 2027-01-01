@@ -77,6 +77,11 @@ from .context_transitions import (
     context_owner_view_data as context_owner_view_data,
     prepare_scope_break_changes as prepare_scope_break_changes,
 )
+from .glossary_batch import (
+    parse_reject_proposed_payload as parse_glossary_reject_payload,
+    parse_triage_stage_payload as parse_glossary_triage_payload,
+    select_triage_ops as select_glossary_triage_ops,
+)
 from .glossary_migration import (
     glossary_migrate_v1_apply as glossary_migrate_v1_apply,
     glossary_migrate_v1_preview as glossary_migrate_v1_preview,
@@ -84,20 +89,56 @@ from .glossary_migration import (
 )
 from .glossary_model import (
     CARD_FIELD_KEYS as CARD_FIELD_KEYS,
+    GLOSSARY_ARCHIVE_REASONS as GLOSSARY_ARCHIVE_REASONS,
     GLOSSARY_CARDS_DIR as GLOSSARY_CARDS_DIR, GLOSSARY_CONTROL_PATH as GLOSSARY_CONTROL_PATH,
-    GLOSSARY_OWNER_ACTIONS, GLOSSARY_SCOPES as GLOSSARY_SCOPES, GLOSSARY_STATE_DIR as GLOSSARY_STATE_DIR,
-    GLOSSARY_STATUSES as GLOSSARY_STATUSES, MAX_SEARCH_LIMIT, norm_term as norm_term,
-    pick_alias_key as pick_alias_key, scope_fingerprint as scope_fingerprint, validate_uuidv4 as _validate_glossary_uuid,
+    GLOSSARY_ORIGINS as GLOSSARY_ORIGINS, GLOSSARY_OWNER_ACTIONS as GLOSSARY_OWNER_ACTIONS,
+    GLOSSARY_SCOPES as GLOSSARY_SCOPES, GLOSSARY_STATE_DIR as GLOSSARY_STATE_DIR,
+    GLOSSARY_STATUSES as GLOSSARY_STATUSES, GLOSSARY_VISIBILITIES as GLOSSARY_VISIBILITIES,
+    MAX_ALIASES as GLOSSARY_MAX_ALIASES, MAX_BULK_ITEMS as GLOSSARY_MAX_BULK_ITEMS,
+    MAX_SEARCH_LIMIT, MAX_SOURCES as GLOSSARY_MAX_SOURCES, norm_term as norm_term,
+    pick_alias_key as pick_alias_key, scope_fingerprint as scope_fingerprint,
+    validate_aliases as validate_glossary_aliases, validate_proposal_origin as validate_proposal_origin,
+    validate_sources as validate_glossary_sources, validate_term_fields as validate_glossary_term_fields,
+    validate_uuidv4 as _validate_glossary_uuid,
 )
 from .glossary_ops import (
-    build_forget_plan, check_access, dispatch_owner_action, filter_glossary_rows,
+    BULK_OWNER_ACTIONS as GLOSSARY_BULK_OWNER_ACTIONS,
+    archive_glossary_state as archive_glossary_state,
+    archive_proposed_ids as archive_proposed_ids,
+    build_forget_plan, check_access, collect_proposal_rows as collect_glossary_proposal_rows,
+    compute_proposal_counts as compute_glossary_proposal_counts,
+    defer_proposed_ids as defer_proposed_ids,
+    dispatch_owner_action as dispatch_glossary_owner_action,
+    drop_queue_entry as drop_glossary_queue_entry,
+    filter_glossary_rows as filter_glossary_rows,
+    filter_owner_proposals as _filter_owner_proposals,
     glossary_lookup as _glossary_lookup, glossary_propose as _glossary_propose,
-    glossary_search as _glossary_search, is_fresh_retention, map_channel,
-    parse_glossary_query, prepare_proposal, queue_proposal_view,
+    glossary_search as _glossary_search, is_fresh_retention,
+    list_stale_proposed_ids as list_stale_proposed_ids,
+    map_channel as map_glossary_channel,
+    parse_glossary_query as parse_glossary_query, prepare_proposal, queue_proposal_view,
+    resolve_glossary_scope as resolve_glossary_scope,
+    resolve_payload_origin as resolve_glossary_payload_origin,
+    sync_queue_from_book as sync_glossary_queue_from_book,
 )
 from .glossary_repo import (
     GlossaryBook as GlossaryBook, count_legacy_p5_files as count_legacy_p5_files,
+    is_glossary_rel_path as is_glossary_rel_path,
     load_glossary as load_glossary,
+)
+from .glossary_triage_core import (
+    TRIAGE_ACTIONS as GLOSSARY_TRIAGE_ACTIONS,
+    TRIAGE_REASON_CODES as GLOSSARY_TRIAGE_REASON_CODES,
+    apply_triage_ops_to_book as apply_glossary_triage_ops,
+    count_by_action as count_glossary_triage_by_action,
+    evaluate_triage_rows as evaluate_glossary_triage_rows,
+    find_intra_draft_conflicts as find_glossary_intra_draft_conflicts,
+    validate_reject_item_schema as validate_glossary_reject_item,
+    validate_triage_operation as validate_glossary_triage_op,
+)
+from .glossary_visibility import (
+    glossary_settings as glossary_settings,
+    unique_source_count as glossary_unique_source_count,
 )
 from .glossary_scope import (
     list_vault_scopes as list_vault_scopes,
@@ -180,7 +221,7 @@ def glossary_preview(
     root: Path | str, payload: Mapping[str, Any], *, scope_resolver: ScopeResolver | None = None, now: str | None = None,
 ) -> dict[str, Any]:
     """Preview an agent glossary proposal ('save_term' or 'add_alias') without disk writes."""
-    _need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "change", "withoutPersonalization"}) and "change" in payload, "invalid_fields")
+    _need(isinstance(payload, Mapping) and not (set(payload.keys()) - {"audience", "change", "withoutPersonalization", "origin"}) and "change" in payload, "invalid_fields")
     if not check_access(payload.get("audience"), payload.get("withoutPersonalization", False)):
         return {"status": "disabled"}
     vault_root = Path(root).expanduser().resolve()
@@ -191,6 +232,7 @@ def glossary_preview(
         if not book.control["enabled"] or not book.control["proposals"]:
             return {"status": "disabled"}
         norm, prev_rev, conflicts, _ = prepare_proposal(book, payload["change"], resolver)
+        resolve_glossary_payload_origin(payload, norm)
         return {"status": "preview", "revision": prev_rev, "dataOnly": True, "conflicts": conflicts, "change": norm}
 
 
@@ -264,9 +306,12 @@ def glossary_owner_view(
         if book.fatal:
             raise ValueError("damaged")
         items, total, next_offset = filter_glossary_rows(book, q_spec, status_key="lifecycleStatus")
+        proposal_counts = compute_glossary_proposal_counts(collect_glossary_proposal_rows(book))
         return {
-            "dataOnly": True, "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]), "revision": book.revision(),
-            "counts": _glossary_counts(book), "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
+            "dataOnly": True, "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+            "settings": book.settings(), "revision": book.revision(),
+            "counts": _glossary_counts(book), "proposalCounts": proposal_counts,
+            "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
             "issues": [{"code": c, "count": n} for c, n in sorted(book.issue_counts.items())],
             "legacyP5Count": count_legacy_p5_files(vault_root), "items": items, "total": total, "nextOffset": next_offset,
         }
@@ -275,50 +320,23 @@ def glossary_owner_view(
 def glossary_owner_proposals(
     root: Path | str, filters: Mapping[str, Any] | None = None, *,
     directions: Sequence[Mapping[str, Any]] = (), projects: Sequence[Mapping[str, Any]] = (),
+    pending_triage_drafts: Sequence[Mapping[str, Any]] = (),
     scope_resolver: ScopeResolver | None = None, now: str | None = None,
 ) -> dict[str, Any]:
     """Return paginated open glossary proposals for Inbox & owner review."""
-    flt = filters or {}
-    if not isinstance(flt, Mapping) or (set(flt.keys()) - {"offset", "limit"}):
-        raise ValueError("invalid_fields")
-    offset, limit = flt.get("offset", 0), flt.get("limit", 20)
-    if type(offset) is not int or offset < 0 or type(limit) is not int or not (1 <= limit <= MAX_SEARCH_LIMIT):
-        raise ValueError("invalid_fields")
     vault_root = Path(root).expanduser().resolve()
     with storage.vault_lock(vault_root, write=False):
         book = load_glossary(vault_root, now=now, scope_resolver=scope_resolver, require_scopes=(scope_resolver is not None), use_lock=False)
         if book.fatal:
             raise ValueError("damaged")
-        rows: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for q in book.control["proposalsQueue"]:
-            seen.add(pid := str(q["proposalId"]))
-            tid = q.get("targetTermId")
-            if q["action"] == "save_term" and tid is None and pid in book.items:
-                v = book.item_view(pid)
-                conflicts = book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=pid)
-                rows.append({**v, "proposalId": pid, "action": "save_term", "targetTermId": None, "requestId": str(q["requestId"]),
-                             "proposedAt": str(q["proposedAt"]), "targetStatus": None, "queueOnly": False, "conflicts": conflicts, "dataOnly": True})
-            else:
-                qv = queue_proposal_view(book, q)
-                conflicts = book.find_conflicts(qv["scope"], qv["scopeId"], qv["term"], qv["aliases"], exclude_id=(str(tid) if tid is not None else pid))
-                if q["action"] == "add_alias" and isinstance(tid, str) and (t_card := book.cards.get(tid)) is not None:
-                    existing = {norm_term(t_card["term"]), *(norm_term(a) for a in t_card["aliases"])}
-                    conflicts.extend({"code": "alias_exists", "id": tid, "term": t_card["term"], "status": "active", "matchedKey": norm_term(a)}
-                                     for a in qv["aliases"] if norm_term(a) in existing)
-                rows.append({**qv, "conflicts": conflicts, "dataOnly": True})
-        for rid, item in sorted(book.items.items()):
-            if item["status"] == "proposed" and rid not in seen:
-                v = book.item_view(rid)
-                rows.append({**v, "proposalId": rid, "action": "save_term", "targetTermId": None, "proposedAt": item["createdAt"],
-                             "targetStatus": None, "queueOnly": False, "dataOnly": True,
-                             "conflicts": book.find_conflicts(v["scope"], v["scopeId"], v["term"], v["aliases"], exclude_id=rid)})
-        total = len(rows)
+        items, total, offset, limit, next_offset, proposal_counts = _filter_owner_proposals(book, filters)
         return {
-            "dataOnly": True, "revision": book.revision(), "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]),
+            "dataOnly": True, "revision": book.revision(), "enabled": bool(book.control["enabled"]),
+            "proposals": bool(book.control["proposals"]), "settings": book.settings(),
+            "proposalCounts": proposal_counts,
+            "pendingTriageDrafts": [dict(d) for d in pending_triage_drafts],
             "directions": [dict(d) for d in directions], "projects": [dict(p) for p in projects],
-            "total": total, "offset": offset, "limit": limit,
-            "nextOffset": offset + limit if offset + limit < total else None, "items": rows[offset : offset + limit],
+            "total": total, "offset": offset, "limit": limit, "nextOffset": next_offset, "items": items,
         }
 
 
@@ -352,11 +370,12 @@ def glossary_owner_preview(
             before = _before_snapshot(book, payload.get("id") or payload.get("proposalId"))
         else:
             before = None
-        res = dispatch_owner_action(book, payload, "owner_web", resolver)
+        res = dispatch_glossary_owner_action(book, payload, "owner_web", resolver)
         out: dict[str, Any] = {
             "revision": cur_rev, "action": res["action"], "valid": True, "dataOnly": True, "before": before,
-            "summary": {"changed": res["changed"], "id": res.get("id")}, "conflicts": [],
-            **{k: res[k] for k in ("id", "item") if k in res},
+            "summary": {"changed": res["changed"], "id": res.get("id"), **({"count": res["count"]} if "count" in res else {})},
+            "conflicts": [],
+            **{k: res[k] for k in ("id", "item", "count", "items", "settings") if k in res},
         }
         if forget_plan is not None:
             out["forgetPlan"] = forget_plan
@@ -371,13 +390,13 @@ def glossary_owner_apply(
     """Validate revision under write_lock, apply an owner Glossary mutation, and publish atomically."""
     _need(isinstance(payload, Mapping) and payload.get("action") in GLOSSARY_OWNER_ACTIONS, "invalid_fields")
     _need(isinstance(revision, str), "stale_revision")
-    via, vault_root = map_channel(channel), Path(root).expanduser().resolve()
+    via, vault_root = map_glossary_channel(channel), Path(root).expanduser().resolve()
     resolver = scope_resolver or make_vault_scope_resolver(vault_root)
     with storage.write_lock(vault_root):
         book = load_glossary(vault_root, now=now, scope_resolver=resolver, require_scopes=True, use_lock=False)
         _need(not book.fatal, "damaged")
         _need(revision == book.revision(), "stale_revision")
-        res = dispatch_owner_action(book, payload, via, resolver)
+        res = dispatch_glossary_owner_action(book, payload, via, resolver)
         if book.changes:
             book.publish()
         return {**res, "revision": book.revision(), "dataOnly": True}
@@ -388,7 +407,7 @@ def prepare_glossary_scope_break_changes(
     scope_resolver: ScopeResolver | None = None, channel: str = "owner_web",
 ) -> list[tuple[Path, bytes | None, bytes]]:
     """Return atomic publish_transaction updates marking brokenScope=True for matching glossary terms."""
-    via = map_channel(channel)
+    via = map_glossary_channel(channel)
     if not (broken_ids := {tid for tid in broken_target_ids if isinstance(tid, str) and tid}):
         return []
     book = load_glossary(root, now=now, require_scopes=False, use_lock=False)
@@ -455,29 +474,32 @@ __all__ = [
     "AUDIENCE_VALUES",
     "CARD_FIELD_KEYS",
     "CONTEXT_ISSUE_CODES", "CONTEXT_OPERATIONS", "CONTEXT_WEB_SECTION_HASH", "COVERAGE_VALUES", "ContextBook", "EGRESS_MODES",
-    "GLOSSARY_CARDS_DIR", "GLOSSARY_CONTROL_PATH", "GLOSSARY_SCOPES", "GLOSSARY_STATE_DIR", "GLOSSARY_STATUSES",
+    "GLOSSARY_ARCHIVE_REASONS", "GLOSSARY_BULK_OWNER_ACTIONS", "GLOSSARY_CARDS_DIR", "GLOSSARY_CONTROL_PATH",
+    "GLOSSARY_MAX_ALIASES", "GLOSSARY_MAX_BULK_ITEMS", "GLOSSARY_MAX_SOURCES", "GLOSSARY_ORIGINS",
+    "GLOSSARY_OWNER_ACTIONS", "GLOSSARY_SCOPES", "GLOSSARY_STATE_DIR", "GLOSSARY_STATUSES",
+    "GLOSSARY_TRIAGE_ACTIONS", "GLOSSARY_TRIAGE_REASON_CODES", "GLOSSARY_VISIBILITIES",
     "GlossaryBook", "GlossaryScopeResolver", "HEX64_PATTERN", "LIFECYCLE_STATUSES", "MATCH_VALUES",
     "MAX_BODY_BYTES", "MAX_CANDIDATES", "MAX_CONDITION_LEN", "MAX_GROUP_LEN", "MAX_OPEN_PROPOSALS",
     "MAX_ORDER", "MAX_PACK_ITEMS", "MAX_RECEIPTS", "MAX_TITLE_LEN", "OPERATION_SET", "PAGE_MAX_BYTES", "PAGE_MAX_ITEMS",
     "PROPOSAL_ACTIONS", "PROPOSAL_CHANNELS", "PROPOSAL_STATUSES", "PURPOSE_VALUES", "RESOLVE_MAX_BYTES", "RESOLVE_MAX_SKILLS",
     "RETENTION_DAYS", "SCHEDULE_JOBS", "SCHEDULE_POLICY_PATH", "STARTER_PACK_IDS", "STARTER_PACK_LANGUAGES", "ScopeResolver",
     "TARGET_KINDS", "UUIDV4_PATTERN", "VOTE_VALUES",
-    "approved_snapshot_card", "build_starter_pack_changes", "card_path_for", "check", "check_context_issues", "compute_proposal_evidence_fingerprint",
+    "apply_glossary_triage_ops", "approved_snapshot_card", "archive_glossary_state", "archive_proposed_ids", "build_starter_pack_changes", "card_path_for", "check", "check_context_issues", "collect_glossary_proposal_rows", "compute_glossary_proposal_counts", "compute_proposal_evidence_fingerprint",
     "context_apply_owner_action", "context_candidates", "context_configure", "context_digest",
     "context_lookup_reference", "context_owner_detail_data", "context_owner_proposals_data",
     "context_owner_view_data", "context_preview_proposal", "context_propose_change",
-    "context_read_receipt", "context_resolve", "context_verify", "count_legacy_p5_files",
+    "context_read_receipt", "context_resolve", "context_verify", "count_glossary_triage_by_action", "count_legacy_p5_files", "defer_proposed_ids", "dispatch_glossary_owner_action", "drop_glossary_queue_entry", "evaluate_glossary_triage_rows", "filter_glossary_rows", "find_glossary_intra_draft_conflicts",
     "get_starter_pack_skills", "glossary_check", "glossary_lookup", "glossary_migrate_v1_apply", "glossary_migrate_v1_preview",
     "glossary_migrate_v1_rollback", "glossary_owner_apply", "glossary_owner_preview",
     "glossary_owner_proposals", "glossary_owner_view", "glossary_preview", "glossary_propose",
-    "glossary_receipt", "glossary_search", "inspect_context_card", "list_starter_packs", "list_vault_scopes", "load_context_book",
-    "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "norm_term",
-    "normalize_group_key", "parse_context_card", "pick_alias_key", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
+    "glossary_receipt", "glossary_search", "glossary_settings", "glossary_unique_source_count", "inspect_context_card", "is_glossary_rel_path", "list_stale_proposed_ids", "list_starter_packs", "list_vault_scopes", "load_context_book",
+    "load_context_selection_book", "load_glossary", "make_vault_scope_resolver", "map_glossary_channel", "norm_term",
+    "normalize_group_key", "parse_context_card", "parse_glossary_query", "parse_glossary_reject_payload", "parse_glossary_triage_payload", "pick_alias_key", "plan_forget", "plan_pack_proposals", "prepare_glossary_scope_break_changes",
     "prepare_scope_break_changes", "proposal_evidence_fingerprint", "proposal_preview_revision",
     "proposal_references_any", "propose_pack_changes", "read_context_control_status", "read_schedule_policy", "record_revision",
-    "registry_revision", "scope_fingerprint", "selection_query_revision", "serialize_context_card", "snapshot_card", "starter_packs_catalog", "target_key", "validate_binding_fields",
-    "validate_body", "validate_candidates_query", "validate_condition", "validate_group", "validate_hex64",
-    "validate_operations", "validate_order", "validate_proposal_change", "validate_resolve_query",
+    "registry_revision", "resolve_glossary_payload_origin", "resolve_glossary_scope", "scope_fingerprint", "select_glossary_triage_ops", "selection_query_revision", "serialize_context_card", "snapshot_card", "starter_packs_catalog", "sync_glossary_queue_from_book", "target_key", "validate_binding_fields",
+    "validate_body", "validate_candidates_query", "validate_condition", "validate_glossary_aliases", "validate_glossary_reject_item", "validate_glossary_sources", "validate_glossary_term_fields", "validate_glossary_triage_op", "validate_group", "validate_hex64",
+    "validate_operations", "validate_order", "validate_proposal_change", "validate_proposal_origin", "validate_resolve_query",
     "validate_schedule_policy", "validate_schedule_policy_bytes", "validate_skill_fields",
     "validate_target_shape", "validate_title", "validate_uuidv4", "validate_valid_until", "version_path", "write_schedule_policy",
 ]

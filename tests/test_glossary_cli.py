@@ -57,8 +57,11 @@ class GlossaryCLITests(unittest.TestCase):
         for parent_name in ("glossary", "personalization"):
             g_parser, subs = _find_glossary_subparsers(parent_name)
             self.assertEqual(g_parser.formatter_class, argparse.RawDescriptionHelpFormatter)
-            # GL-A16 added `migrate-v1` for deterministic P5 v1 -> v2 preview/apply/rollback.
-            self.assertEqual(set(subs), {"lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1"})
+            # GL-A16 added `migrate-v1`; Stage 3 added `triage-stage` and `reject-proposed`.
+            self.assertEqual(
+                set(subs),
+                {"lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1", "triage-stage", "reject-proposed"},
+            )
             for name, sub in subs.items():
                 self.assertEqual(sub.formatter_class, argparse.RawDescriptionHelpFormatter, (parent_name, name))
                 help_text = sub.format_help()

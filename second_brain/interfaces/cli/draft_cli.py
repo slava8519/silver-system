@@ -25,7 +25,7 @@ def add_commands(command: Callable[[str, str], ArgumentParser]) -> None:
     sub = draft.add_subparsers(dest="draft_action", required=True)
 
     d_create = sub.add_parser("create", help="создать пустой черновик (поколение 0)", allow_abbrev=False)
-    d_create.add_argument("--scenario", required=True, help="сценарий черновика (например, weekly-review)")
+    d_create.add_argument("--scenario", required=True, help="сценарий черновика (weekly-review, inbox-batch, glossary-triage)")
     d_create.add_argument("--intent", default="", help="короткое безопасное описание намерения")
     d_create.add_argument("--approval-mode", choices=("owner_review", "interactive"), default=None,
                           help="режим подтверждения (по умолчанию owner_review)")

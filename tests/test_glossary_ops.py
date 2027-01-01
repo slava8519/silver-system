@@ -360,14 +360,17 @@ class GlossaryOpsTests(unittest.TestCase):
             seeded = seed_glossary_samples(root, ids)
             rg_id = seeded["release_gate"]
 
-            # GL-A11: dedup compares question/sources/outputForm; same requestId replays or conflicts
+            # Stage 2: proposing the same proposed term in the same scope merges sources & auto-promotes to inbox
             p1 = vault_api.glossary_preview(root, {"audience": "owner", "change": {"action": "save_term", "term": "EC", "definition": "", "question": "Q1?", "sources": ["Notes/A.md"]}}, now=FIXED_NOW)
             req1 = str(uuid.uuid4())
             r1 = vault_api.glossary_propose(root, {"audience": "owner", "revision": p1["revision"], "requestId": req1, "change": p1["change"]}, now=FIXED_NOW)
+            self.assertEqual(r1["visibility"], "backlog")
             p2 = vault_api.glossary_preview(root, {"audience": "owner", "change": {"action": "save_term", "term": "EC", "definition": "", "question": "Q2?", "sources": ["Notes/B.md"]}}, now=FIXED_NOW)
             r2 = vault_api.glossary_propose(root, {"audience": "owner", "revision": p2["revision"], "requestId": str(uuid.uuid4()), "change": p2["change"]}, now=FIXED_NOW)
-            self.assertFalse(r2["deduplicated"])
-            self.assertNotEqual(r1["id"], r2["id"])
+            self.assertTrue(r2["deduplicated"])
+            self.assertTrue(r2["merged"])
+            self.assertEqual(r1["id"], r2["id"])
+            self.assertEqual((r2["sourceCount"], r2["visibility"], r2["promotedToInbox"]), (2, "inbox", True))
             r1_dup = vault_api.glossary_propose(root, {"audience": "owner", "revision": p1["revision"], "requestId": req1, "change": p1["change"]}, now=FIXED_NOW)
             self.assertTrue(r1_dup["deduplicated"])
             with self.assertRaisesRegex(ValueError, "conflict"):

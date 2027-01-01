@@ -35,6 +35,10 @@ SAFE_SUMMARY_VOCABULARY: dict[str, str] = {
     "gantt.outcome": "Изменение режима оценки и сроков цели или КР",
     "task.readiness": "Запись готовности задачи",
     "plan.close": "Закрытие цикла плана",
+    "glossary.auto_archive": "Авто-архивация устаревших предложений словаря",
+    "glossary.bulk_archive": "Массовое архивирование записей словаря",
+    "glossary.bulk_defer": "Перенос предложений словаря в бэклог",
+    "glossary.reject_proposed": "Отклонение предложений словаря агентом",
 }
 
 _PRIVATE_RECORD_KINDS = frozenset({

@@ -8,9 +8,11 @@ from ..core import storage
 from .glossary_model import (
     CARD_FIELD_KEYS as CARD_FIELD_KEYS,
     GLOSSARY_CONTROL_PATH, GLOSSARY_OWNER_ACTIONS, GLOSSARY_RECONCILE_MODES,
-    GLOSSARY_SCHEMA_VERSION, GLOSSARY_STATUSES, MAX_ALIASES, MAX_OPEN_PROPOSALS, MAX_SOURCES,
-    glossary_digest, norm_term, parse_glossary_card, pick_alias_key, scope_fingerprint,
-    validate_aliases, validate_scope, validate_sources, validate_term_fields, validate_uuidv4,
+    GLOSSARY_SCHEMA_VERSION, GLOSSARY_STATUSES, MAX_ALIASES, MAX_INBOX_MIN_SOURCES,
+    MAX_OPEN_PROPOSALS, MAX_PROPOSED_TTL_DAYS, MAX_SOURCES, MIN_INBOX_MIN_SOURCES,
+    MIN_PROPOSED_TTL_DAYS, glossary_digest, norm_term, parse_glossary_card, pick_alias_key,
+    scope_fingerprint, validate_aliases, validate_scope, validate_sources,
+    validate_term_fields, validate_uuidv4,
 )
 from .glossary_repo import GlossaryBook, ScopeResolver, card_path, state_path
 from .primitives import is_fresh_retention as is_fresh_retention, need as need
@@ -86,12 +88,19 @@ def build_forget_plan(book: GlossaryBook, rec_id: str) -> dict[str, Any]:
 
 def new_glossary_item(book: GlossaryBook, rec_id: str, status: str, origin: str, fp: str, via: str, ev_type: str, **extra: Any) -> dict[str, Any]:
     """Create a fresh Glossary v2 item state dictionary."""
-    return {"schema_version": GLOSSARY_SCHEMA_VERSION, "id": rec_id, "status": status, "origin": origin, "createdAt": book.now,
-            "updatedAt": book.now, "approvedAt": book.now if status == "active" else None, "approvedVia": via if status == "active" else None,
-            "digest": "", "approvedDigest": None, "scopeFingerprint": fp, "events": [{"type": ev_type, "at": book.now, "via": via}], **extra}
+    base: dict[str, Any] = {
+        "schema_version": GLOSSARY_SCHEMA_VERSION, "id": rec_id, "status": status, "origin": origin,
+        "createdAt": book.now, "updatedAt": book.now, "lastSeenAt": book.now,
+        "approvedAt": book.now if status == "active" else None, "approvedVia": via if status == "active" else None,
+        "digest": "", "approvedDigest": None, "scopeFingerprint": fp,
+        "events": [{"type": ev_type, "at": book.now, "via": via}],
+    }
+    base.update(extra)
+    return base
 
 
-def _drop_q(book: GlossaryBook, pid: str) -> dict[str, Any] | None:
+def drop_queue_entry(book: GlossaryBook, pid: str) -> dict[str, Any] | None:
+    """Remove and return a proposalsQueue entry matching proposalId."""
     return next((dict(book.control["proposalsQueue"].pop(idx)) for idx, e in enumerate(book.control["proposalsQueue"]) if e["proposalId"] == pid), None)
 
 
@@ -107,22 +116,38 @@ def _allow_empty_archived(prev_status: str, item: Mapping[str, Any]) -> bool:
     return prev_status == "proposed" or (prev_status == "archived" and item.get("approvedDigest") is None)
 
 
-def _archive_state(book: GlossaryBook, rec_id: str, item: dict[str, Any], scope: str, scope_id: str | None, via: str) -> None:
+def archive_glossary_state(
+    book: GlossaryBook, rec_id: str, item: dict[str, Any], scope: str, scope_id: str | None, via: str,
+    *, archive_reason: str | None = "owner_archived", merged_into_id: str | None = None,
+) -> None:
+    """Transition a glossary state item to archived with optional archiveReason and mergedIntoId."""
     item["status"], item["updatedAt"] = "archived", book.now
-    if item.get("approvedDigest") is None: item["reviewedDigest"] = item["digest"]
-    item["events"].append({"type": "archived", "at": book.now, "via": via}); book.stage_state(rec_id, item, scope, scope_id)
+    if archive_reason is not None:
+        item["archiveReason"] = archive_reason
+    if merged_into_id is not None:
+        item["mergedIntoId"] = merged_into_id
+    else:
+        item.pop("mergedIntoId", None)
+    if item.get("approvedDigest") is None:
+        item["reviewedDigest"] = item["digest"]
+    item["events"].append({"type": "archived", "at": book.now, "via": via})
+    book.stage_state(rec_id, item, scope, scope_id)
 
 
 def _done(book: GlossaryBook, action: str, rec_id: str) -> dict[str, Any]:
     return {"changed": True, "action": action, "id": rec_id, "item": book.item_view(rec_id), "dataOnly": True}
 
 
-def _mark_gone_receipts(book: GlossaryBook, ids: Iterable[str], req_ids: Iterable[str] = ()) -> None:
+def mark_gone_receipts(book: GlossaryBook, ids: Iterable[str], req_ids: Iterable[str] = ()) -> None:
+    """Mark proposal/term IDs and related receipts as gone inside control.json."""
     id_set = set(ids)
-    for gid in (*id_set, *req_ids): book.control["gone"][gid] = book.now
+    for gid in (*id_set, *req_ids):
+        book.control["gone"][gid] = book.now
     for req_id in [k for k, v in book.control["receipts"].items() if v.get("id") in id_set or v.get("targetTermId") in id_set or k in req_ids]:
-        book.control["gone"][req_id] = book.now; del book.control["receipts"][req_id]
-    prune_glossary_retention(book); book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
+        book.control["gone"][req_id] = book.now
+        del book.control["receipts"][req_id]
+    prune_glossary_retention(book)
+    book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
 
 
 def _merge_accept_fields(base: Mapping[str, Any], payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -166,9 +191,11 @@ def _apply_accept(book: GlossaryBook, payload: Mapping[str, Any], via: str, reso
     need(not (is_edit and item.get("brokenScope") and fields["scope"] == meta.get("scope") and fields["scopeId"] == meta.get("scopeId")), "broken_scope")
     fp = resolve_glossary_scope(resolver, fields["scope"], fields["scopeId"])
     book.assert_unique_active(fields["scope"], fields["scopeId"], fields["term"], fields["aliases"], exclude_id=tid)
-    _drop_q(book, pid)
+    drop_queue_entry(book, pid)
     item.update({"updatedAt": book.now, "scopeFingerprint": fp, **({} if is_edit else {"status": "active", "approvedAt": book.now, "approvedVia": via})})
-    item.pop("brokenScope", None); item.pop("reviewedDigest", None); item["events"].append({"type": "updated" if is_edit else "accepted", "at": book.now, "via": via})
+    for k in ("brokenScope", "reviewedDigest", "visibility", "visibilityManual", "archiveReason", "mergedIntoId"):
+        item.pop(k, None)
+    item["events"].append({"type": "updated" if is_edit else "accepted", "at": book.now, "via": via})
     book.stage_card(tid, fields, item)
     if is_edit:
         sync_queue_from_book(book, tid)
@@ -195,27 +222,32 @@ def _apply_merge_alias(book: GlossaryBook, payload: Mapping[str, Any], via: str)
     item.pop("reviewedDigest", None); item["events"].append({"type": "merged_alias", "at": book.now, "via": via})
     book.stage_card(tid, {k: card[k] for k in CARD_FIELD_KEYS}, item); sync_queue_from_book(book, tid)
     if src_id is not None and src_id != tid:
-        _drop_q(book, src_id)
+        drop_queue_entry(book, src_id)
         if src_id in book.items and book.items[src_id]["status"] == "proposed":
             s_card = book.card_fields(src_id)
-            _archive_state(book, src_id, book.items[src_id], s_card.get("scope", "vault"), s_card.get("scopeId"), via)
+            archive_glossary_state(
+                book, src_id, book.items[src_id], s_card.get("scope", "vault"), s_card.get("scopeId"), via,
+                archive_reason="merged_into_active", merged_into_id=tid,
+            )
     return _done(book, "merge_alias", tid)
 
 
 def _apply_archive_or_restore(book: GlossaryBook, payload: Mapping[str, Any], action: str, via: str, resolver: ScopeResolver) -> dict[str, Any]:
     rec_id = validate_uuidv4(payload.get("id") or payload.get("proposalId"))
-    if action == "archive" and rec_id not in book.items and (q := _drop_q(book, rec_id)) is not None:
-        _mark_gone_receipts(book, (rec_id,), (str(q["requestId"]),) if q.get("requestId") else ())
+    if action == "archive" and rec_id not in book.items and (q := drop_queue_entry(book, rec_id)) is not None:
+        mark_gone_receipts(book, (rec_id,), (str(q["requestId"]),) if q.get("requestId") else ())
         return {"changed": True, "action": "archive", "id": rec_id, "dataOnly": True}
     item = get_glossary_item(book, rec_id)
     need(book.status(item) != "needs_review", "needs_review")
     card = book.cards[rec_id]
     if action == "archive":
-        need(item["status"] != "archived", "invalid_transition"); _drop_q(book, rec_id)
+        need(item["status"] != "archived", "invalid_transition")
+        drop_queue_entry(book, rec_id)
         if dep_qs := [q for q in book.control["proposalsQueue"] if q.get("targetTermId") == rec_id]:
             book.control["proposalsQueue"] = [q for q in book.control["proposalsQueue"] if q.get("targetTermId") != rec_id]
-            _mark_gone_receipts(book, {str(q["proposalId"]) for q in dep_qs}, {str(q["requestId"]) for q in dep_qs if q.get("requestId")})
-        _archive_state(book, rec_id, item, card["scope"], card["scopeId"], via); return _done(book, "archive", rec_id)
+            mark_gone_receipts(book, {str(q["proposalId"]) for q in dep_qs}, {str(q["requestId"]) for q in dep_qs if q.get("requestId")})
+        archive_glossary_state(book, rec_id, item, card["scope"], card["scopeId"], via, archive_reason="owner_archived")
+        return _done(book, "archive", rec_id)
     need(item["status"] == "archived", "invalid_transition"); need(not item.get("brokenScope"), "broken_scope")
     fp = resolve_glossary_scope(resolver, card["scope"], card["scopeId"])
     if item.get("approvedDigest") is not None and item.get("approvedAt") is not None:
@@ -223,13 +255,17 @@ def _apply_archive_or_restore(book: GlossaryBook, payload: Mapping[str, Any], ac
         book.assert_unique_active(card["scope"], card["scopeId"], card["term"], card["aliases"], exclude_id=rec_id)
         item.update({"status": "active", "updatedAt": book.now, "approvedAt": book.now, "approvedVia": via, "approvedDigest": item["digest"], "scopeFingerprint": fp})
     else:
-        item.update({"status": "proposed", "updatedAt": book.now, "approvedAt": None, "approvedVia": None, "approvedDigest": None, "scopeFingerprint": fp})
+        item.update({"status": "proposed", "updatedAt": book.now, "lastSeenAt": book.now, "approvedAt": None, "approvedVia": None, "approvedDigest": None, "scopeFingerprint": fp})
+        item.pop("visibility", None)
+        item.pop("visibilityManual", None)
         if not any(q.get("proposalId") == rec_id for q in book.control["proposalsQueue"]):
             need(len(book.control["proposalsQueue"]) < MAX_OPEN_PROPOSALS, "queue_full")
             c_data = {k: (list(card[k]) if k in ("aliases", "sources") else card[k]) for k in CARD_FIELD_KEYS}
             book.control["proposalsQueue"].append({"proposalId": rec_id, "action": "save_term", "targetTermId": None, **c_data,
                                                   "requestId": str(item.get("requestId") or uuid.uuid4()), "proposedAt": str(item.get("createdAt") or book.now)})
-    item.pop("reviewedDigest", None); item["events"].append({"type": "restored", "at": book.now, "via": via})
+    for k in ("reviewedDigest", "archiveReason", "mergedIntoId"):
+        item.pop(k, None)
+    item["events"].append({"type": "restored", "at": book.now, "via": via})
     book.stage_state(rec_id, item, card["scope"], card["scopeId"])
     return _done(book, "restore", rec_id)
 
@@ -283,7 +319,7 @@ def _apply_reconcile(book: GlossaryBook, payload: Mapping[str, Any], via: str, r
             item["reviewedDigest"] = item["digest"]; book.stage_state(rec_id, item, fields["scope"], fields["scopeId"])
         sync_queue_from_book(book, rec_id)
     else:
-        _drop_q(book, rec_id); book.review.discard(rec_id); book.scope_mismatches.discard(rec_id); item.pop("brokenScope", None)
+        drop_queue_entry(book, rec_id); book.review.discard(rec_id); book.scope_mismatches.discard(rec_id); item.pop("brokenScope", None)
         if isinstance(raw_md, bytes) and (pa := try_parse_glossary_card(raw_md, rec_id)) is not None:
             md_dig = glossary_digest(raw_md)
             item = new_glossary_item(book, rec_id, "archived", "owner_entry", scope_fingerprint(pa["scope"], pa["scopeId"]), via, "archived") if is_missing else item
@@ -312,21 +348,55 @@ def _apply_forget(book: GlossaryBook, payload: Mapping[str, Any]) -> dict[str, A
         for p in (card_path(book.root, gid), state_path(book.root, gid)):
             book.changes.pop(p, None)
             if p in book.raw: book.changes[p] = None
-    _mark_gone_receipts(book, (rec_id, *dropped_pids), {str(q["requestId"]) for q in dropped_qs if q.get("requestId")})
+    book.invalidate_collision_cache()
+    mark_gone_receipts(book, (rec_id, *dropped_pids), {str(q["requestId"]) for q in dropped_qs if q.get("requestId")})
     return {"changed": True, "action": "forget", "id": rec_id, "deletedIds": plan["deletedIds"], "deletedCount": plan["deletedCount"], "dataOnly": True}
+
+
+def _apply_configure(book: GlossaryBook, payload: Mapping[str, Any]) -> dict[str, Any]:
+    allowed = {"enabled", "proposals", "inboxMinSources", "proposedTtlDays", "autoArchiveExpired", "allowAgentRejectProposed"}
+    keys = set(payload.keys()) - {"action"}
+    need(bool(keys) and not (keys - allowed))
+    cur_settings = book.settings()
+    changed = False
+    for flag in ("enabled", "proposals"):
+        if flag in payload:
+            need(type(payload[flag]) is bool)
+            changed = changed or (book.control[flag] != payload[flag])
+            book.control[flag] = payload[flag]
+    if "inboxMinSources" in payload:
+        val = payload["inboxMinSources"]
+        need(type(val) is int and MIN_INBOX_MIN_SOURCES <= val <= MAX_INBOX_MIN_SOURCES)
+        changed = changed or (cur_settings["inboxMinSources"] != val or "inboxMinSources" not in book.control)
+        book.control["inboxMinSources"] = val
+    if "proposedTtlDays" in payload:
+        val = payload["proposedTtlDays"]
+        need(type(val) is int and MIN_PROPOSED_TTL_DAYS <= val <= MAX_PROPOSED_TTL_DAYS)
+        changed = changed or (cur_settings["proposedTtlDays"] != val or "proposedTtlDays" not in book.control)
+        book.control["proposedTtlDays"] = val
+    for bflag in ("autoArchiveExpired", "allowAgentRejectProposed"):
+        if bflag in payload:
+            val = payload[bflag]
+            need(type(val) is bool)
+            changed = changed or (cur_settings[bflag] != val or bflag not in book.control)
+            book.control[bflag] = val
+    if changed or not book.initialized:
+        book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
+    return {
+        "changed": changed,
+        "action": "configure",
+        "enabled": bool(book.control["enabled"]),
+        "proposals": bool(book.control["proposals"]),
+        "settings": book.settings(),
+        "dataOnly": True,
+    }
 
 
 def dispatch_owner_action(book: GlossaryBook, payload: Mapping[str, Any], via: str, resolver: ScopeResolver) -> dict[str, Any]:
     """Apply an owner Glossary mutation in-memory onto GlossaryBook."""
     need((action := payload.get("action")) in GLOSSARY_OWNER_ACTIONS)
-    if action != "configure":
-        dispatch = {"save": lambda: _apply_save(book, payload, via, resolver), "accept": lambda: _apply_accept(book, payload, via, resolver),
-                    "merge_alias": lambda: _apply_merge_alias(book, payload, via), "reconcile": lambda: _apply_reconcile(book, payload, via, resolver), "forget": lambda: _apply_forget(book, payload)}
-        return dispatch[str(action)]() if str(action) in dispatch else _apply_archive_or_restore(book, payload, str(action), via, resolver)
-    keys = set(payload.keys()) - {"action"}; need(bool(keys) and not (keys - {"enabled", "proposals"}))
-    changed = False
-    for flag in ("enabled", "proposals"):
-        if flag in payload:
-            need(type(payload[flag]) is bool); changed = changed or (book.control[flag] != payload[flag]); book.control[flag] = payload[flag]
-    if changed or not book.initialized: book.changes.setdefault(storage.inside_vault(book.root, GLOSSARY_CONTROL_PATH), b"")
-    return {"changed": changed, "action": "configure", "enabled": bool(book.control["enabled"]), "proposals": bool(book.control["proposals"]), "dataOnly": True}
+    if action == "configure":
+        return _apply_configure(book, payload)
+    dispatch = {"save": lambda: _apply_save(book, payload, via, resolver), "accept": lambda: _apply_accept(book, payload, via, resolver),
+                "merge_alias": lambda: _apply_merge_alias(book, payload, via), "reconcile": lambda: _apply_reconcile(book, payload, via, resolver), "forget": lambda: _apply_forget(book, payload)}
+    return dispatch[str(action)]() if str(action) in dispatch else _apply_archive_or_restore(book, payload, str(action), via, resolver)

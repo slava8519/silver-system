@@ -50,9 +50,16 @@ _ERROR_MESSAGES: dict[str, str] = {
 }
 
 _GLOSSARY_ROUTES = frozenset({"view", "proposals", "lookup", "preview", "apply"})
-_OWNER_ACTIONS = frozenset({"save", "accept", "merge_alias", "archive", "restore", "reconcile", "forget", "configure"})
-_VIEW_KEYS = frozenset({"id", "query", "scope", "scopeId", "status", "offset", "limit"})
-_PROPOSAL_KEYS = frozenset({"offset", "limit"})
+_OWNER_ACTIONS = frozenset({
+    "save", "accept", "merge_alias", "archive", "restore", "reconcile", "forget", "configure",
+    "bulk_archive", "bulk_defer", "archive_stale",
+})
+_EXT_FILTER_KEYS = frozenset({
+    "visibility", "minSources", "maxSources", "olderThanDays",
+    "staleOnly", "hasActiveCollision", "origin",
+})
+_VIEW_KEYS = frozenset({"id", "query", "scope", "scopeId", "status", "offset", "limit"}) | _EXT_FILTER_KEYS
+_PROPOSAL_KEYS = frozenset({"query", "scope", "scopeId", "offset", "limit"}) | _EXT_FILTER_KEYS
 _LOOKUP_KEYS = frozenset({"terms", "term", "directionId", "projectId", "includeProposed"})
 
 

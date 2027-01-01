@@ -2,16 +2,26 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 import uuid
 
 from ..core import draft_store, op_log, primitives, storage
 from ..inbox import api as inbox_api
-from . import draft_tx, ops_common, ops_recovery
+from . import draft_tx, glossary_triage, ops_common, ops_recovery
 
 
-def _commit_request_fingerprint(draft_id: str, review_revision: str) -> str:
-    payload = {"command": "draft.commit", "draftId": draft_id, "reviewRevision": review_revision}
+def _commit_request_fingerprint(
+    draft_id: str,
+    review_revision: str,
+    *,
+    selected_ids: Sequence[str] | None = None,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
+) -> str:
+    payload: dict[str, Any] = {"command": "draft.commit", "draftId": draft_id, "reviewRevision": review_revision}
+    if selected_ids is not None:
+        payload["selectedIds"] = list(selected_ids)
+    if overrides is not None:
+        payload["overrides"] = {str(k): dict(v) for k, v in overrides.items()}
     return primitives.sha256_json(payload, ensure_ascii=True)
 
 
@@ -24,6 +34,12 @@ def _check_commit_authorization(
     owner_session: str | None,
     interactive_confirmed: bool,
 ) -> None:
+    if draft.get("kind") == "glossary_triage":
+        if interface != "web" or not isinstance(owner_session, str) or not owner_session.strip():
+            raise ops_recovery.OpLogVisibilityError(
+                "owner_review_required: применение разбора словаря требует подтверждения владельца в авторизованной веб-панели."
+            )
+        return
     mode = draft["approvalMode"]
     if mode == "owner_review":
         if interface != "web" or not isinstance(owner_session, str) or not owner_session.strip():
@@ -197,6 +213,8 @@ def commit_draft(
     actor: str = "manual",
     interface: str = "cli",
     owner_actor: str = "owner",
+    selected_ids: Sequence[str] | None = None,
+    overrides: Mapping[str, Mapping[str, Any]] | None = None,
     state_home: Path | str | None = None,
 ) -> dict[str, Any]:
     """Commit a validated draft via ops_recovery.commit_journaled_tx with strict lock ordering."""
@@ -209,7 +227,8 @@ def commit_draft(
         raise ValueError("Некорректные параметры применения черновика.")
 
     root = Path(vault_root).expanduser().resolve()
-    session_scope, fp = owner_session or "", _commit_request_fingerprint(draft_id, review_revision)
+    session_scope = owner_session or ""
+    fp = _commit_request_fingerprint(draft_id, review_revision, selected_ids=selected_ids, overrides=overrides)
     with ops_recovery.translate_op_log_errors():
         pre_draft = draft_store.get_draft(root, draft_id, state_home=state_home)
         if pre_draft is None:
@@ -220,63 +239,74 @@ def commit_draft(
             root, pre_draft, interface=interface, actor=actor,
             owner_session=owner_session, interactive_confirmed=interactive_confirmed,
         )
+        if pre_draft["kind"] != "glossary_triage" and (selected_ids is not None or overrides is not None):
+            raise ValueError("Параметры selectedIds и overrides поддерживаются только для черновика glossary_triage.")
 
     with storage.write_lock(root), ops_recovery.translate_op_log_errors():
         replay_hit = _check_replay_hit(root, request_id=request_id, fp=fp, state_home=state_home)
         if replay_hit is not None:
             return replay_hit
-        draft = _verify_ready_draft_under_lock(
-            root, draft_id, review_revision=review_revision, session_scope=session_scope,
-            interface=interface, actor=actor, owner_session=owner_session,
-            interactive_confirmed=interactive_confirmed, state_home=state_home,
-        )
-        entries, guards, tx_ops, tx_reasons, tx_original_hash = _build_commit_payload(root, draft, state_home=state_home)
-        gen_num = int(draft["generation"])
-        manifest_sha = str(draft["generationData"]["manifestSha256"])
-        target_id = str(draft.get("targetKey") or draft_id)
-        primary_rel = str(entries[0]["rel_path"]) if entries else None
-        summary = {"action": "draft.commit", "draftId": draft_id, "generation": gen_num, "kind": draft["kind"],
-                   "entryCount": len(entries), "requestId": request_id, "requestFingerprint": fp}
-        draft_commit_meta = {
-            "decision_id": uuid.uuid4().hex, "manifest_sha256": manifest_sha, "review_revision": review_revision,
-            "owner_actor": owner_actor, "interface": interface, "session_id": owner_session,
-            "request_id": request_id, "reason": draft.get("intent") or None,
-        }
-
-        def _compact(oid: str, seq: int, _priv: bool) -> dict[str, Any]:
-            return {
-                "committed": True, "draftId": draft_id, "generation": gen_num, "kind": draft["kind"],
-                "status": "committed", "opId": oid, "seq": seq, "requestId": request_id, "replayed": False,
-                "entryCount": len(entries), "path": primary_rel,
-                "issueId": target_id if draft["kind"] == "weekly_review" else None,
-                **({"sourceId": target_id, "originalPreserved": True} if draft["kind"] == "inbox_batch" else {}),
+        if pre_draft["kind"] == "glossary_triage":
+            result = glossary_triage.commit_glossary_triage_draft(
+                root, draft_id, review_revision=review_revision, request_id=request_id, fp=fp,
+                owner_session=owner_session, actor=actor, interface=interface, owner_actor=owner_actor,
+                selected_ids=selected_ids, overrides=overrides, state_home=state_home,
+            )
+            if result.get("appliedPendingHistory"):
+                return result
+        else:
+            draft = _verify_ready_draft_under_lock(
+                root, draft_id, review_revision=review_revision, session_scope=session_scope,
+                interface=interface, actor=actor, owner_session=owner_session,
+                interactive_confirmed=interactive_confirmed, state_home=state_home,
+            )
+            entries, guards, tx_ops, tx_reasons, tx_original_hash = _build_commit_payload(root, draft, state_home=state_home)
+            gen_num = int(draft["generation"])
+            manifest_sha = str(draft["generationData"]["manifestSha256"])
+            target_id = str(draft.get("targetKey") or draft_id)
+            primary_rel = str(entries[0]["rel_path"]) if entries else None
+            summary = {"action": "draft.commit", "draftId": draft_id, "generation": gen_num, "kind": draft["kind"],
+                       "entryCount": len(entries), "requestId": request_id, "requestFingerprint": fp}
+            draft_commit_meta = {
+                "decision_id": uuid.uuid4().hex, "manifest_sha256": manifest_sha, "review_revision": review_revision,
+                "owner_actor": owner_actor, "interface": interface, "session_id": owner_session,
+                "request_id": request_id, "reason": draft.get("intent") or None,
             }
 
-        def _pending(oid: str, seq: int) -> dict[str, Any]:
-            return {
-                "committed": True, "status": "applied_pending_history", "appliedPendingHistory": True,
-                "draftId": draft_id, "generation": gen_num, "kind": draft["kind"], "opId": oid, "seq": seq,
-                "requestId": request_id, "replayed": False, "entryCount": len(entries), "path": primary_rel,
-                "issueId": target_id if draft["kind"] == "weekly_review" else None,
-                **({"sourceId": target_id, "originalPreserved": True} if draft["kind"] == "inbox_batch" else {}),
-                "warning": "Изменения применены в хранилище, но журнал операций не подтвердил фиксацию. Выполните ops recover --apply.",
-            }
+            def _compact(oid: str, seq: int, _priv: bool) -> dict[str, Any]:
+                return {
+                    "committed": True, "draftId": draft_id, "generation": gen_num, "kind": draft["kind"],
+                    "status": "committed", "opId": oid, "seq": seq, "requestId": request_id, "replayed": False,
+                    "entryCount": len(entries), "path": primary_rel,
+                    "issueId": target_id if draft["kind"] == "weekly_review" else None,
+                    **({"sourceId": target_id, "originalPreserved": True} if draft["kind"] == "inbox_batch" else {}),
+                }
 
-        outcome, pending_history = ops_recovery.commit_journaled_tx(
-            root, command="draft.commit", interface=interface, actor=actor, owner_confirmed=True,
-            target_kind=draft["kind"], target_id=target_id, summary=summary, entries=entries, guards=guards,
-            tx_ops=tx_ops, request_id=request_id, request_fingerprint=fp, build_receipt=_compact,
-            pending_history_payload=_pending, draft_id=draft_id, generation=gen_num,
-            draft_commit=draft_commit_meta, private=bool(draft["private"]),
-            tx_original_hash=tx_original_hash, tx_reasons=tx_reasons or None, state_home=state_home,
-        )
-        if pending_history:
-            return outcome
-        if draft["kind"] == "inbox_batch":
-            inbox_api.cleanup_draft_work(root, draft_id)
-        result = {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
-        if outcome.get("cleanupWarning"):
-            result["cleanupWarning"] = outcome["cleanupWarning"]
+            def _pending(oid: str, seq: int) -> dict[str, Any]:
+                return {
+                    "committed": True, "status": "applied_pending_history", "appliedPendingHistory": True,
+                    "draftId": draft_id, "generation": gen_num, "kind": draft["kind"], "opId": oid, "seq": seq,
+                    "requestId": request_id, "replayed": False, "entryCount": len(entries), "path": primary_rel,
+                    "issueId": target_id if draft["kind"] == "weekly_review" else None,
+                    **({"sourceId": target_id, "originalPreserved": True} if draft["kind"] == "inbox_batch" else {}),
+                    "warning": "Изменения применены в хранилище, но журнал операций не подтвердил фиксацию. Выполните ops recover --apply.",
+                }
+
+            outcome, pending_history = ops_recovery.commit_journaled_tx(
+                root, command="draft.commit", interface=interface, actor=actor, owner_confirmed=True,
+                target_kind=draft["kind"], target_id=target_id, summary=summary, entries=entries, guards=guards,
+                tx_ops=tx_ops, request_id=request_id, request_fingerprint=fp, build_receipt=_compact,
+                pending_history_payload=_pending, draft_id=draft_id, generation=gen_num,
+                draft_commit=draft_commit_meta, private=bool(draft["private"]),
+                tx_original_hash=tx_original_hash, tx_reasons=tx_reasons or None, state_home=state_home,
+            )
+            if pending_history:
+                return outcome
+            if draft["kind"] == "inbox_batch":
+                inbox_api.cleanup_draft_work(root, draft_id)
+            result = {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
+            if outcome.get("cleanupWarning"):
+                result["cleanupWarning"] = outcome["cleanupWarning"]
 
     search_warn = ops_common.refresh_search_best_effort(root)
     if search_warn is not None:

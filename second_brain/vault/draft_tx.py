@@ -11,11 +11,12 @@ from ..core import draft_store, op_log, primitives, storage
 from ..inbox import api as inbox_api
 from ..planning import api as planning
 from ..reports import api as reports_api
-from . import ops_common, ops_recovery, ops_visibility, record_registry
+from . import glossary_triage, ops_common, ops_recovery, ops_visibility, record_registry
 
-SUPPORTED_SCENARIOS = frozenset({"weekly_review", "inbox_batch"})
+SUPPORTED_SCENARIOS = frozenset({"weekly_review", "inbox_batch", "glossary_triage"})
 _SCENARIO_ALIASES = {"weekly-review": "weekly_review", "weekly_review": "weekly_review",
-                     "inbox-batch": "inbox_batch", "inbox_batch": "inbox_batch"}
+                     "inbox-batch": "inbox_batch", "inbox_batch": "inbox_batch",
+                     "glossary-triage": "glossary_triage", "glossary_triage": "glossary_triage"}
 _DRAFT_POLICY_PATH = "Settings/Drafts.md"
 _WEEKLY_FORMAT_PATH = "Settings/Formats/Weekly.md"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -78,6 +79,8 @@ def create_draft(
     elif approval_mode is None or approval_mode == "owner_review":
         effective_mode = "owner_review"
     elif approval_mode == "interactive":
+        if kind == "glossary_triage":
+            raise ops_recovery.OpLogVisibilityError("owner_review_required: для сценария glossary-triage режим interactive запрещён.")
         if interface not in ("cli", "web", "python") or actor != "manual":
             raise ops_recovery.OpLogVisibilityError("owner_review_required: режим interactive запрещён для фонового задания или ИИ-клиента.")
         if not interactive_mode_permitted(root):
@@ -340,6 +343,11 @@ def validate_draft(
                     "private": ops_visibility.evaluate_draft_live_private(root, draft, state_home=state_home)}
 
         gen_data = draft["generationData"]
+        if draft["kind"] == "glossary_triage":
+            return glossary_triage.validate_glossary_triage_draft(
+                root, draft, target_gen, persist=persist, session_scope=session_scope,
+                personal=personal, state_home=state_home,
+            )
         manifest_sha, manifest = str(gen_data["manifestSha256"]), list(gen_data["manifest"])
         conflicts: list[dict[str, Any]] = []
         if draft.get("hasIncompleteOp"):
@@ -494,7 +502,7 @@ def diff_draft(
     diff_obj = ops_common.build_unified_diff_payload(
         diff_entries, offset=diff_offset, limit=diff_limit, suppressed=(is_private and not personal),
     )
-    return {
+    out: dict[str, Any] = {
         "draftId": draft_id, "kind": draft["kind"], "scope": {} if (is_private and not personal) else (draft.get("scope") or {}),
         "generation": val["generation"], "status": draft["status"],
         "approvalMode": draft["approvalMode"], "ownerReviewRequired": draft["approvalMode"] == "owner_review" or (is_private and not personal),
@@ -506,6 +514,9 @@ def diff_draft(
         "warnings": val["warnings"],
         "reviewItems": ops_visibility.redact_review_items(draft.get("reviewItems") or (), private=is_private, personal=personal),
     }
+    if draft["kind"] == "glossary_triage":
+        out["glossaryTriage"] = glossary_triage.build_glossary_triage_diff(root, draft)
+    return out
 
 
 def discard_draft(

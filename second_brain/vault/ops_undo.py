@@ -5,10 +5,12 @@ from __future__ import annotations
 from contextlib import suppress
 import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any, Mapping, Sequence
 
 from ..core import op_log, primitives, storage
+from ..personalization import api as personalization_api
 from . import ops_common, ops_recovery, ops_undo_drafts, ops_visibility
 from .lifecycle import references as lifecycle_refs
 
@@ -18,7 +20,43 @@ SUPPORTED_UNDO_COMMANDS = frozenset({
     "okr.weights", "okr.criterion_rename", "okr.criterion_delete",
     "plan.scope", "plan.activate", "plan.rename", "plan.delete",
     "plan.carryover", "gantt.outcome", "task.readiness", "plan.close",
+    "glossary.auto_archive", "glossary.bulk_archive", "glossary.bulk_defer", "glossary.reject_proposed",
 })
+_GLOSSARY_UNDO_COMMANDS = frozenset({
+    "draft.commit", "ops.undo",
+    "glossary.auto_archive", "glossary.bulk_archive", "glossary.bulk_defer", "glossary.reject_proposed",
+})
+_GLOSSARY_UNDO_TARGET_KINDS = frozenset({"glossary_triage", "glossary_batch"})
+_PEOPLE_OR_OWNER_RE = re.compile(
+    r"(?i)(?:^|[^a-z0-9_])(?:archive/)?people/|settings/owner\.md|settings/state/(?:people|owner)/"
+)
+
+
+def _is_glossary_only_undoable_op(raw_op: Mapping[str, Any]) -> bool:
+    if raw_op.get("targetKind") not in _GLOSSARY_UNDO_TARGET_KINDS or raw_op.get("command") not in _GLOSSARY_UNDO_COMMANDS:
+        return False
+    entries = raw_op.get("entries") or ()
+    if not entries:
+        return False
+    for e in entries:
+        rel = str(e.get("relPath") or e.get("rel_path") or "")
+        if not rel or not personalization_api.is_glossary_rel_path(rel):
+            return False
+        paired = e.get("pairedPath") or e.get("paired_path")
+        if paired is not None and not personalization_api.is_glossary_rel_path(str(paired)):
+            return False
+    for g in raw_op.get("guards") or ():
+        grel = g.get("relPath") or g.get("rel_path")
+        if grel is not None and not personalization_api.is_glossary_rel_path(str(grel)):
+            return False
+    return True
+
+
+def _blobs_mention_people_or_owner(*blobs: bytes | None) -> bool:
+    return any(
+        raw is not None and _PEOPLE_OR_OWNER_RE.search(raw.decode("utf-8", errors="replace")) is not None
+        for raw in blobs
+    )
 
 
 def _open_ro_db(root: Path, *, state_home: Path | str | None = None) -> tuple[sqlite3.Connection | None, str, Path]:
@@ -95,6 +133,29 @@ def _collect_diff_entries(
     return pairs
 
 
+def _blocking_incoming_refs(
+    root: Path,
+    rec_id: str,
+    *,
+    is_rename_or_archive: bool,
+    all_entry_paths: set[str],
+) -> list[dict[str, Any]]:
+    refs = [r for r in lifecycle_refs.find_references(root, rec_id) if r["path"] not in all_entry_paths]
+    blocking_refs: list[dict[str, Any]] = []
+    for ref in refs:
+        reasons = [part.strip() for part in str(ref.get("reason") or "").split(";") if part.strip()]
+        if is_rename_or_archive:
+            if any(r in ("markdown link", "wiki link", "report evidence", "source citation") for r in reasons):
+                blocking_refs.append(ref)
+        else:
+            ref_id = ref.get("id")
+            plan_state_rel = f"Settings/State/plans/{ref_id}.json" if ref.get("type") == "plan" and ref_id else None
+            if plan_state_rel and plan_state_rel in all_entry_paths and reasons and all(r.startswith("state ") for r in reasons):
+                continue
+            blocking_refs.append(ref)
+    return blocking_refs
+
+
 def _evaluate_undo(
     root: Path,
     op_id: str,
@@ -114,7 +175,8 @@ def _evaluate_undo(
             raise FileNotFoundError(f"Операция не найдена: {op_id}")
 
         effective_private = policy.is_operation_private(raw_op)
-        owner_review_required = effective_private and not personal
+        glossary_only_undo = effective_private and _is_glossary_only_undoable_op(raw_op)
+        owner_review_required = effective_private and not personal and not glossary_only_undo
         is_inbox_batch = raw_op.get("targetKind") == "inbox_batch"
         target_id = str(raw_op.get("targetId") or "")
         conflicts: list[dict[str, Any]] = []
@@ -160,8 +222,11 @@ def _evaluate_undo(
                 if entry.get("pairedPath"):
                     ops_common.check_no_vault_symlink(root, str(entry["pairedPath"]), islink=os.path.islink)
                 b_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(b_sha), preserved_originals) if b_sha is not None else None
-                if a_sha is not None:
-                    _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(a_sha), preserved_originals)
+                a_bytes = _read_op_blob(conn, root, str(raw_op["targetKind"]), target_id, rel, str(a_sha), preserved_originals) if a_sha is not None else None
+                if glossary_only_undo and not personal and _blobs_mention_people_or_owner(b_bytes, a_bytes):
+                    owner_review_required = True
+                    conflicts.append({"code": "owner_review_required", "message": "Операция относится к личной области. Просмотр и отмена доступны только в веб-панели владельца."})
+                    continue
             except (op_log.OpLogError, storage.ConflictError, OSError) as error:
                 conflicts.append({"code": "integrity_error", "relPath": rel, "message": str(error)})
                 continue
@@ -187,20 +252,9 @@ def _evaluate_undo(
 
             if not is_inbox_batch and b_sha is None and a_sha is not None and rel.endswith(".md") and entry.get("recordId"):
                 rec_id = str(entry["recordId"])
-                is_rename_or_archive = rec_id in renamed_or_moved_ids
-                refs = [r for r in lifecycle_refs.find_references(root, rec_id) if r["path"] not in all_entry_paths]
-                blocking_refs: list[dict[str, Any]] = []
-                for ref in refs:
-                    reasons = [part.strip() for part in str(ref.get("reason") or "").split(";") if part.strip()]
-                    if is_rename_or_archive:
-                        if any(r in ("markdown link", "wiki link", "report evidence", "source citation") for r in reasons):
-                            blocking_refs.append(ref)
-                    else:
-                        ref_id = ref.get("id")
-                        plan_state_rel = f"Settings/State/plans/{ref_id}.json" if ref.get("type") == "plan" and ref_id else None
-                        if plan_state_rel and plan_state_rel in all_entry_paths and reasons and all(r.startswith("state ") for r in reasons):
-                            continue
-                        blocking_refs.append(ref)
+                blocking_refs = _blocking_incoming_refs(
+                    root, rec_id, is_rename_or_archive=(rec_id in renamed_or_moved_ids), all_entry_paths=all_entry_paths,
+                )
                 if blocking_refs:
                     conflicts.append({"code": "incoming_links_exist", "relPath": rel, "message": f"На {rel} появились новые входящие ссылки ({len(blocking_refs)})."})
                     continue
@@ -457,7 +511,7 @@ def ops_undo(
         if pending_history:
             return outcome
         res = {**_compact(outcome["opId"], outcome["seq"], False), "committedAt": outcome["committedAt"], "replayUntil": outcome["replayUntil"]}
-        if raw_op["targetKind"] in ("weekly_review", "inbox_batch"):
+        if raw_op["targetKind"] in ("weekly_review", "inbox_batch", "glossary_triage", "glossary_batch"):
             search_warn = ops_undo_drafts.refresh_search_after_undo(vault_root)
             if search_warn:
                 res["searchWarning"] = search_warn

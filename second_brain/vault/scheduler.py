@@ -13,7 +13,7 @@ from ..core import api as core_api, op_log_db, primitives, schedule_store, stora
 from ..personalization import api as personalization_api
 from ..planning import api as planning_api
 from ..reports import api as reports_api
-from . import draft_tx, egress_policy, ops_recovery, vault_check
+from . import draft_tx, egress_policy, glossary_triage, ops_recovery, vault_check
 
 SUPPORTED_JOBS = core_api.VALID_JOBS
 
@@ -89,13 +89,19 @@ def _run_health_check(
         return {"job": "health-check", "status": "disabled", "diagnosticReason": "job_disabled", "skipped": True, "dryRun": dry_run, "timezone": tz_name, "exitCode": 0}
     eff_links = bool(include_links or job_cfg.get("include_links", False))
     p_start, p_end, dst = _period_for_day(now_utc, tz_name)
+    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     job_key = f"{binding}:health-check:{p_start}:{p_end}:{tz_name}"
     egress = egress_policy.evaluate_egress(root, job="health-check", require_external=False, policy=policy)
     meta = _base_meta("health-check", tz_name=tz_name, p_start=p_start, p_end=p_end, dst=dst, egress=egress, dry_run=dry_run)
     if dry_run:
         existing = schedule_store.get_schedule_run(root, job_key, state_home=state_home)
         planned, reason = _dry_status_for_existing(existing, "run_health_check", dst)
-        return {**meta, "jobKey": job_key, "status": "dry_run", "plannedAction": planned, "includeLinks": eff_links, "diagnosticReason": reason}
+        planned_expired = glossary_triage.plan_expired_glossary_archive(root, now=now_iso)
+        return {
+            **meta, "jobKey": job_key, "status": "dry_run", "plannedAction": planned,
+            "includeLinks": eff_links, "plannedExpiredGlossaryCount": int(planned_expired["count"]),
+            "diagnosticReason": reason,
+        }
     res = schedule_store.reserve_schedule_run(
         root, job_key=job_key, job="health-check", tz_name=tz_name, period_start=p_start, period_end=p_end,
         allow_reclaim_statuses=("failed", "refused_egress"), state_home=state_home,
@@ -104,15 +110,27 @@ def _run_health_check(
         return _existing_run_outcome("health-check", res["existing"], tz_name=tz_name, dst=dst, egress=egress) or {}
     run_id = res["run"]["runId"]
     try:
+        auto_arch = glossary_triage.auto_archive_expired_glossary(root, now=now_iso, state_home=state_home)
         chk = vault_check.check_vault(root, snapshot="new", links=False)
         links_res = vault_check.check_vault(root, links=True) if eff_links else None
         cst = str(chk.get("status", "incomplete"))
         ecode = 1 if (cst in ("issues", "incomplete") or (links_res is not None and links_res.get("status") in ("issues", "incomplete"))) else 0
+        arch_count = int(auto_arch.get("archivedCount", 0))
+        arch_op_id = auto_arch.get("opId")
         schedule_store.finalize_schedule_run(
-            root, run_id, status="completed", summary={"checkStatus": cst, "exitCode": ecode, "snapshot": chk.get("snapshot")}, state_home=state_home,
+            root, run_id, status="completed", op_id=arch_op_id,
+            summary={
+                "checkStatus": cst, "exitCode": ecode, "snapshot": chk.get("snapshot"),
+                "archivedExpiredGlossaryCount": arch_count, "glossaryAutoArchiveOpId": arch_op_id,
+            },
+            state_home=state_home,
         )
-        out = {**meta, "runId": run_id, "jobKey": job_key, "status": cst, "runStatus": "completed", "checkStatus": cst,
-               "snapshot": chk.get("snapshot"), "exitCode": ecode, "skipped": False, "diagnosticReason": "dst_transition" if dst else None}
+        out = {
+            **meta, "runId": run_id, "jobKey": job_key, "status": cst, "runStatus": "completed", "checkStatus": cst,
+            "snapshot": chk.get("snapshot"), "exitCode": ecode, "skipped": False,
+            "archivedExpiredGlossaryCount": arch_count, "glossaryAutoArchiveOpId": arch_op_id, "opId": arch_op_id,
+            "diagnosticReason": "dst_transition" if dst else None,
+        }
         if chk.get("snapshotWarning") is not None:
             out["snapshotWarning"] = chk["snapshotWarning"]
         if links_res is not None:
@@ -485,7 +503,7 @@ def schedule_run(
     root = Path(vault_root).expanduser().resolve()
     now_utc = (now if now is not None else datetime.now(timezone.utc))
     now_utc = now_utc.replace(tzinfo=timezone.utc) if now_utc.tzinfo is None else now_utc.astimezone(timezone.utc)
-    with ops_recovery.translate_op_log_errors():
+    with glossary_triage.background_execution(), ops_recovery.translate_op_log_errors():
         binding, _, _ = op_log_db.compute_directory_binding(root)
         policy = personalization_api.read_schedule_policy(root, strict=False)
         tz_name = str(policy.get("timezone") or "UTC")

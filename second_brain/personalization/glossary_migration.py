@@ -218,13 +218,20 @@ def _analyze_migration(root: Path, scope_resolver: ScopeResolver | None, mig_now
 def _build_v2_item(entry: dict[str, Any], md_digest: str, mig_now: str) -> tuple[dict[str, Any], str]:
     st_obj = entry["v1State"]
     raw_origin, raw_channel = st_obj.get("origin"), st_obj.get("channel")
-    origin = "agent_proposal" if raw_origin == "agent_proposal" else "owner_entry"
-    if origin not in GLOSSARY_ORIGINS:
-        origin = "owner_entry"
+    v1_status, v2_status = entry["v1Status"], entry["v2Status"]
+    if v2_status == "proposed":
+        origin = "legacy_migration"
+    else:
+        origin = "agent_proposal" if raw_origin == "agent_proposal" else "owner_entry"
+        if origin not in GLOSSARY_ORIGINS:
+            origin = "owner_entry"
     created_at = _normalize_utc(st_obj.get("created_at"), mig_now) or mig_now
     events, found_req_id = _convert_events(st_obj.get("events"), raw_origin, raw_channel, mig_now, broken_scope=bool(entry["brokenScope"]))
-    v1_status, v2_status = entry["v1Status"], entry["v2Status"]
-    item: dict[str, Any] = {"schema_version": GLOSSARY_SCHEMA_VERSION, "id": entry["id"], "status": v2_status, "origin": origin, "createdAt": created_at, "updatedAt": mig_now, "approvedAt": None, "approvedVia": None, "digest": md_digest, "approvedDigest": None, "scopeFingerprint": entry["scopeFingerprint"], "events": events}
+    item: dict[str, Any] = {
+        "schema_version": GLOSSARY_SCHEMA_VERSION, "id": entry["id"], "status": v2_status, "origin": origin,
+        "createdAt": created_at, "updatedAt": mig_now, "approvedAt": None, "approvedVia": None,
+        "digest": md_digest, "approvedDigest": None, "scopeFingerprint": entry["scopeFingerprint"], "events": events,
+    }
     if v1_status in ("active", "paused"):
         item["approvedAt"], item["approvedVia"] = _normalize_utc(st_obj.get("approved_at"), created_at), _map_approved_via(st_obj.get("approved_via"))
         item["approvedDigest"] = item["reviewedDigest"] = md_digest
@@ -235,6 +242,7 @@ def _build_v2_item(entry: dict[str, Any], md_digest: str, mig_now: str) -> tuple
     req_id = found_req_id or _deterministic_request_id(entry["id"])
     if v2_status == "proposed":
         item["requestId"] = req_id
+        item["lastSeenAt"] = created_at
     return item, req_id
 
 

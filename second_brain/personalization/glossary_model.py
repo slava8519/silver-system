@@ -51,12 +51,32 @@ GLOSSARY_CARDS_DIR = "Settings/Glossary"
 GLOSSARY_STATE_DIR = "Settings/State/preferences/glossary"
 GLOSSARY_CONTROL_PATH = "Settings/State/preferences/glossary/control.json"
 GLOSSARY_STATUSES: tuple[str, ...] = ("active", "proposed", "archived")
-GLOSSARY_ORIGINS: tuple[str, ...] = ("owner_entry", "agent_proposal")
+GLOSSARY_ORIGINS: tuple[str, ...] = ("owner_entry", "owner_direct", "agent_proposal", "agent_intake", "legacy_migration")
+GLOSSARY_PROPOSAL_ORIGINS: tuple[str, ...] = ("owner_direct", "agent_intake", "agent_proposal")
+GLOSSARY_VISIBILITIES: tuple[str, ...] = ("inbox", "backlog")
+GLOSSARY_ARCHIVE_REASONS: tuple[str, ...] = (
+    "owner_archived", "expired_unreviewed", "triage_rejected", "merged_into_active", "agent_triage_rejected",
+)
 GLOSSARY_PROPOSAL_ACTIONS: tuple[str, ...] = ("save_term", "add_alias")
-GLOSSARY_OWNER_ACTIONS: tuple[str, ...] = ("save", "accept", "merge_alias", "archive", "restore", "reconcile", "forget", "configure")
+GLOSSARY_OWNER_ACTIONS: tuple[str, ...] = (
+    "save", "accept", "merge_alias", "archive", "restore", "reconcile", "forget", "configure",
+    "bulk_archive", "bulk_defer", "archive_stale",
+)
 GLOSSARY_RECONCILE_MODES: tuple[str, ...] = ("accept_card", "restore_state", "rebind_scope", "archive")
-GLOSSARY_EVENT_TYPES: tuple[str, ...] = ("created", "proposed", "accepted", "updated", "merged_alias", "archived", "restored", "reconciled", "scope_broken")
-GLOSSARY_CHANNELS: tuple[str, ...] = ("owner_web", "owner_cli", "agent_cli", "agent_mcp", "migration")
+GLOSSARY_EVENT_TYPES: tuple[str, ...] = (
+    "created", "proposed", "accepted", "updated", "merged_alias", "archived", "restored", "reconciled", "scope_broken", "deferred",
+)
+GLOSSARY_CHANNELS: tuple[str, ...] = ("owner_web", "owner_cli", "agent_cli", "agent_mcp", "migration", "scheduled")
+
+DEFAULT_INBOX_MIN_SOURCES = 2
+MIN_INBOX_MIN_SOURCES = 1
+MAX_INBOX_MIN_SOURCES = 5
+DEFAULT_PROPOSED_TTL_DAYS = 45
+MIN_PROPOSED_TTL_DAYS = 0
+MAX_PROPOSED_TTL_DAYS = 3650
+DEFAULT_AUTO_ARCHIVE_EXPIRED = True
+DEFAULT_ALLOW_AGENT_REJECT_PROPOSED = False
+MAX_BULK_ITEMS = 200
 
 MAX_LOOKUP_TERMS, MAX_SEARCH_LIMIT, DEFAULT_SEARCH_LIMIT = 50, 100, 25
 MAX_OPEN_PROPOSALS = 128
@@ -91,22 +111,48 @@ def proposal_preview_revision(reg_revision: str, norm_change: Mapping[str, Any],
     return glossary_digest(["glossary-preview-v2", reg_revision, dict(norm_change), scope_fp])
 
 
+def validate_proposal_origin(raw: Any) -> str | None:
+    """Validate optional proposal origin ('owner_direct' | 'agent_intake' | 'agent_proposal')."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw not in GLOSSARY_PROPOSAL_ORIGINS:
+        raise ValueError("invalid_fields")
+    return raw
+
+
 def validate_proposal_change(change: Any) -> dict[str, Any]:
     """Validate and normalize an agent glossary proposal change ('save_term' or 'add_alias')."""
     if not isinstance(change, Mapping):
         raise ValueError("invalid_fields")
     action = change.get("action")
     if action == "save_term":
-        allowed = {"action", "term", "aliases", "definition", "outputForm", "output_form", "question", "sources", "scope", "scopeId", "scope_id", "targetTermId"}
+        allowed = {"action", "term", "aliases", "definition", "outputForm", "output_form", "question", "sources", "scope", "scopeId", "scope_id", "targetTermId", "origin"}
         if set(change.keys()) - allowed:
             raise ValueError("invalid_fields")
         tid = change.get("targetTermId")
-        return {"action": "save_term", "targetTermId": None if tid is None else validate_uuidv4(tid), **validate_term_fields(change, allow_empty_def_with_question=True)}
+        origin = validate_proposal_origin(change.get("origin"))
+        out: dict[str, Any] = {
+            "action": "save_term",
+            "targetTermId": None if tid is None else validate_uuidv4(tid),
+            **validate_term_fields(change, allow_empty_def_with_question=True),
+        }
+        if origin is not None:
+            out["origin"] = origin
+        return out
     if action == "add_alias":
-        if set(change.keys()) - {"action", "targetTermId", "aliases", "question", "sources"} or "targetTermId" not in change or "aliases" not in change:
+        if set(change.keys()) - {"action", "targetTermId", "aliases", "question", "sources", "origin"} or "targetTermId" not in change or "aliases" not in change:
             raise ValueError("invalid_fields")
         if not (aliases := validate_aliases(change["aliases"])):
             raise ValueError("invalid_fields")
-        return {"action": "add_alias", "targetTermId": validate_uuidv4(change["targetTermId"]), "aliases": aliases,
-                "question": validate_question(change.get("question")), "sources": validate_sources(change.get("sources"))}
+        origin = validate_proposal_origin(change.get("origin"))
+        out = {
+            "action": "add_alias",
+            "targetTermId": validate_uuidv4(change["targetTermId"]),
+            "aliases": aliases,
+            "question": validate_question(change.get("question")),
+            "sources": validate_sources(change.get("sources")),
+        }
+        if origin is not None:
+            out["origin"] = origin
+        return out
     raise ValueError("invalid_fields")

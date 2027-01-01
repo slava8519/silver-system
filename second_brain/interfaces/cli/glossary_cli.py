@@ -9,9 +9,12 @@ from typing import Any
 from ...vault import api as vault_api
 from .stdin_json import DEFAULT_FIELDS_HINT as _DEFAULT_FIELDS_HINT, read_stdin_json_object
 
-_ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1")
+_ACTIONS = ("lookup", "search", "preview", "propose", "receipt", "check", "migrate-v1", "triage-stage", "reject-proposed")
 _SCOPE_CHOICES = ("vault", "direction", "project")
 _STATUS_CHOICES = ("active", "proposed", "archived", "all")
+_VISIBILITY_CHOICES = ("inbox", "backlog", "all")
+_ORIGIN_CHOICES = ("owner_entry", "owner_direct", "agent_proposal", "agent_intake", "legacy_migration", "all")
+_TRIAGE_MAX_STDIN_BYTES = 262144
 
 _EPILOGS: dict[str, str] = {
     "lookup": (
@@ -36,6 +39,14 @@ _EPILOGS: dict[str, str] = {
     ),
     "check": "No stdin required:\n{}",
     "migrate-v1": "Flags (preview by default; confirm mutation with --apply):\n{}",
+    "triage-stage": (
+        "Stdin JSON (up to 256 KiB):\n"
+        '{"audience":"owner","requestId":"<uuidv4>","operations":[{"action":"reject","proposedId":"<uuidv4>","proposedRevision":"<64-hex>","reasonCode":"single_source_noise","rationale":"..."}]}'
+    ),
+    "reject-proposed": (
+        "Stdin JSON (up to 256 KiB; preview by default, apply:true requires opt-in):\n"
+        '{"audience":"owner","apply":true,"requestId":"<uuidv4>","items":[{"proposedId":"<uuidv4>","proposedRevision":"<64-hex>","reasonCode":"duplicate_active","rationale":"..."}]}'
+    ),
 }
 
 _SCHEMA_HINTS: dict[str, str] = {
@@ -46,7 +57,9 @@ _SCHEMA_HINTS: dict[str, str] = {
     ),
     "search": (
         "optional flags: --query TEXT, --scope (vault|direction|project), --scope-id ID, "
-        "--status (active|proposed|archived|all), --limit (1..100), --offset (>=0)"
+        "--status (active|proposed|archived|all), --visibility (inbox|backlog|all), "
+        "--min-sources INT, --max-sources INT, --older-than-days INT, --has-active-collision, "
+        "--origin ..., --limit (1..100), --offset (>=0)"
     ),
     "preview": (
         "required keys {audience, change}; audience in (owner, third_party, unknown); "
@@ -65,6 +78,14 @@ _SCHEMA_HINTS: dict[str, str] = {
     "migrate-v1": (
         "default runs read-only preview; --apply requires --backup-dir DIR; "
         "--rollback DIR cannot be combined with --apply or --backup-dir"
+    ),
+    "triage-stage": (
+        "requires --draft-id ID --generation N --stdin JSON with {audience, requestId, operations[]} "
+        "(1..200 ops, action in reject|defer|merge_alias|approve)"
+    ),
+    "reject-proposed": (
+        "requires --stdin JSON with {audience, items[]} and optional {apply, dryRun, requestId}; "
+        "requires owner opt-in allowAgentRejectProposed=true"
     ),
 }
 
@@ -120,6 +141,18 @@ def _search_payload(args: argparse.Namespace) -> dict[str, Any]:
         payload["scopeId"] = scope_id
     if getattr(args, "status", None) is not None:
         payload["status"] = args.status
+    if getattr(args, "visibility", None) is not None:
+        payload["visibility"] = args.visibility
+    if getattr(args, "min_sources", None) is not None:
+        payload["minSources"] = args.min_sources
+    if getattr(args, "max_sources", None) is not None:
+        payload["maxSources"] = args.max_sources
+    if getattr(args, "older_than_days", None) is not None:
+        payload["olderThanDays"] = args.older_than_days
+    if getattr(args, "has_active_collision", False):
+        payload["hasActiveCollision"] = True
+    if getattr(args, "origin", None) is not None:
+        payload["origin"] = args.origin
     return payload
 
 
@@ -157,6 +190,12 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     search.add_argument("--scope", choices=_SCOPE_CHOICES, help="фильтр по области")
     search.add_argument("--scope-id", metavar="ID", help="ID направления или проекта")
     search.add_argument("--status", choices=_STATUS_CHOICES, default="active", help="фильтр по статусу")
+    search.add_argument("--visibility", choices=_VISIBILITY_CHOICES, default=None, help="фильтр по видимости (inbox|backlog|all)")
+    search.add_argument("--min-sources", type=int, default=None, help="минимальное число уникальных источников")
+    search.add_argument("--max-sources", type=int, default=None, help="максимальное число уникальных источников")
+    search.add_argument("--older-than-days", type=int, default=None, help="старше указанного числа дней по lastSeenAt")
+    search.add_argument("--has-active-collision", action="store_true", help="только записи с коллизией с активным словарём")
+    search.add_argument("--origin", choices=_ORIGIN_CHOICES, default=None, help="фильтр по происхождению")
     search.add_argument("--limit", type=int, default=25, help="размер страницы (1–100)")
     search.add_argument("--offset", type=int, default=0, help="смещение (>=0)")
 
@@ -202,6 +241,26 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     migrate.add_argument("--apply", action="store_true", help="применить миграцию после создания резервной копии")
     migrate.add_argument("--backup-dir", metavar="DIR", help="каталог вне хранилища для резервной копии")
     migrate.add_argument("--rollback", metavar="DIR", help="откатить миграцию по резервной копии")
+
+    triage_stage = sub.add_parser(
+        "triage-stage",
+        help="добавить пакет операций в транзакционный черновик glossary-triage",
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_EPILOGS["triage-stage"],
+    )
+    triage_stage.add_argument("--draft-id", required=True, metavar="DRAFT_ID", help="идентификатор черновика glossary-triage")
+    triage_stage.add_argument("--generation", required=True, type=int, help="ожидаемое текущее поколение черновика")
+    triage_stage.add_argument("--stdin", action="store_true", required=True, help="прочитать JSON-пакет операций из stdin (до 256 КиБ)")
+
+    reject_cmd = sub.add_parser(
+        "reject-proposed",
+        help="отклонить proposed-шум словаря в архив при включённом opt-in владельца",
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=_EPILOGS["reject-proposed"],
+    )
+    reject_cmd.add_argument("--stdin", action="store_true", required=True, help="прочитать JSON-пакет из stdin (до 256 КиБ)")
 
 
 def _migrate_v1(root: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -249,6 +308,22 @@ def run(root: Path, args: argparse.Namespace) -> dict[str, Any]:
             return vault_api.glossary_receipt(root, data)
         if action == "check":
             return vault_api.glossary_check(root)
+        if action == "triage-stage":
+            if not getattr(args, "stdin", False):
+                raise ValueError("invalid_fields")
+            return vault_api.stage_glossary_triage_draft(
+                root,
+                draft_id=args.draft_id,
+                generation=args.generation,
+                payload=read_stdin_json_object(max_bytes=_TRIAGE_MAX_STDIN_BYTES),
+            )
+        if action == "reject-proposed":
+            if not getattr(args, "stdin", False):
+                raise ValueError("invalid_fields")
+            return vault_api.glossary_reject_proposed(
+                root,
+                read_stdin_json_object(max_bytes=_TRIAGE_MAX_STDIN_BYTES),
+            )
         return _migrate_v1(root, args)
     except ValueError as exc:
         code = str(exc).split(":", 1)[0].strip()

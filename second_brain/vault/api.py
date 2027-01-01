@@ -53,6 +53,10 @@ from ..personalization import api as personalization_api
 from ..personalization.api import read_schedule_policy as read_schedule_policy
 from ..personalization.api import write_schedule_policy as write_schedule_policy
 from .environments import source_contexts as source_contexts
+from .glossary_triage import apply_owner_glossary_bulk as _apply_owner_glossary_bulk
+from .glossary_triage import glossary_reject_proposed as glossary_reject_proposed
+from .glossary_triage import pending_glossary_triage_drafts as pending_glossary_triage_drafts
+from .glossary_triage import stage_glossary_triage_draft as stage_glossary_triage_draft
 from .history_archive import rotate as rotate
 from .lifecycle import archive_record as archive_record
 from .lifecycle import delete_record as delete_record
@@ -183,8 +187,10 @@ def glossary_owner_proposals(root: str | Path, filters: Mapping[str, Any] | None
     vault_root = Path(root).expanduser().resolve()
     with storage.vault_lock(vault_root, write=False):
         directions, projects = _glossary_scope_metadata(vault_root)
+    triage_drafts = pending_glossary_triage_drafts(vault_root)
     return personalization_api.glossary_owner_proposals(
-        vault_root, filters, directions=directions, projects=projects, scope_resolver=_glossary_resolver(vault_root), now=now,
+        vault_root, filters, directions=directions, projects=projects,
+        pending_triage_drafts=triage_drafts, scope_resolver=_glossary_resolver(vault_root), now=now,
     )
 
 
@@ -197,6 +203,8 @@ def glossary_owner_preview(root: str | Path, payload: Mapping[str, Any], revisio
 def glossary_owner_apply(root: str | Path, payload: Mapping[str, Any], revision: str, *, channel: str = "owner_web", now: str | None = None) -> dict[str, Any]:
     """Apply an owner glossary mutation atomically with revision check."""
     vault_root = Path(root).expanduser().resolve()
+    if isinstance(payload, Mapping) and payload.get("action") in personalization_api.GLOSSARY_BULK_OWNER_ACTIONS:
+        return _apply_owner_glossary_bulk(vault_root, payload, revision, channel=channel, now=now)
     return personalization_api.glossary_owner_apply(vault_root, payload, revision, channel=channel, scope_resolver=_glossary_resolver(vault_root), now=now)
 
 
@@ -283,6 +291,7 @@ __all__ = [
     "glossary_preview",
     "glossary_propose",
     "glossary_receipt",
+    "glossary_reject_proposed",
     "glossary_search",
     "install_skills",
     "link_promotion_copy",
@@ -305,6 +314,7 @@ __all__ = [
     "ops_undo",
     "overview_attention",
     "pending_drafts_summary",
+    "pending_glossary_triage_drafts",
     "plan_activate",
     "plan_carryover",
     "plan_close",
@@ -324,6 +334,7 @@ __all__ = [
     "schedule_run",
     "show_draft",
     "source_contexts",
+    "stage_glossary_triage_draft",
     "stage_weekly_review_draft",
     "sync_card_filename",
     "task_readiness",
