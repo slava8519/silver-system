@@ -92,9 +92,10 @@ def queue_proposal_view(book: GlossaryBook, q: Mapping[str, Any]) -> dict[str, A
         "scope": str(src["scope"]),
         "scopeId": src.get("scopeId"),
     }
+    q_origin = str(q.get("origin") or "agent_proposal")
     synth_item = {
         "status": "proposed",
-        "origin": "agent_proposal",
+        "origin": q_origin,
         "createdAt": str(q["proposedAt"]),
         "updatedAt": str(q["proposedAt"]),
         "lastSeenAt": str(q["proposedAt"]),
@@ -108,13 +109,15 @@ def queue_proposal_view(book: GlossaryBook, q: Mapping[str, Any]) -> dict[str, A
         scope_resolver=book.scope_resolver,
         exclude_id=tid,
     )
+    if tid is not None:
+        extra["visibility"] = "inbox"
     return {
         "id": pid, "proposalId": pid, "action": action, "targetTermId": tid, "term": synth_card["term"],
         "aliases": synth_card["aliases"], "definition": str(src.get("definition") or q.get("definition", "")),
         "outputForm": src.get("outputForm"), "question": q.get("question"), "sources": synth_card["sources"],
         "scope": synth_card["scope"], "scopeId": synth_card["scopeId"], "status": "proposed", "lifecycleStatus": "proposed",
         "targetStatus": t_view["status"] if t_view is not None else ("missing" if tid is not None else None),
-        "brokenScope": bool(t_view["brokenScope"]) if t_view is not None else False, "origin": "agent_proposal",
+        "brokenScope": bool(t_view["brokenScope"]) if t_view is not None else False, "origin": q_origin,
         "revision": book.revisions.get(tid, "") if tid is not None else "", "createdAt": str(q["proposedAt"]),
         "updatedAt": str(q["proposedAt"]), "approvedAt": None, "proposedAt": str(q["proposedAt"]),
         "requestId": str(q["requestId"]), "path": f"{GLOSSARY_CARDS_DIR}/{tid or pid}.md", "queueOnly": True, "dataOnly": True,

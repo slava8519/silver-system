@@ -39,14 +39,16 @@ def unique_source_count(sources: Any) -> int:
 
 
 def effective_origin(item: Mapping[str, Any], card: Mapping[str, Any]) -> str:
-    """Resolve effective origin, treating legacy Q-TRM-* proposed entries as legacy_migration."""
+    """Resolve effective origin, treating legacy Q-TRM-* and migrated proposed entries as legacy_migration."""
     raw_origin = str(item.get("origin") or "agent_proposal")
-    if (
-        item.get("status") == "proposed"
-        and raw_origin == "owner_entry"
-        and str(card.get("question") or "").startswith("Q-TRM-")
-    ):
-        return "legacy_migration"
+    if item.get("status") == "proposed" and raw_origin == "owner_entry":
+        if str(card.get("question") or "").startswith("Q-TRM-"):
+            return "legacy_migration"
+        events = item.get("events")
+        if isinstance(events, (list, tuple)) and any(
+            isinstance(ev, Mapping) and ev.get("via") == "migration" for ev in events
+        ):
+            return "legacy_migration"
     return raw_origin
 
 
