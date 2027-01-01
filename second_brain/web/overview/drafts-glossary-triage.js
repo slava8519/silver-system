@@ -38,6 +38,14 @@ function formatScope(scope, scopeId, titleMap) {
   return title ? `${prefix} · ${title}` : prefix;
 }
 
+function formatOriginScope(row, titleMap) {
+  const raw = row.currentScope || row.originalScope || "";
+  if (!raw) return "";
+  const idx = String(raw).indexOf(":");
+  if (idx > 0) return formatScope(raw.slice(0, idx), raw.slice(idx + 1), titleMap);
+  return formatScope(raw, row.currentScopeId ?? row.originalScopeId ?? null, titleMap);
+}
+
 function allTriageRows(triage) {
   const groups = triage?.groups || {};
   return [
@@ -146,9 +154,8 @@ function renderApproveGroup(rows, {mutable, titleMap, selectedSet, editsMap, onC
       termTd.append(node("p", "muted ops-meta", `${uiText("Алиасы")}: ${row.aliases.join(", ")}`));
     }
     const scopeLabel = formatScope(row.scope, row.scopeId, titleMap);
-    const scopeText = row.scopeWidened && row.currentScope
-      ? `${row.currentScope} → ${scopeLabel}`
-      : scopeLabel;
+    const prevScope = row.scopeWidened ? formatOriginScope(row, titleMap) : "";
+    const scopeText = prevScope ? `${prevScope} → ${scopeLabel}` : scopeLabel;
     termTd.append(node("p", "muted ops-meta", `${uiText("Область")}: ${scopeText}`));
     const conflictsEl = renderRowConflicts(row);
     if (conflictsEl) termTd.append(conflictsEl);

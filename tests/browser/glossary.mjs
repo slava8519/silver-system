@@ -144,11 +144,12 @@ async function runLifecycleSuite() {
   proposeTermViaCli({
     action: "save_term", term: "Изо Е Супер", aliases: ["изо е", "Iso E"],
     definition: "", outputForm: "Iso E Super", question: "Уточнить дозировку в формуле",
-    scope: "direction", scopeId: dirs.perf,
+    scope: "direction", scopeId: dirs.perf, sources: ["Notes/M1.md", "Notes/M2.md"],
   });
   proposeTermViaCli({
     action: "save_term", term: "РГ-дубль", aliases: ["гейт прогонов"],
     definition: "", question: "Отдельный термин или алиас?", scope: "vault",
+    sources: ["Notes/M1.md", "Notes/M2.md"],
   });
 
   await clickTrusted('[data-gl-action="lookup"]');
@@ -323,7 +324,7 @@ for i in range(1, 100):
     rev = v.glossary_owner_apply(root, {"action": "save", "term": f"Термин-{i:03d}", "aliases": [], "definition": "Определение.", "scope": "vault"}, rev)["revision"]
 rev = v.glossary_owner_apply(root, {"action": "save", "term": "Z-Target-101", "aliases": [], "definition": "Цель 101.", "scope": "vault"}, rev)["revision"]
 for i in range(1, 21):
-    ch = {"action": "save_term", "term": f"Кандидат-{i:02d}", "aliases": [], "definition": "", "question": "Уточнить?", "scope": "vault"}
+    ch = {"action": "save_term", "term": f"Кандидат-{i:02d}", "aliases": [], "definition": "", "question": "Уточнить?", "scope": "vault", "sources": ["Notes/M1.md", "Notes/M2.md"]}
     pr = v.glossary_preview(root, {"audience": "owner", "change": ch})
     v.glossary_propose(root, {"audience": "owner", "revision": pr["revision"], "requestId": str(uuid.uuid4()), "change": ch})
 ch_al = {"action": "add_alias", "targetTermId": rg_id, "aliases": ["RG-21"], "question": "Добавить RG-21?", "sources": ["Notes/M.md"]}
