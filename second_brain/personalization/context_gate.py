@@ -186,15 +186,28 @@ def _collect_change_scopes_and_purposes(
     norm_change: Mapping[str, Any],
 ) -> tuple[list[str], list[str]]:
     action = str(norm_change["action"])
+    kinds: list[str] = []
+    purposes: list[str] = []
     if action in ("save_pair", "save_binding"):
         bd = norm_change["binding"]
-        return [str(bd["target"]["kind"])], [str(bd["purpose"])]
+        kinds.append(str(bd["target"]["kind"]))
+        purposes.append(str(bd["purpose"]))
+        if action == "save_binding" and isinstance(bd.get("id"), str):
+            existing_id = str(bd["id"])
+            existing_item = book.items.get(existing_id)
+            if existing_item is not None and existing_item.get("kind") == "context_binding":
+                existing_card = approved_snapshot_card(book, existing_item) or book.cards.get(existing_id)
+                if isinstance(existing_card, Mapping):
+                    ex_target = existing_card.get("target")
+                    if isinstance(ex_target, Mapping) and isinstance(ex_target.get("kind"), str):
+                        kinds.append(str(ex_target["kind"]))
+                    if isinstance(existing_card.get("purpose"), str):
+                        purposes.append(str(existing_card["purpose"]))
+        return kinds, purposes
     sk = norm_change["skill"]
     sid = sk.get("id")
     if not isinstance(sid, str):
-        return [], []
-    kinds: list[str] = []
-    purposes: list[str] = []
+        return kinds, purposes
     for bid, b_item in sorted(book.items.items()):
         if b_item.get("kind") != "context_binding" or b_item.get("status") == "revoked":
             continue

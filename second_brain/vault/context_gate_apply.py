@@ -233,7 +233,9 @@ def _apply_lifecycle_action(
         item = book.items.get(rec_id)
         if item is None:
             raise ValueError("missing")
-        if action == "forget_proposal" and item["kind"] != "context_proposal":
+        if action == "forget_proposal" and (
+            item["kind"] != "context_proposal" or book.status(item) not in ("proposed", "needs_review")
+        ):
             raise ValueError("invalid_transition")
         if rev is not None and rev not in (book.revision(), book.revisions.get(rec_id)):
             raise ValueError("stale_revision")
