@@ -224,9 +224,9 @@ Upgrade legacy `skill-spec/v1` active skills and open proposals into `skill-spec
    Never pass `--approval-mode interactive` or run CLI `draft commit` — core always rejects with `owner_review_required` (`rc != 0`), even when `Settings/Drafts.md` sets `allow_interactive: true`.
 2. **Convert & gate every item (Layers 0–2, max 2 `AUTO_REFINE` iterations):**
    - `migrate_skill` — upgrade active skill + optional `bindingsUpdates` (`condition`, `whenNot`) to `skill-spec/v2` with passing `GateReport` (`netLift > 0`, `regressions == 0`).
-   - `split_skill` — split an oversized legacy skill (`> 500` tokens or `> 7` rules) into `2+` passing `skill-spec/v2` skills with disjoint `condition`/`whenNot`.
-   - `migrate_proposal` — resolve an open proposal (`accept` as verified `skill-spec/v2`, `update_proposal` with `GateReport`, or `reject` on `zero_net_lift`/duplicate).
-   - `disable_redundant` — pause/revoke an active skill when Blind A/B proves `netLift <= 0` (`reasonCode: "zero_net_lift"`) or 60-day audit flags zero usage (`dead_skill_60d`).
+   - `split_skill` — split an oversized legacy skill (`> 500` tokens or `> 7` rules) into `2+` passing `skill-spec/v2` skills with disjoint `condition`/`whenNot` (`sourceAction: "pause"|"revoke"`).
+   - `migrate_proposal` — resolve an open proposal (`decision: "accept"|"update_proposal"|"reject"`).
+   - `disable_redundant` — pause/revoke an active skill with `reasonCode` in `("zero_net_lift", "dead_skill", "duplicate", "redundant", "superseded", "other")` (e.g. Blind A/B `netLift <= 0` -> `"zero_net_lift"`, 60-day zero-trigger audit -> `"dead_skill"`).
 3. **Stage operations (`personalization context migration-stage`, up to 100 ops/draft, chunkable by `generation`, idempotent `requestId`):**
    ```sh
    second-brain --vault "$VAULT" --json personalization context migration-stage \
