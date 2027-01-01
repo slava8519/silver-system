@@ -230,7 +230,7 @@ export function validateDraft(payload, send = api, vaultBinding = undefined, sig
 
 /**
  * Approve and commit a validated draft using reviewRevision and an idempotency requestId.
- * Supports optional selective commit (`selectedIds`) and inline `overrides` for `glossary_triage`.
+ * Supports optional selective commit (`selectedIds`) for `glossary_triage` and `skill_migration`, plus inline `overrides` for `glossary_triage`.
  * @param {{draftId: string, reviewRevision: string, requestId?: string, selectedIds?: string[], overrides?: Record<string, {term?: string, aliases?: string[], definition?: string, outputForm?: string | null, scope?: string, scopeId?: string | null}>}} payload
  * @param {typeof api} [send]
  * @param {string} [vaultBinding]

@@ -7,7 +7,7 @@ import {
 import {renderContextDiff} from "./context-preview.js";
 
 const SKILL_FIELDS = ["title", "body"];
-const BINDING_FIELDS = ["skillId", "target", "coverage", "operations", "purpose", "match", "condition", "group", "order", "validUntil"];
+const BINDING_FIELDS = ["skillId", "target", "coverage", "operations", "purpose", "match", "condition", "whenNot", "group", "order", "validUntil"];
 
 function fieldLabel(field) {
   const map = {
@@ -20,6 +20,7 @@ function fieldLabel(field) {
     purpose: uiText("Назначение результата"),
     match: uiText("Когда применять"),
     condition: uiText("Условие"),
+    whenNot: uiText("Когда НЕ применять (when_not)"),
     group: uiText("Группа правил"),
     order: uiText("Порядок"),
     validUntil: uiText("Срок действия"),
@@ -47,6 +48,7 @@ function normalizeField(field, snap) {
   if (field === "purpose") return String(val || "owner");
   if (field === "match") return String(val || "when");
   if (field === "condition") return snap?.match === "always" ? "" : String(val ?? "").trim();
+  if (field === "whenNot") return snap?.match === "always" ? "" : String(val ?? "").trim();
   if (field === "group") return String(val ?? "").trim();
   if (field === "order") return Number.isFinite(Number(val)) ? Math.trunc(Number(val)) : 100;
   if (field === "validUntil") return normalizeValidUntil(val);
@@ -142,6 +144,7 @@ export function extractSnapshotFromDetail(mode, detail, fallbackBase = null) {
     purpose: src.purpose || "owner",
     match: src.match || "when",
     condition: src.condition || "",
+    whenNot: src.whenNot || "",
     group: src.group || "",
     order: src.order ?? 100,
     validUntil: src.validUntil ?? null,

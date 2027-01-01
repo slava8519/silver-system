@@ -8,6 +8,7 @@ import {
   DIFF_CHUNK, PAGE_SIZE, buildOverviewHash, formatOpsStamp, opCommandLabel,
   renderOpsBanner, renderOpsConflicts, renderOpsEntries, renderPagedDiff, runBusyButton
 } from "./ops-shared.js";
+import {renderAuditBadge, renderGateReportCard} from "../personalization/context-gate-passport.js";
 
 export {formatBytes, opCommandLabel};
 
@@ -126,7 +127,11 @@ function renderOperationDetail(detail, undoPreview, handlers) {
   const panel = section(uiText("Детали операции"), "work-panel ops-detail");
   const info = opStatusInfo(op.status);
   const head = node("div", "ops-row-head");
-  head.append(node("strong", "", opCommandLabel(op) + " · #" + op.seq), node("span", "ops-pill " + info.tone, info.label));
+  const badges = node("span", "ops-row-badges");
+  badges.append(node("span", "ops-pill " + info.tone, info.label));
+  const auditBadgeEl = renderAuditBadge(op.summary?.auditBadge);
+  if (auditBadgeEl) badges.append(auditBadgeEl);
+  head.append(node("strong", "", opCommandLabel(op) + " · #" + op.seq), badges);
   const closeBtn = button(uiText("Скрыть детали"), "text-link", handlers.onClose);
   head.append(closeBtn);
   panel.append(head);
@@ -134,12 +139,18 @@ function renderOperationDetail(detail, undoPreview, handlers) {
   const meta = [
     "ID: " + op.opId,
     op.targetKind + ": " + op.targetId,
+    op.summary?.skillTitle || "",
     op.interface,
     op.createdAt ? uiText("Создана: ") + formatOpsStamp(op.createdAt) : "",
     op.committedAt ? uiText("Подтверждена: ") + formatOpsStamp(op.committedAt) : "",
     op.undoesOpId ? uiText("Отменяет: ") + op.undoesOpId : ""
   ].filter(Boolean).join(" · ");
   panel.append(node("p", "muted ops-meta", meta));
+
+  if (op.summary?.gateReport && typeof op.summary.gateReport === "object") {
+    const gateCard = renderGateReportCard(op.summary.gateReport, {auditBadge: op.summary?.auditBadge || ""});
+    if (gateCard) panel.append(gateCard);
+  }
 
   if (Array.isArray(op.entries) && op.entries.length) {
     panel.append(node("h3", "attention-subhead", uiText("Затронутые файлы")), renderOpsEntries(op.entries));
@@ -173,11 +184,16 @@ function renderOpsList(listing, offset, selectedId, pageURL) {
     const row = node("li", "ops-item" + (op.opId === selectedId ? " is-selected" : ""));
     const info = opStatusInfo(op.status);
     const top = node("div", "ops-row-head");
+    const rowBadges = node("span", "ops-row-badges");
+    rowBadges.append(node("span", "ops-pill " + info.tone, info.label));
+    const rowAudit = renderAuditBadge(op.summary?.auditBadge);
+    if (rowAudit) rowBadges.append(rowAudit);
     top.append(
       node("strong", "", "#" + op.seq + " · " + opCommandLabel(op)),
-      node("span", "ops-pill " + info.tone, info.label)
+      rowBadges
     );
     const sub = [
+      op.summary?.skillTitle || "",
       op.targetKind + ": " + op.targetId,
       formatOpsStamp(op.committedAt || op.createdAt),
       op.summary?.entryCount != null ? counted(op.summary.entryCount, [uiText("файл"), uiText("файла"), uiText("файлов")]) : ""

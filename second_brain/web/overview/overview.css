@@ -94,6 +94,7 @@
 }
 .ops-incident-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
 .ops-row-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ops-row-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ops-pill { display: inline-block; border-color: transparent; line-height: 1.4; }
 .ops-list, .ops-entries, .ops-conflicts { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .ops-item {
@@ -156,6 +157,13 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
   padding: 12px 14px; border-radius: 10px;
   border: 1px solid var(--work-stroke); background: var(--surface-subtle);
+}
+.mig-summary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.mig-token-delta { margin: 0 0 6px; font: 600 12px/1.4 var(--sans); color: var(--work-ink); font-variant-numeric: tabular-nums; }
+.mig-replacements { display: grid; gap: 8px; }
+.mig-replacement-card {
+  display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--work-stroke); background: var(--card); min-width: 0;
 }
 .attention-pers-strip {
   margin-top: 10px; padding: 10px 12px; border-radius: 10px;
