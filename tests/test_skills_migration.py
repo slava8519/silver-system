@@ -231,9 +231,9 @@ class SkillsMigrationTests(unittest.TestCase):
                 if rel.endswith(".md"):
                     existing_md_files.append(SKILLS_DIR / skill / rel)
 
-        self.assertEqual(len(existing_md_files), 39)
+        self.assertEqual(len(existing_md_files), 40)
         total_utf8_bytes = sum(len(path.read_bytes()) for path in existing_md_files)
-        self.assertLessEqual(total_utf8_bytes, 360_000, f"Migrated 39 MD bytes {total_utf8_bytes} exceed 360,000 B")
+        self.assertLessEqual(total_utf8_bytes, 360_000, f"Migrated 40 MD bytes {total_utf8_bytes} exceed 360,000 B")
         self.assertLessEqual(total_utf8_bytes, int(572_927 * 0.65), "Reduction from 572,927 B must be >= 35%")
 
         skill_mds = sorted(SKILLS_DIR.glob("brain-*/SKILL.md"))

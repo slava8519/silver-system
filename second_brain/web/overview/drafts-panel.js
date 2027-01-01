@@ -7,6 +7,7 @@ import {
   DIFF_CHUNK, PAGE_SIZE, buildOverviewHash, draftKindLabel, formatOpsStamp,
   renderOpsBanner, renderOpsConflicts, renderOpsEntries, renderPagedDiff, runBusyButton
 } from "./ops-shared.js";
+import {renderGlossaryTriageSection} from "./drafts-glossary-triage.js";
 
 export {draftKindLabel};
 
@@ -153,12 +154,17 @@ function renderDraftDetail(detail, summary, state, handlers) {
     panel.append(ganttRow);
   }
 
-  renderEntriesSection(panel, detail, state.entriesOffset, handlers);
+  const isGlossaryTriage = (detail.kind || summary?.kind) === "glossary_triage" && detail.glossaryTriage && typeof detail.glossaryTriage === "object";
+  const mutable = !["committed", "discarded", "committing"].includes(detail.status);
 
-  renderPagedDiff(panel, detail.diff, {text: state.diffText, onMore: handlers.onMoreDiff});
+  if (isGlossaryTriage) {
+    panel.append(renderGlossaryTriageSection(detail, mutable, handlers));
+  } else {
+    renderEntriesSection(panel, detail, state.entriesOffset, handlers);
+    renderPagedDiff(panel, detail.diff, {text: state.diffText, onMore: handlers.onMoreDiff});
+  }
 
   const conflicts = renderConflictsAndWarnings(panel, detail);
-  const mutable = !["committed", "discarded", "committing"].includes(detail.status);
   renderReviewItemsSection(panel, detail, mutable, handlers);
 
   const actions = node("div", "draft-actions");
@@ -166,10 +172,13 @@ function renderDraftDetail(detail, summary, state, handlers) {
     const validateBtn = button(uiText("Проверить черновик"), "button button-secondary", () =>
       handlers.onValidate(detail.draftId, detail.generation, validateBtn));
     validateBtn.disabled = !(detail.generation > 0);
-    const commitBtn = button(uiText("Одобрить и применить"), "button button-primary", () =>
-      handlers.onCommit(detail.draftId, detail.reviewRevision, commitBtn));
-    commitBtn.disabled = !(detail.status === "validated" && detail.generation > 0 && detail.reviewRevision && !conflicts.length);
-    actions.append(validateBtn, commitBtn);
+    actions.append(validateBtn);
+    if (!isGlossaryTriage) {
+      const commitBtn = button(uiText("Одобрить и применить"), "button button-primary", () =>
+        handlers.onCommit(detail.draftId, detail.reviewRevision, commitBtn));
+      commitBtn.disabled = !(detail.status === "validated" && detail.generation > 0 && detail.reviewRevision && !conflicts.length);
+      actions.append(commitBtn);
+    }
 
     const discardForm = node("form", "draft-discard-form");
     const reasonInput = node("input");
@@ -343,8 +352,9 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
                   counted((res.conflicts || []).length, [uiText("конфликт"), uiText("конфликта"), uiText("конфликтов")]));
             await load();
           }),
-          onCommit: (draftId, reviewRevision, btn) => runAction(btn, async () => {
-            const res = await commitDraft({draftId, reviewRevision, requestId: randomRequestId("draft-commit")}, api);
+          onCommit: (draftId, reviewRevision, btn, extraPayload = null) => runAction(btn, async () => {
+            const payload = {draftId, reviewRevision, requestId: randomRequestId("draft-commit"), ...(extraPayload || {})};
+            const res = await commitDraft(payload, api);
             state.diffOffset = 0;
             state.diffText = "";
             if (res.appliedPendingHistory || res.status === "applied_pending_history") {
@@ -353,8 +363,17 @@ export async function showDraftsPanel(view, params, {api, go, pin}) {
                 (res.warning || "") + (res.opId ? " (" + res.opId + ")" : ""),
                 link(uiText("Открыть журнал операций"), opHref, "text-link"));
             } else {
-              const extra = [res.opId ? uiText("Операция: ") + res.opId : "", res.searchWarning || "", res.cleanupWarning || ""].filter(Boolean).join(" · ");
-              state.banner = renderOpsBanner("is-ok", uiText("Черновик применён."), extra);
+              const extra = [
+                res.appliedCount != null ? uiText("Применено: ") + res.appliedCount : "",
+                res.skippedCount > 0 ? uiText("Пропущено: ") + res.skippedCount : "",
+                res.opId ? uiText("Операция: ") + res.opId : "",
+                res.searchWarning || "",
+                res.cleanupWarning || "",
+              ].filter(Boolean).join(" · ");
+              const opAction = res.opId
+                ? link(uiText("Открыть операцию в журнале"), "#ops?opId=" + encodeURIComponent(res.opId), "text-link")
+                : null;
+              state.banner = renderOpsBanner("is-ok", uiText("Черновик применён."), extra, opAction);
               showToast(uiText("Черновик применён."), {kind: "ok"});
             }
             await load();

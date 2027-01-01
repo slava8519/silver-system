@@ -700,6 +700,7 @@ test("shared/messages/*.en.js partitions enMessages disjointly with 0 intra-file
     "gantt-okr.en.js",
     "gantt.en.js",
     "gateway.en.js",
+    "glossary-triage.en.js",
     "index.en.js",
     "intake-people.en.js",
     "overview-map.en.js",

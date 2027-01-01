@@ -7,12 +7,17 @@ export const DIFF_CHUNK = 16384;
 export function opCommandLabel(op) {
   if (op?.command === "close_with_cascade") return uiText("Каскадное закрытие");
   if (op?.command === "ops.undo") return uiText("Отмена операции");
+  if (op?.command === "glossary.auto_archive") return uiText("Авто-архивация словаря по TTL");
+  if (op?.command === "glossary.bulk_archive") return uiText("Массовая архивация словаря");
+  if (op?.command === "glossary.bulk_defer") return uiText("Перенос терминов в бэклог");
+  if (op?.command === "glossary.reject_proposed") return uiText("Отклонение предложений словаря");
   return op?.summary?.label || op?.command || uiText("Операция");
 }
 
 export function draftKindLabel(draft) {
   if (draft?.kind === "weekly_review") return uiText("Недельный обзор");
   if (draft?.kind === "inbox_batch") return uiText("Пакет Входящих");
+  if (draft?.kind === "glossary_triage") return uiText("Разбор словаря");
   return draft?.kind || uiText("Черновик");
 }
 
