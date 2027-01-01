@@ -228,7 +228,7 @@ function hydrateEditorFields({ctx, mode, opts, form, fieldsBox, skillSection, on
       ? buildSkillFieldsSection(fieldsBox, {
         title: ch.skill?.title || "", body: detail.body || ch.skill?.body || "",
         specVersion: ch.skill?.specVersion || detail.specVersion || "",
-      }, {isNew: !ch.skill?.id})
+      }, {isNew: false})
       : null;
     const nextBinding = ch.action === "save_pair" || ch.action === "save_binding" ? buildBindingFieldsSection(fieldsBox, ctx, ch.binding || {}, {needSkillPicker: false, lockTarget: false}) : null;
     onAcceptLoaded({acceptMeta, skillSection: nextSkill, bindingCtl: nextBinding});

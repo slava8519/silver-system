@@ -121,9 +121,9 @@ export function renderContextProposalCard(ctx, item, {selectable = false, select
   // Line 4: Actions
   const tools = el("div", {className: "work-tools ctx-prop-line4", dataset: {propLine: "4"}});
   if (item.status === "proposed") {
-    const acceptBtn = button(uiText("Утвердить"), "button button-primary", () => openContextEditor(ctx, "accept", {id, target: item.target}));
+    const acceptBtn = button(uiText("Принять"), "button button-primary", () => openContextEditor(ctx, "accept", {id, target: item.target}));
     acceptBtn.dataset.ctxAction = "accept";
-    const editBtn = button(uiText("Уточнить"), "button button-secondary", () => openContextEditor(ctx, "accept_edit", {id, target: item.target}));
+    const editBtn = button(uiText("Уточнить и принять"), "button button-secondary", () => openContextEditor(ctx, "accept_edit", {id, target: item.target}));
     editBtn.dataset.ctxAction = "accept_edit";
     tools.append(acceptBtn, editBtn);
   }
