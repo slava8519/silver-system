@@ -490,37 +490,45 @@ def evaluate_triage_rows(
         p_rev = book.revisions.get(pid)
         row_status = "valid"
         conflict_code: str | None = None
+        row_conflicts: list[dict[str, Any]] = []
 
         if p_item is None or book.status(p_item) != "proposed" or p_rev != op["proposedRevision"]:
             row_status = "stale_revision"
             conflict_code = "stale_revision"
-            conflicts.append({
+            c_entry = {
                 "code": "stale_revision", "proposedId": pid, "action": action,
                 "message": f"Предложение «{op.get('originalTerm') or pid}» изменилось после подготовки черновика.",
-            })
+            }
+            row_conflicts.append(c_entry)
+            conflicts.append(c_entry)
         elif action == "merge_alias":
             tid = str(op["targetActiveId"])
             t_item = book.items.get(tid)
             if t_item is None or book.status(t_item) != "active" or book.revisions.get(tid) != op["targetActiveRevision"]:
                 row_status = "stale_revision"
                 conflict_code = "stale_revision"
-                conflicts.append({
+                c_entry = {
                     "code": "stale_revision", "proposedId": pid, "targetActiveId": tid, "action": action,
                     "message": "Целевой активный термин изменился после подготовки черновика.",
-                })
+                }
+                row_conflicts.append(c_entry)
+                conflicts.append(c_entry)
         if row_status == "valid" and pid in intra_by_pid:
             row_status = "conflict"
             conflict_code = "intra_draft_conflict"
+            row_conflicts.append(dict(intra_by_pid[pid]))
         if row_status == "valid" and action == "approve":
             try:
                 book.assert_unique_active(str(op["scope"]), op.get("scopeId"), str(op["term"]), op.get("aliases") or (), exclude_id=pid)
             except ValueError as err:
                 row_status = "conflict"
                 conflict_code = str(err)
-                conflicts.append({
+                c_entry = {
                     "code": conflict_code, "proposedId": pid, "action": action,
                     "message": f"Термин «{op['term']}» конфликтует с активным словарём ({conflict_code}).",
-                })
+                }
+                row_conflicts.append(c_entry)
+                conflicts.append(c_entry)
 
         if row_status == "valid":
             valid_count += 1
@@ -528,6 +536,8 @@ def evaluate_triage_rows(
             stale_count += 1
 
         orig_sources = list(p_card["sources"]) if p_card else []
+        orig_scope = str(op.get("originalScope") or (p_card["scope"] if p_card else "vault"))
+        orig_scope_id = op.get("originalScopeId") if "originalScopeId" in op else (p_card.get("scopeId") if p_card else None)
         row: dict[str, Any] = {
             "proposedId": pid,
             "proposedRevision": str(op["proposedRevision"]),
@@ -535,13 +545,15 @@ def evaluate_triage_rows(
             "rationale": str(op["rationale"]),
             "term": str(op.get("term") or op.get("originalTerm") or (p_card["term"] if p_card else "")),
             "originalTerm": str(op.get("originalTerm") or (p_card["term"] if p_card else "")),
-            "originalScope": str(op.get("originalScope") or (p_card["scope"] if p_card else "vault")),
-            "originalScopeId": op.get("originalScopeId") if "originalScopeId" in op else (p_card.get("scopeId") if p_card else None),
+            "originalScope": orig_scope,
+            "originalScopeId": orig_scope_id,
             "originalSources": orig_sources,
             "originalQuestion": p_card.get("question") if p_card else None,
             "sourceCount": unique_source_count(orig_sources),
             "status": row_status,
+            "rowStatus": row_status,
             "conflictCode": conflict_code,
+            "conflicts": row_conflicts,
             "defaultSelected": bool(op.get("defaultSelected", True)) and row_status == "valid",
         }
         if action == "approve":
@@ -551,30 +563,40 @@ def evaluate_triage_rows(
                 "outputForm": op.get("outputForm"),
                 "scope": str(op["scope"]),
                 "scopeId": op.get("scopeId"),
+                "currentScope": orig_scope,
+                "currentScopeId": orig_scope_id,
                 "sources": list(op.get("sources") or ()),
                 "scopeWidened": bool(op.get("scopeWidened", False)),
             })
         elif action == "merge_alias":
             tid = str(op["targetActiveId"])
             t_card = book.cards.get(tid)
+            t_term = str(t_card["term"]) if t_card else ""
+            t_def = str(t_card["definition"]) if t_card else ""
+            t_aliases = list(t_card["aliases"]) if t_card else []
             row.update({
                 "targetActiveId": tid,
                 "targetActiveRevision": str(op["targetActiveRevision"]),
-                "targetTerm": str(t_card["term"]) if t_card else "",
-                "targetDefinition": str(t_card["definition"]) if t_card else "",
+                "targetTerm": t_term,
+                "targetDefinition": t_def,
+                "targetAliases": t_aliases,
+                "targetActiveTerm": t_term,
+                "targetActiveDefinition": t_def,
+                "targetActiveAliases": t_aliases,
                 "targetScope": str(t_card["scope"]) if t_card else "vault",
                 "targetScopeId": t_card.get("scopeId") if t_card else None,
-                "targetAliases": list(t_card["aliases"]) if t_card else [],
                 "aliasesToAdd": list(op.get("aliasesToAdd") or ()),
                 "sourcesToAdd": list(op.get("sourcesToAdd") or ()),
             })
         elif action == "reject":
             dup_id = op.get("duplicateOfActiveId")
             dup_card = book.cards.get(str(dup_id)) if isinstance(dup_id, str) else None
+            dup_term = str(dup_card["term"]) if dup_card else None
             row.update({
                 "reasonCode": str(op["reasonCode"]),
                 "duplicateOfActiveId": dup_id,
-                "duplicateActiveTerm": str(dup_card["term"]) if dup_card else None,
+                "duplicateActiveTerm": dup_term,
+                "duplicateOfActiveTerm": dup_term,
             })
         groups[action].append(row)
 

@@ -102,15 +102,16 @@ class GlossaryBrowserTests(unittest.TestCase):
             ("Канарейка", d_it, "Процентный релиз или стенд?"),
             ("МаленькийГейт", d_life, "Личный или общий?"),
         ]:
-            prev = vault_api.glossary_preview(root, {
-                "audience": "owner",
-                "change": {"action": "save_term", "term": term, "aliases": [], "definition": "", "question": question, "scope": "direction", "scopeId": dir_id},
-            })
+            change = {
+                "action": "save_term", "term": term, "aliases": [], "definition": "",
+                "question": question, "scope": "direction", "scopeId": dir_id, "origin": "owner_direct",
+            }
+            prev = vault_api.glossary_preview(root, {"audience": "owner", "change": change})
             vault_api.glossary_propose(root, {
                 "audience": "owner",
                 "revision": prev["revision"],
                 "requestId": str(uuid.uuid4()),
-                "change": {"action": "save_term", "term": term, "aliases": [], "definition": "", "question": question, "scope": "direction", "scopeId": dir_id},
+                "change": change,
             })
 
         with storage.write_lock(root):

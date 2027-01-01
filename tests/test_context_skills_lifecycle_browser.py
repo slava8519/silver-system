@@ -56,6 +56,7 @@ class ContextSkillsLifecycleBrowserTest(unittest.TestCase):
             "definition": "Контрольная точка готовности перед выкладкой.",
             "scope": "direction",
             "scopeId": fx["ids"]["IT"],
+            "origin": "owner_direct",
         }
         gl_prev = p_api.glossary_preview(root, {"audience": "owner", "change": gl_change})
         p_api.glossary_propose(root, {
