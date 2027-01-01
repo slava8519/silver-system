@@ -166,6 +166,12 @@ function renderPreviewSummary(previewBox, mode, payload, res, ctx) {
     }
     if (mode === "configure") {
       box.append(node("p", "", `${uiText("Словарь")}: ${payload.enabled ? uiText("Вкл") : uiText("Выкл")} · ${uiText("Предложения из чата")}: ${payload.proposals ? uiText("Вкл") : uiText("Выкл")}`));
+      const extra = [];
+      if (payload.inboxMinSources !== undefined) extra.push(`${uiText("Порог Входящих")}: ${payload.inboxMinSources}`);
+      if (payload.proposedTtlDays !== undefined) extra.push(`${uiText("TTL (дн.)")}: ${payload.proposedTtlDays}`);
+      if (payload.autoArchiveExpired !== undefined) extra.push(`${uiText("Авто-архивация по TTL")}: ${payload.autoArchiveExpired ? uiText("Вкл") : uiText("Выкл")}`);
+      if (payload.allowAgentRejectProposed !== undefined) extra.push(`${uiText("Авто-отклонение шума агентом")}: ${payload.allowAgentRejectProposed ? uiText("Вкл") : uiText("Выкл")}`);
+      if (extra.length) box.append(node("p", "muted", extra.join(" · ")));
     }
     wrap.append(box);
   }

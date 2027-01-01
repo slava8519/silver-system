@@ -4,6 +4,7 @@ import {uiLocale, uiText} from "../shared/i18n.js";
 import {fetchOps, isOwnerSession} from "../shared/api.js";
 import {dateText} from "../gantt/gantt-axis.js";
 import {draftKindLabel, opCommandLabel} from "./ops-shared.js";
+import {buildPersonalizationAttention, renderPersonalizationAttention} from "./overview-personalization.js";
 
 function buildLinkedCheckModel(data) {
   const check = data.lastCheck && typeof data.lastCheck === "object" ? data.lastCheck : null;
@@ -209,6 +210,8 @@ export function buildAttentionModel(data) {
       href: data.archiveDirectionId ? "#record/" + encodeURIComponent(data.archiveDirectionId) + "?view=full" : "#records?type=direction"
     });
   }
+  const personalization = buildPersonalizationAttention(data);
+  if (personalization?.signals?.length) signals.push(...personalization.signals);
   const checkSignal = buildCheckSignal(data);
   if (checkSignal) signals.push(checkSignal);
   const opsStatus = buildOpsModel(data);
@@ -264,22 +267,19 @@ export function buildAttentionModel(data) {
     && check.sync.complete === true
   );
   const calm = !partial
-    && data.inboxNew === 0
-    && data.inboxQuestions === 0
-    && data.ganttFeedback === 0
-    && !(data.directionsNeedArchive > 0)
-    && upcoming.length === 0
-    && checkVerifiedCalm
-    && !opsStatus?.needsRecovery
-    && opsStatus?.state !== "read_error"
-    && !draftsStatus?.count
-    && !draftsStatus?.conflicts
-    && draftsStatus?.state !== "read_error";
+    && data.inboxNew === 0 && data.inboxQuestions === 0 && data.ganttFeedback === 0
+    && !(data.directionsNeedArchive > 0) && upcoming.length === 0 && checkVerifiedCalm
+    && !opsStatus?.needsRecovery && opsStatus?.state !== "read_error"
+    && !draftsStatus?.count && !draftsStatus?.conflicts && draftsStatus?.state !== "read_error"
+    && !personalization?.hasUrgent;
   const linkedCheck = buildLinkedCheckModel(data);
-  return {signals, upcoming, calm, partial, linkedCheck, opsStatus, draftsStatus};
+  return {signals, upcoming, calm, partial, linkedCheck, opsStatus, draftsStatus, personalization};
 }
 
-const signalIcons = {inbox: "inbox", questions: "message-circle", feedback: "chart", direction_archive: "folder", check: "check", ops_recovery: "history", drafts: "file-text"};
+const signalIcons = {
+  inbox: "inbox", questions: "message-circle", feedback: "chart", direction_archive: "folder",
+  check: "check", ops_recovery: "history", drafts: "file-text", context_proposals: "sparkles", glossary_inbox: "list",
+};
 
 function renderLinkedCheck({node, link, icon}, linked) {
   const toneClass = linked.tone === "warn" ? "is-warn" : linked.tone === "ok" ? "is-ok" : "is-info";
@@ -440,6 +440,8 @@ export function renderOverviewAttention({node, link, icon}, api) {
         }
         body.append(grid);
       }
+      const persBlock = renderPersonalizationAttention({node, link}, model.personalization);
+      if (persBlock) body.append(persBlock);
       body.append(renderLinkedCheck({node, link, icon}, model.linkedCheck));
       const opsBlock = renderOpsStatus({node, link, icon}, model.opsStatus);
       if (opsBlock) body.append(opsBlock);

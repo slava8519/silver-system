@@ -6,9 +6,11 @@ import {reportsMessages} from "./reports.en.js";
 import {overviewMapMessages} from "./overview-map.en.js";
 import {environmentMessages} from "./environment.en.js";
 import {gatewayMessages} from "./gateway.en.js";
+import {glossaryTriageMessages} from "./glossary-triage.en.js";
 
 export const enMessages = {
   ...gatewayMessages,
+  ...glossaryTriageMessages,
   ...commonMessages,
   ...ganttMessages,
   ...intakePeopleMessages,

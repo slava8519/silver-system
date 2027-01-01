@@ -28,7 +28,10 @@ export const glossaryScopeNames = {
 
 export const glossaryOrigins = {
   owner_entry: uiText("Создано в панели"),
+  owner_direct: uiText("Запрос владельца"),
   agent_proposal: uiText("Предложение из чата"),
+  agent_intake: uiText("Разбор входящих"),
+  legacy_migration: uiText("Из миграции"),
 };
 
 export const glossaryActions = {
@@ -40,7 +43,55 @@ export const glossaryActions = {
   reconcile: uiText("Сверить"),
   forget: uiText("Забыть"),
   configure: uiText("Применить режим"),
+  bulk_archive: uiText("Отклонить / в архив"),
+  bulk_defer: uiText("Убрать в бэклог"),
+  archive_stale: uiText("Архивировать устаревшие"),
 };
+
+export function defaultGlossarySettings(raw = null) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  return {
+    inboxMinSources: Number.isInteger(s.inboxMinSources) ? s.inboxMinSources : 2,
+    proposedTtlDays: Number.isInteger(s.proposedTtlDays) ? s.proposedTtlDays : 45,
+    autoArchiveExpired: typeof s.autoArchiveExpired === "boolean" ? s.autoArchiveExpired : true,
+    allowAgentRejectProposed: typeof s.allowAgentRejectProposed === "boolean" ? s.allowAgentRejectProposed : false,
+  };
+}
+
+export function glossaryQuickFilterChips(ttlDays = 45) {
+  const days = Number.isInteger(ttlDays) && ttlDays > 0 ? ttlDays : 45;
+  return [
+    {key: "all", label: uiText("Все")},
+    {key: "multi", label: uiText("2+ источника")},
+    {key: "single", label: uiText("1 источник (разовые)")},
+    {key: "collisions", label: uiText("Дубли активных")},
+    {key: "stale", label: `${uiText("Устаревшие")} (>${days} ${uiText("дн.")})`},
+    {key: "legacy", label: uiText("Из миграции")},
+  ];
+}
+
+export function applyQuickFilterToPayload(payload, chipKey, {defaultVisibility = "inbox"} = {}) {
+  const out = {...payload};
+  if (chipKey === "single") {
+    out.visibility = "backlog";
+    out.maxSources = 1;
+  } else if (chipKey === "multi") {
+    out.visibility = "all";
+    out.minSources = 2;
+  } else if (chipKey === "collisions") {
+    out.visibility = "all";
+    out.hasActiveCollision = true;
+  } else if (chipKey === "stale") {
+    out.visibility = "all";
+    out.staleOnly = true;
+  } else if (chipKey === "legacy") {
+    out.visibility = "all";
+    out.origin = "legacy_migration";
+  } else if (defaultVisibility) {
+    out.visibility = defaultVisibility;
+  }
+  return out;
+}
 
 export const glossaryReconcileModes = {
   accept_card: uiText("Принять правку из файла"),
@@ -115,7 +166,23 @@ export function formatLineList(items = []) {
 
 export function buildGlossaryPayload(mode, formState = {}, item = null) {
   if (mode === "configure") {
-    return {action: "configure", enabled: Boolean(formState.enabled), proposals: Boolean(formState.proposals)};
+    const out = {action: "configure", enabled: Boolean(formState.enabled), proposals: Boolean(formState.proposals)};
+    if (formState.inboxMinSources !== undefined) out.inboxMinSources = Number(formState.inboxMinSources);
+    if (formState.proposedTtlDays !== undefined) out.proposedTtlDays = Number(formState.proposedTtlDays);
+    if (formState.autoArchiveExpired !== undefined) out.autoArchiveExpired = Boolean(formState.autoArchiveExpired);
+    if (formState.allowAgentRejectProposed !== undefined) out.allowAgentRejectProposed = Boolean(formState.allowAgentRejectProposed);
+    return out;
+  }
+  if (mode === "bulk_archive") {
+    const ids = Array.isArray(formState.ids) ? formState.ids : (Array.isArray(item?.ids) ? item.ids : []);
+    return {action: "bulk_archive", ids, reason: formState.reason || "owner_archived"};
+  }
+  if (mode === "bulk_defer") {
+    const ids = Array.isArray(formState.ids) ? formState.ids : (Array.isArray(item?.ids) ? item.ids : []);
+    return {action: "bulk_defer", ids};
+  }
+  if (mode === "archive_stale") {
+    return {action: "archive_stale"};
   }
   if (mode === "archive") {
     return {action: "archive", id: item?.id || item?.proposalId || ""};
@@ -193,6 +260,9 @@ export function glossaryEditorTitle(mode, item = null) {
     reconcile: uiText("Сверка карточки термина"),
     forget: uiText("Забыть термин навсегда"),
     configure: uiText("Изменить режим словаря"),
+    bulk_archive: uiText("Отклонить и архивировать выбранные термины"),
+    bulk_defer: uiText("Убрать выбранные термины в бэклог"),
+    archive_stale: uiText("Архивировать устаревшие термины"),
   };
   return map[mode] || uiText("Словарь");
 }
@@ -203,7 +273,12 @@ export function glossaryConsequenceText(mode, opts = {}) {
       ? uiText("Словарь и приём предложений по терминам остановятся. Сохранённые карточки останутся.")
       : !opts.proposals
         ? uiText("Подтверждённые термины продолжат использоваться, а новые предложения из чата приниматься не будут.")
-        : uiText("Словарь и приём предложений по терминам будут включены."),
+        : opts.allowAgentRejectProposed
+          ? uiText("Словарь включён. Агент сможет отклонять только неподтверждённый шум (proposed → архив) с единым opId и откатом в журнале операций.")
+          : uiText("Словарь и приём предложений по терминам будут включены."),
+    bulk_archive: uiText("Выбранные кандидаты будут перенесены в архив единой операцией (opId), которую можно полностью отменить в журнале операций."),
+    bulk_defer: uiText("Выбранные кандидаты будут скрыты из Входящих в тихий бэклог без архивирования единой операцией (opId)."),
+    archive_stale: uiText("Все устаревшие неподтверждённые термины старше срока TTL будут перенесены в архив единой операцией (opId) с возможностью отката."),
     accept: uiText("После подтверждения термин и его алиасы станут действующим справочником для ИИ в выбранной области."),
     merge_alias: uiText("Выбранные варианты станут алиасами существующего подтверждённого термина."),
     archive: opts?.status === "proposed"

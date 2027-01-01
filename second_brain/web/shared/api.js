@@ -230,7 +230,8 @@ export function validateDraft(payload, send = api, vaultBinding = undefined, sig
 
 /**
  * Approve and commit a validated draft using reviewRevision and an idempotency requestId.
- * @param {{draftId: string, reviewRevision: string, requestId?: string}} payload
+ * Supports optional selective commit (`selectedIds`) and inline `overrides` for `glossary_triage`.
+ * @param {{draftId: string, reviewRevision: string, requestId?: string, selectedIds?: string[], overrides?: Record<string, {term?: string, aliases?: string[], definition?: string, outputForm?: string | null, scope?: string, scopeId?: string | null}>}} payload
  * @param {typeof api} [send]
  * @param {string} [vaultBinding]
  * @param {AbortSignal} [signal]
@@ -263,8 +264,8 @@ export function resolveDraftItem(payload, send = api, vaultBinding = undefined, 
 }
 
 /**
- * Fetch paginated owner Glossary table view, counts, scopes, and diagnostics.
- * @param {{query?: string, scope?: string, scopeId?: string, status?: string, offset?: number, limit?: number}} [payload]
+ * Fetch paginated owner Glossary table view, counts, scopes, settings, and diagnostics.
+ * @param {{query?: string, scope?: string, scopeId?: string, status?: string, visibility?: "inbox" | "backlog" | "all", minSources?: number, maxSources?: number, olderThanDays?: number, staleOnly?: boolean, hasActiveCollision?: boolean, origin?: string, offset?: number, limit?: number}} [payload]
  * @param {typeof api} [send]
  * @param {string} [vaultBinding]
  * @param {AbortSignal} [signal]
@@ -275,7 +276,7 @@ export function glossaryView(payload = {}, send = api, vaultBinding = undefined,
 
 /**
  * Fetch paginated pending Glossary proposals for Inbox & owner review.
- * @param {{offset?: number, limit?: number}} [payload]
+ * @param {{visibility?: "inbox" | "backlog" | "all", minSources?: number, maxSources?: number, olderThanDays?: number, staleOnly?: boolean, hasActiveCollision?: boolean, origin?: string, query?: string, scope?: string, scopeId?: string, offset?: number, limit?: number}} [payload]
  * @param {typeof api} [send]
  * @param {string} [vaultBinding]
  * @param {AbortSignal} [signal]

@@ -121,6 +121,51 @@
 .draft-review-actions, .draft-item-links { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .draft-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin-top: 12px; }
 .draft-discard-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+.triage-wrap { display: grid; gap: 12px; margin-top: 12px; min-width: 0; }
+.triage-summary { margin: 0; font-size: 13px; font-weight: 560; color: var(--work-ink); }
+.triage-group {
+  border: 1px solid var(--work-stroke); border-radius: 10px;
+  padding: 10px 12px; background: var(--surface-subtle); min-width: 0;
+}
+.triage-group-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px;
+  cursor: pointer; font-size: 14px; color: var(--work-ink);
+}
+.triage-table-wrap { overflow-x: auto; margin-top: 10px; max-width: 100%; }
+.triage-table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--card); }
+.triage-table th, .triage-table td {
+  padding: 8px 10px; text-align: start; vertical-align: top;
+  border-bottom: 1px solid var(--work-stroke); overflow-wrap: anywhere;
+}
+.triage-table th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.triage-check-col { width: 2.4rem; }
+.triage-term-col { min-width: 11rem; }
+.triage-badges { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.triage-inline-input {
+  width: 100%; min-width: 12rem; margin-bottom: 6px; padding: 6px 8px;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface-input); color: var(--ink); font-size: 13px; line-height: 1.4;
+}
+.triage-row-stale { background: var(--danger-bg); opacity: .85; }
+.triage-compact-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--card);
+}
+.triage-reject-group { margin-top: 10px; display: grid; gap: 6px; }
+.triage-commit-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 12px 14px; border-radius: 10px;
+  border: 1px solid var(--work-stroke); background: var(--surface-subtle);
+}
+.attention-pers-strip {
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--work-stroke); background: var(--surface-subtle);
+  display: grid; gap: 8px;
+}
+.attention-pers-undo {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 12px; padding-top: 6px; border-top: 1px solid var(--border-subtle);
+}
 
 /* A single illustration is clipped to the heading. The left edge dissolves into the page. */
 main:has(> .overview-intro) { padding-top: 24px; }
