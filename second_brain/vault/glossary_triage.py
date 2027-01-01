@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from typing import Any, Callable, Iterator, Mapping, Sequence
 import uuid
@@ -56,7 +56,22 @@ def _collect_context_ids(root: Path) -> frozenset[str]:
 
 
 def _strip_source_rel(raw: str) -> str:
-    return _LINE_SUFFIX_RE.sub("", raw.strip().split("#", 1)[0].strip()).replace("\\", "/")
+    text = raw.strip()
+    if text.startswith("![[") and text.endswith("]]"):
+        text = text[3:-2].strip()
+    elif text.startswith("[[") and text.endswith("]]"):
+        text = text[2:-2].strip()
+    text = text.split("|", 1)[0].strip()
+    text = text.split("#", 1)[0].strip()
+    return _LINE_SUFFIX_RE.sub("", text).strip().replace("\\", "/")
+
+
+def _check_original_private(root: Path, rel: str, vis_cache: dict[Path, Any]) -> None:
+    for cand in (rel, f"{rel}.md") if not rel.lower().endswith(".md") else (rel,):
+        if evidence.is_original_path(cand):
+            digest = evidence.match_original_digest(ops_visibility.norm_rel(cand))
+            if not digest or ops_visibility.is_original_source_private(root, digest, cache=vis_cache):
+                raise ValueError("restricted_source")
 
 
 def validate_triage_sources(root: Path, sources: Sequence[str], *, require_exists: bool = True) -> None:
@@ -66,21 +81,34 @@ def validate_triage_sources(root: Path, sources: Sequence[str], *, require_exist
         if not isinstance(raw, str) or not raw.strip():
             raise ValueError("invalid_fields")
         rel = _strip_source_rel(raw)
-        if not rel or rel.startswith(("/", "~")) or ".." in Path(rel).parts or any(p.startswith(".") for p in Path(rel).parts):
+        parts = PurePosixPath(rel).parts
+        if not rel or rel.startswith(("/", "~")) or rel.endswith("/") or ".." in parts or any(p.startswith(".") for p in parts):
             raise ValueError("restricted_source")
-        if ops_visibility.is_private_path(rel):
+        if ops_visibility.is_private_path(rel) or ops_visibility.is_private_path(f"{rel}.md"):
             raise ValueError("restricted_source")
         try:
             disk_path = storage.inside_vault(root, rel)
-            ops_common.check_no_vault_symlink(root, rel)
+            canon_rel = disk_path.relative_to(root).as_posix()
+            if ops_visibility.is_private_path(canon_rel) or ops_visibility.is_private_path(f"{canon_rel}.md"):
+                raise ValueError("restricted_source")
+            ops_common.check_no_vault_symlink(root, canon_rel)
         except (ValueError, op_log.OpLogConflictError, OSError) as exc:
             raise ValueError("restricted_source") from exc
-        if evidence.is_original_path(rel):
-            digest = evidence.match_original_digest(ops_visibility.norm_rel(rel))
-            if not digest or ops_visibility.is_original_source_private(root, digest, cache=vis_cache):
+        _check_original_private(root, canon_rel, vis_cache)
+        if not require_exists or (disk_path.is_file() and not disk_path.is_symlink()):
+            continue
+        if not canon_rel.lower().endswith(".md"):
+            rel_md = f"{canon_rel}.md"
+            if ops_visibility.is_private_path(rel_md):
                 raise ValueError("restricted_source")
-        if require_exists and (not disk_path.is_file() or disk_path.is_symlink()):
-            raise ValueError("missing_source")
+            try:
+                disk_path_md = storage.inside_vault(root, rel_md)
+                ops_common.check_no_vault_symlink(root, rel_md)
+            except (ValueError, op_log.OpLogConflictError, OSError) as exc:
+                raise ValueError("restricted_source") from exc
+            if disk_path_md.is_file() and not disk_path_md.is_symlink():
+                continue
+        raise ValueError("missing_source")
 
 
 def build_glossary_tx_payload(
