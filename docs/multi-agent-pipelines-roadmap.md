@@ -7,80 +7,102 @@ status: proposed
 
 # Роадмап: Единые многоагентные конвейеры и формализованные IR в Second Brain (`MA-0`–`MA-5`)
 
-> **Ключевой принцип:** вместо отдельных разрозненных конвейеров под каждую сущность во всём Second Brain строятся ровно **два универсальных многоагентных потока** поверх **zero-dependency Python-ядра** (`dependencies = []`, `0` LLM-вызовов в ядре):
-> 1. **Поток 1 — Единый конвейер синтеза и сжатия (`Evidence Synthesis Pipeline`):** один предметно-нейтральный IR `evidence-pack/v1` + одна детерминированная проверка ядра `evidence verify` + 3 сменных профиля (`report`, `brief`, `analysis`). Одинаково работает во всех направлениях хранилища (ИТ-менеджмент, парфюмерия, личная жизнь, исследования): покрывает `## Коротко` любых карточек (`Directions`, `Projects`, `Plans`, `Objectives`, `KRs`, `Gantt Groups`, `Initiatives`, `Tasks`, `Notes`, `shared Person`), фрагменты Ганта (`gantt-report --fragments`), все отчёты, обзоры и разборы.
-> 2. **Поток 2 — Входящий конвейер извлечения (`Inbound Extraction Pipeline`):** IR `intake-extract/v1` + детерминированные `inbox pre-match` и `inbox verify-extract` для длинных и шумных ASR-транскриптов / голосовых заметок без изменения оригиналов.
+> **Синхронизация с аудитом (02.01.2027):** эта редакция полностью учитывает инженерный аудит [multi-agent-pipelines-audit.md](multi-agent-pipelines-audit.md) — включая 3 обязательные гарантии автоматической записи (привязка `Critic PASS` к конечному результату `irHash` + `outputHash`, сквозной контроль видимости ядром на каждом переходе и единая отменяемая журнальная операция `run_journaled_op` + `ops undo` с первого выпуска `MA-1`), перенос бюджетов `stdin` (`65 536` Б) и лимитов конечных команд в `MA-0`, точную матрицу поддерживаемых карточек в `MA-3`, границы пакетов и требования к поставке навыков.
 >
-> *(Уже работающие специализированные контуры — гейт ситуативных навыков [skill-gate.md](../.agents/skills/brain-personalize/references/skill-gate.md) и разработка кода [brain-dev](../.agents/skills/brain-dev/SKILL.md) — сохраняются без изменений и органично дополняют эту систему.)*
+> **Ключевой принцип:** вместо разрозненных конвейеров во всём Second Brain строятся ровно **два универсальных многоагентных потока** поверх **zero-dependency Python-ядра** (`dependencies = []`, `0` LLM-вызовов в ядре):
+> 1. **Поток 1 — Единый конвейер синтеза и сжатия (`Evidence Synthesis Pipeline`):** один предметно-нейтральный IR `evidence-pack/v1` + одна детерминированная проверка ядра `evidence verify` + 3 сменных профиля (`report`, `brief`, `analysis`). Одинаково работает во всех направлениях хранилища (ИТ-менеджмент, парфюмерия, личная жизнь, исследования).
+> 2. **Поток 2 — Входящий конвейер извлечения (`Inbound Extraction Pipeline`):** IR `intake-extract/v1` + детерминированные `inbox-pre-match` и `inbox-verify-extract` для длинных и шумных ASR-транскриптов / голосовых заметок без изменения оригиналов.
+>
+> *(Специализированные контуры — гейт ситуативных навыков [skill-gate.md](../.agents/skills/brain-personalize/references/skill-gate.md) и разработка кода [brain-dev](../.agents/skills/brain-dev/SKILL.md) — сохраняются без изменений и органично дополняют эту систему.)*
 
 ## Согласованные решения владельца (02.01.2027)
 
-1. **Порядок старта (согласовано):** начинаем с **`MA-0` + `MA-1`** (общий движок `evidence-pack/v1` + профиль `report` + слепой A/B-замер на копии пилота) и параллельно **`MA-2a`** (детерминированный `inbox pre-match` по активному словарю в ядре, `0` токенов).
+1. **Порядок старта (согласовано):** начинаем с **`MA-0`** и **параллельно `MA-2a`** (`inbox-pre-match` по активному словарю в ядре, `0` токенов), затем **`MA-1`** (профиль `report` + единая отменяемая автозапись и Blind A/B на трёх направлениях).
 2. **Независимый Critic (согласовано):** включён **по умолчанию для всех выпусков отчётов, включая серийные** (и для всех запусков конвейера по профилям `brief` и `analysis`).
-3. **Пороги каскадирования (согласовано):** на этапах `MA-0..MA-2` держим откалиброванные дефолты в профилях навыков (`cloud` / `local`) + одноразовое переопределение фразой в чате, не перегружая веб-панель числовыми крутилками; при подтверждённой потребности в `MA-5` добавляется один 3-позиционный режим (`авто` / `всегда конвейер` / `всегда 1 агент`).
-4. **Автоматическое применение без дополнительного подтверждения в UI (согласовано):** в интерактивных запросах владельца конвейеры `MA-1..MA-4` **не требуют ручного апрува в `#drafts`**. После прохождения детерминированного барьера ядра (`Core Gate PASS`) и независимого `Critic PASS` изменения (обновление `## Коротко` карточек проектов/Ганта, фрагменты `gantt-report`, выпуски отчётов, `inbox-apply`) **применяются автоматически** штатными командами записи с:
-   - **атомарным `opId` и откатом `ops undo`** (в `#ops` сохраняется паспорт `evidenceHash` + `Critic: PASS` для прозрачного аудита и отката в 1 клик);
-   - **неприкосновенностью ручных правок (`manual=true`)** — автоматика никогда не перезатирает вручную написанную владельцем формулировку/срок (фиксирует событие в истории и сообщает в ответе, что карточка защищена `manual=true`);
-   - **жёстким стопом на провале гейта** — если `Core Gate` или `Critic` выявили битую цитату, домысел, утечку приватности или конфликт ревизий (после лимита автодоработки), запись не выполняется с браком, а агент честно показывает причину остановки.
-   *(Для фоновых запусков по расписанию `schedule-run` сохраняется существующая политика безопасности; ручное подтверждение остаётся только там, где оно уже закреплено инвариантами продукта — например, `glossary-triage`, `skill-migration` и эскалация `vault`/`deliverable` навыков.)*
-5. **Полная доменная нейтральность (согласовано, по `AGENTS.md`):** ядро и схемы IR не завязаны на ИТ или корпоративный менеджмент. Поля планирования/Ганта (`planning`) и технические атрибуты источников (`sourceKey`, `utcWindow`, `codeSha`) — строго опциональные блоки. Предметные правила (например, дозировка, мацерация и IFRA в «Парфюмерии» или референсы анализов в «Личном») приходят из **активного словаря** и **ситуативных навыков (`skill-spec/v2`)** выбранного направления, которые передаются в `Synthesizer` и `Critic`. Все этапы `MA-0..MA-4` принимаются на **трёх сосуществующих синтетических направлениях** (ИТ, Личное, Парфюмерия).
+3. **Пороги каскадирования (согласовано):** на этапах `MA-0..MA-2` держим откалиброванные дефолты в профилях навыков (`cloud` / `local`) + одноразовое переопределение фразой в чате, не перегружая веб-панель числовыми крутилками; при подтверждённой потребности в `MA-5` добавляется один 3-позиционный режим (`авто` / `всегда конвейер` / `всегда 1 агент`), не отключающий обязательные проверки.
+4. **Автоматическое применение без дополнительного подтверждения в UI (согласовано):** в интерактивных запросах владельца конвейеры `MA-1..MA-4` **не требуют ручного экрана подтверждения в `#drafts`**. После прохождения детерминированного барьера ядра (`Core Gate PASS`) и привязанного к конечному результату `Critic PASS` изменения применяются автоматически **одной атомарной журнальной операцией (`run_journaled_op`)** с рабочим **`ops undo`**, неприкосновенностью защищённых полей (`manual`/`protected`) и жёстким стопом на любом провале гейта. *(Запрос на просмотр/превью не даёт разрешения на запись; сохранение выпуска не означает отправку адресату; фоновый `schedule-run`, `glossary-triage`, `skill-migration` и эскалация `vault`/`deliverable` навыков сохраняют свои правила подтверждения.)*
+5. **Полная доменная нейтральность (согласовано, по `AGENTS.md`):** ядро и схемы IR не завязаны на ИТ или корпоративный менеджмент. Поля планирования/Ганта (`planning`) и технические атрибуты источников (`sourceMeta`: `sourceKey`, `utcWindow`, `codeSha`) — строго опциональные блоки. Предметные правила (например, дозировка, мацерация и IFRA в «Парфюмерии» или референсы анализов в «Личном») приходят из **активного словаря** и **ситуативных навыков (`skill-spec/v2`)** выбранного направления. Все этапы `MA-0..MA-4` принимаются на **трёх сосуществующих синтетических направлениях** (ИТ, Личное, Парфюмерия).
 
 ---
 
-## 1. Архитектурные инварианты
+## 1. Три обязательные гарантии автоматической записи и архитектурные инварианты
 
-1. **Request Cascading (1 агент по умолчанию):** на простых, коротких и точечных задачах (1 карточка, 1 дата, 1 факт, короткое входящее `<= 150` строк) всегда работает **1 агент (`A0/A1`)** без спавна субагентов. Конвейер включается только при реальной нагрузке на контекст, жёстком сжатии большого числа фактов или выпуске отчёта.
-2. **Единый 4-принципный стандарт IR** для обоих потоков:
-   - **Компактный типизированный JSON** вместо пересказа свободным текстом (экономия prefill в 5–10× и отсутствие потерь на handoff).
-   - **Якорение на неизменяемый первоисточник:** каждый факт несёт `{path, line, verbatimQuote}` (или `factId`), проверяемый ядром *до* следующего агента.
-   - **Явное воздержание (`abstain` / `gaps[]`):** легальные поля неопределённости, чтобы модель не додумывала ASR-созвучия и не прятала пробелы за красивой прозой.
-   - **Приватный барьер на уровне схемы:** `visibility`, `purpose`, `audience` и жёсткий отказ (`deliverable_privacy_leak`) на `People/`, `Settings/Owner.md`, `Settings/Workflows/`, `Settings/Glossary/` и `personal=true` при `purpose="deliverable"`.
-3. **Неприкосновенность оригиналов (`Sources/Originals/`):** транскрипты, голосовые расшифровки и цитаты никогда не переписываются корректорами; нормализация существует строго как аннотационный слой поверх исходных строк.
-4. **Стыковка с персонализацией направления (`skill-spec/v2` + Словарь v2):** `Synthesizer` и `Critic` получают активный `outputForm` словаря и выбранные через `candidates → resolve` ситуативные навыки целевого направления (`<= 2–3` компактных правила). Так один универсальный движок соблюдает специфику любого домена без хардкода в ядре.
-5. **Совместимость с локальными моделями (Apple M5 Pro 48 ГБ):** оба потока поддерживают режим `concurrency: 1` (последовательное выполнение ролей в чистых коротких окнах контекста, [local-agent-research-spec.md](local-agent-research-spec.md), [local-agents-harness-guide.md](local-agents-harness-guide.md)).
+### 1.1. Три гарантии автозаписи (закладываются в `MA-0` и доказываются в `MA-1`)
+
+1. **Привязка вердикта Critic к конечному результату (`irHash` + `outputHash`):**
+   - Координатор фиксирует намерение владельца, режим, получателя, область, цель, разрешённые поля и ревизии.
+   - Ядро проверяет входной IR и возвращает канонический проверенный пакет (либо ссылку на его проверенную версию), пробелы и **`irHash`** (используем [строгий JSON](../second_brain/core/primitives.py#L100-L118) и [каноническое хеширование](../second_brain/core/primitives.py#L47-L79); существующее поле [`evidence_hash` в `report_content.py`](../second_brain/reports/report_content.py#L360-L387) для списка источников не перегружаем).
+   - Writer / Aggregator готовит окончательный текст или пакет действий со ссылками на конкретные ID фактов; ядро проверяет применимость, лимиты и формат и фиксирует **`outputHash`** (включая изменения карточек и итоговый текст для получателя).
+   - Независимый Critic в чистом контексте сверяет именно этот конечный результат с основаниями и возвращает структурированный вердикт (`irHash`, `outputHash`, `profile`, `purpose`, `protocolVersion`, `verdict`). После любой правки проверка повторяется.
+   - Перед записью ядро повторно сверяет оба хеша и ревизии под блокировкой. **Граница доверия:** ядро доказывает соответствие вердикта проверяемым данным, а реальную изоляцию запуска субагента обеспечивает AI-клиент; обычный ручной путь не получает отметки о проверке конвейером.
+
+2. **Сквозной контроль видимости ядром на каждом переходе:**
+   - Видимость определяет **только ядро** по живому источнику (переиспользуя [report_sources.py](../second_brain/reports/report_sources.py#L50-L124), [ops_visibility.py](../second_brain/vault/ops_visibility.py#L69-L124) и [egress_policy.py](../second_brain/vault/egress_policy.py#L146-L181)); маркер `"shared"` от исполнителя не расширяет доступ.
+   - Проверяются **все** каналы утечки: личные строки в смешанных оригиналах, прошлые выпуски, `gaps.detail`, `attributes`, подсказки словаря, вопросы, сообщения об ошибках, квитанции, `#ops` и **итоговый рендер для получателя** (отдельно от локальной версии с основаниями, т. к. [report_content.py](../second_brain/reports/report_content.py#L198-L217) добавляет цитаты и ссылки).
+   - В `MA-2b` в Window Extractor не передаётся полный ответ [inbox-prepare-chunk](../second_brain/inbox/inbox_chunks.py#L63-L82) со справочниками людей/владельца — только явный allowlist разрешённых строк с координатами и безопасными подсказками, с [маскированием](../second_brain/inbox/inbox_chunk_session.py#L209-L222) *до* поиска терминов.
+   - Для ситуативных навыков хранятся не только `resolvedSkillIds[]`, а точный запрос `candidates → resolve`, `selectionRevision`, голоса и версии с обязательным [`context verify`](../.agents/skills/brain-personalize/references/context-skills.md#L74-L92) перед записью (с соблюдением приоритета целей `report_series` / закрытого плана и без смешивания правил разных целей при слиянии).
+
+3. **Одна атомарная отменяемая операция (`run_journaled_op` + `ops undo`) с первого выпуска `MA-1`:**
+   - Прямые команды `report-save`, `weekly-review --save`, `inbox-apply-chunk`, `project-update`, `gantt-edit`, `gantt-report --fragments` переводятся на единый журнальный контур ([`run_journaled_op`](../second_brain/vault/ops_common.py#L290-L337) + [plan_transaction.py](../second_brain/core/plan_transaction.py#L28-L54)) и добавляются в [`SUPPORTED_UNDO_COMMANDS`](../second_brain/vault/ops_undo.py#L17-L25).
+   - Минимальный паспорт операции (`irHash`, `outputHash`, `profile`, `criticVerdict`) сохраняется в журнале с первого применения `MA-1` (визуальное оформление и фильтры в `#ops` дорабатываются в `MA-5`).
+   - При записи нескольких изменений в один файл состояния (например, `brief` плана + `gantt-report --fragments`, делящие общую ревизию плана) изменения сводятся в **одну итоговую версию** внутри одной транзакции (исключая ложный конфликт ревизий и частичную запись).
+   - При откате выпуска отчёта не удаляется встроенный шаблон, если от него уже зависит другой выпуск; при новой ручной правке после записи `ops undo` сообщает конфликт и сохраняет ручную правку.
+
+### 1.2. Общие архитектурные инварианты
+
+1. **Request Cascading (1 агент по умолчанию):** на точечных операциях (1 карточка, 1 дата, 1 факт, короткое входящее `<= 150` строк **и** `< 3` фактических окон) всегда работает 1 агент (`A0/A1`).
+2. **Единый 4-принципный стандарт IR:** компактный строгий JSON; жёсткое якорение на неизменяемый первоисточник (`{path, line, quote}` + `ref`/digest либо структурированное внешнее наблюдение); явный статус воздержания (`abstain` / `gaps[]`); приватный барьер на уровне ядра.
+3. **Неприкосновенность оригиналов (`Sources/Originals/`):** транскрипты, голосовые расшифровки и цитаты никогда не переписываются корректорами.
+4. **Совместимость с локальными моделями (Apple M5 Pro 48 ГБ):** режим `concurrency: 1` (последовательное выполнение ролей в чистых окнах контекста, [local-agent-research-spec.md](local-agent-research-spec.md), [local-agents-harness-guide.md](local-agents-harness-guide.md)).
 
 ```mermaid
 flowchart LR
     Req["Интерактивный запрос владельца"] --> Router{"Порог каскадирования"}
     Router -->|"Точечный / короткий"| Single["1 агент (A0/A1) + CLI"]
     Router -->|"Синтез / сжатие / отчёт / разбор"| P1["Поток 1: Evidence Synthesis Pipeline"]
-    Router -->|"Длинный ASR-транскрипт > 150 строк"| P2["Поток 2: Inbound Extraction Pipeline"]
+    Router -->|"Длинный ASR (> 150 строк или >= 3 окон)"| P2["Поток 2: Inbound Extraction Pipeline"]
 
     P1 --> C1["Collector(s) → evidence-pack/v1"]
-    C1 --> G1["Core Gate: evidence verify (0 токенов, цитаты, factId, manual=true, приватность, hash)"]
-    G1 -->|"PASS"| S1["Synthesizer (чистый контекст, профиль: report | brief | analysis)"]
-    S1 --> F1["Core Format Gate (лимиты 160/200/240/700/105, citations, gaps)"]
-    F1 --> CR1["Isolated Critic / Challenger (чистый контекст: IR ↔ черновик)"]
-    CR1 -->|"PASS"| A1["Автоматическая запись (opId + ops undo + паспорт в #ops)"]
+    C1 --> G1["Core Gate: evidence verify (цитаты, лимиты, видимость, manual, irHash)"]
+    G1 -->|"PASS + irHash"| S1["Synthesizer (чистый контекст: report | brief | analysis)"]
+    S1 --> F1["Core Output Gate (формат, лимиты, видимость рендера, outputHash)"]
+    F1 --> CR1["Isolated Critic / Challenger (связывает irHash + outputHash)"]
+    CR1 -->|"PASS"| A1["Атомарный run_journaled_op (сверка обоих хешей + ревизий → opId + ops undo)"]
 
-    P2 --> PM["Core: inbox pre-match (активный словарь, 0 токенов)"]
-    PM --> W2["Window Extractors → intake-extract/v1 (с abstain)"]
-    W2 --> G2["Core Gate: inbox verify-extract (verbatimQuote, даты, запрет proposed)"]
-    G2 -->|"PASS"| AG["Cross-Window Aggregator & Validator"]
-    AG --> A2["Автоматический inbox-apply-chunk (opId + ops undo)"]
-    A2 -.->|"Обновление ## Коротко затронутых карточек"| P1
+    P2 --> PM["Core: inbox-pre-match (маскирование + активный словарь, 0 токенов)"]
+    PM --> W2["Window Extractors (allowlist строк) → intake-extract/v1 + abstain"]
+    W2 --> G2["Core Gate: inbox-verify-extract (verbatimQuote, даты, запрет proposed, irHash)"]
+    G2 -->|"PASS"| AG["Cross-Window Aggregator (сводный пакет + outputHash)"]
+    AG --> CR2["Isolated Critic (связывает irHash + outputHash)"]
+    CR2 -->|"PASS"| A2["Атомарный inbox-apply (opId + ops undo)"]
 ```
 
 ---
 
 ## 2. Полная матрица покрытия продукта
 
-| Контур продукта | Поток и профиль | Порог включения конвейера | IR и барьер ядра | Режим записи |
+| Контур продукта | Поток и профиль | Порог включения конвейера | IR и барьер ядра | Режим записи и отката |
 |---|---|---|---|---|
-| **Отчёты и серии** (`brain-report`) | **Поток 1 · `report`** (`MA-1`) | Все выпуски отчётов (включая серийные; Critic включён по умолчанию) | `evidence-pack/v1` + `evidence verify` | Автоматически (`report-save`, `opId`, `ops undo`) |
-| **Недельные и квартальные обзоры** (`brain-weekly-review`) | **Поток 1 · `report`** (`MA-1`, `--merge`) | Любой обзор закрытого плана (`>= 3` направлений — fan-out по направлениям) | `evidence-pack/v1` + `evidence verify --merge` | Автоматически в чате (`weekly-review --save`, `ops undo`); `schedule-run` оставляет `owner_review` |
-| **Сводки карточек, PM, Гант и исследовательские проекты** (`Directions`, `Projects`, `Plans`, `Objectives`, `KRs`, `Groups`, `Initiatives`, `Tasks`, `Notes`, `gantt-report --fragments`, `reconcile briefs`) | **Поток 1 · `brief`** (`MA-3`) | Жёсткое сжатие (`gantt-report --fragments`; карточка с `>= 5` событиями/наблюдениями или `>= 2` дочерними сущностями; массовое обновление `>= 3` карточек) | `evidence-pack/v1` + `evidence verify` + форматные лимиты (для плановых карточек — `gantt_brief_format.py` / `report_fragments.py`; для внеплановых — сводка + правила `skill-spec/v2`) | Автоматически (`project-update` / `gantt-edit` / `gantt-report --fragments`, единый `opId`, `ops undo`, защита `manual=true`) |
-| **Расследования, сравнения и разбор причин** (`brain-analyze` + `brain-delegate`) | **Поток 1 · `analysis`** (`MA-4`) | Любой разбор причин/аномалий и сравнение вариантов с конкурирующими гипотезами (ИТ-инцидент, брак/помутнение парфюмерной партии, расхождение сметы) | `evidence-pack/v1` (`observations` + `hypotheses[]`, `codeSha`/`utcWindow` опциональны) + `evidence verify` + R3.4 при наличии Gateway | Вывод в чат; сохранение `analysis/v1` по запросу (`ops undo`) |
-| **Длинные ASR-транскрипты, лекции и голосовые заметки** (`brain-intake`) | **Поток 2 · Inbound** (`MA-2`) | `MA-2a` (`inbox pre-match`) — **для всех** материалов по словарю направления; `MA-2b` (оконный конвейер) — при `> 150` строк или `>= 3` окон | `intake-extract/v1` + `inbox pre-match` + `inbox verify-extract` | Автоматический `inbox-apply-chunk` (`ops undo`); `abstain`-термины (например, незнакомые молекулы или сервисы) → в вопросы/бэклог без угадывания |
-| **Ситуативные навыки** (`brain-personalize`) | **Уже реализовано (Этап 4)** | Новые/редактируемые/мигрируемые навыки | `skill-spec/v2` + `evalSpec` + `GateReport` | `context apply` (`allowInteractiveSkills`) / UI для `vault`/`deliverable` |
-| **Разработка кода** (`brain-dev`) и **Gateway** (`brain-gateway`) | **Уже реализовано** | Внешний Git-репо / внешние MCP | Allowlist `Handoff`, R3.4 | `git worktree` + Challenger; vault-запись по подтверждению |
-| **Точечные операции** (`brain-ask`, `brain-overview`, `brain-person`, точечные `task-due`/`task-forecast`/`plan-add`, 1 простое `## Коротко`, короткий `brain-intake <= 150` строк, `glossary-triage`) | **НЕ переводим на multi-agent** | Всегда **1 агент (`A0/A1`)** | Штатные ревизии, `verify-citations`, `check` | Штатно, максимальная скорость |
+| **Отчёты, серии и квартальные отчёты** (`brain-report`) | **Поток 1 · `report`** (`MA-1`) | Все выпуски отчётов, включая серийные и квартальные серии (Critic включён по умолчанию) | `evidence-pack/v1` + `evidence verify` (`<= 60` цитат) + `outputHash` | Автоматически через `run_journaled_op` (`opId`, `ops undo`; без удаления общего шаблона) |
+| **Недельные обзоры закрытого плана** (`brain-weekly-review`, строго `1–7` дней) | **Поток 1 · `report`** (`MA-1`, `--merge`) | Любой недельный обзор закрытого плана (`>= 3` направлений — fan-out по направлениям) | `evidence-pack/v1` + `evidence verify --merge` + проверка `prepare_weekly_review_plan` / секции синтеза | Автоматически в чате (`opId`, `ops undo`; возврат старого выпуска не получает новый PASS); `schedule-run` оставляет `owner_review` |
+| **Сводки карточек, PM, Гант и исследовательские проекты** (`Directions`, `Projects`, `Plans`, `Objectives`, `KRs`, `Groups`, `Initiatives`, `Tasks`, `gantt-report --fragments`) | **Поток 1 · `brief`** (`MA-3`) | `gantt-report --fragments`; карточка с `>= 5` событиями/наблюдениями или `>= 2` дочерними сущностями; массовое обновление `>= 3` карточек | `evidence-pack/v1` + структурная проверка полей и сборка текста в ядре (`<= 8` ссылок/поле) + защита `manual`/`protected` на уровне поля | Автоматически одной журнальной операцией (сведение общей ревизии плана, `opId`, `ops undo`); `Notes` и `shared Person` — предложение до отдельной защищённой операции |
+| **Расследования, сравнения и разбор причин** (`brain-analyze` + `brain-delegate`) | **Поток 1 · `analysis`** (`MA-4`) | Любой разбор причин/аномалий и сравнение вариантов с конкурирующими гипотезами (ИТ, парфюмерия, личное) | `evidence-pack/v1` (локальные цитаты + внешние наблюдения + `hypotheses[]`) + `evidence verify` + R3.4 при Gateway | Вывод в чат; по запросу — `analysis/v1` (при 1 проверенном окружении) либо обычная заметка (`opId`, `ops undo`) |
+| **Длинные ASR-транскрипты, лекции и голосовые заметки** (`brain-intake`) | **Поток 2 · Inbound** (`MA-2`) | `MA-2a` (`inbox-pre-match`) — **для всех** материалов; `MA-2b` — при `> 150` строк **или** `>= 3` фактических окон | `intake-extract/v1` + `inbox-pre-match` + `inbox-verify-extract` + `outputHash` + Critic | Атомарная журнальная запись последствий материала (`opId`, `ops undo`); `abstain` → вопросы/бэклог; обновление `>= 3` сводок через `MA-3` |
+| **Ситуативные навыки** (`brain-personalize`), **код** (`brain-dev`), **Gateway** (`brain-gateway`) | **Уже реализовано** | По действующим правилам навыков | `skill-spec/v2` + `GateReport` / Allowlist `Handoff` / R3.4 | Без изменений |
+| **Точечные операции** (`brain-ask`, `brain-overview`, `brain-person`, точечные `task-due`/`task-forecast`/`plan-add`, 1 простое `## Коротко`, короткий `brain-intake` `<= 150` строк и `< 3` окон, `glossary-triage`) | **НЕ переводим на multi-agent** | Всегда **1 агент (`A0/A1`)** | Штатные ревизии, `verify-citations`, `check` | Штатно, максимальная скорость |
 
 ---
 
-## 3. Единые IR-контракты и детерминированные команды ядра
+## 3. Единые IR-контракты, бюджеты и детерминированные команды ядра
 
-### 3.1. `evidence-pack/v1` (Поток 1 — доменно-нейтральный IR для `report`, `brief`, `analysis`)
+### 3.1. Бюджеты `stdin` (`65 536` Б) и поэтапное слияние (решается в `MA-0`, не в `MA-5`)
+
+Действующий читатель [`stdin_json.py`](../second_brain/interfaces/cli/stdin_json.py#L12-L48) ограничен **`65 536` Б**: два пакета по 32 КиБ или три по 24 КиБ в одном JSON вызывают `payload_too_large`, а 20 окон длинного транскрипта дали бы до 480 КиБ на входе агрегатора. Поэтому в `MA-0` сразу закладываются:
+- **Компактные лимиты одного пакета:** единичный `evidence-pack/v1` `<= 32 KiB`, единичное окно `intake-extract/v1` `<= 24 KiB` (с проверкой через `core.text_utils.json_utf8_bytes`).
+- **Ссылочное поэтапное слияние вместо «мега-JSON»:** `evidence verify` сохраняет канонический проверенный пакет во временный буфер сессии / по ID (`verifiedPackId` + `irHash`), а `evidence verify --merge` принимает список `verifiedPackIds[]` (десятки байт на ID, безопасно укладывается в `65 536` Б!), проверяет совместимость `profile`/`purpose`/`audience`/`period`/`timezone`/`asOf`/снимка, перенумеровывает локальные `factId` со всеми ссылками (два `F01` из разных пакетов не тождественны!) и возвращает объединённый канонический пакет + новый `irHash`.
+- **Контроль лимитов конечных команд *до* Writer:** `evidence verify` сверяет число цитат с лимитом целевой команды (`<= 60` в [report_sources.py](../second_brain/reports/report_sources.py#L209-L213), `<= 8` на поле карточки в [evidence.py](../second_brain/core/evidence.py#L290-L319), цитата `<= 600` знаков) — при превышении возвращает явное ограничение/разбиение вместо тихой обрезки.
+
+### 3.2. `evidence-pack/v1` (Поток 1 — доменно-нейтральный IR для `report`, `brief`, `analysis`)
 
 ```json
 {
@@ -89,14 +111,14 @@ flowchart LR
   "meta": {
     "audience": "owner",
     "purpose": "owner",
-    "directionId": "dir-example",
+    "directionId": "dir-perfumery",
     "period": {"start": "2026-11-01", "end": "2026-11-30", "dateField": "event"},
     "asOf": "2026-12-01",
     "templateId": null,
     "templateVersion": null,
     "seriesId": null,
     "previousIssueId": null,
-    "resolvedSkillIds": []
+    "skillSelection": null
   },
   "targets": [
     {
@@ -104,24 +126,28 @@ flowchart LR
       "kind": "project",
       "level": 1,
       "parentId": "dir-perfumery",
-      "manualProtected": false,
+      "protectedFields": [],
       "attributes": {"domain": "perfumery", "stage": "maceration"},
       "planning": null
     }
   ],
   "coverage": {
+    "queryParams": {"directionId": "dir-perfumery"},
     "datedMatches": 14,
     "datedEntries": 18,
+    "distinctFactCount": 14,
     "undatedEvents": 1,
-    "incompleteSources": []
+    "incompleteSources": [],
+    "warnings": []
   },
   "glossaryOutputForms": [
-    {"term": "Iso E Super", "outputForm": "Iso E Super"}
+    {"term": "Iso E Super", "outputForm": "Iso E Super", "glossaryId": "gl-uuid", "revision": "rev-hex"}
   ],
   "facts": [
     {
       "factId": "F01",
-      "vaultFactId": "optional-shared-fact-uuid",
+      "sourceKind": "local_quote",
+      "vaultFactId": null,
       "level": "project",
       "targetIds": ["proj-cedar-trials"],
       "eventDate": "2026-11-12",
@@ -131,11 +157,14 @@ flowchart LR
       "claim": "Проба №8 с 1.2% Iso E Super после 6 недель мацерации держится на блоттере 8 ч, на коже — 2 ч.",
       "measurement": {"metric": "стойкость на коже", "value": 2, "unit": "ч", "condition": "6 нед. мацерации, 1.2% Iso E Super"},
       "owner": null,
-      "path": "Notes/Кедровые пробы — журнал.md",
-      "line": 42,
-      "quote": "Проба №8 (1.2% Iso E Super, 6 недель): блоттер 8 ч, кожа 2 ч",
-      "visibility": "shared",
-      "sourceMeta": null,
+      "source": {
+        "recordId": "note-uuid",
+        "path": "Notes/Кедровые пробы — журнал.md",
+        "line": 42,
+        "quote": "Проба №8 (1.2% Iso E Super, 6 недель): блоттер 8 ч, кожа 2 ч",
+        "ref": "verified-line-ref"
+      },
+      "externalObservation": null,
       "escalationCandidate": null
     }
   ],
@@ -147,176 +176,174 @@ flowchart LR
 }
 ```
 
-- **Универсальные категории `facts[].category`:** `"observation"` | `"measurement"` | `"outcome"` | `"decision"` | `"blocker"` | `"risk"`.
-- **Опциональные блоки (заполняются только когда применимы к карточке/источнику):**
-  - `targets[].planning`: `{planId, due, forecast, completed, readinessPct, criteriaSummary}` — для задач, КР, целей и планов в Ганте (`null` для внеплановых проектов, парфюмерных проб и личных заметок).
-  - `facts[].measurement`: `{metric, value, unit, condition}` — одинаково работает для `p95 = 120 ms` в ИТ, `стойкость = 2 ч` / `ввод = 1.2%` в парфюмерии, `смета = 450 000 ₽` или `гемоглобин = 142 г/л` в личном.
-  - `facts[].sourceMeta`: `{sourceKey, utcWindow, codeSha}` — опциональные координаты технического источника (Gateway / Git).
-  - `facts[].escalationCandidate`: `{resultId, confirmed, unresolved, external, impactedDue}` — только для `gantt-report --fragments`.
+**Ключевые уточнения контракта (по аудиту):**
+- У каждого факта в `evidence-pack/v1` обязательно заполнено живое основание: либо `sourceKind: "local_quote"` (`recordId`, `path`, `line`, `quote <= 600`, `ref`/digest), либо `sourceKind: "external_observation"` (`externalObservation`: окружение, источник, объект, окно/версия, время, единица, ограничения, скрытые данные, признаки неполноты, базовое окно при сравнении). Ссылка только на локальный `factId` допустима *внутри вывода Writer*, но никогда не заменяет основание в самом IR.
+- Поле `visibility` не доверяется исполнителю — ядро вычисляет доступность каждого источника/архива/прошлого выпуска и отсеивает закрытые данные (включая `gaps.detail` и `attributes`).
+- `meta.skillSelection` хранит параметры `candidates → resolve`, `selectionRevision`, голоса и версии выбранных `skill-spec/v2` для обязательного `context verify` перед записью.
+- При повторе `vaultFactId` в двух проектах сохраняются все различные последствия и подтверждения ([gantt_group_cards.py](../second_brain/planning/gantt_group_cards.py#L211-L245)); события не склеиваются по похожему тексту; `distinctFactCount: null` сохраняется при недостаточной истории ([weekly_evidence.py](../second_brain/reports/weekly_evidence.py#L472-L480)).
+- Опциональные блоки: `targets[].planning` (для плановых/Гант-карточек), `facts[].measurement` (`metric`, `value`, `unit`, `condition`), `facts[].externalObservation`, `facts[].escalationCandidate` (только для `gantt-report --fragments`).
 
-**Единая команда ядра:** `second-brain --vault "$VAULT" --json evidence verify [--merge] --stdin`
-- Живёт в одном модуле `second_brain/core/evidence_pack.py` + обвязка чтения хранилища в `second_brain/vault/evidence_verify.py` (переиспользует [report_sources.py](../second_brain/reports/report_sources.py), [ops_visibility.py](../second_brain/vault/ops_visibility.py), [gantt_brief_format.py](../second_brain/planning/gantt_brief_format.py) и [report_fragments.py](../second_brain/planning/report_fragments.py) — **0 дублирования**).
-- Проверяет детерминированно (`0` токенов, `< 100 мс`):
-  1. Схему `evidence-pack/v1` и допустимые профильные секции (`report` / `brief` / `analysis`).
-  2. 100% существование `path`, корректность `line` и точное вхождение `quote` (включая `Archive/ProjectHistory/` и `Archive/DirectionHistory/`).
-  3. Дедупликацию `vaultFactId` между проектами, направлениями и планами (при `--merge` объединяет несколько `evidence-pack/v1` без двойного подсчёта).
-  4. Приватный барьер: при `purpose == "deliverable"` жёсткий отказ (`deliverable_privacy_leak`) на любые пути из `People/`, `Settings/Owner.md`, `Settings/Workflows/`, `Settings/Glossary/` и `visibility != "shared"`.
-  5. Живую сверку флага `manualProtected` (для профиля `brief` возвращает актуальный статус `manual=true` на каждой целевой карточке, чтобы Synthesizer и Commit её не перезаписали).
-  6. Возвращает `{"status": "pass", "evidenceHash": "sha256:...", "verifiedFacts": N, "citations": [...], "protectedTargetIds": [...], "warnings": [], "errors": []}`.
-
-### 3.2. `intake-extract/v1` (Поток 2 — длинные ASR-транскрипты)
+### 3.3. `intake-extract/v1` (Поток 2 — длинные ASR-транскрипты)
 
 ```json
 {
   "schemaVersion": "intake-extract/v1",
   "originalId": "orig-uuid",
-  "window": {"startLine": 1, "endLine": 180},
+  "originalDigest": "sha256:...",
+  "chunkId": "chunk-01",
+  "window": {"startLine": 1, "endLine": 180, "reviewLines": [1, 180], "complete": true},
   "termResolutions": [
-    {"line": 42, "rawSpan": "собордерс", "canonicalTerm": "/api/app/sub-orders/v2/detail", "glossaryId": "b97949ec-...", "status": "glossary_active"},
-    {"line": 65, "rawSpan": "БМС-ку", "canonicalTerm": null, "glossaryId": null, "status": "abstain", "proposedQuestion": "Что имелось в виду под «БМС-ку» в контексте покрытия профиля нагрузки?"}
+    {
+      "resId": "T01", "line": 42, "span": [18, 27], "rawSpan": "собордерс",
+      "canonicalTerm": "/api/app/sub-orders/v2/detail", "outputForm": "/api/app/sub-orders/v2/detail",
+      "glossaryId": "b97949ec-...", "glossaryRevision": "rev-hex", "scope": "vault",
+      "status": "glossary_active"
+    },
+    {
+      "resId": "T02", "line": 65, "span": [12, 18], "rawSpan": "БМС-ку",
+      "canonicalTerm": null, "outputForm": null, "glossaryId": null, "glossaryRevision": null, "scope": null,
+      "status": "abstain",
+      "proposedQuestion": "Что имелось в виду под «БМС-ку» в контексте покрытия профиля нагрузки?"
+    }
   ],
   "events": [
     {
       "localId": "W1-E1",
       "line": 83,
-      "verbatimQuote": "решили перенести проверку на четверг",
+      "verbatimQuote": "решили перенести проверку в четверг",
       "speaker": "Антон Ващенко",
-      "dateExpr": "на четверг",
-      "dateBasis": "relative_to_meeting",
+      "eventDate": "2027-01-07",
+      "dateEvidence": {"expression": "в четверг", "anchorDate": "2027-01-02", "relation": "after"},
+      "reportedDate": "2027-01-02",
       "kind": "decision",
-      "normalizedSummary": "Проверку /api/app/sub-orders/v2/detail перенесли на четверг.",
+      "termRefIds": ["T01"],
+      "normalizedSummary": "Проверку перенесли на 2027-01-07 (связанный термин T01 из строки 42).",
       "candidateTargets": [{"kind": "project", "id": "proj-stress-prod"}],
-      "uncertainty": null,
-      "needsOwnerQuestion": false
+      "supersedesLocalId": null,
+      "disposition": "apply",
+      "uncertainty": null
     }
   ],
   "peopleFacts": []
 }
 ```
 
-**Две детерминированные команды ядра (`second_brain/inbox/`):**
-- `inbox pre-match --file "Inbox/meeting.md" [--direction ID] [--project ID]` — прогон по `status == "active"` словарю и проектам (`0` токенов, никогда не подставляет `proposed`, не меняет файл).
-- `inbox verify-extract --stdin` — проверяет дословное совпадение `verbatimQuote` со строкой оригинала, валидность всех `glossary_active` ID (`unverified_glossary_term` при попытке подсунуть `proposed`) и календарные выражения через [event_calendar.py](../second_brain/core/event_calendar.py).
+**Две детерминированные команды ядра (имена через дефис, не ломающие `second-brain inbox` без подкоманды в [intake_cli.py](../second_brain/interfaces/cli/intake_cli.py#L40-L41)):**
+- `inbox-pre-match --file "Inbox/meeting.md" [--direction ID] [--project ID]` — применяет маскирование до поиска терминов, вызывает словарь с `includeProposed=false` (`project → direction → vault`, учитывая отключение/повреждение/`needs_review`), отдаёт `lineHints` с точным `span`, версией и `outputForm` без изменения файла.
+- `inbox-verify-extract --stdin` — проверяет `verbatimQuote` по строкам оригинала, валидность каждого `glossary_active` (`span`, версия, `termRefIds`, запрет `proposed`), календарные основания по действующему контракту [event_calendar.py](../second_brain/core/event_calendar.py#L61-L79) / [calendar_phrases.py](../second_brain/core/calendar_phrases.py#L20-L35) (без правки цитаты!), завершённость `reviewLines` / `nextColumn`, явную квалификацию `disposition` (`apply` | `context` | `abstain` | `superseded` | `source_pending` | `source_restricted`) и возвращает `irHash`.
 
 ---
 
 ## 4. Подробный поэтапный план (`MA-0` → `MA-5`)
 
-### Этап `MA-0`: Единый движок `evidence-pack/v1` + `evidence verify` + Baseline Blind A/B
+### Этап `MA-0` (и параллельно `MA-2a`): Контракты IR, бюджеты, `evidence verify`, `inbox-pre-match` и Baseline A/B/C
 
-**Цель:** построить один раз общий фундамент Потока 1 (для `report`, `brief` и `analysis`) и зафиксировать честную базовую линейку качества 1 агента.
+**Состав работ (`MA-0`):**
+1. **Ядро и границы пакетов (строго по [test_domain_boundaries.py](../tests/test_domain_boundaries.py#L17-L52)):**
+   - `second_brain/core/ir_contracts.py` — чистые типы, строгий JSON-парсер, валидация схем `evidence-pack/v1` / `intake-extract/v1` / `critic-verdict/v1`, каноническое хеширование `irHash` + `outputHash` (`0` зависимостей от `vault`/`reports`/`inbox`).
+   - Публичные валидаторы источников и форматов — в `reports.api` и `planning.api`; координация, доступ к словарю через [vault/api.py](../second_brain/vault/api.py#L124-L135), проверка видимости и ссылочный `--merge` — в `second_brain/vault/evidence_verify.py` (CLI `evidence verify [--merge] --stdin`).
+2. **Предусловие воспроизводимости (отдельный гигиенический шаг перед замером):** зафиксировать даты в 3 OKR-тестах, чувствительных к переходу `2026 → 2027`, и перевести тест исторической миграции 10 v1-навыков в `test_skill_migration.py` на неизменную синтетическую фикстуру, оставив на копии пилота проверку целостности.
+3. **Протокол слепого замера (`MA-0` Harness):**
+   - Синтетические данные в одном хранилище на 3 направлениях (**ИТ, Личное, Парфюмерия**, включая одноимённые сущности и смешанный запрос) + разделённые отладочные и скрытые контрольные задания; копия живого пилота — **только для чтения** (автозапись и откат тестируются на одноразовой синтетике).
+   - Покрытие всех профилей: `report` (разовый, серия, `weekly-review --merge`), `brief` (Гант/OKR, парфюмерные пробы, ремонт), `intake` (3+ окна, разорванная строка, ASR-ловушки, отмена решения в хвосте), `analysis` (доказанный ответ + неполные данные + парфюмерия/смета).
+   - **Матрица сравнения:** полный **A (1 агент) vs B (1 агент + IR/ядро) vs C (конвейер + Critic)** на компактном эталонном ядре (3–6 кейсов по всем 3 направлениям, чтобы отделить вклад IR от вклада Critic) и **A vs C** на расширенном скрытом наборе — при одинаковом общем бюджете ролей, смене порядка и слепом оценщике.
+   - **Метрики:** средняя доля выполненных размеченных требований и `Net Lift(C−A) > 0`, раздельные `Claim Recall`, `Unsupported Claim Rate`, 4 дефекта сжатия, `ASR Over-Correction` (цель `0%`) + `NEA`, верные/ложные подтверждения и оправданные отказы в `analysis`, входные/выходные токены реальным токенизатором и раздельное время CLI/ядра. Любая утечка, несанкционированная запись, потеря источника, подмена ручного решения или сломанный `ops undo` жёстко блокируют автоприменение независимо от среднего `Net Lift`.
 
-**Состав работ:**
-1. **Ядро:** `second_brain/core/evidence_pack.py` (схема, нормализация, хэш `evidenceHash`, коды отказов) + `second_brain/vault/evidence_verify.py` + CLI `evidence verify [--merge] --stdin`.
-2. **Бенчмарк-стенд (3 сосуществующих синтетических направления из `examples/` — ИТ-проекты, Личная жизнь, Парфюмерия + временная read-only копия пилота):**
-   - 3 кейса профиля `report` (еженедельная сводка ИТ-направления, сравнение парфюмерных проб `test-results`, внешняя выписка/отчёт `deliverable` с проверкой приватности личных наблюдений),
-   - 3 кейса профиля `brief` (массовая актуализация `## Коротко` по дереву Ганта/OKR + `gantt-report --fragments`, сжатие журнала 15 парфюмерных проб с условиями мацерации/кожи/блоттера, сводка личного проекта «Ремонт»),
-   - 2–3 длинных транскрипта / голосовых расшифровок (300–800 строк) с ASR-ловушками созвучия (как ИТ-термины, так и парфюмерные вещества вроде `Iso E Super` / `Ambroxan` / `Hedione`) и пересмотром решений в хвосте.
-3. **Метрики Blind A/B:** `Claim Recall`, `Unsupported Claim Rate`, `Compression Fidelity` (`Level Inflation`, `Caveat Drop`, `Escalation Drift`), `Named Entity Accuracy (NEA)`, `ASR Over-Correction Rate` (цель `0%`), `Style Score`, `Wall-clock Latency`, `Prefill/Output Tokens`.
-
-**Критерий выхода:** `evidence verify` покрыт автотестами (`0` дублирования логики цитат), зафиксирована таблица Baseline 1 агента.
-
----
-
-### Этап `MA-1`: Профиль `report` (`brain-report` + `brain-weekly-review`) — Приоритет №1
-
-**Состав работ:**
-1. **Навыки:** обновить [brain-report/SKILL.md](../.agents/skills/brain-report/SKILL.md), [review.md](../.agents/skills/brain-report/references/review.md), [brain-weekly-review/SKILL.md](../.agents/skills/brain-weekly-review/SKILL.md), добавить компактный общий протокол `references/synthesis-pipeline.md`:
-   - **Role R1 (Collector(s)):** собирает факты в `evidence-pack/v1` (для `weekly-review` с `>= 3` направлениями — fan-out по направлениям с `evidence verify --merge`).
-   - **Core Gate:** `evidence verify --stdin` → возвращает `evidenceHash` и готовый `citations[]`.
-   - **Role R2 (Writer — чистый контекст):** пишет строго из проверенного `evidence-pack/v1` + `report-template` + прошлый выпуск серии.
-   - **Role R3 (Independent Critic — по умолчанию для всех выпусков, включая серийные):** проверяет entailment каждого тезиса, соответствие шаблону/тону, дельты к прошлому выпуску и (при `deliverable`) приватный барьер. Максимум 1 итерация автодоработки R2.
-   - **Автоматическая запись:** при `Critic PASS` выпуск сразу сохраняется через `report-save` / `weekly-review --save` (без дополнительного подтверждения в UI) с `evidenceHash`, `opId` и `ops undo`.
-2. **Ядро:** опциональный `--evidence-hash sha256:...` в `report-save` и сохранение краткого паспорта (`evidenceHash`, `verifiedFacts`, `criticVerdict`) в метаданных операции `#ops`.
-3. **Приёмка и негативные тесты:** битая цитата (`invalid_quote`), утечка `People/`/`personal` в `deliverable` (`deliverable_privacy_leak`), дубль `vaultFactId`, домысел Writer'а вне `factId` пойман Critic'ом, автоматический save + `ops undo`, Blind A/B `Net Lift > 0` против Baseline `MA-0`.
+**Параллельно (`MA-2a`, без зависимости от `MA-0`):**
+- `second_brain/inbox/glossary_prematch.py` + координация чтения словаря через `vault` + CLI `inbox-pre-match` + флаг `--with-glossary` в `inbox-prepare-chunk`.
+- Только чтение, `includeProposed=false`, маскирование до поиска терминов, `0` правок оригинала, проверка коллизий одинаковой аббревиатуры в двух направлениях, двух совпадений в одной строке и отзыва термина.
 
 ---
 
-### Этап `MA-2`: Входящий конвейер `brain-intake` (`MA-2a` параллельно с `MA-1` → `MA-2b`) — Приоритет №2
+### Этап `MA-1`: Профиль `report` (`brain-report` + `brain-weekly-review`) и атомарная журнальная автозапись
 
-- **Подфаза `MA-2a` (делаем параллельно с `MA-1`):**
-  - `second_brain/inbox/glossary_prematch.py` + CLI `inbox pre-match` + флаг `--with-glossary` в `inbox-prepare-chunk`.
-  - Детерминированные `lineHints` по **активному** словарю и проектам (`0` токенов, `0` правок оригинала, запрет `proposed`).
-  - Сразу усиливает даже одноагентный разбор любого материала.
-- **Подфаза `MA-2b` (оконный конвейер для длинных транскриптов `> 150` строк / `>= 3` окон):**
-  - `second_brain/inbox/extract_verify.py` + CLI `inbox verify-extract --stdin`.
-  - **Role I1 (Window Extractors):** разбирают непересекающиеся окна в `intake-extract/v1` с жёстким правилом **Abstention** (незнакомое ASR-слово → только `status: "abstain"`, без догадок по созвучию).
-  - **Core Gate:** `inbox verify-extract --stdin` по каждому окну.
-  - **Role I2 (Cross-Window Aggregator & Validator — чистый контекст):** склеивает `intake-extract/v1` всех окон, убирает дубли, отрабатывает отмену раннего решения в хвосте встречи, проверяет отсутствие подмен `abstain`-терминов в сводках.
-  - **Автоматическая запись:** оркестратор сразу применяет верифицированный пакет через `inbox-apply-chunk` (без ручного подтверждения в UI, с `opId` и `ops undo`); нераспознанные `abstain`-термины уходят в `glossary propose` (backlog) / вопросы `triage`. При затрагивании `>= 3` карточек проектов/КР обновление их `## Коротко` передаётся в Поток 1 (профиль `brief`, `MA-3`).
-- **Негативные тесты `MA-2`:** ASR-ловушки созвучия (`0%` over-correction), prompt injection в тексте реплики, пересмотр решения в хвосте встречи, неизменный SHA-256 оригинала.
+1. **Ядро — единая отменяемая запись (Гарантии 1–3):**
+   - Расширить [`SUPPORTED_UNDO_COMMANDS`](../second_brain/vault/ops_undo.py#L17-L25) и перевести `report-save` и `weekly-review --save` на `run_journaled_op` + `plan_transaction.py` (включая Markdown, состояние источников, первую запись встроенного шаблона без удаления шаблона, от которого зависит другой выпуск, и минимальный паспорт `irHash`/`outputHash`/`criticVerdict`).
+   - Проверить итоговый рендер для получателя (отдельно от локальной версии с основаниями) на утечки видимости при `purpose="deliverable"`.
+   - Честно развести границы: `weekly-review` работает в диапазоне `1–7` дней (проверяется подготовленный `prepare_weekly_review_plan` или отдельная проверяемая секция синтеза; возврат существующего выпуска не получает новый PASS), а **квартальные обзоры** идут через квартальную серию `brain-report`.
+2. **Навыки:** обновить [brain-report/SKILL.md](../.agents/skills/brain-report/SKILL.md), [review.md](../.agents/skills/brain-report/references/review.md), [brain-weekly-review/SKILL.md](../.agents/skills/brain-weekly-review/SKILL.md) и добавить общий справочник протокола синтеза (зарегистрировав его в `skills_manifest.py` и `pyproject.toml`, обновив проверку исторических 41 файла в `test_skills_migration.py`).
+   - По умолчанию **Critic (Role R3)** включён для всех выпусков отчётов (включая серийные), связывая `irHash` + `outputHash`; максимум 1 итерация автодоработки Writer'а.
+3. **Приёмка и негативные тесты `MA-1`:** подмена 1 числа/единицы/отрицания/получателя/строки после `Critic PASS` (старый вердикт недействителен, 0 побочных записей); смена ревизии шаблона/словаря/навыка/прошлого выпуска; отсутствующий Critic; попытка автозаписи из `schedule-run`; контрольные маркеры приватности в смешанном оригинале, прошлом выпуске, `gaps` и ошибке; сбой в середине транзакции, повтор, конфликт при ручной правке и полный `ops undo`; `Net Lift(C−A) > 0` на трёх направлениях.
 
 ---
 
-### Этап `MA-3`: Профиль `brief` — Универсальное сжатие и приёмка саммари любых карточек (PM, Гант, Парфюмерия, Личное)
+### Этап `MA-2b`: Оконный конвейер длинных транскриптов (`brain-intake` + `intake-extract/v1`)
 
-**Цель:** закрыть главную точку жёсткой компрессии (десятки фактов/наблюдений → `160`/`200`/`700` знаков) сразу для **всех** сущностей и направлений хранилища: `Directions`, `Projects`, `Plans`, `Objectives`, `KRs`, `Gantt Groups`, `Initiatives`, `Tasks`, `Notes`, `gantt-report --fragments` и массового `reconcile briefs` ([brain-vault](../.agents/skills/brain-vault/SKILL.md)).
+1. **Устранённый порог включения:** 1 агент при `<= 150` строк **и** `< 3` фактических окон после укладки в байтовый бюджет; конвейер включается при `> 150` строк **или** `>= 3` окон (порог калибруется на замерах `MA-0`).
+2. **Ядро:** `inbox-verify-extract --stdin` + подготовка всех последствий материала до первой записи в единой журнальной транзакции `run_journaled_op` (квитанция, история, состояние, карточки, `ops undo`; сохраняя прежний тест [test_inbox_draft_batch.py](../tests/test_inbox_draft_batch.py#L124-L154) для старого чернового пути).
+3. **Роли субагентов:**
+   - **Window Extractors:** получают *только* allowlist разрешённых строк окна (после маскирования, без справочников людей/владельца из `inbox-prepare-chunk`) + `lineHints` из `MA-2a`; жёсткое правило `abstain` на незнакомых ASR-словах.
+   - **Cross-Window Aggregator + Isolated Critic:** сводит окна с контролем `chunkId`/`reviewLines`/`nextColumn`/`source_pending`/`source_restricted`, отрабатывает отмены решений в хвосте встречи (`supersedesLocalId`), проверяет отсутствие подмен `abstain`-терминов, фиксирует `outputHash` итогового пакета действий и проходит независимого Critic до атомарной записи.
+   - До готовности `MA-3` зависимое массовое обновление `>= 3` сводок явно отражается как ожидающее (или выполняется отдельно), без скрытых частичных записей.
+4. **Приёмка `MA-2b`:** 3 окна, 2 события, 3 цели, разорванная строка (`nextColumn`), ASR-ловушки (ИТ + парфюмерия), prompt injection внутри реплики, отмена решения в последней строке, пропущенное окно, отказ Critic, повтор, откат `ops undo` и неизменный SHA-256 оригинала.
 
-**Как работает конвейер (на базе уже готового `evidence-pack/v1` и `evidence verify` из `MA-0`):**
-1. **Bottom-Up Collector:** собирает факты, измерения и наблюдения по карточке или иерархии (`Задачи/Пробы → Проекты/Инициативы → КР/Цели → Направление`) в `evidence-pack/v1` (`profile: "brief"`), заполняя `planning` только для плановых/Гант-сущностей, `measurement` — для количественных наблюдений, и фиксируя `manualProtected` + активные `skill-spec/v2` выбранного направления.
-2. **Core Gate:** `evidence verify --stdin` проверяет цитаты, `factId`, защиту `manual=true`.
-3. **Compressor / Writer (чистый контекст):** сжимает проверенный `evidence-pack/v1` с учётом активных ситуативных навыков направления:
-   - для карточек в плане/Ганте и `gantt-report --fragments` — строгий формат [gantt.md](../.agents/skills/brain-plan/references/gantt.md#formatting-briefs-and-events) (`<= 160` вводная, `Сделано → Дальше → Мешает → Риск → Срок → Решение`, `<= 700` всего; `summary <= 200`, `escalation <= 105`);
-   - для внеплановых, исследовательских и личных карточек (например, парфюмерные пробы, каталог, ремонт) — точная сжатая сводка только по подтверждённым наблюдениям/измерениям и доменным правилам `skill-spec/v2`, **без искусственного натягивания пустых менеджерских полей (`Риск`/`Срок`/`Эскалация`)**.
-4. **Core Format Gate (`0` токенов):** детерминированная проверка лимитов и структуры через существующие [gantt_brief_format.py](../second_brain/planning/gantt_brief_format.py) и [report_fragments.py](../second_brain/planning/report_fragments.py) (для плановых карточек и фрагментов).
-5. **Compression Faithfulness Critic (изолированная приёмка сжатия, чистый контекст):** получает пару `(evidence-pack/v1 + активные skill-spec/v2 ↔ сжатые саммари)` и проверяет 4 специфичных дефекта жёсткой компрессии:
-   - **No Level Inflation:** готовность одной задачи (`100%`) не выдаётся за достижение КР, а удачный тест одного аккорда — за готовую формулу всей коллекции;
-   - **No Caveat Drop:** при урезании до `160`/`200` знаков не пропадают критичные условия и оговорки (`forecast ≠ due`, «на блоттере 8 ч vs на коже 2 ч», срок мацерации, неполные замеры, свежее решение не затирается старым фактом);
-   - **No Escalation Drift** (для плановых фрагментов): в `escalation` попадает *только* подтверждённый неразрешённый внешний блокер с влиянием на конкретный активный срок;
-   - **No Signal Loss:** главный блокер, ограничение (например, порог IFRA или перенос срока) или решающее измерение не выпадают ради второстепенных деталей.
-6. **Автоматическое применение без UI-подтверждения:** при `Critic PASS` оркестратор сразу записывает обновлённые `## Коротко` / фрагменты через `project-update` / `gantt-edit` / `gantt-report --fragments` (оставляя `manual=true` карточки нетронутыми и сообщая о них в ответе) под групповым `opId` с полным откатом `ops undo` и паспортом `evidenceHash` в `#ops`.
+---
 
-**Приёмка и негативные тесты `MA-3`:** прогоны на **всех 3 синтетических направлениях** (ИТ-план/Гант, Парфюмерия, Личное) + копии пилота: проверка всех 4 дефектов сжатия, отсутствие навязанных менеджерских полей в парфюмерных/личных заметках, защита `manual=true` (`0` перезаписей), соблюдение лимитов `160`/`200`/`240`/`700`/`105`, автоматическое применение + полный откат `ops undo`, Blind A/B `Net Lift > 0`.
+### Этап `MA-3`: Профиль `brief` — Универсальное сжатие и приёмка саммари по матрице типов карточек
+
+1. **Явная таблица поддерживаемых целей и операций:**
+
+| Цель | Действующая операция и границы |
+|---|---|
+| Проект, направление | [`project-update`](../second_brain/project_records/project_updates.py#L272-L280) с защитой `manual`/`protected`, неоднозначных разделов и истории удалённой сводки на уровне поля |
+| Задача, инициатива | [`gantt-edit`](../second_brain/interfaces/cli/planning_cli.py#L393-L411) по ID задачи (одна задача в 2 планах правится 1 раз; без инфляции готовности КР) |
+| План, цель, КР, группа | [Редактор групп](../second_brain/planning/gantt_groups.py#L187-L217) с проверкой вида, плана, ключа группы и ревизии |
+| Фрагмент отчёта Ганта | [`gantt-report --fragments`](../second_brain/planning/report_fragments.py#L105-L145) (`summary <= 200`, `blocked <= 105`, `action <= 105` раздельно; ручная скрытая `escalation` может сосуществовать с доступной `summary`) |
+| Обычная заметка, общая часть карточки человека | **Ограничение:** прямой универсальной команды обновления сводки сейчас нет — до появления отдельной защищённой операции конвейер отдаёт предложение в чат (для `People/` сохраняется запрет передачи карточки исполнителю) |
+
+2. **Структурная проверка и атомарность:**
+   - Для плановых/Гант-карточек Writer отдаёт структурированные поля (`lead <= 160`, уникальные поля `Сделано → Дальше → Мешает → Риск → Срок → Решение` `<= 240` каждое, итого `<= 700`), а ядро проверяет длины/уникальность/порядок и собирает текст на языке карточки (расширяя [gantt_brief_format.py](../second_brain/planning/gantt_brief_format.py#L1-L14), в согласии с [remove-semantic-checks-spec.md](remove-semantic-checks-spec.md#L54)). Для внеплановых/исследовательских карточек (парфюмерия, личное) менеджерские поля не требуются — применяются правила активного `skill-spec/v2` направления.
+   - Защита `manual`/`protected` проверяется на уровне конкретного поля *до* проверки текста; при новой правке после `Critic PASS` пакет останавливается; изменения, делящие общую ревизию плана (`brief` плана + `gantt-report --fragments`), сводятся в **одну итоговую журнальную операцию (`run_journaled_op`, `ops undo`)**.
+3. **Compression Faithfulness Critic (изолированная приёмка сжатия):** сверяет `(evidence-pack/v1 + активные skill-spec/v2 ↔ итоговые поля/текст)` по 4 дефектам: `No Level Inflation`, `No Caveat Drop`, `No Escalation Drift`, `No Signal Loss`, связывая `irHash + outputHash`.
 
 ---
 
 ### Этап `MA-4`: Профиль `analysis` (`brain-analyze` + `brain-delegate` + Adversarial Challenger)
 
-- Использует тот же доменно-нейтральный `evidence-pack/v1` (`profile: "analysis"`, с секцией `hypotheses[]` — конкурирующие объяснения, `supportingObsIds`, `contradictingObsIds`, `missingEvidence[]`, `discriminatingTest`) и `evidence verify` (запрещает `verdict: "confirmed"` при непустом `missingEvidence`; для технических источников дополнительно проверяет `source-context`, `utcWindow`, `codeSha` и границы R3.4 Gateway).
-- **Adversarial Hypothesis Challenger (чистый контекст):** получает только `evidence-pack/v1` (+ активные `skill-spec/v2` направления) и пытается опровергнуть ведущий диагноз — одинаково работает и для ИТ-инцидентов ([local-agent-research-spec.md](local-agent-research-spec.md) `M1–M6` / `O1–O6`: кэш vs утечка, очередь vs деградация), и для нетехнических разборов (например, причина помутнения парфюмерной партии или роста личной сметы на 30%).
-- При запросе «сохрани разбор» — автоматическая запись `analysis/v1` с `evidenceHash` и `ops undo` без дополнительного подтверждения в UI.
+- Два чётких типа оснований в `evidence-pack/v1`: `local_quote` (цитата) и `external_observation` (окружение, источник, объект, окно/версия, время, единица, ограничения, скрытые данные, признаки неполноты, базовое окно при сравнении). Проверка формы внешнего ответа не приравнивается к истинности наблюдения; `Gateway` получает только разрешённый запрос по 1 окружению, локальный IR в Gateway не передаётся.
+- Связь `supportingObsIds` / `contradictingObsIds` с существующими наблюдениями; пустое `missingEvidence` не доказывает диагноз — проверяются блокирующие пробелы гипотезы, независимость подтверждений и проверка альтернатив по [brain-analyze](../.agents/skills/brain-analyze/SKILL.md#L40-L48).
+- **Adversarial Hypothesis Challenger** проверяет и итоговую формулировку *после* доработки; сохранение — только по просьбе владельца (`analysis/v1` при 1 проверенном окружении, без него — обычная заметка, с `opId` и `ops undo`).
+- **Приёмка `MA-4`:** 2 копии одного источника, ссылка на чужое наблюдение, неполная телеметрия, помутнение парфюмерной пробы, расхождение сметы **плюс задачи с доказанным ответом** (чтобы постоянный `abstain` проваливал полноту). Для зачёта `M1–M6` / `O1–O6` из [local-agent-research-spec.md](local-agent-research-spec.md) требуется отдельный воспроизводимый набор и протокол прогона.
 
 ---
 
-### Этап `MA-5`: Локальный профиль (M5 Pro 48 ГБ), наблюдаемость в `#ops` и задел под Этап 5
+### Этап `MA-5`: Наблюдаемость в `#ops`, локальная калибровка M5 Pro и задел Этапа 5
 
-1. **Профиль локального исполнения ([local-agents-harness-guide.md](local-agents-harness-guide.md)):** режим `sequential-clean-context` (`concurrency: 1` на 48 ГБ) с жёсткими бюджетами IR (`<= 32 KiB` для `evidence-pack/v1`, `<= 24 KiB` на окно `intake-extract/v1`).
-2. **Прозрачность автоприменения в `#ops`:** компактный паспорт на записях автоматического конвейера по аналогии с бейджем `из чата · проверено гейтом` из Этапа 4: `авто · evidence-pack/v1 (brief/report/analysis) · 24 цитаты · Critic: PASS` + кнопка «Откатить» в 1 клик.
-3. **Опциональный 3-позиционный режим в настройках (`авто` / `всегда конвейер` / `всегда 1 агент`):** добавляется только если по итогам эксплуатации `MA-1..MA-4` появится реальная потребность.
-4. **Совместимость с опциональным Этапом 5:** все 3 IR (`GateReport`, `evidence-pack/v1`, `intake-extract/v1`) детерминированно хэшируются и готовы к будущему опциональному встроенному evaluator без переделки контрактов.
-
----
-
-## 5. Границы и анти-паттерны (чего сознательно НЕ делаем)
-
-1. Не переводим на multi-agent точечные операции (`brain-ask`, `brain-overview`, `brain-person`, точечные `task-due`/`task-forecast`/`plan-add`, 1 простое `## Коротко`, короткий `brain-intake <= 150` строк, `glossary-triage`).
-2. Не делаем агента, переписывающего исходный текст транскрипта (`Sources/Originals/` неприкосновенен).
-3. Не делаем многораундовых дебатов агентов (`> 1–2` итераций) — только изолированные независимые роли без *herding*-эффекта.
-4. Не добавляем лишних ручных экранов подтверждения в UI для рабочих синтезов/саммари/отчётов — вместо этого опираемся на `Core Gate + Critic PASS + защита manual=true + атомарный ops undo`.
-5. Сохраняем zero-dependency ядро (`dependencies = []`, `0` прямых вызовов LLM API из `second_brain/`).
+1. **Оформление и фильтры паспорта в `#ops`:** отображение сохранённого с `MA-1` паспорта (`авто · evidence-pack/v1 (report/brief/analysis) · N цитат · Critic: PASS`) и кнопка отката в 1 клик.
+2. **Локальная калибровка M5 Pro 48 ГБ ([local-agents-harness-guide.md](local-agents-harness-guide.md)):** реальные замеры на `concurrency: 1` (входные токены токенизатором, холодное/тёплое время ядра и CLI раздельно, общий бюджет всех ролей), калибровка порогов `cloud` vs `local`.
+3. **Опциональный 3-позиционный режим (`авто` / `всегда конвейер` / `всегда 1 агент`):** не расширяет права и никогда не присваивает `PASS` в режиме «всегда 1 агент».
+4. **Совместимость с опциональным Этапом 5:** все 3 IR (`GateReport`, `evidence-pack/v1`, `intake-extract/v1`) и `critic-verdict/v1` готовы к автономному evaluator без изменения контрактов.
 
 ---
 
-## 6. Последовательность внедрения и критерии перехода
+## 5. Границы и анти-паттерны
+
+1. Не переводим на multi-agent точечные операции (`brain-ask`, `brain-overview`, `brain-person`, точечные `task-due`/`task-forecast`/`plan-add`, 1 простое `## Коротко`, короткий `brain-intake` `<= 150` строк и `< 3` окон, `glossary-triage`).
+2. Не переписываем исходные тексты транскриптов (`Sources/Originals/` неприкосновенен).
+3. Не делаем многораундовых дебатов агентов (`> 1–2` итераций) и не передаём необработанную прозу без координат.
+4. Не вводим ручных экранов подтверждения в UI для рабочих синтезов/саммари/отчётов — безопасность обеспечивается тремя гарантиями §1.1 (`irHash + outputHash`, сквозная видимость ядра, атомарный `run_journaled_op + ops undo` + защита `manual`/`protected`).
+5. Сохраняем zero-dependency ядро (`dependencies = []`, `0` LLM-вызовов в `second_brain/`), границы модулей [test_domain_boundaries.py](../tests/test_domain_boundaries.py) и реестр поставки навыков ([skills_manifest.py](../second_brain/vault/skills_manifest.py), [pyproject.toml](../pyproject.toml), обновление исторического счётчика в [test_skills_migration.py](../tests/test_skills_migration.py)).
+
+---
+
+## 6. Порядок поставки и критерии перехода
 
 ```mermaid
 flowchart LR
-    MA0["MA-0: Единый evidence-pack/v1 + evidence verify + Baseline A/B"] --> MA1["MA-1: Профиль report (brain-report + weekly-review, Critic по умолчанию)"]
-    MA0 --> MA2a["MA-2a: Core inbox pre-match (активный словарь, 0 токенов)"]
-    MA1 --> MA3["MA-3: Профиль brief (весь PM, Гант, ## Коротко, gantt-report --fragments)"]
-    MA2a --> MA2b["MA-2b: Поток 2 brain-intake (оконный intake-extract/v1 + abstain)"]
-    MA1 --> MA4["MA-4: Профиль analysis (brain-analyze + Adversarial Challenger)"]
-    MA2b --> MA5["MA-5: Профиль M5 Pro + паспорта в #ops + задел Этапа 5"]
+    MA0["MA-0: IR-контракты, бюджеты stdin, evidence verify + ссылочный --merge, Baseline A/B/C"] --> MA1["MA-1: Профиль report + run_journaled_op/ops undo + irHash/outputHash (Critic по умолчанию)"]
+    MA2a["MA-2a (параллельно с MA-0): Core inbox-pre-match (активный словарь, 0 токенов)"] --> MA2b["MA-2b: Поток 2 brain-intake (оконный intake-extract/v1 + abstain + атомарная запись)"]
+    MA1 --> MA2b
+    MA1 --> MA3["MA-3: Профиль brief (матрица PM/Гант, структурные поля, Compression Critic, единая ревизия плана)"]
+    MA1 --> MA4["MA-4: Профиль analysis (local_quote + external_observation + Adversarial Challenger)"]
+    MA2b --> MA5["MA-5: Паспорт в #ops, локальная калибровка M5 Pro, задел Этапа 5"]
     MA3 --> MA5
     MA4 --> MA5
 ```
 
-| Этап | Главная ценность | Изменения в ядре Python | Изменения в навыках / UI | Критерий перехода |
-|---|---|---|---|---|
-| **`MA-0`** | Один движок IR на весь Поток 1 + база замеров | `core/evidence_pack.py`, `vault/evidence_verify.py`, CLI `evidence verify` | Методика Blind A/B | `evidence verify` зелёный, зафиксирован Baseline |
-| **`MA-1`** | Отчёты и обзоры без выдуманных фактов (автозапись после `Critic PASS`) | `--merge` в `evidence verify`, `--evidence-hash` в `report-save` | `brain-report`, `brain-weekly-review`, `synthesis-pipeline.md` | `Unsupported Claim Rate → 0`, Blind A/B `Net Lift > 0`, `ops undo` работает |
-| **`MA-2a`** | Мгновенная подсказка активного словаря при любом разборе | `inbox/glossary_prematch.py`, CLI `inbox pre-match` | `brain-intake/SKILL.md` | `0` подстановок `proposed`, `0` правок оригинала |
-| **`MA-2b`** | Авторазбор часовых созвонов без потерь хвоста и ASR-фантазий | `inbox/extract_verify.py`, CLI `inbox verify-extract` | `brain-intake/references/transcript-pipeline.md` | `ASR Over-Correction == 0%`, отмены в хвосте пойманы, injection заблокирован |
-| **`MA-3`** | Единая автоприёмка сжатых саммари для всего PM и Ганта | Переиспользование `gantt_brief_format.py`, `report_fragments.py` + пакетный `opId` | `brain-plan/references/gantt.md`, `brain-record`, `brain-vault` | `0` Level Inflation / Caveat Drop / перезаписей `manual=true`, `ops undo` работает |
-| **`MA-4`** | Расследования инцидентов без уверенных ложных диагнозов | Проверка `hypotheses[]` и запрет `confirmed` при gaps в `evidence verify` | `brain-analyze`, `brain-delegate` | `0%` ложных `confirmed` диагнозов на `M1–M6` / `O1–O6` |
-| **`MA-5`** | Предсказуемость на M5 Pro 48 ГБ и аудит автозаписи в `#ops` | Бюджеты IR + метаданные паспорта в `#ops` | Бейджи IR в `#ops` + `local-agents-harness-guide.md` | Проверен `concurrency: 1` и E2E веб-панели |
+| Очерёдность | Состав этапа | Критерий перехода |
+|---|---|---|
+| **1. `MA-0` и параллельно `MA-2a`** | Чистые типы/хеши в `core/`, `evidence verify` + ссылочный `--merge` (укладывается в `65 536` Б `stdin`), лимиты конечных команд (`60`/`8`/`600`), Baseline A/B/C на 3 направлениях. Параллельно `inbox-pre-match` (`includeProposed=false`, маскирование) | Отрицательные тесты и сравнимый Baseline на ИТ/Личном/Парфюмерии; `0` подмен оригинала и `proposed` |
+| **2. `MA-1`** | Профиль `report` (`brain-report` + `weekly-review` `1–7` дн. + квартальная серия), связка `irHash + outputHash`, сквозная видимость рендера, `run_journaled_op` + `ops undo` с первого выпуска | Для каждого пути доказаны привязка PASS, видимость, повтор, конфликт и откат; `Net Lift(C−A) > 0` |
+| **3. `MA-2b`** | Оконный `intake-extract/v1`, `inbox-verify-extract`, Critic по итоговому пакету действий, единая атомарная запись материала | 3 окна + разорванная строка + ASR-ловушки (`0%` over-correction) + injection + отмена на последней строке + `ops undo` |
+| **4. `MA-3` и `MA-4`** | Профиль `brief` (матрица типов, структурная сборка `gantt_brief_format.py`, сведение общей ревизии плана, 4 проверки сжатия) и профиль `analysis` (локальные + внешние наблюдения, Challenger + задачи с доказанным ответом) | Для каждого типа проверена защита `manual`/`protected`, конфликт ревизии, `ops undo`, `Net Lift(C−A) > 0` и полнота доказанных диагнозов |
+| **5. `MA-5`** | Оформление паспортов и фильтров в `#ops`, калибровка `concurrency: 1` на M5 Pro, опциональный 3-позиционный режим | Сквозная проверка в веб-панели до отката; режимы не ослабляют обязательные проверки |
