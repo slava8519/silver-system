@@ -431,72 +431,20 @@ class SkillMigrationTests(unittest.TestCase):
             self.assertEqual(vault_api.context_owner_detail(root, prop_ids[0], now=FIXED_NOW)["status"], "proposed")
             self.assertEqual(vault_api.context_owner_detail(root, prop_ids[2], now=FIXED_NOW)["status"], "proposed")
 
-    @unittest.skipUnless(PERFQA_PILOT_PATH.is_dir(), "Local /Users/unknown_ru/vaults/perfqa-pilot not present")
-    def test_perfqa_pilot_temp_copy_full_migration_10_skills_11_proposals_and_undo(self) -> None:
-        pilot_before = _non_private_stat_fingerprint(PERFQA_PILOT_PATH)
-        pilot_copy = self.base / "perfqa-pilot-copy"
-        shutil.copytree(PERFQA_PILOT_PATH, pilot_copy, symlinks=True)
-
-        http, thread = start_background(pilot_copy)
-        self.addCleanup(stop_background, http, thread)
-
-        # 1. Verify existing 10 active skills + 10 bindings + 11 historical proposals load cleanly without damaged!
-        chk0 = run_cli_json(pilot_copy, "personalization", "check", json_flag=True)
-        self.assertEqual(chk0["status"], "ok", chk0)
-        self.assertEqual(chk0["context"]["issues"], [])
-        self.assertEqual(chk0["context"]["counts"]["skills"], 10)
-        self.assertEqual(chk0["context"]["counts"]["bindings"], 10)
-        self.assertEqual(chk0["context"]["counts"]["proposals"], 11)
-
-        view0 = vault_api.context_owner_view(pilot_copy, {"limit": 50})
-        skills = [it for it in view0["items"] if it["kind"] == "context_skill"]
-        bindings = [it for it in view0["items"] if it["kind"] == "context_binding"]
-        self.assertEqual((len(skills), view0["legacySpecCount"]), (10, 10))
-        oversized = [s for s in skills if s["bodyTokens"] > 500]
-        self.assertGreaterEqual(len(oversized), 2)
-
-        # Seed 11 open legacy proposals on the TEMP COPY so all 10 active skills + 11 open proposals (21 items)
-        # go through synchronous Layer 0 + GateReport + skill-migration together (historical 11 accepted stay intact too!)
-        b_by_skill: dict[str, list[dict[str, Any]]] = {}
-        for b in bindings:
-            b_by_skill.setdefault(str(b["skillId"]), []).append(b)
-        sample_project_target = next(b["target"] for b in bindings if b["target"]["kind"] == "project")
-
-        open_prop_ids: list[str] = []
-        for idx in range(11):
-            p_chg = {
-                "action": "save_pair",
-                "skill": {"title": f"Пилотное предложение {idx:02d}", "body": f"Черновая методика пилота №{idx} " * 18},
-                "binding": {
-                    "target": sample_project_target if idx % 2 == 0 else {"kind": "vault"},
-                    "coverage": "self", "operations": ["analyze"], "match": "when",
-                    "condition": f"Пилотный сценарий проверки №{idx}",
-                },
-            }
-            pv = vault_api.context_preview(pilot_copy, {"audience": "owner", "change": p_chg})
-            pr = vault_api.context_propose(
-                pilot_copy, {"audience": "owner", "revision": pv["revision"], "requestId": str(uuid.uuid4()), "change": p_chg},
-            )
-            open_prop_ids.append(pr["proposalId"])
-        self.assertEqual(vault_api.context_owner_proposals(pilot_copy, {"limit": 50})["openCount"], 11)
-
-        # 2. Verify a zero_net_lift candidate is hard-rejected by `personalization context apply` (rc != 0)
+    def _assert_zero_net_lift_rejected(self, root: Path, target: dict[str, Any], *, now: str | None = None) -> None:
         red_chg = {
             "action": "save_pair",
             "skill": {"specVersion": "skill-spec/v2", "title": "Избыточный дубль пилота", "body": V2_BODY_COMPACT},
-            "binding": {
-                "target": sample_project_target, "coverage": "self", "operations": ["answer"],
-                "match": "when", "condition": "Базовый вопрос по факту карточки", "whenNot": "Оценка рисков релиза",
-            },
+            "binding": {"target": target, "coverage": "self", "operations": ["answer"], "match": "when",
+                        "condition": "Базовый вопрос по факту карточки", "whenNot": "Оценка рисков релиза"},
             "evalSpec": V2_EVAL_SPEC,
         }
-        red_prev = vault_api.context_preview(pilot_copy, {"audience": "owner", "change": red_chg})
+        red_prev = vault_api.context_preview(root, {"audience": "owner", "change": red_chg}, now=now)
         red_cli = run_cli(
-            pilot_copy, "personalization", "context", "apply", "--stdin",
+            root, "personalization", "context", "apply", "--stdin",
             stdin=json.dumps({
                 "audience": "owner", "revision": red_prev["revision"], "requestId": str(uuid.uuid4()),
-                "sessionContext": {"tainted": False, "source": "interactive_chat"},
-                "change": red_chg,
+                "sessionContext": {"tainted": False, "source": "interactive_chat"}, "change": red_chg,
                 "gateReport": _gate_for(V2_BODY_COMPACT, abEval={
                     "scenariosRun": 2, "baselinePassRate": 1.0, "candidatePassRate": 1.0,
                     "netLift": 0.0, "regressions": 0, "tokenOverheadPct": 9.0,
@@ -507,138 +455,174 @@ class SkillMigrationTests(unittest.TestCase):
         self.assertNotEqual(red_cli.returncode, 0)
         self.assertEqual(json.loads(red_cli.stdout)["errorCode"], "zero_net_lift")
 
-        # 3. Build full 21-item skill-migration draft (10 active skills + 11 open proposals)
-        draft = run_cli_json(
-            pilot_copy, "draft", "create", "--scenario", "skill-migration",
-            "--intent", "Пилотная миграция 10 активных навыков и 11 предложений perfQA", json_flag=True,
-        )
-        did = draft["draftId"]
-        ops_21: list[dict[str, Any]] = []
-        for idx, sk in enumerate(skills):
-            sdet = vault_api.context_owner_detail(pilot_copy, sk["id"])
-            bs = b_by_skill.get(sk["id"], [])
-            if idx == 0:
-                ops_21.append({
-                    "action": "disable_redundant", "skillId": sk["id"], "skillRevision": sdet["revision"],
-                    "mode": "pause", "reasonCode": "zero_net_lift",
-                    "rationale": "Слепой A/B показал Net Lift <= 0%",
-                })
-            elif sk["bodyTokens"] > 500:
-                b0 = bs[0]
-                ops_21.append({
-                    "action": "split_skill", "sourceSkillId": sk["id"], "sourceSkillRevision": sdet["revision"],
-                    "sourceAction": "pause", "rationale": f"Разбиение навыка ({sk['bodyTokens']} > 500 токенов) на 2 модуля v2",
-                    "replacements": [
-                        {
-                            "skill": {"specVersion": "skill-spec/v2", "title": f"{sk['title'][:60]} · Ч.1", "body": V2_BODY_COMPACT},
-                            "binding": {
-                                "target": b0["target"], "coverage": b0["coverage"], "operations": [b0["operations"][0]],
-                                "purpose": b0["purpose"], "match": "when",
-                                "condition": f"Проверка источников ({idx}A)", "whenNot": f"Оценка сроков без источников ({idx}A)",
-                            },
-                            "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_COMPACT),
-                        },
-                        {
-                            "skill": {"specVersion": "skill-spec/v2", "title": f"{sk['title'][:60]} · Ч.2", "body": V2_BODY_SPLIT_B},
-                            "binding": {
-                                "target": b0["target"], "coverage": b0["coverage"], "operations": [b0["operations"][-1]],
-                                "purpose": b0["purpose"], "match": "when",
-                                "condition": f"Сверка сроков и прогноза ({idx}B)", "whenNot": f"Фактологическая справка ({idx}B)",
-                            },
-                            "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_SPLIT_B),
-                        },
-                    ],
-                })
-            else:
-                b_upds = []
-                for b_idx, b in enumerate(bs):
-                    bdet = vault_api.context_owner_detail(pilot_copy, b["id"])
-                    upd: dict[str, Any] = {"bindingId": b["id"], "bindingRevision": bdet["revision"]}
-                    if b["match"] == "when":
-                        upd["condition"] = (b.get("condition") or f"Условие {idx}.{b_idx}")[:170]
-                        upd["whenNot"] = f"Исключить общие справочные вопросы вне навыка {idx}.{b_idx}"
-                    b_upds.append(upd)
-                ops_21.append({
-                    "action": "migrate_skill", "skillId": sk["id"], "skillRevision": sdet["revision"],
-                    "skill": {"specVersion": "skill-spec/v2", "title": sk["title"][:90], "body": V2_BODY_COMPACT},
-                    "bindingsUpdates": b_upds, "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_COMPACT),
-                    "rationale": f"Перевод активного навыка {idx} в skill-spec/v2",
-                })
+    def test_full_migration_10_legacy_skills_11_proposals_and_undo(self) -> None:
+        """Reproducible 3-direction synthetic fixture: 10 legacy v1 skills (>=2 >500 tok) + 11 proposals = 21 items + undo."""
+        with patch("second_brain.personalization.context_model.datetime", _fixed_clock(FIXED_NOW)):
+            fx = build_context_skills_vault(self.base / "synth-pilot")
+            root, targets = fx["root"], fx["targets"]
+            http, thread = start_background(root)
+            self.addCleanup(stop_background, http, thread)
 
-        for p_idx, pid in enumerate(open_prop_ids):
-            pdet = vault_api.context_owner_detail(pilot_copy, pid)
-            if p_idx < 4:
-                ops_21.append({
-                    "action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"],
-                    "decision": "reject", "reasonCode": "zero_net_lift",
-                    "rationale": "Отсев избыточного предложения по результатам Blind A/B",
-                })
-            elif p_idx < 7:
-                ops_21.append({
-                    "action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"],
-                    "decision": "accept",
-                    "change": {
-                        "action": "save_pair",
-                        "skill": {"specVersion": "skill-spec/v2", "title": f"Утверждённый пилот {p_idx}", "body": V2_BODY_SPLIT_B},
-                        "binding": {
-                            "target": sample_project_target, "coverage": "self", "operations": ["answer"],
-                            "match": "when", "condition": f"Узкий запрос пилота {p_idx}", "whenNot": f"Вне пилота {p_idx}",
-                            "group": f"pilot_acc_grp",
-                        },
-                        "evalSpec": V2_EVAL_SPEC,
-                    },
-                    "gateReport": _gate_for(V2_BODY_SPLIT_B),
-                    "rationale": "Принят в v2 после прохождения гейта",
-                })
-            else:
-                ops_21.append({
-                    "action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"],
-                    "decision": "update_proposal",
-                    "change": {
-                        "action": "save_pair",
-                        "skill": {"specVersion": "skill-spec/v2", "title": f"Обновлённый в очереди {p_idx}", "body": V2_BODY_COMPACT},
-                        "binding": {
-                            "target": {"kind": "vault"}, "coverage": "self", "operations": ["prepare"],
-                            "match": "when", "condition": f"Подготовка сводки {p_idx}", "whenNot": f"Точечный вопрос {p_idx}",
-                        },
-                        "evalSpec": V2_EVAL_SPEC,
-                    },
-                    "gateReport": _gate_for(V2_BODY_COMPACT),
-                    "rationale": "Переведён в v2 с паспортом гейта для обзора владельца",
-                })
-        self.assertEqual(len(ops_21), 21)
+            target_cycle = (
+                targets["P"], targets["IT"], targets["Home"], targets["Perf"], targets["Q"],
+                {"kind": "vault"}, targets["Trip"], targets["P"], targets["Perf"], {"kind": "vault"},
+            )
+            ops_cycle = ("analyze", "report", "prepare", "change", "intake")
+            for idx, tgt in enumerate(target_cycle):
+                rev = vault_api.context_owner_view(root, now=FIXED_NOW)["revision"]
+                body = (f"Подробный устаревший регламент шага {idx} без формальных правил и с повторами контекста. " * 45
+                        if idx in (1, 4) else f"Старая проза методики №{idx} с несколькими абзацами рекомендаций. " * 14)
+                vault_api.context_owner_apply(root, {
+                    "action": "save_pair", "skill": {"title": f"Устаревший навык {idx:02d}", "body": body},
+                    "binding": {"target": tgt, "coverage": "self", "operations": [ops_cycle[idx % len(ops_cycle)]],
+                                "match": "when", "condition": f"Сценарий устаревшего навыка {idx:02d}"},
+                }, rev, now=FIXED_NOW)
 
-        staged = run_cli_json(
-            pilot_copy, "personalization", "context", "migration-stage",
-            "--draft-id", did, "--generation", "0", "--stdin",
-            data={"audience": "owner", "requestId": str(uuid.uuid4()), "operations": ops_21}, json_flag=True,
-        )
-        self.assertEqual((staged["status"], staged["totalStaged"]), ("staged", 21))
-        self.assertGreater(staged["summary"]["totalBeforeTokens"], staged["summary"]["totalAfterTokens"])
-        self.assertGreater(staged["summary"]["tokenSavedPct"], 40)
-        self.assertGreaterEqual(staged["summary"]["zeroNetLiftCount"], 5)
+            chk0 = run_cli_json(root, "personalization", "check", json_flag=True)
+            self.assertEqual((chk0["status"], chk0["context"]["issues"]), ("ok", []))
+            self.assertEqual((chk0["context"]["counts"]["skills"], chk0["context"]["counts"]["bindings"]), (10, 10))
+            view0 = vault_api.context_owner_view(root, {"limit": 50}, now=FIXED_NOW)
+            skills = [it for it in view0["items"] if it["kind"] == "context_skill"]
+            bindings = [it for it in view0["items"] if it["kind"] == "context_binding"]
+            self.assertEqual((len(skills), view0["legacySpecCount"]), (10, 10))
+            self.assertGreaterEqual(sum(1 for s in skills if s["bodyTokens"] > 500), 2)
 
-        # Selective commit in Web (#drafts): uncheck 1 proposal row -> apply 20 of 21 in ONE opId, then full ops undo!
-        st_diff, diff_web = _http_call(http, "GET", f"/api/drafts/diff?draftId={did}")
-        self.assertEqual(st_diff, 200)
-        all_keys = [item["opKey"] for item in diff_web["skillMigration"]["items"]]
-        selected_20 = all_keys[:-1]
-        st_com, com_web = _http_call(http, "POST", "/api/drafts/commit", {
-            "draftId": did, "reviewRevision": diff_web["reviewRevision"],
-            "requestId": f"pilot-commit-{uuid.uuid4().hex[:8]}", "selectedIds": selected_20,
-        })
-        self.assertEqual(st_com, 200, com_web)
-        self.assertEqual((com_web["appliedCount"], com_web["skippedCount"]), (20, 1))
-        self.assertEqual(run_cli_json(pilot_copy, "personalization", "check", json_flag=True)["status"], "ok")
-        self.assertEqual(vault_api.context_owner_view(pilot_copy, {"limit": 50})["legacySpecCount"], 0)
+            b_by_skill: dict[str, list[dict[str, Any]]] = {}
+            for b in bindings:
+                b_by_skill.setdefault(str(b["skillId"]), []).append(b)
+            sample_project_target = targets["P"]
 
-        self._cli_undo(pilot_copy, com_web["opId"])
-        chk_restored = run_cli_json(pilot_copy, "personalization", "check", json_flag=True)
-        self.assertEqual(chk_restored["status"], "ok", chk_restored)
-        self.assertEqual(vault_api.context_owner_view(pilot_copy, {"limit": 50})["legacySpecCount"], 10)
-        self.assertEqual(vault_api.context_owner_proposals(pilot_copy, {"limit": 50})["openCount"], 11)
+            open_prop_ids: list[str] = []
+            for idx in range(11):
+                p_chg = {
+                    "action": "save_pair",
+                    "skill": {"title": f"Пилотное предложение {idx:02d}", "body": f"Черновая методика пилота №{idx} " * 18},
+                    "binding": {"target": sample_project_target if idx % 2 == 0 else {"kind": "vault"},
+                                "coverage": "self", "operations": ["analyze"], "match": "when",
+                                "condition": f"Пилотный сценарий проверки №{idx}"},
+                }
+                pv = vault_api.context_preview(root, {"audience": "owner", "change": p_chg}, now=FIXED_NOW)
+                pr = vault_api.context_propose(
+                    root, {"audience": "owner", "revision": pv["revision"], "requestId": str(uuid.uuid4()), "change": p_chg},
+                    now=FIXED_NOW,
+                )
+                open_prop_ids.append(pr["proposalId"])
+            self.assertEqual(vault_api.context_owner_proposals(root, {"limit": 50}, now=FIXED_NOW)["openCount"], 11)
+            self._assert_zero_net_lift_rejected(root, sample_project_target, now=FIXED_NOW)
 
-        # 4. Guarantee live /Users/unknown_ru/vaults/perfqa-pilot has ZERO modifications!
+            did = run_cli_json(root, "draft", "create", "--scenario", "skill-migration",
+                               "--intent", "Пилотная миграция 10 активных навыков и 11 предложений", json_flag=True)["draftId"]
+            ops_21: list[dict[str, Any]] = []
+            for idx, sk in enumerate(skills):
+                sdet = vault_api.context_owner_detail(root, sk["id"], now=FIXED_NOW)
+                bs = b_by_skill.get(sk["id"], [])
+                if idx == 0:
+                    ops_21.append({"action": "disable_redundant", "skillId": sk["id"], "skillRevision": sdet["revision"],
+                                   "mode": "pause", "reasonCode": "zero_net_lift", "rationale": "Слепой A/B: Net Lift <= 0%"})
+                elif sk["bodyTokens"] > 500:
+                    b0 = bs[0]
+                    ops_21.append({
+                        "action": "split_skill", "sourceSkillId": sk["id"], "sourceSkillRevision": sdet["revision"],
+                        "sourceAction": "pause", "rationale": f"Разбиение навыка ({sk['bodyTokens']} > 500 токенов) на 2 модуля v2",
+                        "replacements": [
+                            {"skill": {"specVersion": "skill-spec/v2", "title": f"{sk['title'][:60]} · Ч.1", "body": V2_BODY_COMPACT},
+                             "binding": {"target": b0["target"], "coverage": b0["coverage"], "operations": [b0["operations"][0]],
+                                         "purpose": b0["purpose"], "match": "when", "condition": f"Проверка источников ({idx}A)",
+                                         "whenNot": f"Оценка сроков без источников ({idx}A)"},
+                             "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_COMPACT)},
+                            {"skill": {"specVersion": "skill-spec/v2", "title": f"{sk['title'][:60]} · Ч.2", "body": V2_BODY_SPLIT_B},
+                             "binding": {"target": b0["target"], "coverage": b0["coverage"], "operations": [b0["operations"][-1]],
+                                         "purpose": b0["purpose"], "match": "when", "condition": f"Сверка сроков и прогноза ({idx}B)",
+                                         "whenNot": f"Фактологическая справка ({idx}B)"},
+                             "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_SPLIT_B)},
+                        ],
+                    })
+                else:
+                    b_upds = []
+                    for b_idx, b in enumerate(bs):
+                        bdet = vault_api.context_owner_detail(root, b["id"], now=FIXED_NOW)
+                        upd: dict[str, Any] = {"bindingId": b["id"], "bindingRevision": bdet["revision"]}
+                        if b["match"] == "when":
+                            upd["condition"] = (b.get("condition") or f"Условие {idx}.{b_idx}")[:170]
+                            upd["whenNot"] = f"Исключить общие справочные вопросы вне навыка {idx}.{b_idx}"
+                        b_upds.append(upd)
+                    ops_21.append({
+                        "action": "migrate_skill", "skillId": sk["id"], "skillRevision": sdet["revision"],
+                        "skill": {"specVersion": "skill-spec/v2", "title": sk["title"][:90], "body": V2_BODY_COMPACT},
+                        "bindingsUpdates": b_upds, "evalSpec": V2_EVAL_SPEC, "gateReport": _gate_for(V2_BODY_COMPACT),
+                        "rationale": f"Перевод активного навыка {idx} в skill-spec/v2",
+                    })
+
+            for p_idx, pid in enumerate(open_prop_ids):
+                pdet = vault_api.context_owner_detail(root, pid, now=FIXED_NOW)
+                if p_idx < 4:
+                    ops_21.append({"action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"],
+                                   "decision": "reject", "reasonCode": "zero_net_lift", "rationale": "Отсев избыточного предложения"})
+                elif p_idx < 7:
+                    ops_21.append({
+                        "action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"], "decision": "accept",
+                        "change": {"action": "save_pair",
+                                   "skill": {"specVersion": "skill-spec/v2", "title": f"Утверждённый пилот {p_idx}", "body": V2_BODY_SPLIT_B},
+                                   "binding": {"target": sample_project_target, "coverage": "self", "operations": ["answer"], "match": "when",
+                                               "condition": f"Узкий запрос пилота {p_idx}", "whenNot": f"Вне пилота {p_idx}", "group": "pilot_acc_grp"},
+                                   "evalSpec": V2_EVAL_SPEC},
+                        "gateReport": _gate_for(V2_BODY_SPLIT_B), "rationale": "Принят в v2 после прохождения гейта",
+                    })
+                else:
+                    ops_21.append({
+                        "action": "migrate_proposal", "proposalId": pid, "proposalRevision": pdet["revision"], "decision": "update_proposal",
+                        "change": {"action": "save_pair",
+                                   "skill": {"specVersion": "skill-spec/v2", "title": f"Обновлённый в очереди {p_idx}", "body": V2_BODY_COMPACT},
+                                   "binding": {"target": {"kind": "vault"}, "coverage": "self", "operations": ["prepare"], "match": "when",
+                                               "condition": f"Подготовка сводки {p_idx}", "whenNot": f"Точечный вопрос {p_idx}"},
+                                   "evalSpec": V2_EVAL_SPEC},
+                        "gateReport": _gate_for(V2_BODY_COMPACT), "rationale": "Переведён в v2 с паспортом гейта",
+                    })
+            self.assertEqual(len(ops_21), 21)
+
+            staged = run_cli_json(root, "personalization", "context", "migration-stage", "--draft-id", did, "--generation", "0", "--stdin",
+                                  data={"audience": "owner", "requestId": str(uuid.uuid4()), "operations": ops_21}, json_flag=True)
+            self.assertEqual((staged["status"], staged["totalStaged"]), ("staged", 21))
+            self.assertGreater(staged["summary"]["totalBeforeTokens"], staged["summary"]["totalAfterTokens"])
+            self.assertGreater(staged["summary"]["tokenSavedPct"], 40)
+            self.assertGreaterEqual(staged["summary"]["zeroNetLiftCount"], 5)
+
+            st_diff, diff_web = _http_call(http, "GET", f"/api/drafts/diff?draftId={did}")
+            self.assertEqual(st_diff, 200)
+            all_keys = [item["opKey"] for item in diff_web["skillMigration"]["items"]]
+            st_com, com_web = _http_call(http, "POST", "/api/drafts/commit", {
+                "draftId": did, "reviewRevision": diff_web["reviewRevision"],
+                "requestId": f"pilot-commit-{uuid.uuid4().hex[:8]}", "selectedIds": all_keys[:-1],
+            })
+            self.assertEqual(st_com, 200, com_web)
+            self.assertEqual((com_web["appliedCount"], com_web["skippedCount"]), (20, 1))
+            self.assertEqual(run_cli_json(root, "personalization", "check", json_flag=True)["status"], "ok")
+            self.assertEqual(vault_api.context_owner_view(root, {"limit": 50}, now=FIXED_NOW)["legacySpecCount"], 0)
+
+            self._cli_undo(root, com_web["opId"])
+            self.assertEqual(run_cli_json(root, "personalization", "check", json_flag=True)["status"], "ok")
+            self.assertEqual(vault_api.context_owner_view(root, {"limit": 50}, now=FIXED_NOW)["legacySpecCount"], 10)
+            self.assertEqual(vault_api.context_owner_proposals(root, {"limit": 50}, now=FIXED_NOW)["openCount"], 11)
+
+    @unittest.skipUnless(PERFQA_PILOT_PATH.is_dir(), "Local /Users/unknown_ru/vaults/perfqa-pilot not present")
+    def test_perfqa_pilot_temp_copy_integrity_and_zero_mutation(self) -> None:
+        """Verify current perfqa-pilot copy loads cleanly, rejects zero_net_lift, and NEVER mutates the live vault."""
+        pilot_before = _non_private_stat_fingerprint(PERFQA_PILOT_PATH)
+        pilot_copy = self.base / "perfqa-pilot-copy"
+        shutil.copytree(PERFQA_PILOT_PATH, pilot_copy, symlinks=True)
+        http, thread = start_background(pilot_copy)
+        self.addCleanup(stop_background, http, thread)
+
+        chk0 = run_cli_json(pilot_copy, "personalization", "check", json_flag=True)
+        self.assertEqual((chk0["status"], chk0["context"]["issues"]), ("ok", []))
+        self.assertGreaterEqual(chk0["context"]["counts"]["skills"], 10)
+        view0 = vault_api.context_owner_view(pilot_copy, {"limit": 50})
+        self.assertGreaterEqual(len(view0["items"]), 20)
+        bindings = [it for it in view0["items"] if it["kind"] == "context_binding"]
+        sample_project_target = next(b["target"] for b in bindings if b["target"]["kind"] == "project")
+        st_drafts, drafts_web = _http_call(http, "GET", "/api/drafts")
+        self.assertEqual(st_drafts, 200, drafts_web)
+        self._assert_zero_net_lift_rejected(pilot_copy, sample_project_target)
         self.assertEqual(_non_private_stat_fingerprint(PERFQA_PILOT_PATH), pilot_before)
 
 

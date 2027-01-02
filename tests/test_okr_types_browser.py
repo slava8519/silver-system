@@ -17,16 +17,18 @@ from second_brain.vault import api as vault_api
 if __package__:
     from .browser_runner import chromium
     from .cli_test_helpers import run_cli_json
+    from .vault_test_helpers import fixed_planning_date
 else:
     from browser_runner import chromium
     from cli_test_helpers import run_cli_json
+    from vault_test_helpers import fixed_planning_date
 
 SCRIPT = Path(__file__).resolve().parent / "browser" / "okr-kr-types-lifecycle.mjs"
 
 
 class OkrTypesAndLifecycleBrowserTests(unittest.TestCase):
     def test_okr_kr_types_report_draft_and_lifecycle_flow(self) -> None:
-        with TemporaryDirectory() as tmp:
+        with fixed_planning_date(2026, 12, 20), TemporaryDirectory() as tmp:
             root = storage.initialize(Path(tmp) / "OKR Browser Vault")
             dir_it = run_cli_json(root, "create", "direction", "ИТ-проекты")["id"]
             dir_life = run_cli_json(root, "create", "direction", "Личное")["id"]
@@ -266,7 +268,7 @@ class OkrTypesAndLifecycleBrowserTests(unittest.TestCase):
                     "krDeadlineId": kr_d1["id"],
                     "krDeadline2Id": kr_d2["id"],
                     "srcTitle": src["title"],
-                    "asOf": date.today().isoformat(),
+                    "asOf": "2026-12-20",
                 }
                 with chromium() as profile, profile.cdp() as port_file:
                     subprocess.run(

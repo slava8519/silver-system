@@ -21,10 +21,10 @@ from second_brain.vault import api as vault_api
 
 if __package__:
     from .cli_test_helpers import run_cli_json
-    from .vault_test_helpers import call_mcp, http_json_request
+    from .vault_test_helpers import call_mcp, fixed_planning_date, http_json_request
 else:
     from cli_test_helpers import run_cli_json
-    from vault_test_helpers import call_mcp, http_json_request
+    from vault_test_helpers import call_mcp, fixed_planning_date, http_json_request
 
 
 class OkrSpecM1ToM8Tests(unittest.TestCase):
@@ -97,36 +97,41 @@ class OkrSpecM1ToM8Tests(unittest.TestCase):
         self.assertEqual(g1_tree_krs[0]["krKind"], "monthly_metric")
 
     def test_m2_three_kr_types_layout_bands_and_quarterly_trend(self) -> None:
-        plan = self.cli("plan-create", "OKR Q4 2026", "--period", "2026-Q4", "--status", "active", "--request-id", "m2-p")
-        g1 = self.cli("okr-objective-create", "ИТ", "--plan", plan["id"], "--direction", self.dir_it, "--request-id", "m2-g1")
-        g2 = self.cli("okr-objective-create", "Личное", "--plan", plan["id"], "--direction", self.dir_life, "--request-id", "m2-g2")
-        g3 = self.cli("okr-objective-create", "Парфюмерия", "--plan", plan["id"], "--direction", self.dir_perf, "--request-id", "m2-g3")
+        with fixed_planning_date(2026, 12, 20):
+            plan = self.cli("plan-create", "OKR Q4 2026", "--period", "2026-Q4", "--status", "active", "--request-id", "m2-p")
+            g1 = self.cli("okr-objective-create", "ИТ", "--plan", plan["id"], "--direction", self.dir_it, "--request-id", "m2-g1")
+            g2 = self.cli("okr-objective-create", "Личное", "--plan", plan["id"], "--direction", self.dir_life, "--request-id", "m2-g2")
+            g3 = self.cli("okr-objective-create", "Парфюмерия", "--plan", plan["id"], "--direction", self.dir_perf, "--request-id", "m2-g3")
 
-        kr_m = self.cli(
-            "okr-create", "Регулярная метрика", "--objective-id", g1["id"], "--kr-kind", "monthly_metric", "--reason", "Регулярная метрика",
-            "--criteria-json", json.dumps([{"title": "Сборки", "kind": "numeric", "period": "month", "mode": "every", "unit": "шт", "operator": ">=", "target": "3"}]),
-            "--request-id", "m2-m",
-        )
-        kr_d1 = self.cli("okr-create", "Срок в таблице", "--objective-id", g1["id"], "--kr-kind", "deadline", "--reason", "Срок", "--request-id", "m2-d1")
-        self.cli("gantt-outcome", plan["id"], "result/" + kr_d1["id"], "--mode", "deadline", "--due-month", "2026-11", "--actor", "manual", "--revision", self.cli("gantt-outcomes", plan["id"])["revision"])
-        kr_unsched = self.cli("okr-create", "Без срока", "--objective-id", g2["id"], "--kr-kind", "deadline", "--reason", "Без срока", "--request-id", "m2-d2")
-        kr_q = self.cli("okr-create", "Квартальная выдержка", "--objective-id", g3["id"], "--kr-kind", "quarterly_metric", "--reason", "Квартальная", "--unit", "%", "--target", "85", "--request-id", "m2-q")
-        src = self.note_source("Замеры аромата", "2026-10-20 выход 70%.\n2026-11-25 выход 88%.", direction=self.dir_perf)
-        r = self.cli("okr-measure", kr_q["id"], "--value", "70", "--date", "2026-10-20", "--source", src["path"], "--line", str(src["line"]), "--display-note", "Окт проба", "--revision", kr_q["revision"])
-        self.cli("okr-measure", kr_q["id"], "--value", "88", "--date", "2026-11-25", "--source", src["path"], "--line", str(src["line"] + 1), "--display-note", "Нояб финал", "--revision", r["revision"])
+            kr_m = self.cli(
+                "okr-create", "Регулярная метрика", "--objective-id", g1["id"], "--kr-kind", "monthly_metric", "--reason", "Регулярная метрика",
+                "--criteria-json", json.dumps([{"title": "Сборки", "kind": "numeric", "period": "month", "mode": "every", "unit": "шт", "operator": ">=", "target": "3"}]),
+                "--request-id", "m2-m",
+            )
+            kr_d1 = self.cli("okr-create", "Срок в таблице", "--objective-id", g1["id"], "--kr-kind", "deadline", "--reason", "Срок", "--request-id", "m2-d1")
+            self.cli("gantt-outcome", plan["id"], "result/" + kr_d1["id"], "--mode", "deadline", "--due-month", "2026-11", "--actor", "manual", "--revision", self.cli("gantt-outcomes", plan["id"])["revision"])
+            kr_unsched = self.cli("okr-create", "Без срока", "--objective-id", g2["id"], "--kr-kind", "deadline", "--reason", "Без срока", "--request-id", "m2-d2")
+            kr_q = self.cli("okr-create", "Квартальная выдержка", "--objective-id", g3["id"], "--kr-kind", "quarterly_metric", "--reason", "Квартальная", "--unit", "%", "--target", "85", "--request-id", "m2-q")
+            src = self.note_source("Замеры аромата", "2026-10-20 выход 70%.\n2026-11-25 выход 88%.", direction=self.dir_perf)
+            r = self.cli("okr-measure", kr_q["id"], "--value", "70", "--date", "2026-10-20", "--source", src["path"], "--line", str(src["line"]), "--display-note", "Окт проба", "--revision", kr_q["revision"])
+            self.cli("okr-measure", kr_q["id"], "--value", "88", "--date", "2026-11-25", "--source", src["path"], "--line", str(src["line"] + 1), "--display-note", "Нояб финал", "--revision", r["revision"])
 
-        report = self.http(f"/api/plan/report?id={plan['id']}&asOf={date.today().isoformat()}")
-        by_id = {r["id"]: r for g in report["objectives"] for r in g["results"]}
-        self.assertEqual(by_id[kr_m["id"]]["layoutBand"], "monthly_metrics")
-        self.assertEqual(by_id[kr_d1["id"]]["layoutBand"], "month_grid")
-        self.assertEqual(by_id[kr_unsched["id"]]["layoutBand"], "unscheduled")
-        self.assertEqual(by_id[kr_q["id"]]["layoutBand"], "quarterly_metrics")
-        trend = by_id[kr_q["id"]]["quarterMetrics"][0]["trend"]
-        self.assertEqual([(pt["month"], pt["value"], pt["displayNote"]) for pt in trend], [("2026-10", "70", "Окт проба"), ("2026-11", "88", "Нояб финал")])
-        md_ru = "\n".join(planning_api.delivery_lines(report, False))
-        md_en = "\n".join(planning_api.delivery_lines(report, True))
-        self.assertIn("Динамика: 2026-10 70 % (Окт проба) → 2026-11 88 % (Нояб финал)", md_ru)
-        self.assertIn("Trend: 2026-10 70 % (Окт проба) → 2026-11 88 % (Нояб финал)", md_en)
+            report = self.http(f"/api/plan/report?id={plan['id']}&asOf=2026-12-20")
+            by_id = {r["id"]: r for g in report["objectives"] for r in g["results"]}
+            self.assertEqual(by_id[kr_m["id"]]["layoutBand"], "monthly_metrics")
+            self.assertEqual(by_id[kr_d1["id"]]["layoutBand"], "month_grid")
+            self.assertEqual(by_id[kr_unsched["id"]]["layoutBand"], "unscheduled")
+            self.assertEqual(by_id[kr_q["id"]]["layoutBand"], "quarterly_metrics")
+            trend = by_id[kr_q["id"]]["quarterMetrics"][0]["trend"]
+            self.assertEqual([(pt["month"], pt["value"], pt["displayNote"]) for pt in trend], [("2026-10", "70", "Окт проба"), ("2026-11", "88", "Нояб финал")])
+            md_ru = "\n".join(planning_api.delivery_lines(report, False))
+            md_en = "\n".join(planning_api.delivery_lines(report, True))
+            self.assertIn("Динамика: 2026-10 70 % (Окт проба) → 2026-11 88 % (Нояб финал)", md_ru)
+            self.assertIn("Trend: 2026-10 70 % (Окт проба) → 2026-11 88 % (Нояб финал)", md_en)
+            # Quarter rollover boundary: next-year Q1 window does not silently replay Q4 2026 points.
+            next_q = self.http(f"/api/plan/report?id={plan['id']}&asOf=2027-01-02")
+            next_by_id = {r["id"]: r for g in next_q["objectives"] for r in g["results"]}
+            self.assertEqual(next_by_id[kr_q["id"]]["quarterMetrics"][0]["trend"], [])
 
     def test_m3_three_months_display_note_and_interim_as_of(self) -> None:
         plan = self.cli("plan-create", "OKR Q4 M3", "--period", "2026-Q4", "--status", "active", "--request-id", "m3-p")

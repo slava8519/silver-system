@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from datetime import date as _real_date
 import http.client
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
+from unittest.mock import patch
 
 from second_brain.core import storage
 
@@ -64,3 +68,34 @@ def http_json_request(
         return parsed if expected_status is not None else (response.status, parsed)
     finally:
         conn.close()
+
+
+_PLANNING_DATE_PATCH_TARGETS: tuple[str, ...] = (
+    "second_brain.okr.okr_create.calendar_date",
+    "second_brain.okr.okr_core.calendar_date",
+    "second_brain.okr.metric_periods.date",
+    "second_brain.okr.metric_progress.date",
+    "second_brain.okr.okr_criteria_summary.date",
+    "second_brain.okr.okr_readiness.date",
+    "second_brain.okr.result_readiness.date",
+    "second_brain.planning.gantt.date",
+    "second_brain.planning.gantt_outcomes.date",
+    "second_brain.planning.gantt_report.date",
+    "second_brain.planning.plan_lifecycle.date",
+    "second_brain.planning.report_months.date",
+    "second_brain.planning.schedule.date",
+)
+
+
+@contextmanager
+def fixed_planning_date(year: int, month: int, day: int) -> Iterator[None]:
+    """Pin date.today() across OKR/planning modules for deterministic calendar-period tests."""
+    class _FixedDate(_real_date):
+        @classmethod
+        def today(cls) -> _FixedDate:
+            return cls(year, month, day)
+
+    with ExitStack() as stack:
+        for target in _PLANNING_DATE_PATCH_TARGETS:
+            stack.enter_context(patch(target, _FixedDate))
+        yield

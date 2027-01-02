@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 from pathlib import Path
 import tempfile
@@ -268,14 +270,18 @@ class TestP1WebInterfaces(unittest.TestCase):
         self.assertIsNone(c_upd["criteria"][0].get("monthlyTargets"))
         self.assertEqual((c_upd["criteria"][0]["shortLabel"], c_upd["criteria"][0]["weight"]), ("P99", "1"))
 
-        # Observe with displayNote
+        # Observe with displayNote (verify stored history and explicit asOf month window + rollover)
         src = _source_ref(self.root, self.note.relative_to(self.root).as_posix(), "99.8%")
         obs = self.req("/api/plan/okr/observe", data={
             "id": created["id"], "criterionId": created["criteria"][0]["id"],
             "value": "99.8", "date": "2026-12-15", "source": src,
             "displayNote": "Без инцидентов", "revision": created["revision"],
         })
-        self.assertEqual(obs["criteria"][0]["measurement"]["displayNote"], "Без инцидентов")
+        self.assertEqual(obs["criteria"][0]["history"][-1]["displayNote"], "Без инцидентов")
+        dec_view = self.service.show(created["id"], as_of="2026-12-20")
+        self.assertEqual(dec_view["criteria"][0]["measurement"]["displayNote"], "Без инцидентов")
+        jan_view = self.service.show(created["id"], as_of="2027-01-02")
+        self.assertIsNone(jan_view["criteria"][0]["measurement"])
 
         # POST /api/plan/okr/order & /api/plan/okr/weights
         plan_view = self.req(f"/api/plan?id={self.plan['id']}&asOf=2026-10-31")
